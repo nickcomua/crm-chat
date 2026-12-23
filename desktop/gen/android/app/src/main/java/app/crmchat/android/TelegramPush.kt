@@ -90,6 +90,9 @@ object TelegramPush {
    */
   @JvmStatic external fun networkPushed(dataDir: String, network: String, account: String, payload: String): String
 
+  /** The key the network's push addresses are made for, "" when they need none. */
+  @JvmStatic external fun pushKey(dataDir: String, network: String): String
+
   /** Where the account's pushes go; an empty endpoint forgets it. "" or an error. */
   @JvmStatic external fun networkAddress(
     dataDir: String,

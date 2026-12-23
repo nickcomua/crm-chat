@@ -42,7 +42,11 @@ pub struct Browser {
     pub browser: i32,
     #[prost(string, tag = "3")]
     pub system: String,
-    /// 1: a web page.
+    /// In Google's app for tablets, which is the same page.
+    #[prost(bool, tag = "5")]
+    pub tablet: bool,
+    /// 1: a web page, 2: a tablet. A phone keeps one web page connected at a
+    /// time, and two tablets beside it.
     #[prost(int32, tag = "6")]
     pub device: i32,
 }
@@ -208,13 +212,16 @@ pub enum Action {
     /// Makes this browser the one that gets updates; they come under it.
     Updates = 16,
     LeaveGroup = 19,
+    AddPerson = 20,
     Ping = 22,
     DeleteMessage = 23,
     /// Sends a message that failed again.
     Resend = 25,
+    /// Whether a number has RCS.
+    AskRcs = 26,
     /// Fetches an MMS that waits at the carrier.
-    #[expect(dead_code, reason = "waits for a button on a message")]
     FetchMessage = 27,
+    ListTopContacts = 28,
     /// Pictures of contacts, by the contact's id.
     ContactFaces = 29,
     FullSizeImage = 36,
@@ -226,6 +233,9 @@ pub enum Action {
     PairLast = 45,
     Unpair = 46,
     CancelPairing = 47,
+    FindConversations = 49,
+    ListBlocked = 53,
+    RemovePerson = 54,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -360,7 +370,8 @@ pub struct Typing {
 #[derive(Clone, PartialEq, Message)]
 pub struct UpdateConversation {
     /// 1 delete, 2 unblock, 3 take from the archive, 4 archive, 5 mute,
-    /// 6 unmute, 7 block, 14 mark unread, 17 rename.
+    /// 6 unmute, 7 block, 8 block and report, 9 report, 14 mark unread,
+    /// 17 rename.
     #[prost(int32, tag = "2")]
     pub action: i32,
     #[prost(string, tag = "3")]
@@ -370,13 +381,47 @@ pub struct UpdateConversation {
     /// Which one again, with every action.
     #[prost(message, optional, tag = "6")]
     pub about: Option<About>,
+    #[prost(message, optional, tag = "7")]
+    pub name: Option<NewName>,
 }
 
-/// Goes with a block; what it says is not known.
+#[derive(Clone, PartialEq, Message)]
+pub struct NewName {
+    #[prost(string, tag = "1")]
+    pub name: String,
+}
+
+/// Goes with a block or a report: where in the app it was pressed, 1 being
+/// the conversation's own menu.
 #[derive(Clone, PartialEq, Message)]
 pub struct Block {
-    #[prost(bool, tag = "2")]
-    pub yes: bool,
+    #[prost(int32, tag = "2")]
+    pub place: i32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct ListTopContacts {
+    #[prost(int32, tag = "1")]
+    pub count: i32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct TopContacts {
+    #[prost(message, repeated, tag = "1")]
+    pub contacts: Vec<Contact>,
+}
+
+/// Asks whom the phone blocked; a count of 0 is not sent and means all.
+#[derive(Clone, PartialEq, Message)]
+pub struct ListBlocked {
+    #[prost(int32, tag = "2")]
+    pub count: i32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Blocked {
+    #[prost(message, repeated, tag = "2")]
+    pub contacts: Vec<Contact>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -471,6 +516,69 @@ pub struct LeaveGroup {
 }
 
 #[derive(Clone, PartialEq, Message)]
+pub struct AskRcs {
+    #[prost(message, optional, tag = "1")]
+    pub number: Option<Number>,
+    #[prost(message, optional, tag = "2")]
+    pub sim: Option<Sim>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct HasRcs {
+    #[prost(bool, tag = "1")]
+    pub rcs: bool,
+    #[prost(bool, tag = "2")]
+    pub encrypts: bool,
+}
+
+/// Its field 6, not sent here, lets the group lose its encryption by it.
+#[derive(Clone, PartialEq, Message)]
+pub struct AddPerson {
+    #[prost(string, tag = "2")]
+    pub conversation: String,
+    #[prost(message, optional, tag = "4")]
+    pub number: Option<Number>,
+    #[prost(message, optional, tag = "5")]
+    pub sim: Option<Sim>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Added {
+    /// 1 done.
+    #[prost(int32, tag = "2")]
+    pub status: i32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct RemovePerson {
+    #[prost(message, optional, tag = "1")]
+    pub about: Option<About>,
+    #[prost(message, optional, tag = "2")]
+    pub person: Option<PersonId>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Removed {
+    /// 1 done.
+    #[prost(int32, tag = "1")]
+    pub status: i32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct FindConversations {
+    #[prost(int64, tag = "1")]
+    pub count: i64,
+    #[prost(string, tag = "2")]
+    pub query: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct FoundConversations {
+    #[prost(message, repeated, tag = "1")]
+    pub conversations: Vec<Conversation>,
+}
+
+#[derive(Clone, PartialEq, Message)]
 pub struct WantedFaces {
     #[prost(string, repeated, tag = "1")]
     pub ids: Vec<String>,
@@ -515,10 +623,6 @@ pub struct Resend {
 }
 
 #[derive(Clone, PartialEq, Message)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "waits for a button on a message")
-)]
 pub struct FetchMessage {
     #[prost(string, tag = "2")]
     pub message: String,
@@ -723,6 +827,9 @@ pub struct Conversation {
     /// 1 SMS and MMS, 2 RCS.
     #[prost(int32, tag = "22")]
     pub kind: i32,
+    /// What is written here now goes end-to-end encrypted.
+    #[prost(bool, tag = "24")]
+    pub encrypted: bool,
     #[prost(bool, tag = "26")]
     pub pinned: bool,
     /// When it was marked unread, in microseconds.
@@ -820,7 +927,7 @@ pub struct Place {
     pub words: Option<Words>,
 }
 
-/// One part of a message; one of the last three is set.
+/// One part of a message; one of all but the first is set.
 #[derive(Clone, PartialEq, Message)]
 pub struct Part {
     #[prost(string, optional, tag = "1")]
@@ -831,6 +938,18 @@ pub struct Part {
     pub file: Option<File>,
     #[prost(message, optional, tag = "5")]
     pub place: Option<Place>,
+    #[prost(message, optional, tag = "6")]
+    pub rich: Option<Rich>,
+}
+
+/// What businesses send ([`crate::rich`]).
+#[derive(Clone, PartialEq, Message)]
+pub struct Rich {
+    #[prost(string, tag = "1")]
+    pub json: String,
+    /// 2 an answer taken, 3 answers offered, else a card.
+    #[prost(int32, tag = "2")]
+    pub kind: i32,
 }
 
 #[derive(Clone, PartialEq, Message)]

@@ -163,6 +163,9 @@ pub struct Member {
     /// in yet.
     #[serde(default)]
     pub hidden: bool,
+    /// Held apart as spam (`crate::spam`).
+    #[serde(default)]
+    pub spam: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -315,6 +318,8 @@ pub struct ChatData {
     pub carriage: Option<crm_chat_core::Carriage>,
     #[serde(default)]
     pub one_way: bool,
+    #[serde(default)]
+    pub encrypted: bool,
     /// The SIM card taken for it (`crate::sims`).
     #[serde(default)]
     pub sim: Option<String>,
@@ -378,6 +383,7 @@ impl ChatData {
             protected: false,
             carriage: None,
             one_way: false,
+            encrypted: false,
             sim: None,
             rights: Default::default(),
             room: crate::rooms::Room::default(),
@@ -1373,6 +1379,8 @@ impl State {
             carriage: self.carriage_of(chat),
             closed: self.closed_for(chat, who),
             sim: self.sim_of(chat).cloned(),
+            encrypted: chat.encrypted
+                && self.carriage_of(chat) == Some(crm_chat_core::Carriage::Rcs),
             // "@a" is A's; no other mention is made here.
             mentions: if who.user == A
                 && crate::poses::has(self.pose, crm_chat_network::vocabulary::MENTIONS)
@@ -1393,7 +1401,7 @@ impl State {
     pub fn listed(&self, chat: &ChatData, user: &str) -> bool {
         chat.members.iter().any(|m| m == user)
             && chat.request_for.as_deref() != Some(user)
-            && !chat.users.get(user).is_some_and(|m| m.hidden)
+            && !chat.users.get(user).is_some_and(|m| m.hidden || m.spam)
             && (chat.kind != ChatKind::Saved || !chat.messages.is_empty())
     }
 

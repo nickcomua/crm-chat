@@ -288,6 +288,10 @@ fn is_tag(text: &str) -> bool {
         .is_some_and(|word| !word.is_empty() && !word.contains([' ', '#', '$']))
 }
 
+/// What an account without Premium is told where words are looked for.
+const WORDS_NEED_PREMIUM: &str =
+    "Telegram searches public posts by words for Premium accounts only. Search for a #hashtag.";
+
 /// Why no more public posts are found.
 fn posts_refusal(limits: Option<&types::PublicPostSearchLimits>) -> String {
     let hours = limits.map_or(0, |limits| (limits.next_free_query_in + 3_599) / 3_600);
@@ -320,10 +324,16 @@ impl Client {
                 (found.messages, found.next_offset)
             } else {
                 // 0 Stars: a search that costs is never bought here.
-                let enums::FoundPublicPosts::FoundPublicPosts(found) =
-                    functions::search_public_posts(text, offset, FOUND_PAGE, 0, client_id)
-                        .await
-                        .map_err(public_error)?;
+                let answer =
+                    functions::search_public_posts(text, offset, FOUND_PAGE, 0, client_id).await;
+                let enums::FoundPublicPosts::FoundPublicPosts(found) = match answer {
+                    Ok(found) => found,
+                    Err(error) if error.message == "PREMIUM_ACCOUNT_REQUIRED" => {
+                        page.refusal = WORDS_NEED_PREMIUM.into();
+                        return Ok(page);
+                    }
+                    Err(error) => return Err(public_error(error)),
+                };
                 if found.are_limits_exceeded {
                     page.refusal = posts_refusal(found.search_limits.as_ref());
                 }

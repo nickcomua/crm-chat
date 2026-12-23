@@ -1538,6 +1538,10 @@ impl Network for MockNetwork {
     fn carrier_text(&self) -> Option<&dyn crm_chat_network::CarrierTexts> {
         self.has(v::CARRIER_TEXTS).then_some(self as _)
     }
+    /// `people.rs`.
+    fn top_people_of(&self) -> Option<&dyn crm_chat_network::TopPeople> {
+        self.has(v::TOP_PEOPLE).then_some(self as _)
+    }
     /// `phone_book.rs`.
     fn address_book(&self) -> Option<&dyn crm_chat_network::PhoneBook> {
         self.has(v::PHONE_BOOK).then_some(self as _)
@@ -1569,6 +1573,9 @@ impl Network for MockNetwork {
     }
     fn blocked_list(&self) -> Option<&dyn crm_chat_network::BlockedList> {
         self.has(v::BLOCKED_LIST).then_some(self as _)
+    }
+    fn spam_reports(&self) -> Option<&dyn crm_chat_network::SpamReports> {
+        self.has(v::REPORT_SPAM).then_some(self as _)
     }
     fn storage_use(&self) -> Option<&dyn crm_chat_network::Storage> {
         self.has(v::STORAGE).then_some(self as _)

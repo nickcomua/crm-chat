@@ -10,7 +10,7 @@
 //!
 //! | op (`/world/…`) | body | answers |
 //! |---|---|---|
-//! | `carriage` | `{chat, carriage?: "Rcs"\|"Sms"\|"Mms", noReplies?: bool}` | `{}`: how the chat's messages go from now on, and whether its sender takes answers; the page hears of it |
+//! | `carriage` | `{chat, carriage?: "Rcs"\|"Sms"\|"Mms", noReplies?: bool, encrypted?: bool}` | `{}`: how the chat's messages go from now on, whether its sender takes answers, and whether they are encrypted; the page hears of it |
 //! | `rcs` | `{on}` | `{}`: RCS is on on the phone, or off or not connected yet |
 //! | `carrier_texts` | `{account?}` | whether A allowed SMS and MMS |
 
@@ -128,12 +128,14 @@ fn set_carriage(network: &MockNetwork, body: &Value) -> Result<Value> {
     let at = place(body, "chat")?;
     let carriage: Option<Carriage> = arg_or(body, "carriage", None)?;
     let no_replies: Option<bool> = arg_or(body, "noReplies", None)?;
+    let encrypted: Option<bool> = arg_or(body, "encrypted", None)?;
     let peer = network.peer_b();
     network.write(|state| {
         let (key, _) = peer.resolve(state, &at)?;
         let chat = state.chat_mut(&key)?;
         chat.carriage = carriage.or(chat.carriage);
         chat.one_way = no_replies.unwrap_or(chat.one_way);
+        chat.encrypted = encrypted.unwrap_or(chat.encrypted);
         state.refresh(&key);
         Ok(json!({}))
     })

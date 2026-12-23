@@ -3,8 +3,8 @@
 //! page's model.
 
 use crm_chat_core::{
-    Carriage, ChatKind, Closed, Contact, Entity, EntityKind, LinkPreview, Location, MediaKind,
-    Sending, ServiceEvent, SimCard,
+    Card, Carriage, ChatKind, Closed, Contact, Entity, EntityKind, LinkPreview, Location,
+    MediaKind, MessageButton, Sending, ServiceEvent, SimCard,
 };
 use serde::{Deserialize, Serialize};
 
@@ -68,6 +68,10 @@ pub struct Chat {
     /// Its pinned messages, the last pinned at the end.
     #[serde(default)]
     pub pins: Vec<String>,
+    /// The network says that what is written here now goes end-to-end
+    /// encrypted, on one with chats that do not.
+    #[serde(default)]
+    pub encrypted: bool,
     /// What the protocol keeps with the chat (its participants, …).
     #[serde(default)]
     pub extra: serde_json::Value,
@@ -99,6 +103,7 @@ impl Chat {
             sim: None,
             timer: 0,
             pins: Vec::new(),
+            encrypted: false,
             extra: serde_json::Value::Null,
         }
     }
@@ -176,6 +181,12 @@ pub struct Message {
     /// The way it went, on a network with more than one.
     #[serde(default)]
     pub carriage: Option<Carriage>,
+    #[serde(default)]
+    pub card: Option<Card>,
+    /// The buttons under it, in rows; one that is an answer goes to
+    /// [`crate::Client::press`].
+    #[serde(default)]
+    pub buttons: Vec<Vec<MessageButton>>,
     /// What happened in the chat, for a grey line: `sender` did it. The
     /// people in it need only their id, as `sender` has it; the hub adds
     /// names and words.
@@ -297,6 +308,14 @@ impl Message {
         }
         if let Some(location) = &self.location {
             return location.line();
+        }
+        if let Some(card) = &self.card {
+            let words = if card.title.is_empty() {
+                &card.text
+            } else {
+                &card.title
+            };
+            return words.clone();
         }
         match &self.media {
             Some(media) if media.kind == MediaKind::Document && !media.name.is_empty() => {

@@ -427,6 +427,24 @@ mod android {
         answer(&mut env, out)
     }
 
+    /// The key `network`'s push addresses are made for, "" when they need
+    /// none.
+    #[no_mangle]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_pushKey<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        data_dir: JString<'local>,
+        network: JString<'local>,
+    ) -> jstring {
+        let data_dir = text(&mut env, &data_dir);
+        let network = text(&mut env, &network);
+        let key = on_trait(&data_dir, &network)
+            .and_then(|network| network.push_key())
+            .unwrap_or_default()
+            .to_owned();
+        answer(&mut env, key)
+    }
+
     /// Where `account` of `network` gets its pushes; an empty endpoint
     /// forgets it.
     #[no_mangle]

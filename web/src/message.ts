@@ -62,6 +62,7 @@ import { sendPreviewMessages } from './sendPreview'
 import { shareInMessages } from './shareInSchema'
 import { shortcutMessages } from './shortcuts'
 import { simMessages } from './simsSchema'
+import { spamMessages } from './spamSchema'
 import { speechMessages } from './speech'
 import { starMessages } from './starsSchema'
 import { storyMessages } from './storySchema'
@@ -207,6 +208,8 @@ export const Message = UiSchema.TaggedEnum({
   PressedChat: { id: Schema.String },
   // The phone's SIM cards (simsSchema.ts).
   ...simMessages,
+  // Reporting a chat as spam (spamSchema.ts).
+  ...spamMessages,
   // What may be written in the open chat (writingSchema.ts).
   ...writingMessages,
   // Looking after groups, channels, folders and people (roomsSchema.ts).
@@ -234,7 +237,11 @@ export const Message = UiSchema.TaggedEnum({
   // Add account's network: Telegram's login, or the network's view.
   // In the view, `method` is the way in the person chose (Discord's QR code
   // or its login window); Try again begins the same way again.
-  ClickedNetwork: { network: Network, method: Schema.optional(LoginMethod) },
+  ClickedNetwork: {
+    network: Network,
+    method: Schema.optional(LoginMethod),
+    beside: Schema.optional(Schema.Boolean),
+  },
   // A network that logs in with keys from its site (Slack): one typed or
   // pasted, by its place, and all of them given in.
   UpdatedLoginKey: { place: Schema.Number, value: Secret },

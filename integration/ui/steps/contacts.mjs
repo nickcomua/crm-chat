@@ -136,6 +136,23 @@ export const contactsShared = [
 /** The UI-only sentences of scenarios/ui-only/contacts.feature. */
 export const contactSteps = [
   [
+    'A begins a new group',
+    async w => {
+      await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
+      await w.entry('New group').click()
+      await w.page.getByRole('dialog', { name: 'New group', exact: true }).waitFor({ timeout: DEFAULT })
+    },
+  ],
+  [
+    'it offers B as one A writes to most',
+    async w =>
+      w.page
+        .getByRole('dialog', { name: 'New group', exact: true })
+        .getByRole('list', { name: 'You write to most', exact: true })
+        .getByRole('checkbox', { name: w.titleOf({ kind: 'direct' }), exact: true })
+        .waitFor({ timeout: DEFAULT }),
+  ],
+  [
     /^A imports the contacts "([^"]*)" with the number "([^"]*)" and "([^"]*)" with the number "([^"]*)"$/u,
     async (w, a) =>
       importCards(w, [

@@ -78,8 +78,11 @@ pub async fn b_sees(w: &mut World, a: Args, got: Got) -> Result<()> {
         let media = found.media.clone().ok_or_else(|| anyhow!("no file"))?;
         let after = media.destruct.as_ref().map(|d| d.after);
         if let Got::File = got {
+            // Discord shows any picture as one, however it was sent: that no
+            // byte of it changed is what counts there.
+            let shown = w.run.network == "discord" && media.kind == MediaKind::Photo;
             ensure!(
-                media.kind == MediaKind::Document,
+                shown || media.kind == MediaKind::Document,
                 "it came as {:?}",
                 media.kind
             );
@@ -176,14 +179,25 @@ pub enum With {
     Effect,
 }
 
-/// A card made as `choice` says, as the composer shows it first.
+/// A card made as `choice` says, as the composer shows it first. A size is
+/// only a choice where the card would be of the other one by itself.
 async fn chosen_card(w: &World, chat: &str, text: &str, choice: LinkCard) -> Result<LinkCard> {
-    let card =
+    let cards =
         w.a.link_cards()
-            .ok_or_else(|| anyhow!("the network has no linkCard"))?
-            .link_card(&w.aid, chat, text, &choice)
-            .await?
-            .ok_or_else(|| anyhow!("the link has no card"))?;
+            .ok_or_else(|| anyhow!("the network has no linkCard"))?;
+    if let Some(large) = choice.large {
+        let usual = cards
+            .link_card(&w.aid, chat, text, &LinkCard::default())
+            .await?;
+        ensure!(
+            usual.is_some_and(|card| card.large != large),
+            "the link has no card, or one of that size without a choice"
+        );
+    }
+    let card = cards
+        .link_card(&w.aid, chat, text, &choice)
+        .await?
+        .ok_or_else(|| anyhow!("the link has no card"))?;
     ensure!(
         choice.large.is_none_or(|large| card.large == large),
         "the card asked for with {choice:?} is large: {}",

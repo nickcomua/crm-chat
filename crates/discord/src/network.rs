@@ -910,7 +910,6 @@ mod tests {
             "largeFiles",
             "adminRights",
             "memberTags",
-            "adminLog",
         ] {
             assert!(!capabilities.has(name), "{name}");
         }

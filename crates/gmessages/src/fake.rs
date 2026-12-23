@@ -25,6 +25,8 @@ use crate::wire::{self, Action};
 #[derive(Default)]
 struct World {
     token: Vec<u8>,
+    /// The one a renewal replaced: a request under way may still have it.
+    before: Vec<u8>,
     tokens: u8,
     /// How long a token is given for, in microseconds.
     life: i64,
@@ -54,6 +56,10 @@ struct World {
     /// New groups are RCS ones, once asked for as such.
     rcs_groups: bool,
     account: Account,
+    /// Where pushes go: the kind, the endpoint and the two keys.
+    pushes: Option<Vec<String>>,
+    /// The relay takes no push address.
+    no_pushes: bool,
     /// RCS does not work, though conversations are of that kind.
     no_rcs: bool,
     /// The phone's cards, once it tells of them.
@@ -62,6 +68,11 @@ struct World {
     rcs: Option<bool>,
     /// What went through the carrier, and cost money.
     carried: Vec<String>,
+    /// Numbers without RCS, and those with it but without encryption.
+    plain: Vec<String>,
+    unencrypted: Vec<String>,
+    /// Numbers blocked with no conversation left.
+    blocked: Vec<wire::Contact>,
 }
 
 /// The Google account, its phone's part of a pairing, and what is to go
@@ -92,6 +103,8 @@ struct Account {
     agreed: Option<Agreed>,
     /// The request the person's choice answers, and its attempt.
     asks: Option<(String, String)>,
+    /// How the app says it is listed: whether as a tablet, and the kind.
+    listed: Option<(bool, i32)>,
     attempt: String,
     cancelled: Vec<String>,
     logged_out: usize,
@@ -308,8 +321,11 @@ impl Fake {
 
     // The test's hand on the phone.
 
+    /// The phone has this conversation now, in place of an older state of it.
     pub fn have(&self, conversation: wire::Conversation) {
-        self.world().conversations.push(conversation);
+        let mut world = self.world();
+        world.conversations.retain(|one| one.id != conversation.id);
+        world.conversations.push(conversation);
     }
 
     pub fn had(&self, text: wire::Text) {
@@ -326,6 +342,26 @@ impl Fake {
 
     pub fn short_tokens(&self) {
         self.world().life = 1_000_000;
+    }
+
+    /// Where the relay sends the login's pushes.
+    pub fn pushes(&self) -> Option<Vec<String>> {
+        self.world().pushes.clone()
+    }
+
+    pub fn forgets_pushes(&self) {
+        self.world().pushes = None;
+    }
+
+    /// The login kept in `dir` is due for a renewal.
+    pub fn expire_tokens(&self, dir: &std::path::Path) {
+        let mut session = crate::session::Session::load(dir).unwrap();
+        session.token_until = crate::session::now() + 1000;
+        session.save(dir).unwrap();
+    }
+
+    pub fn takes_no_pushes(&self) {
+        self.world().no_pushes = true;
     }
 
     pub fn tokens_given(&self) -> u8 {
@@ -384,6 +420,18 @@ impl Fake {
         if world.keys.is_some() && !world.updates.is_empty() {
             world.tell_settings();
         }
+    }
+
+    pub fn has_no_rcs(&self, number: &str) {
+        self.world().plain.push(number.to_owned());
+    }
+
+    pub fn does_not_encrypt(&self, number: &str) {
+        self.world().unencrypted.push(number.to_owned());
+    }
+
+    pub fn has_blocked(&self, contact: wire::Contact) {
+        self.world().blocked.push(contact);
     }
 
     pub fn no_rcs(&self) {
@@ -455,6 +503,10 @@ impl Fake {
     }
 
     /// The emoji the person should tap; `None` while the phone asks for none.
+    pub fn listed(&self) -> Option<(bool, i32)> {
+        self.world().account.listed
+    }
+
     pub fn emoji(&self) -> Option<String> {
         let world = self.world();
         world.account.asks.as_ref()?;
@@ -702,7 +754,10 @@ impl Fake {
         if !world.paired || world.account.replaced.contains(&token) {
             return (401, Vec::new());
         }
-        assert_eq!(token, world.token, "{method} with the current token");
+        assert!(
+            token == world.token || token == world.before,
+            "{method} with the current token"
+        );
         if method != "SendMessage" {
             assert_eq!(at(&ask, &[1, 3]), "GDitto");
         }
@@ -715,8 +770,20 @@ impl Fake {
                 let key = world.renewal.unwrap();
                 key.verify(format!("{id}:{time}").as_bytes(), &signature)
                     .unwrap();
+                let said = at(&ask, &[13, 23]);
+                assert_eq!(said.is_null(), at(&ask, &[13, 9]).is_array());
+                if !said.is_null() {
+                    assert_eq!(at(said, &[1]), 3);
+                    let address = at(said, &[102]).as_array().unwrap();
+                    if world.no_pushes {
+                        return (400, b"[3]".to_vec());
+                    }
+                    let address: Vec<String> = address.iter().map(pblite::read_text).collect();
+                    world.pushes = (!address.is_empty()).then_some(address);
+                }
                 world.tokens += 1;
-                world.token = vec![world.tokens; 8];
+                let next = vec![world.tokens; 8];
+                world.before = std::mem::replace(&mut world.token, next);
                 world.life = 86_400_000_000;
                 let token = json!([pblite::bytes(&world.token), world.life.to_string()]);
                 let answer = message([(2, token)]);
@@ -926,7 +993,9 @@ impl World {
             return self.account.cancelled.push(gone.attempt);
         }
         let ask = wire::PairAsk::decode(&request.plain[..]).unwrap();
-        assert!(ask.browser.unwrap().user_agent.contains("the login window"));
+        let browser = ask.browser.unwrap();
+        assert!(browser.user_agent.contains("the login window"));
+        self.account.listed = Some((browser.tablet, browser.device));
         let first = request.action == Action::PairFirst as i32;
         if let Some((at_once, why)) = self.account.turns_down {
             if at_once == first {
@@ -1055,6 +1124,22 @@ impl World {
         }
     }
 
+    fn group(&mut self, id: &str) -> &mut wire::Conversation {
+        let group = self.conversations.iter_mut().find(|one| one.id == id);
+        let group = group.expect("a conversation of the phone's");
+        assert!(group.group && group.kind == 2, "only an RCS group changes");
+        group
+    }
+
+    fn tell_conversation(&mut self, id: &str) {
+        let now = self.conversations.iter().filter(|one| one.id == id);
+        let conversations = now.cloned().collect();
+        self.update(&wire::Update {
+            conversations: Some(wire::ChangedConversations { conversations }),
+            ..Default::default()
+        });
+    }
+
     /// What the phone does with a request.
     fn asked(&mut self, request: &wire::Request) {
         if self.asleep {
@@ -1092,10 +1177,12 @@ impl World {
             10 | 12 => return,
             1 => {
                 let ask = wire::ListConversations::decode(&body[..]).unwrap();
-                let archive = ask.folder == 2;
+                let apart = |folder: i32| matches!(folder, 2 | 5 | 6);
+                let wanted =
+                    |folder: i32| folder == ask.folder || !(apart(ask.folder) || apart(folder));
                 let listed = self.conversations.iter().cloned();
                 wire::Conversations {
-                    conversations: listed.filter(|c| (c.folder == 2) == archive).collect(),
+                    conversations: listed.filter(|c| wanted(c.folder)).collect(),
                     cursor: None,
                 }
                 .encode_to_vec()
@@ -1268,7 +1355,103 @@ impl World {
                 whole.parts = text("", "", "", 0, "It was downloaded").parts;
                 return self.changed(whole);
             }
-            15 => ok1,
+            15 => {
+                let ask = wire::UpdateConversation::decode(&body[..]).unwrap();
+                if ask.action == 17 {
+                    let name = ask.name.expect("a name").name;
+                    self.group(&ask.conversation).name = name;
+                    self.respond(&request.id, request.action, &ok1);
+                    return self.tell_conversation(&ask.conversation);
+                }
+                let folder = match ask.action {
+                    2 => 1,
+                    7 => 6,
+                    8 | 9 => 5,
+                    _ => 0,
+                };
+                if folder > 0 {
+                    let about = |one: &&mut wire::Conversation| one.id == ask.conversation;
+                    let one = self.conversations.iter_mut().find(about).expect("it");
+                    assert!(ask.action == 9 || ask.action == 2 || !one.group);
+                    one.folder = folder;
+                    self.respond(&request.id, request.action, &ok1);
+                    return self.tell_conversation(&ask.conversation);
+                }
+                ok1
+            }
+            53 => {
+                let blocked = self.conversations.iter().filter(|one| one.folder == 6);
+                let people = blocked.flat_map(|one| one.people.iter().filter(|who| !who.is_me));
+                let contacts = people.map(|who| {
+                    let id = who.id.clone().unwrap_or_default();
+                    contact(&who.contact, &id.id, &who.full_name, &id.number)
+                });
+                wire::Blocked {
+                    contacts: contacts.chain(self.blocked.iter().cloned()).collect(),
+                }
+                .encode_to_vec()
+            }
+            20 => {
+                let ask = wire::AddPerson::decode(&body[..]).unwrap();
+                let number = ask.number.expect("a number").number;
+                let known = self.contacts.iter().find(|one| {
+                    let has = one.number.as_ref();
+                    has.is_some_and(|has| has.number == number)
+                });
+                let known = known.cloned().unwrap_or_default();
+                let new = person(&known.person, &known.name, &number, false);
+                let done = !self.plain.contains(&number);
+                if done {
+                    self.group(&ask.conversation).people.push(new);
+                }
+                wire::Added {
+                    status: if done { 1 } else { 2 },
+                }
+                .encode_to_vec()
+            }
+            26 => {
+                let ask = wire::AskRcs::decode(&body[..]).unwrap();
+                let number = ask.number.expect("a number").number;
+                let rcs = !self.plain.contains(&number);
+                wire::HasRcs {
+                    rcs,
+                    encrypts: rcs && !self.unencrypted.contains(&number),
+                }
+                .encode_to_vec()
+            }
+            28 => {
+                let ask = wire::ListTopContacts::decode(&body[..]).unwrap();
+                let count = usize::try_from(ask.count).unwrap();
+                wire::TopContacts {
+                    contacts: self.contacts.iter().rev().take(count).cloned().collect(),
+                }
+                .encode_to_vec()
+            }
+            49 => {
+                let ask = wire::FindConversations::decode(&body[..]).unwrap();
+                let query = ask.query.to_lowercase();
+                let has = |name: &str| name.to_lowercase().contains(&query);
+                let found = self.conversations.iter().filter(|one| {
+                    has(&one.name) || one.people.iter().any(|person| has(&person.full_name))
+                });
+                wire::FoundConversations {
+                    conversations: found.cloned().collect(),
+                }
+                .encode_to_vec()
+            }
+            54 => {
+                let ask = wire::RemovePerson::decode(&body[..]).unwrap();
+                let who = ask.person.expect("a person").id;
+                let id = ask.about.expect("a conversation").conversation;
+                let people = &mut self.group(&id).people;
+                let before = people.len();
+                people.retain(|one| one.id.as_ref().is_none_or(|one| one.id != who));
+                let done = people.len() < before;
+                wire::Removed {
+                    status: if done { 1 } else { 2 },
+                }
+                .encode_to_vec()
+            }
             other => panic!("the phone was asked {other}"),
         };
         self.respond(&request.id, request.action, &answer);

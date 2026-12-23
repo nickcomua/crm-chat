@@ -179,6 +179,8 @@ export const FEATURES = [
   'simCards',
   // The contacts of the phone the account is on, for the app's own.
   'phoneBook',
+  // Whom one writes to most, as the network counts it.
+  'topPeople',
   // The network's own speech recogniser; the app's own works everywhere.
   'speechToText',
   // What may be written in a chat: only admins, no photos, slow mode.
@@ -271,6 +273,8 @@ export const FEATURES = [
   'privacy',
   // The blocked people, as a list.
   'blockedList',
+  // Reporting a chat as spam, and those held as spam.
+  'reportSpam',
   // The timer new chats start with.
   'newChatTimer',
   // What the network's files take on this device, and clearing them.
@@ -419,6 +423,9 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
         'communities',
         'quickReplies',
         'inviteMembers',
+        // And only Google Messages.
+        'topPeople',
+        'reportSpam',
         // Its reactions are a list of its own.
         'anyReaction',
       ].includes(feature),
@@ -615,12 +622,13 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   ],
   // Google Messages: SMS, MMS and RCS through the phone.
   googlemessages: [
+    'contacts',
+    'archive',
+    'mute',
+    'markUnread',
     'photos',
     'files',
     'voice',
-    'mute',
-    'archive',
-    'markUnread',
     'ghost',
     'search',
     'profile',
@@ -628,10 +636,20 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'groupAdmin',
     'people',
     'profilePhotos',
+    'groupMembers',
     'carrierTexts',
     'simCards',
     'phoneBook',
+    'topPeople',
+    'moderation',
+    'members',
+    'editChat',
     'resend',
+    'whoReacted',
+    'blockedList',
+    'reportSpam',
+    'bots',
+    'readBy',
   ],
   // Google Chat: text, files, reactions, edits and deletes.
   googlechat: ['photos', 'files', 'ghost', 'search', 'profile', 'resend'],

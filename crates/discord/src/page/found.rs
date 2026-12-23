@@ -168,12 +168,14 @@ impl KeptMessages for Accounts {
 impl PersonNotes for Accounts {
     async fn person_note(&self, id: &str, user: &str) -> Result<String> {
         let rt = self.active(id).await?;
-        rt.client()?.note(user_id(user)).await.map_err(said)
+        let client = rt.connected().await?;
+        client.note(user_id(user)).await.map_err(said)
     }
 
     async fn set_person_note(&self, id: &str, user: &str, text: &str) -> Result<()> {
         let rt = self.active(id).await?;
-        let set = rt.client()?.set_note(user_id(user), text.trim()).await;
+        let client = rt.connected().await?;
+        let set = client.set_note(user_id(user), text.trim()).await;
         set.map_err(said)
     }
 }

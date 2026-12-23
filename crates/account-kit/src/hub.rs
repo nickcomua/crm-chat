@@ -267,24 +267,27 @@ impl Hub {
     pub fn members(&self, users: &[String]) -> Result<Vec<GroupMember>> {
         let mut direct = std::collections::HashMap::new();
         for row in self.chats()? {
-            if let Some(with) = row.extra["with"].as_str() {
+            let with = &row.extra["with"];
+            if let Some(with) = with.as_str().or_else(|| with["id"].as_str()) {
                 if !row.group && !row.left {
-                    direct.insert(with.to_owned(), row.id.clone());
+                    direct.insert(with.to_owned(), (row.id.clone(), row.photo));
                 }
             }
         }
         let mut members = Vec::new();
         for user in users {
+            let chat = direct.get(user);
+            let photo = self.find_file(&format!("person/{user}"))?;
             let person = Person {
                 user: user.clone(),
                 name: self.known_as(user).unwrap_or_else(|| "Someone".to_owned()),
-                photo: self.find_file(&format!("person/{user}"))?,
+                photo: photo.or_else(|| chat.and_then(|(_, photo)| *photo)),
                 relation: if user == self.me() {
                     Relation::Me
                 } else {
                     Relation::None
                 },
-                chat_id: direct.get(user).cloned(),
+                chat_id: chat.map(|(id, _)| id.clone()),
                 ..Person::default()
             };
             members.push(GroupMember {
@@ -871,6 +874,7 @@ impl Hub {
             reactions: 0,
             badge: None,
             sim: chat.sim.clone(),
+            encrypted: chat.encrypted && chat.carriage.is_none_or(|way| !way.by_carrier()),
         })
     }
 
@@ -927,6 +931,12 @@ impl Hub {
                 .poll
                 .as_ref()
                 .map(|poll| poll.shown(&message.id, &message.text, self.me())),
+            extras: core::Extras {
+                buttons: message.buttons.clone(),
+                card: message.card.clone(),
+                ..core::Extras::default()
+            }
+            .found(),
             service,
             unshown: message.unshown.clone(),
             ..core::Message::default()

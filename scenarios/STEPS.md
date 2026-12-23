@@ -164,7 +164,7 @@ Given, where it waits for that state.
 | `A forwards {msg} to {chat} with the comment {text}` | the comment as a message, then the forward | the picker's Comment first |
 | `A sends {text} to {chat} without a link card` | `send_text` with `link.off` | type it, then the card's "Send without link preview" |
 | `A sends {text} to {chat} with the link card above` | `send_text` with `link.above` | type it, then the card's "Above the text" |
-| `A sends {text} to {chat} with a big link card` / `with a small link card` | `send_text` with `link.large` true / false | type it, then the card's "Larger" (and "Smaller") |
+| `A sends {text} to {chat} with a big link card` / `with a small link card` | `send_text` with `link.large` true / false, for a link whose card is of the other size by itself | type it, then the card's "Larger" / "Smaller" |
 | `A sends {text} to {chat} with an effect` | `send_text` with the first effect of `Effects::message_effects` | the first effect of Send's menu |
 | `A throws a die in {chat}` | `send_text` of 🎲 alone | send 🎲 |
 | `A puts another picture in place of {msg}` | `Edits::replace_media` with other bytes | the message's "Replace the file" |
@@ -806,6 +806,7 @@ From the vocabulary:
 | `moreDetails` | a last name, a username and a birthday among them | `OwnProfile::more_details` |
 | `privacy` | who may see and reach A | `Privacy` |
 | `blockedList` | list the people A blocked | `BlockedList` |
+| `reportSpam` | report a chat as spam, list those held as spam, let one go | `SpamReports` |
 | `storage` | what A's files take on the device, and clear them | `Storage` |
 | `secretChats` | start and end an end-to-end encrypted chat beside the usual one | `SecretChats` |
 | `chatKeys` | an encrypted chat's key, to compare | `ChatKeys` |
@@ -845,6 +846,7 @@ From the vocabulary:
 | `inviteMembers` | an invite for someone who may not be added to a group | `Joining::invites_members` |
 | `simCards` | which of the phone's SIM cards a chat goes by | `SimCards` |
 | `phoneBook` | hand over the contacts of the phone the account is on | `PhoneBook` |
+| `topPeople` | say whom A writes to most | `TopPeople` |
 | `speechToText` | turn a voice or round video message into text on the network's own servers | `SpeechToText` |
 | `stories` | the stories of the people the account sees, watched unseen; reply and react | `Stories` |
 | `postStories` | A's own stories: put one up for chosen people, who saw it, take it down | `OwnStories` |
@@ -875,6 +877,7 @@ From the vocabulary:
 | `groupModeration` | a group the app makes has what the network's bigger ones have: roles, rules, plans (Discord has them in servers only) | `Moderation::moderates_groups` |
 | `topicRules` | what members may write, and slow mode, are each topic's of a forum | `Moderation::rules_of_topics` |
 | `adminLog` | tell what the chat's admins did lately | `Moderation::logs_admins` |
+| `groupRules` | keep plain members from some of what they may do | `Moderation::rules` |
 | `manyLinks` | several invite links to a chat, each with a name, an end and a limit | `InviteLinks::many_links` |
 | `members` | list who is in a group or channel and what they are there | `Members` |
 | `editChat` | change a group's or channel's name | `EditChat` |

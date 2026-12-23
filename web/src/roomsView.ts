@@ -331,7 +331,9 @@ const membersView = (
           ...FILTERS.filter(
             ([filter]) =>
               filter === 'All' ||
-              filter === 'Admins' ||
+              (filter === 'Admins'
+                ? may(model, panel.chatId, 'AddAdmins')
+                : false) ||
               canInChat(model, panel.chatId, 'limitMembers'),
           ).map(([filter, label]) =>
             h.button
@@ -408,7 +410,9 @@ const memberView = (
         face(member.user.name, member.mini, 'Dialog', h),
         named(member.user.name, roleWords[member.role._tag], h),
       ),
-    select(panel, 'role', 'What they are here', roles, h),
+    roles.length === 1
+      ? null
+      : select(panel, 'role', 'What they are here', roles, h),
     role === 'Admin' && canInChat(model, chatId, 'adminRights')
       ? ticks(
           panel,
@@ -447,7 +451,7 @@ const memberView = (
               panel.status !== 'Loaded',
             )
           : h.span,
-        submit(panel, 'Save', h),
+        roles.length === 1 ? null : submit(panel, 'Save', h),
       ),
   ]
 }

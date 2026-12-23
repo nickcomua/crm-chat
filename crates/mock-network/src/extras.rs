@@ -17,7 +17,9 @@
 //! A link to `https://cards.example/…` has a card, one to
 //! `https://cards.example/article/…` an article too. So has one to
 //! `https://telegram.org/…`, a page real networks know; its `blog/…` has an
-//! article and a picture. No other link has a card.
+//! article and a picture, shown big unless it is chosen small. A page of
+//! `https://en.wikipedia.org/wiki/…` has a picture too, small unless it is
+//! chosen big. No other link has a card.
 //! `/world/refuse` with `button`, `task`, `media` or `search` has the network
 //! say no to the next one.
 
@@ -102,19 +104,22 @@ fn card_of(text: &str, choice: Option<&LinkCard>) -> Option<LinkPreview> {
     // The second is a page a real network has a card of too.
     let path = url
         .strip_prefix("https://cards.example/")
-        .or_else(|| url.strip_prefix("https://telegram.org/"))?;
+        .or_else(|| url.strip_prefix("https://telegram.org/"))
+        .or_else(|| url.strip_prefix(WIKI))?;
     Some(LinkPreview {
         url: url.to_owned(),
         display_url: url.trim_start_matches("https://").to_owned(),
         site: "Cards".into(),
         title: format!("Card {path}"),
         description: "A page made up for the tests".into(),
-        large: choice.large.unwrap_or(false),
+        large: choice.large.unwrap_or_else(|| is_blog(url)),
         above_text: choice.above,
         article: path.starts_with("article/") || is_blog(url),
         ..LinkPreview::default()
     })
 }
+
+const WIKI: &str = "https://en.wikipedia.org/wiki/";
 
 fn is_blog(url: &str) -> bool {
     url.starts_with("https://telegram.org/blog/")
@@ -166,7 +171,7 @@ impl State {
     /// [`card_of`], with the picture its page has.
     pub(crate) fn card(&mut self, text: &str, choice: Option<&LinkCard>) -> Option<LinkPreview> {
         let mut card = card_of(text, choice)?;
-        if is_blog(&card.url) {
+        if is_blog(&card.url) || card.url.starts_with(WIKI) {
             card.media = vec![sample(self, MediaKind::Photo)];
         }
         Some(card)

@@ -180,7 +180,7 @@ async fn stream(live: &Weak<Live>, client: &Client, on: &mut bool) -> Result<End
 
 impl Live {
     /// The private chat's person, by the id messages know them by.
-    pub(super) fn person_in(&self, chat: &str) -> Option<String> {
+    fn person_in(&self, chat: &str) -> Option<String> {
         let overview = lock(&self.overview);
         let mut chats = overview.chats.iter();
         let chat = chats.find(|row| row.id == chat && row.kind != ChatKind::Group)?;
