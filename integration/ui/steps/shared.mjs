@@ -582,6 +582,18 @@ export const shared = [
     },
   ],
   [
+    "A sends the first sticker of A's own packs to {chat}",
+    async (w, a) => {
+      await w.open(a.chat(0))
+      await w.page.getByRole('button', { name: 'Emoji', exact: true }).click()
+      await w.page.getByRole('tab', { name: 'Stickers', exact: true }).first().click()
+      // The first tabs are the app's own (recent, saved): a network's pack is
+      // the last one's.
+      await w.page.getByRole('tablist', { name: 'Sticker packs' }).getByRole('tab').last().click()
+      await w.page.locator('[role=tablist][aria-label="Sticker packs"] + div button[aria-label^="Sticker "]').first().click()
+    },
+  ],
+  [
     'A replies to {msg} with {text}',
     async (w, a) => {
       await messageAction(w, parseMsg(a.text(0)), 'Reply')

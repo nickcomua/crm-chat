@@ -7,6 +7,7 @@ use serde_json::json;
 
 use super::against_server::{accounts, logged_in, ready, root, row, until};
 use super::{lock, Accounts};
+use crate::api::stickers;
 use crate::fake::{chats, Instagram, ME};
 
 /// An account with three chats, `1000` a group of Carol (`5000`), Dan
@@ -382,5 +383,44 @@ async fn typing_shows_both_ways_and_ends_with_the_message() {
     let events = accounts.updates("acc", true).await.unwrap();
     assert!(!events.iter().any(|event| matches!(event,
         core::LiveEvent::Activity(of) if of.sender_id == ME)));
+    over(root, accounts).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sticker_of_the_panel_is_sent_by_its_id() {
+    let (root, server, accounts) = with_a_group().await;
+    let packs = accounts.sticker_packs("acc").await.unwrap();
+    // Neither avatars nor a heading of nothing, nor one without a picture.
+    let [pack] = packs.as_slice() else {
+        panic!("{packs:?}")
+    };
+    assert_eq!((pack.title.as_str(), pack.count), ("Hearts", 2));
+    let sticker = pack.stickers[1].clone();
+    assert_eq!((sticker.name.as_str(), sticker.width), ("two hearts", 240));
+    let answers = Some("mid.1");
+    let sent = accounts.send_sticker("acc", "acc:1000", sticker.clone(), answers);
+    let sent = sent.await.unwrap();
+    let media = sent.media.unwrap();
+    assert_eq!(media.kind, core::MediaKind::Sticker);
+    assert_eq!(media.file_id, sticker.file_id);
+    assert_eq!(sent.reply.unwrap().message_id, "mid.1");
+    let calls = server.calls();
+    let names: Vec<&str> = calls.iter().map(|(name, _)| name.as_str()).collect();
+    // The panel is asked for once.
+    assert_eq!(names, [stickers::TRAY.name, stickers::SEND.name]);
+    assert_eq!(calls[1].1["data"]["sticker_id"], "72");
+    assert_eq!(calls[1].1["send_data"]["thread_id"], "1000");
+    assert_eq!(calls[1].1["send_data"]["reply_to_message_id"], "mid.1");
+    // As the chat has it.
+    let page = accounts.messages("acc", "acc:1000", None).await.unwrap();
+    let kept = page.iter().find(|message| message.id == sent.id).unwrap();
+    assert_eq!(kept.media.as_ref().unwrap().kind, core::MediaKind::Sticker);
+
+    let gone = core::StickerItem {
+        file_id: 9_999,
+        ..sticker
+    };
+    let refused = accounts.send_sticker("acc", "acc:1000", gone, None);
+    assert!(refused.await.is_err());
     over(root, accounts).await;
 }

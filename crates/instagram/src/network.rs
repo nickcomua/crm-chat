@@ -27,7 +27,8 @@
 //!   minutes) and unsend, and the message requests. No drafts or Archive.
 //! - In a chat (`network/chats.rs`): up to three pinned messages, forwards,
 //!   people named in groups, and typing both ways, over two gateway sockets
-//!   beside the one for changes (`typing.rs`).
+//!   beside the one for changes (`typing.rs`). Stickers of Instagram's own
+//!   panel; its GIF search is not known.
 
 use std::path::PathBuf;
 
@@ -41,10 +42,11 @@ use crm_chat_network::{
     chats_named, notices, DeleteChats, Deletes, Edits, Error, Forwards, GroupAdmin, GroupMembers,
     LinkDownloads, LinkSlot, LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread,
     MessagePins, Mute, NamePeople, Network, People, PinChats, Posts, ProfilePhotos, Requests,
-    Result, Search, Stories, WindowLogin,
+    Result, Search, Stickers, Stories, Typing, WindowLogin,
 };
 
 mod chats;
+mod stickers;
 
 use crate::page::{valid_id, Accounts, LinkTarget};
 use crate::{BrowserIdentity, Cookie, CookieJar, REQUIRED_COOKIES};
@@ -422,6 +424,10 @@ impl Network for Accounts {
     }
 
     fn mute(&self) -> Option<&dyn Mute> {
+        Some(self)
+    }
+
+    fn stickers(&self) -> Option<&dyn Stickers> {
         Some(self)
     }
 
@@ -839,6 +845,7 @@ mod tests {
         assert_eq!(
             capabilities.page_features(),
             [
+                "stickers",
                 "pinChats",
                 "mute",
                 "markUnread",
@@ -878,7 +885,14 @@ mod tests {
         ] {
             assert!(capabilities.has(name), "{name}");
         }
-        for name in ["recordingStatus", "silent", "readPush", "wholeSearch"] {
+        for name in [
+            "recordingStatus",
+            "silent",
+            "readPush",
+            "wholeSearch",
+            "stickerPacks",
+            "gifs",
+        ] {
             assert!(!capabilities.has(name), "{name}");
         }
         let page = network.login_page().expect("a login window");

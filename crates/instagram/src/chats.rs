@@ -3,7 +3,8 @@
 
 use std::collections::HashSet;
 
-use crate::api::chats as api;
+use crate::api::{chats as api, stickers};
+use crate::client::offline_threading_id;
 use crate::model::Message;
 use crate::{Client, Error};
 
@@ -36,6 +37,48 @@ impl Client {
             )
             .await?;
         Ok(())
+    }
+
+    /// The sticker panel's sections, as the composer loads them.
+    pub(crate) async fn sticker_tray(&self) -> Result<Vec<stickers::Section>, Error> {
+        let data: stickers::TrayData = self
+            .graphql(stickers::TRAY, &stickers::TrayVariables {})
+            .await?;
+        let tray = data.xig_igd_stickers_query;
+        let tray = tray.ok_or_else(|| Error::Protocol("Instagram sent no stickers".into()))?;
+        let sections = tray.sections.edges.into_iter();
+        Ok(sections.filter_map(|edge| edge.node).collect())
+    }
+
+    /// Sends one of the panel's stickers by its id; answers the message's.
+    pub(crate) async fn send_sticker(
+        &self,
+        chat_id: &str,
+        sticker: &str,
+        reply_to: Option<&str>,
+    ) -> Result<String, Error> {
+        let otid = offline_threading_id();
+        let data: stickers::SentData = self
+            .graphql(
+                stickers::SEND,
+                &stickers::SendVariables {
+                    data: stickers::StickerData {
+                        sticker_id: sticker,
+                    },
+                    send_data: stickers::SendData {
+                        thread_id: chat_id,
+                        offline_threading_id: &otid,
+                        reply_to_message_id: reply_to,
+                        recipient_users: None,
+                        forwarded_from_thread_id: None,
+                        is_forwarded_from_own_message: None,
+                    },
+                },
+            )
+            .await?;
+        Ok(data
+            .direct_store_sticker_send_with_slide_response
+            .message_id)
     }
 
     /// These messages of a chat, as far as they are among its newer ones.

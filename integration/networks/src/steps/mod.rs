@@ -330,6 +330,10 @@ fn table() -> Vec<Binding> {
             "A sends a sticker from the pack {text} to {chat}",
             a::sends_sticker
         ),
+        bind!(
+            "A sends the first sticker of A's own packs to {chat}",
+            a::sends_own_sticker
+        ),
         bind!("A replies to {msg} with {text}", a::replies),
         bind!("A edits {msg} to {text}", a::edits),
         bind!("A deletes {msg} for everyone", a::deletes),

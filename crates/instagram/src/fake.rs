@@ -629,6 +629,15 @@ impl Instagram {
                         world.send_file(&variables)});
                     return (200, String::new(), json!({ "data": data }).to_string());
                 }
+                n if n == crate::api::stickers::TRAY.name => {
+                    let data = json!({ "xig_igd_stickers_query": chats::tray() });
+                    return (200, String::new(), json!({ "data": data }).to_string());
+                }
+                n if n == crate::api::stickers::SEND.name => {
+                    let data = json!({"direct_store_sticker_send_with_slide_response":
+                        world.send_sticker(&variables)});
+                    return (200, String::new(), json!({ "data": data }).to_string());
+                }
                 _ if world.chat_call(&name, &variables) => {}
                 n if n == crate::api::HIDE_THREAD.name => {
                     let gone = thread("thread_fbid");

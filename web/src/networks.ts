@@ -406,11 +406,12 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   ],
   // Instagram: voice messages, pinning, muting, marking chats unread, message
   // requests, deleting (hiding) chats, its groups, people and follows, profile
-  // photos, stories (seen unseen), posts and up to three pinned messages.
-  // Next: stickers.
+  // photos, stories (seen unseen), posts, up to three pinned messages and
+  // Instagram's own stickers.
   instagram: [
     'photos',
     'files',
+    'stickers',
     'pinChats',
     'mute',
     'markUnread',

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::meta::graphql::Operation;
 
 pub mod chats;
+pub mod stickers;
 
 /// The chat list's first page (the main folder) and the sync cursor.
 pub const INBOX: Operation = Operation {

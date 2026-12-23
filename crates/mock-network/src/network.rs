@@ -2704,7 +2704,8 @@ impl Stickers for MockNetwork {
                 .world
                 .packs
                 .iter()
-                .filter(|p| state.world.installed.contains(&p.id))
+                // Where nothing is added, the packs are the network's own.
+                .filter(|p| !self.public_packs() || state.world.installed.contains(&p.id))
                 .map(|p| Self::pack(state, p, false))
                 .collect())
         })

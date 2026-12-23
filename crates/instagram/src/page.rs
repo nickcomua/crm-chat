@@ -25,6 +25,7 @@ mod keep;
 mod list;
 mod mentions;
 mod people;
+mod stickers;
 mod typing;
 
 #[cfg(test)]
@@ -428,6 +429,8 @@ struct Live {
     usernames: Mutex<HashMap<String, String>>,
     /// Bios as asked for lately: each costs a request of its own.
     bios: crm_chat_network::Recent<String>,
+    /// The sticker panel, under "".
+    trays: crm_chat_network::Recent<Vec<crate::api::stickers::Section>>,
     /// The cursor of the page older than a chat's message, by `chat\nmessage`:
     /// the page names an older page by its oldest message alone.
     cursors: Mutex<HashMap<String, String>>,
@@ -846,6 +849,7 @@ impl Live {
             shares: Mutex::new(HashMap::new()),
             usernames: Mutex::new(HashMap::new()),
             bios: crm_chat_network::Recent::new(people::BIO_GOOD_FOR),
+            trays: crm_chat_network::Recent::new(stickers::TRAY_GOOD_FOR),
             cursors: Mutex::new(HashMap::new()),
             opened: Mutex::new(HashSet::new()),
             wanted: Mutex::new(list::Wanted::default()),

@@ -690,6 +690,21 @@ pub async fn sends_sticker(w: &mut World, a: Args) -> Result<()> {
     Ok(())
 }
 
+pub async fn sends_own_sticker(w: &mut World, a: Args) -> Result<()> {
+    let stickers =
+        w.a.stickers()
+            .ok_or_else(|| anyhow!("the network has no stickers"))?;
+    let chat = w.a_chat(&a.chat(0)?).await?;
+    for pack in stickers.sticker_packs(&w.aid).await? {
+        let pack = stickers.sticker_pack(&w.aid, &pack.id).await?;
+        if let Some(sticker) = pack.stickers.into_iter().next() {
+            stickers.send_sticker(&w.aid, &chat, sticker, None).await?;
+            return Ok(());
+        }
+    }
+    bail!("A has no stickers")
+}
+
 pub async fn replies(w: &mut World, a: Args) -> Result<()> {
     let message = a.msg(0)?;
     let chat_ref = w.chat_of(&message);

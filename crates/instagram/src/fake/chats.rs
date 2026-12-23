@@ -56,6 +56,25 @@ pub fn photo(file: &str) -> Value {
             "attachment_cdn_url": format!("https://cdn.example/{file}.jpg?sig=1")}]}})
 }
 
+/// The sticker panel: one section of stickers sent by id, with one that has
+/// no picture, one of avatars, and one of nothing.
+pub(super) fn tray() -> Value {
+    let sticker = |id: &str, alt: &str| {
+        json!({"node": {"id": id, "alt_text": alt, "animated_info": {"webp": {
+            "url": format!("https://cdn.example/s{id}.webp?sig=1"),
+            "width": 240, "height": 240}}}})
+    };
+    let bare = json!({"node": {"id": "73", "alt_text": null, "animated_info": null}});
+    let own = crate::api::stickers::OWN_STICKERS;
+    json!({"sections": {"edges": [
+        {"node": {"id": "avatars", "title": "Avatars", "type": "AVATAR_STICKER",
+            "stickers": {"edges": [sticker("90", "me")]}}},
+        {"node": {"id": "hearts", "title": "Hearts", "type": own,
+            "stickers": {"edges": [sticker("71", "a heart"), bare, sticker("72", "two hearts")]}}},
+        {"node": {"id": "none", "title": "None", "type": own, "stickers": {"edges": []}}},
+        {"node": null}]}})
+}
+
 impl Thread {
     /// What the group and the pins add to the thread's node.
     pub(super) fn enrich(&self, node: &mut Value) {
@@ -146,6 +165,27 @@ impl World {
             at_ms: self.clock_ms,
             mine: true,
             more,
+        };
+        self.thread(&text("thread_id")).lines.push(line);
+        json!({"message_id": id, "timestamp_ms": self.clock_ms.to_string()})
+    }
+
+    /// Sends a sticker of the panel; the answer names the message.
+    pub(super) fn send_sticker(&mut self, variables: &Value) -> Value {
+        let sent = &variables["send_data"];
+        let text = |key: &str| sent[key].as_str().unwrap_or_default().to_owned();
+        let sticker = variables["data"]["sticker_id"].as_str().unwrap_or_default();
+        self.clock_ms += 1_000;
+        let id = format!("mid.{}", text("offline_threading_id"));
+        let line = super::Line {
+            id: id.clone(),
+            text: String::new(),
+            at_ms: self.clock_ms,
+            mine: true,
+            more: json!({"content_type": "STICKER", "text_body": null, "content": {
+                "__typename": "SlideMessageStoreStickerContent", "alt_text": "a heart",
+                "preview_url": format!("https://cdn.example/s{sticker}.webp?sig=2"),
+                "preview_width": 240, "preview_height": 240}}),
         };
         self.thread(&text("thread_id")).lines.push(line);
         json!({"message_id": id, "timestamp_ms": self.clock_ms.to_string()})
