@@ -2,7 +2,7 @@
 //! (`scenarios/found.feature`): mentions, kept messages, the own status,
 //! notes on people, what a chat tells of, threads, and invites.
 
-use anyhow::{anyhow, bail, ensure, Result};
+use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use crm_chat_core::{
     LinkTarget, NewEvent, NewThread, NotedPage, NoticeLevel, OwnStatus, PlannedEvent, StatusKind,
 };
@@ -178,12 +178,21 @@ pub async fn sets_own_note(w: &mut World, a: Args) -> Result<()> {
     Ok(())
 }
 
+/// A note that does not read as it should is taken away before the scenario
+/// fails: the steps that would do it no longer run.
 pub async fn has_own_note(w: &mut World, a: Args) -> Result<()> {
-    eventually!(a.bound(), {
+    let read: Result<()> = eventually!(a.bound(), {
         let own = status(w)?.own_status(&w.aid).await?;
         ensure!(own.text == a.text(0), "A's note is {:?}", own.text);
         Ok(())
-    })
+    });
+    if read.is_err() && !a.text(0).is_empty() {
+        let none = OwnStatus::default();
+        if let Err(error) = status(w)?.set_own_status(&w.aid, &none).await {
+            return read.context(format!("and the note may still be there: {error}"));
+        }
+    }
+    read
 }
 
 pub async fn writes_note(w: &mut World, a: Args) -> Result<()> {
