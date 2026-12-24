@@ -3372,7 +3372,11 @@ impl Accounts {
     /// data): a wait after a refusal ends. The Gateway finds a dead connection
     /// by itself.
     pub async fn network_changed(&self, id: &str) -> Result<(), String> {
-        if let Ok(client) = self.active(id).await?.client() {
+        let Ok(account) = self.active(id).await else {
+            // Not logged in: nothing waits.
+            return Ok(());
+        };
+        if let Ok(client) = account.client() {
             client.network_changed();
         }
         Ok(())

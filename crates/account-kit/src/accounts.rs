@@ -1355,7 +1355,11 @@ impl<P: Protocol> Accounts<P> {
         if path.is_file() {
             return Ok(path);
         }
-        let bytes = live.client.download(&row.source).await?;
+        let bytes = {
+            let bar = Arc::new(live.hub.download_bar(file_id));
+            let far = Arc::new(move |done, total| bar.tell(done, total));
+            live.client.download_told(&row.source, far).await?
+        };
         write_file(&path, &bytes)?;
         if let Err(error) = live.hub.measured(file_id, &bytes) {
             tracing::warn!("a voice message's length was not kept: {error}");

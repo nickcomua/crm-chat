@@ -80,7 +80,7 @@ import { RecordButton } from './recordButton'
 import { PlayRoundVideo } from './roundVideo'
 import { LoadShelf } from './stickerShelf'
 import { ForwardTarget } from './telegram'
-import { albumLayout, rowsOf } from './threadView'
+import { albumLayout, heldRows, rowsOf } from './threadView'
 import { RecordVideo } from './videoRecorder'
 import { LoadVideoSizes, StreamFile } from './videoSizes'
 import { ViewerVideo } from './viewerVideo'
@@ -278,6 +278,80 @@ test('the message field keeps its node while bars come and go', () => {
       })
       .resolve(LoadHistory, Message.LoadedHistory({ id: 'a:1', lines: [] }))
   }).pipe(Effect.scoped, Effect.runSync)
+})
+
+// The list keeps the top of the row the screen's top cuts in place, so a row
+// that got shorter there, its day or name gone, took all below it up.
+test('the first loaded message waits for the page before it', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const page = (from: number, count: number) =>
+      Array.from({ length: count }, (_, index) =>
+        line(String(from + index), 'hi'),
+      )
+    s.given(
+      UiStruct.evolve(openAnn, {
+        faces: [
+          face('a:1', {
+            history: 'Loaded',
+            oldestId: '100',
+            older: 'Idle',
+            lines: page(100, 30),
+          }),
+        ],
+      }),
+    )
+    const held = () => {
+      const open = s.model.faces.find(item => item.id === 'a:1')
+      return open === undefined ? -1 : heldRows(open, rowsOf(open.lines), [])
+    }
+    const answered = (
+      message: Parameters<typeof s.resolve<typeof LoadHistory>>[1],
+    ) =>
+      s
+        .send(Message.ScrolledThread({ id: 'a:1', first: 0, atEnd: false }))
+        .resolve(LoadHistory, message)
+    expect(held()).toBe(1)
+    // The page did not come: what is loaded is all there is to show.
+    answered(Message.FailedOlderHistory({ id: 'a:1' }))
+    expect(held()).toBe(0)
+    // It came: the first of its own waits in turn.
+    answered(
+      Message.LoadedHistory({
+        id: 'a:1',
+        older: true,
+        before: '100',
+        oldestId: '90',
+        lines: page(90, 10),
+      }),
+    )
+    expect(held()).toBe(1)
+    // Nothing is before it.
+    answered(
+      Message.LoadedHistory({
+        id: 'a:1',
+        older: true,
+        before: '90',
+        lines: [],
+        complete: true,
+      }),
+    )
+    expect(held()).toBe(0)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('few messages, and one looked for, are drawn at once', () => {
+  const rows = (count: number) =>
+    rowsOf(
+      Array.from({ length: count }, (_, index) => line(String(index), 'hi')),
+    )
+  const paging = { ...face('a:1'), oldestId: '0', older: 'Idle' as const }
+  const many = rows(30)
+  expect(heldRows(paging, many, [undefined])).toBe(1)
+  expect(heldRows(paging, many, [many[0]])).toBe(0)
+  expect(heldRows(paging, rows(20), [])).toBe(0)
+  expect(heldRows({ ...paging, older: 'Complete' }, many, [])).toBe(0)
+  expect(heldRows(face('a:1'), many, [])).toBe(0)
 })
 
 test('scrolled up, buttons go to the first message and back to the newest', () => {
