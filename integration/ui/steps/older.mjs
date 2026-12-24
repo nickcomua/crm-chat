@@ -99,4 +99,34 @@ export const olderSteps = [
       none(faults)
     },
   ],
+  [
+    /^the messages of (.+) show as A scrolls back to where an older page was asked for$/u,
+    async (w, a) => {
+      await open(w, a.chat(0))
+      const to = place => w.page.evaluate(top => { document.querySelector('.tg-open-chat .tg-scroll').scrollTop = top }, place)
+      const at = () =>
+        w.page.evaluate(() => {
+          const scroll = document.querySelector('.tg-open-chat .tg-scroll')
+          const row = scroll.querySelector('[data-virtual-list-item]')
+          return {
+            rows: Number(row.getAttribute('aria-setsize')),
+            blank: Number(row.getAttribute('aria-posinset')) > 1 && row.getBoundingClientRect().top > scroll.getBoundingClientRect().top + 1,
+          }
+        })
+      const from = (await at()).rows
+      // To the pixel, both times: that is what the list does not tell of.
+      await to(100)
+      await eventually(DEFAULT, async () => (await at()).rows > from, 'an older page comes')
+      await new Promise(done => setTimeout(done, 1000))
+      const { rows } = await at()
+      await to(100)
+      const back = async () => {
+        const now = await at()
+        return !now.blank && now.rows > rows
+      }
+      await eventually(DEFAULT, back, 'messages show there, and the page before them comes').catch(async error => {
+        throw new Error(`${error.message}; ${await threadPlace(w)}`)
+      })
+    },
+  ],
 ]
