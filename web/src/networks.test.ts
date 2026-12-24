@@ -778,6 +778,45 @@ describe('Add account', () => {
     }).pipe(Effect.scoped, Effect.runSync)
   })
 
+  test('the bar of chosen chats offers what the networks in the list can', () => {
+    const chat: Account = {
+      ...whatsapp,
+      network: 'googlechat',
+      chats: [{ id: 'wa:1', title: 'Mira', kind: 'Dialog' }],
+    }
+    const bar = HtmlLocator.role('toolbar', { name: 'Chosen chats' })
+    const choosing = (accounts: ReadonlyArray<Account>) =>
+      UiStruct.evolve(both, {
+        accounts: () => accounts,
+        faces: () =>
+          faces.filter(known =>
+            accounts.some(({ chats }) =>
+              chats.some(({ id }) => id === known.id),
+            ),
+          ),
+        rooms: rooms => ({ ...rooms, chosen: Option.some(['wa:1']) }),
+      })
+    Effect.gen(function* () {
+      const alone = yield* HtmlScene.make(App, {})
+      alone
+        .given(choosing([chat]))
+        .expect(bar)
+        .toHaveText(/1 chosen/)
+        .expect(HtmlLocator.role('button', { name: 'Mute' }))
+        .toBeAbsent()
+        .expect(HtmlLocator.role('button', { name: 'Pin' }))
+        .toBeAbsent()
+        .expect(HtmlLocator.role('button', { name: 'Archive' }))
+        .toBeAbsent()
+      // Beside a Telegram chat it is there, for when that one is chosen.
+      const beside = yield* HtmlScene.make(App, {})
+      beside
+        .given(choosing([telegram, chat]))
+        .expect(HtmlLocator.role('button', { name: 'Mute' }))
+        .toBeDisabled()
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
   test('media to view once says so outside Telegram, with no timer to start', () => {
     const signal: Account = {
       id: 'sg',

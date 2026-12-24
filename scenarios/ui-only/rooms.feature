@@ -21,6 +21,7 @@ Feature: Badges, head counts and many chats at once
     When 14 more people are online in the group "Test group"
     Then the group "Test group" says "online"
 
+  @needs:mute
   Scenario: Several chats are muted at once
     When A chooses the chat with B and the group "Test group"
     And A presses "Mute" for the chosen chats
