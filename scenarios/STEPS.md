@@ -227,7 +227,7 @@ Given, where it waits for that state.
 | `A accepts the request from B` / `A declines the request from B` | `Requests::answer_request(chat, true / false)` | the requests list, Accept / Delete |
 | `A deletes {chat}` / `A deletes {chat} for both sides` | `DeleteChats::delete_chat(chat, revoke false / true)`; for both sides only where the row's `can_delete_for_all` says so | the chat menu's Delete chat, its dialog's "Also delete for …" box left / ticked, Delete chat |
 | `A makes a group {text} with B` | `GroupAdmin::create_group` with B's `own_user_id`, titled `<text> (crm-chat <nonce>)`, taken down at the run's end unless left | New group in the menu, B ticked, the title, Create |
-| `A leaves the group {text}` | `GroupAdmin::leave_group`; a group the scenario made B leaves too | the chat menu's Leave group, confirmed |
+| `A leaves the group {text}` | `GroupAdmin::leave_group`; a group the scenario made B leaves too; on Signal A makes B an admin first, as its only admin may not leave | the chat menu's Leave group, confirmed |
 | `A looks for B on the network` | `People::find_people` with B's name (`names.third` for the stranger) | the search: B's name typed, then "Search on networks" |
 | `A looks for B's number on the network` | `People::find_people` with B's number (the configuration's `phones.b`, else what B's own account says; never printed) | the same search with B's number |
 | `A writes {text} to B from the people found` | `person_chat` with B from the people found, then `send_message`; B's chat with A is the one B then has the text in | the found person's Message, then the text sent in the chat that opens |
@@ -442,7 +442,7 @@ and A's typing and online status.
 | `B sees A typing` / `B sees A recording a voice message` / `B no longer sees A typing` | `Peer::activity_of(A)` | the mock's record of A's reports |
 | `B sees no activity from A` | no report at all, not even `Cancel`, for the quiet period | the mock got none |
 | `B sees A online` / `B sees A offline` / `B does not see A online` | `Peer::presence_of(A)` | the mock's record of A's presence |
-| `B's copy of {msg} goes after {n} seconds` / `B's copy of {msg} stays` | the message's `expires` at B: its date and {n} seconds / none | the same of the mock's record |
+| `B's copy of {msg} goes after {n} seconds` / `B's copy of {msg} stays` | the message's `expires` at B: its date and {n} seconds / none (on Signal B reads first: the time runs from then) | the same of the mock's record |
 | `B sees the chat with A delete new messages after {n} seconds` / `keep new messages` | the chat's auto-delete time at B | the mock's record |
 
 ## Checks: typing, presence, connection
@@ -753,9 +753,9 @@ one has no tags, log or links that ask.
 `scenarios/live-only/rooms.feature` (`steps/live_rooms.rs`). It uses the steps
 above too. `Strict group` and `Second group` are made as `Own group` is; the
 folders and links a failed scenario leaves are deleted at the run's end.
-`@only:<network>` marks what needs that network's test hooks (`hands.rs`) or a
-channel of its own. In the UI half it is what only that network has on its
-page: such a scenario runs only while the mock poses as it.
+`@only:<network>` marks what only that network can do, what needs its test hooks
+(`hands.rs`) or a channel of its own. In the UI half it is what only that network
+has on its page: such a scenario runs only while the mock poses as it.
 
 | Step | Network half |
 |---|---|

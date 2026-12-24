@@ -229,6 +229,10 @@ pub async fn b_is_shy(w: &mut World, _: Args) -> Result<()> {
     privacy
         .set_privacy(&b.id, PrivacyKey::Groups, nobody)
         .await?;
+    // Set a second before, WhatsApp still let A add B (2026-12-23).
+    if w.run.network == "whatsapp" {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+    }
     Ok(())
 }
 
@@ -501,7 +505,8 @@ pub async fn topic_is(w: &mut World, a: Args, pinned: bool) -> Result<()> {
 pub async fn makes_folder(w: &mut World, a: Args) -> Result<()> {
     let chat = w.a_chat(&a.chat(1)?).await?;
     if w.room.folders_before.is_none() {
-        w.room.folders_before = super::live_rooms::folders(w).ok();
+        // An account with no folder may be told of none.
+        w.room.folders_before = Some(super::live_rooms::folders(w).unwrap_or_default());
     }
     let rules = FolderRules {
         title: a.text(0).into(),

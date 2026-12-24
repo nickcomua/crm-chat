@@ -44,7 +44,7 @@ Feature: Looking after groups, channels and folders, on the network itself
     Then that channel has the badge "Verified"
     And channels like that channel are named
 
-  @needs:groupAdmin @needs:members @needs:profile
+  @needs:groupAdmin @needs:members @needs:profile @needs:presence
   Scenario: A group says how many are online in it
     Given A has the group "Own group" of its own with B in it
     When B comes online
