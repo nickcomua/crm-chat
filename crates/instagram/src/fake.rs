@@ -192,6 +192,8 @@ struct World {
     refuse_activity: bool,
     /// The notes of today, by user id.
     notes: std::collections::BTreeMap<String, String>,
+    /// What taking a note away does and answers, where not the usual.
+    note_deletion: Option<notes::Deletion>,
     /// The chats' themes, by chat; the usual one for any other.
     themes: std::collections::HashMap<String, String>,
     /// What the stream of who is active was asked for: its first request,
@@ -307,6 +309,7 @@ impl Instagram {
                 activity_off: false,
                 refuse_activity: false,
                 notes: std::collections::BTreeMap::new(),
+                note_deletion: None,
                 themes: std::collections::HashMap::new(),
                 activity: Vec::new(),
                 follows: std::collections::BTreeSet::new(),

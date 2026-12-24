@@ -7,7 +7,7 @@ import { VirtualList } from 'effect/ui/kit'
 import { accountName, accountsWith } from './accountManager'
 import { accountTroubles, emptyListText } from './accountTrouble'
 import { activityLabel } from './activity'
-import { oneRowEach, rowFace, rowGhostReads, sameRow } from './addressBookState'
+import { oneRowEach, rowFace, sameRow } from './addressBookState'
 import { mergedPeople, networkSwitch } from './addressBookView'
 import { foundFrom } from './aside'
 import { attachButton } from './attachMenu'
@@ -123,6 +123,7 @@ import { canCreatePoll, pollIcon } from './pollView'
 import { personStatus, statusOffAt } from './presence'
 import { profilePanel } from './profileView'
 import { swiped } from './reactions'
+import { faceHere, isUnread, shownFace } from './readHere'
 import { RecordButton, type RecordGesture, recordHint } from './recordButton'
 import { remembered } from './remembered'
 import { emojiText } from './richText'
@@ -273,15 +274,12 @@ const unreadByFolder = remembered(
     'later',
     'settings',
     'addressBook',
+    'readHere',
   ],
   (model): ReadonlyMap<string, number> => {
     const unread = listedChats(model).filter(chat => {
-      const face = faceFor(model.faces, chat.id)
-      return (
-        (face.unread > 0 || face.markedUnread === true) &&
-        !isSnoozed(model, chat.id) &&
-        face.muted !== true
-      )
+      const face = shownFace(model, chat.id)
+      return isUnread(face) && !isSnoozed(model, chat.id) && face.muted !== true
     })
     return new Map(
       folderTabs(model).map(({ key }) => [
@@ -894,8 +892,11 @@ const chosenAttrs = (
 const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
   // A joined person's row: every chat's unread added up (addressBookState.ts).
   const face = Option.getOrElse(
-    rowFace(mergedPeople(model), chat.id, id => facesById(model.faces).get(id)),
-    () => faceFor(model.faces, chat.id),
+    rowFace(mergedPeople(model), chat.id, id => {
+      const one = facesById(model.faces).get(id)
+      return one === undefined ? undefined : faceHere(model.readHere, one)
+    }),
+    () => shownFace(model, chat.id),
   )
   const preview =
     face.preview === ''
@@ -910,11 +911,7 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
       : face.draft
   // "typing…" replaces both while it lasts, in the accent colour.
   const doing = doingIn(model, chat)
-  // What was read here in ghost mode does not count.
-  const unread = Math.max(
-    0,
-    face.unread - rowGhostReads(mergedPeople(model), chat.id, model.ghostReads),
-  )
+  const { unread } = face
   return [
     // While several are being chosen each has its tick.
     Option.match(model.rooms.chosen, {

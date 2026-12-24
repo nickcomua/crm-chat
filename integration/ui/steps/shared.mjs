@@ -508,7 +508,9 @@ export const shared = [
     'A restarts the app while {msg} is uploading',
     async (w, a) => {
       const msg = parseMsg(a.text(0))
-      await eventually(30_000, async () => (await w.thread()).messages.some(m => m.mine && m.uploading), `${showMsg(msg)} shows upload progress`)
+      // An unoptimised mock takes in and hashes a big file some ten times slower
+      // than the app as people have it (1.5 s for 70 MB), and more under load.
+      await eventually(90_000, async () => (await w.thread()).messages.some(m => m.mine && m.uploading), `${showMsg(msg)} shows upload progress`)
       await w.restart()
     },
   ],

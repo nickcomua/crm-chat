@@ -333,7 +333,7 @@ test('a chat with only own lines left is read when it is unread, but not in ghos
   expect(open(ownLeft({}, 0)).commands).not.toContain('MarkRead')
   const ghost = open(ownLeft({ ghost: true }, 1))
   expect(ghost.commands).not.toContain('MarkRead')
-  expect(ghost.model.ghostReads).toEqual({ 'a:1': 1 })
+  expect(ghost.model.readHere).toMatchObject({ 'a:1': { count: 1 } })
 })
 
 test('until the page knows who is joined with whom nobody is told', () => {

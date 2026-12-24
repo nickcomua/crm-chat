@@ -10,22 +10,35 @@ Feature: Unread messages the network does not count to the end
   Scenario: A count that stops says that there are more
     Given A has the chat with B open
     And B sends "read before"
+    Then A sees "read before" in the open thread
     When A goes back to the chats
     And the network counts what is unread in the chat with B no further than 3
     And B sends 3 numbered messages "new"
     Then the chat with B shows 3 unread
     When B sends "one more"
     Then the row of the chat with B says "3+ unread"
-    When A has the chat with B open
-    Then the unread messages are marked above "new 1", at the end
 
   Scenario: Unread messages nobody counted have a mark and no number
     Given A has the chat with B open
     And B sends "read before"
+    Then A sees "read before" in the open thread
     When A goes back to the chats
     And the network counts what is unread in the chat with B no further than 0
     And B sends 2 numbered messages "new"
     Then the row of the chat with B says "Unread", without a number
+
+  # Where the network says which message was read last and its ids are in
+  # sending order. Elsewhere nobody knows where the unread ones begin, and
+  # there is no line rather than one at the wrong place (unreadMark.test.ts).
+  @only:discord @only:telegram
+  Scenario: A chat whose count stops opens at its first unread message
+    Given A has the chat with B open
+    And B sends "read before"
+    Then A sees "read before" in the open thread
+    When A goes back to the chats
+    And the network counts what is unread in the chat with B no further than 3
+    And B sends 4 numbered messages "new"
+    Then the row of the chat with B says "3+ unread"
     When A has the chat with B open
     Then the unread messages are marked above "new 1", at the end
 

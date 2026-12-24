@@ -11,7 +11,20 @@ fn item(pk: &str, text: &str) -> Value {
         "note_dict": {"text": text, "note_style": 0}})
 }
 
+/// How the taking away of a note goes.
+pub struct Deletion {
+    /// The note is gone after it.
+    pub goes: bool,
+    /// `xdt_delete_inbox_tray_item` of the answer.
+    pub says: Value,
+}
+
 impl Instagram {
+    /// From now on taking a note away goes like this.
+    pub fn note_deletion(&self, goes: bool, says: Value) {
+        self.world().note_deletion = Some(Deletion { goes, says });
+    }
+
     /// Someone writes a note.
     pub fn note(&self, pk: &str, text: &str) {
         self.world().notes.insert(pk.to_owned(), text.to_owned());
@@ -40,6 +53,12 @@ impl World {
         if name == api::DELETE_NOTE.name {
             let gone = variables["inbox_tray_item_id"].as_str().unwrap_or_default();
             let gone = gone.trim_start_matches("note-");
+            if let Some(Deletion { goes, says }) = &self.note_deletion {
+                if *goes {
+                    self.notes.remove(gone);
+                }
+                return Some(json!({"xdt_delete_inbox_tray_item": says}));
+            }
             let success = self.notes.remove(gone).is_some();
             return Some(json!({"xdt_delete_inbox_tray_item": {"success": success}}));
         }

@@ -210,6 +210,7 @@ import * as Proxies from './proxy'
 import { ProxyPanel } from './proxySchema'
 import * as Reactions from './reactions'
 import { ReactorList } from './reactionsSchema'
+import * as ReadHere from './readHere'
 import { replaceUpdates } from './replaceMedia'
 import { ReplyDialog, ReplyTarget } from './replySchema'
 import * as Replying from './replying'
@@ -824,10 +825,12 @@ export const Model = Schema.Struct({
       messageIds: Schema.Array(Schema.String),
     }),
   ),
-  // Chats read here in ghost mode, by id: Telegram's unread count when
-  // they were (it still counts them, as nothing was told). The row takes
-  // that many off its badge, so they show read here only.
-  ghostReads: Schema.Record(Schema.String, Schema.Number),
+  // Chats read here while the network still counts them, by id
+  // (readHere.ts): in ghost mode, or until it took the read mark.
+  readHere: Schema.Record(Schema.String, ReadHere.ReadHere),
+  // Chats marked unread by hand while a read mark of theirs may wait: it
+  // would undo that, so they are marked again once it went.
+  unreadAgain: Schema.Array(Schema.String),
   // Forums' topic lists, and the topics and comment threads the page
   // knows, by their chat ids (topics.ts).
   ...topicModel,
@@ -899,15 +902,17 @@ export const openChatStep = (
   if (Option.contains(model.maybeOpenChatId, id)) {
     return $.evolve(closedMenus)
   }
-  // Read here in ghost mode, a message is not new again.
-  const row = Topics.unreadRow(model, id) ?? face
-  const unread = (row?.unread ?? 0) - (model.ghostReads[id] ?? 0)
+  // Read here, a message is not new again.
+  const row =
+    Topics.unreadRow(model, id) ??
+    (face === undefined ? undefined : ReadHere.faceHere(model.readHere, face))
+  const unread = row?.unread ?? 0
   const mark = load
     ? markOf(
         id,
         unread,
-        // In ghost mode the network's stays where it was.
-        IDS_IN_ORDER.has(networkOfChat(model, id)) && !(id in model.ghostReads)
+        // The network's stays where it was while it is read here only.
+        IDS_IN_ORDER.has(networkOfChat(model, id)) && !(id in model.readHere)
           ? row?.readInbox
           : undefined,
         row?.unreadAtLeast,
@@ -1600,7 +1605,8 @@ export const MarkRead = Command.make(
   ({ accountId, chatId, messageIds, retry }) =>
     Effect.tryPromise(() => markRead(accountId, chatId, messageIds)).pipe(
       Effect.match({
-        onSuccess: () => Message.CompletedQuietly(),
+        onSuccess: (): Message =>
+          Message.CompletedMarkRead({ accountId, chatId }),
         // markRead logs it; the page tries once more after a reconnect.
         onFailure: () =>
           Message.FailedMarkRead({
@@ -2442,7 +2448,7 @@ export const markOpenRead = (
             unsentReads: reads => reads.filter(read => read.chatId !== chatId),
           })
         : $
-    return fresh.run(
+    return readShown(fresh, chatId).run(
       MarkRead.make({
         accountId: model.selectedAccountId,
         chatId,
@@ -2452,7 +2458,7 @@ export const markOpenRead = (
   }
   // Read here in ghost mode: the row shows it read.
   const read =
-    skipped !== '' && isGhost(model, chatId) ? ghostRead($, chatId) : $
+    skipped !== '' && isGhost(model, chatId) ? readOnlyHere($, chatId) : $
   // Telegram's own unread count shows a skip; the other networks' rows
   // stay unread with nothing in the log but this.
   const network = accountOfChat(model.accounts, chatId)?.network
@@ -2461,28 +2467,31 @@ export const markOpenRead = (
     : read.run(NoteReadSkipped.make({ network, reason: skipped }))
 }
 
-/**
- * A chat open in ghost mode is read here only: what Telegram counts unread
- * now comes off its badge (`ghostReads`). Not once its newest messages
- * are not shown (after a jump to an older one, Go to first message): A
- * left them, unread, until A comes back down to them.
- */
-const ghostRead = (
+/** The open chat's number goes, on this device (readHere.ts). */
+const readOnlyHere = (
   $: Component.Step<Model, Message, never>,
   chatId: string,
 ): Component.Step<Model, Message, never> => {
-  const face = $.model.faces.find(face => face.id === chatId)
-  if (face?.newer !== undefined) {
-    return chatId in $.model.ghostReads
-      ? $.evolve({
-          ghostReads: ({ [chatId]: _left, ...rest }) => rest,
-        })
-      : $
-  }
-  const unread = face?.unread ?? 0
-  return $.model.ghostReads[chatId] === unread
+  const readHere = ReadHere.readNow($.model, chatId)
+  return readHere === $.model.readHere
     ? $
-    : $.evolve({ ghostReads: reads => ({ ...reads, [chatId]: unread }) })
+    : $.evolve({ readHere: () => readHere })
+}
+
+/**
+ * The same as the network is told: at once, whether it can be reached or
+ * not. Read again, it is not to be marked unread any more.
+ */
+const readShown = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+): Component.Step<Model, Message, never> => {
+  const next = readOnlyHere($, chatId)
+  return next.model.unreadAgain.includes(chatId)
+    ? next.evolve({
+        unreadAgain: chats => chats.filter(id => id !== chatId),
+      })
+    : next
 }
 
 /** The lock's answers: once it opens, the open chat is seen, so it is read. */
@@ -2510,11 +2519,12 @@ const readsOnUnlock =
 
 /** The open chat or topic was unread as it was opened, or its row says so. */
 const showsUnread = (model: Model, chatId: string): boolean => {
+  const face = model.faces.find(known => known.id === chatId)
   const row =
     Topics.unreadRow(model, chatId) ??
-    model.faces.find(face => face.id === chatId)
+    (face === undefined ? undefined : ReadHere.faceHere(model.readHere, face))
   return (
-    (row?.unread ?? 0) > (model.ghostReads[chatId] ?? 0) ||
+    (row?.unread ?? 0) > 0 ||
     Option.exists(model.unreadMark, mark => mark.chatId === chatId)
   )
 }
@@ -3589,22 +3599,8 @@ const applyLive = (
       const { face } = event
       const next = $.evolve({
         faces: faces => mergeFaces(faces, [face]),
-        // Read elsewhere: Telegram's count is right again. A new count for
-        // the chat open here in ghost mode is read here as it comes.
-        ghostReads: reads => {
-          if (!(face.id in reads) && !isGhost($.model, face.id)) {
-            return reads
-          }
-          const { [face.id]: _was, ...rest } = reads
-          return face.unread === 0
-            ? rest
-            : Option.contains($.model.maybeOpenChatId, face.id) &&
-                isGhost($.model, face.id) &&
-                $.model.faces.find(known => known.id === face.id)?.newer ===
-                  undefined
-              ? { ...rest, [face.id]: face.unread }
-              : reads
-        },
+        // What the network counts unread now, less what was read here.
+        readHere: () => ReadHere.settled($.model, [face]),
         // A chat new to this page (a first message, one unarchived) joins
         // its account's list. One in no list (order 0: deleted or left)
         // does not. A known one may have another name now.
@@ -4374,11 +4370,27 @@ const changeListed = (
       // Nothing is told read from a chat in ghost mode.
       return isGhost($.model, chatId) && change === 'Read'
         ? $.evolve({ chatMenu: Option.none() })
-        : changeChat($, chatId, change, face => ({
-            ...face,
-            unread: change === 'Read' ? 0 : face.unread,
-            markedUnread: change === 'Unread',
-          }))
+        : changeChat(
+            $.evolve({
+              readHere: reads => {
+                const { [chatId]: _was, ...rest } = reads
+                return change === 'Read' ? rest : reads
+              },
+              unreadAgain: chats => [
+                ...chats.filter(id => id !== chatId),
+                ...(change === 'Unread' && chatId in $.model.readHere
+                  ? [chatId]
+                  : []),
+              ],
+            }),
+            chatId,
+            change,
+            face => ({
+              ...face,
+              unread: change === 'Read' ? 0 : face.unread,
+              markedUnread: change === 'Unread',
+            }),
+          )
   }
 }
 
@@ -6032,6 +6044,25 @@ export const update = AppDef.update({
       presence: current => ({ ...current, [chatId]: presence }),
     }),
   CompletedQuietly: $ => $,
+  // Marked unread by hand while its read mark waited: that is the later
+  // word, and the read mark undid it.
+  CompletedMarkRead: ($, { accountId, chatId }) =>
+    !$.model.unreadAgain.includes(chatId)
+      ? $
+      : $.evolve({
+          unreadAgain: chats => chats.filter(id => id !== chatId),
+        }).run(
+          ...(isGhost($.model, chatId)
+            ? []
+            : [
+                Commands.ChangeChat.make({
+                  accountId,
+                  chatId,
+                  change: 'Unread',
+                  archived: false,
+                }),
+              ]),
+        ),
   // Tried once more when the account is connected again (`retryReads`);
   // a retry that fails too is left, logged, for the next opening.
   FailedMarkRead: ($, { accountId, chatId, messageIds, retried }) =>
@@ -6279,6 +6310,7 @@ export const update = AppDef.update({
             selectedAccountId: first.id,
             faces: current =>
               faces === undefined ? current : mergeFaces(current, faces),
+            readHere: () => ReadHere.settled($.model, faces ?? []),
             later: current => ({
               ...current,
               snoozes: snoozes ?? current.snoozes,
@@ -6445,6 +6477,7 @@ export const update = AppDef.update({
                 status: 'Ready',
                 faces: current =>
                   faces === undefined ? current : mergeFaces(current, faces),
+                readHere: () => ReadHere.settled($.model, faces ?? []),
               }),
             ),
           ),
@@ -8096,7 +8129,8 @@ export const initialModel: Model = {
   hiddenSince: Option.none(),
   pendingSave: [],
   unsentReads: [],
-  ghostReads: {},
+  readHere: {},
+  unreadAgain: [],
   emojiTab: 'Recent',
   recentEmoji: [],
   customEmoji: {},

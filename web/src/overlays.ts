@@ -86,6 +86,7 @@ import {
 } from './networks'
 import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
 import { QUICK_REACTIONS, quickReactionSetting } from './reactions'
+import { isUnread, shownFace } from './readHere'
 import { hasReplyDialog } from './replying'
 import { customEmojiView, emojiText, veiled } from './richText'
 import { pinnedBeside } from './rooms'
@@ -870,11 +871,11 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
     return null
   }
   const { chatId, x, y } = model.chatMenu.value
-  const face = faceFor(model.faces, chatId)
+  const face = shownFace(model, chatId)
   const pinned = face.pinned === true
   const archived = face.archived === true
   const muted = face.muted === true
-  const unread = face.unread > 0 || face.markedUnread === true
+  const unread = isUnread(face)
   // What the chat's network has (networks.ts).
   const items = [
     canInChat(model, chatId, 'pinChats')

@@ -474,18 +474,27 @@ pub enum Online {
     NotOnline,
 }
 
+/// How B's app shows A. Only that is read: a whole [`Peer::view`] asks the
+/// network for the chat's messages, and this is looked at twice a second.
+pub async fn b_presence(w: &World) -> Result<Option<Presence>> {
+    let other = &w.b_other;
+    match other.network.online_status() {
+        Some(status) => {
+            let chat = w.b_chat(&ChatRef::Direct).await?;
+            Ok(Some(status.presence(&other.id, &chat).await?))
+        }
+        None => Ok(w.b.view(&Conversation::Direct).await?.presence),
+    }
+}
+
 pub async fn b_sees_presence(w: &mut World, a: Args, want: Online) -> Result<()> {
     let negative = matches!(want, Online::NotOnline);
     check!(negative, a.bound(), {
-        let view = w.b.view(&Conversation::Direct).await?;
-        let online = view.presence == Some(Presence::Online);
+        let seen = b_presence(w).await?;
+        let online = seen == Some(Presence::Online);
         match want {
-            Online::Online => ensure!(online, "B sees A {:?}", view.presence),
-            Online::Offline => ensure!(
-                view.presence.is_some() && !online,
-                "B sees A {:?}",
-                view.presence
-            ),
+            Online::Online => ensure!(online, "B sees A {seen:?}"),
+            Online::Offline => ensure!(seen.is_some() && !online, "B sees A {seen:?}"),
             Online::NotOnline => ensure!(!online, "B sees A online"),
         }
         Ok(())
