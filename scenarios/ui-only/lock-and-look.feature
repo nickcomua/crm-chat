@@ -77,6 +77,8 @@ Feature: The app's own lock, look and files
     When A sets "Text size" to "Largest"
     And A sets "Colours" to "Forest"
     And A sets "Background" to "Sand"
+    # On a phone Settings took its place.
+    And A has the chat with B open
     Then the text of B's last message is 26 pixels large
     When A reloads the page
     And A has the chat with B open
