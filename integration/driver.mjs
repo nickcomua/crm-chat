@@ -17,6 +17,7 @@ import { existsSync } from 'node:fs'
 import { access, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join, resolve as resolvePath } from 'node:path'
+import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { connectSocket, Downloads, launchChromium, Page } from './cdp.mjs'
@@ -281,9 +282,10 @@ const SLOW_LOOK = Number(process.env.CRM_CHAT_SLOW_LOOK_MS ?? 3000)
 
 const until = async (timeout, probe) => {
   const deadline = Date.now() + timeout
-  // An element moves between two frames of a look. Where the window draws a
-  // frame only every few seconds (a machine under load), one look takes the
-  // whole time and has seen a dialog's first moment: it is looked at again.
+  // An element moves between two frames of a look. Where a frame takes
+  // seconds (software GL compiling its shaders, a machine under load), one
+  // look can take the whole time and has seen a dialog's first moment: it is
+  // looked at again.
   let moving = 0
   for (;;) {
     const began = Date.now()
@@ -1558,6 +1560,10 @@ class DesktopShell extends Driver {
           __GLX_VENDOR_LIBRARY_NAME: 'mesa',
           __EGL_VENDOR_LIBRARY_DIRS: join(mesa, 'share/glvnd/egl_vendor.d'),
           LD_LIBRARY_PATH: join(mesa, 'lib'),
+          // Compiling its shaders holds back the first frame of a menu or
+          // dialog for 4 to 12 s, and every scenario has a cache directory
+          // of its own: this one they share, as a person's app keeps its.
+          MESA_SHADER_CACHE_DIR: process.env.MESA_SHADER_CACHE_DIR ?? join(tmpdir(), 'crm-chat-ui-shaders'),
         }
       : {}
     const display = wayland === undefined ? await this.startXvfb(gl) : undefined
