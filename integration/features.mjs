@@ -1589,6 +1589,26 @@ try {
       await readIt()
       check('offline: read without ghost mode, B sees it', await waitFor(async () => (await receipt()) === 'read', 60_000))
 
+      // Ghost mode turned on while the read mark waits: the page asked for
+      // it already, so only what the switch tells the network can hold it.
+      check('offline, late ghost: a new message counts as one', await fromB('offline-late', 1))
+      check('offline, late ghost: the app says it is not connected', await goOffline())
+      const asked = Date.now()
+      await readIt()
+      check('offline, late ghost: ghost mode is on', await setGhost(true))
+      const switched = Date.now() - asked
+      check('offline, late ghost: connected again', await goOnline())
+      // Telegram's client gives the read mark up after a while (CONNECTING,
+      // crates/telegram); later than that it is the page that holds it.
+      note(`offline, late ghost: switched ${switched} ms and connected ${Date.now() - asked} ms after the read`)
+      await delay(20_000)
+      const late = await receipt()
+      check('offline, late ghost: 20 s later B still sees it unread', late === 'sent', late)
+      check('offline, late ghost: it still has no number', (await badge()) === 0)
+      check('offline, late ghost: ghost mode is off', await setGhost(false))
+      await readIt()
+      check('offline, late ghost: read without it, B sees it', await waitFor(async () => (await receipt()) === 'read', 60_000))
+
       // Marked unread while the read mark waits.
       check('offline, unread: a new message counts as one', await fromB('offline-mark', 1))
       check('offline, unread: the app says it is not connected', await goOffline())
