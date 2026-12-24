@@ -190,8 +190,14 @@ fn of_folder(one: &ChatFolderRecord) -> Vec<Rule> {
 pub fn whose(bytes: &[u8]) -> Option<(Rule, Vec<u8>)> {
     Some(match StorageRecord::decode(bytes).ok()?.record? {
         Record::Contact(one) => {
-            let who = id_of(&one.aci_binary, &one.aci).or(id_of(&one.pni_binary, &one.pni));
-            ("two records of one person", who?.as_bytes().to_vec())
+            // The id of an account and that of a number are never the same
+            // person, even with the same bytes: so the phone has it.
+            let (kind, who) = match id_of(&one.aci_binary, &one.aci) {
+                Some(aci) => (0, aci),
+                None => (1, id_of(&one.pni_binary, &one.pni)?),
+            };
+            let who = [&[kind], &who.as_bytes()[..]].concat();
+            ("two records of one person", who)
         }
         Record::GroupV2(one) => ("two records of one group", one.master_key),
         Record::ChatFolder(one) => ("two records of one folder", one.identifier),
@@ -208,6 +214,14 @@ pub fn of_all<'a>(records: impl Iterator<Item = &'a [u8]>) -> Vec<Rule> {
         let Some((rule, name)) = whose(bytes) else {
             continue;
         };
+        // libsignal-service's copies of what was sent make Android take an
+        // account's id for a number's.
+        if rule == "two records of one person" {
+            let other = [&[1 - name[0]], &name[1..]].concat();
+            if seen.contains(&(rule, other)) {
+                broken.push("an account's id as that of a number");
+            }
+        }
         if !seen.insert((rule, name)) {
             broken.push(rule);
         }
@@ -388,6 +402,21 @@ pub(crate) mod tests {
         assert!(of(&[group(1), group(2)]).is_empty());
         assert_eq!(of(&[group(1), group(1)]), ["two records of one group"]);
         assert_eq!(newly(&["a", "b"], &["b", "c", "c"]), ["c", "c"]);
+        let person = |aci: &[u8], pni: &[u8]| {
+            bytes(Record::Contact(ContactRecord {
+                aci_binary: aci.to_vec(),
+                pni_binary: pni.to_vec(),
+                ..Default::default()
+            }))
+        };
+        let (ann, number) = (person(&[7; 16], &[]), person(&[], &[7; 16]));
+        assert_eq!(
+            of(&[ann.clone(), ann.clone()]),
+            ["two records of one person"]
+        );
+        let wrong = ["an account's id as that of a number"];
+        assert_eq!(of(&[ann.clone(), number.clone()]), wrong);
+        assert_eq!(of(&[number, ann]), wrong);
     }
 
     /// How two records of one person differ: which ids each has, and the names
@@ -615,7 +644,10 @@ pub(crate) mod tests {
         for (id, record) in &open {
             let place = ids.iter().position(|one| one == id).unwrap_or(ids.len());
             if let Some(("two records of one person", who)) = whose(record) {
-                people.entry(who).or_default().push((place, record));
+                people
+                    .entry(who[1..].to_vec())
+                    .or_default()
+                    .push((place, record));
             }
         }
         for (who, mut two) in people.into_iter().filter(|(_, all)| all.len() > 1) {
