@@ -50,8 +50,8 @@ mod store;
 
 pub use accounts::{Accounts, ACCOUNT_FILE};
 pub use hub::{Batch, Hub};
-pub use protocol::{Far, 
-    async_trait, Client, DeleteScope, End, Features, Identity, LoginDesk, OutFile, Outgoing,
+pub use protocol::{
+    async_trait, Client, DeleteScope, End, Far, Features, Identity, LoginDesk, OutFile, Outgoing,
     Protocol, Sent,
 };
 pub use push::push_address;
