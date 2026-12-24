@@ -3,8 +3,8 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use crm_chat_core as core;
 use crm_chat_core::{
@@ -21,6 +21,8 @@ use crate::model::{Chat, Media, Message, Reaction, Reply};
 use crate::protocol::Identity;
 use crate::store::Store;
 
+/// How often at most the page hears how far a download is.
+const FAR: Duration = Duration::from_millis(200);
 /// Events held for a page that does not ask; past this it reloads anyway.
 const QUEUE: usize = 5_000;
 
@@ -536,6 +538,16 @@ impl Hub {
             },
         );
         Ok(())
+    }
+
+    /// What tells the page how far the download of `file` is, at most every
+    /// [`FAR`]; ends the bar when it is dropped.
+    pub(crate) fn download_bar(&self, file: i32) -> Bar {
+        Bar {
+            hub: self.clone(),
+            file,
+            told: Mutex::default(),
+        }
     }
 
     /// A file is here: where the network did not say how long a voice message
@@ -1073,6 +1085,45 @@ impl Hub {
     }
 }
 
+/// A download the page shows a bar for, once there is something to show.
+pub(crate) struct Bar {
+    hub: Hub,
+    file: i32,
+    /// When it was told last, and what.
+    told: Mutex<Option<(Instant, i64, i64)>>,
+}
+
+impl Bar {
+    pub fn tell(&self, done: i64, total: i64) {
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        if told.is_none_or(|(at, _, _)| at.elapsed() >= FAR) {
+            *told = Some((Instant::now(), done, total));
+            self.emit(done, total, false);
+        }
+    }
+
+    fn emit(&self, done: i64, total: i64, complete: bool) {
+        let event = LiveEvent::Progress {
+            file_id: self.file,
+            done,
+            total,
+            upload: false,
+            complete,
+        };
+        self.hub.emit(&mut self.hub.state(), event);
+    }
+}
+
+impl Drop for Bar {
+    /// Here or failed: the page takes the bar away.
+    fn drop(&mut self) {
+        let told = self.told.get_mut().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, _, total)) = *told {
+            self.emit(total, total, true);
+        }
+    }
+}
+
 /// What the message of a voice file without a length is kept under.
 fn unmeasured(file: i32) -> String {
     format!("unmeasured/{file}")
@@ -1256,6 +1307,28 @@ impl Batch<'_> {
 #[cfg(all(test, feature = "testing"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_download_is_told_now_and_then_and_ends_once() {
+        let dir = std::env::temp_dir().join(format!("crm-kit-bar-{}", std::process::id()));
+        let hub = Hub::for_test("a", &dir, "me").expect("a hub");
+        hub.state().events.clear();
+        drop(hub.download_bar(1));
+        assert!(hub.state().events.is_empty(), "nothing to show");
+        let bar = hub.download_bar(1);
+        bar.tell(10, 100);
+        bar.tell(11, 100);
+        drop(bar);
+        let told: Vec<_> = std::mem::take(&mut hub.state().events)
+            .into_iter()
+            .filter_map(|event| match event {
+                LiveEvent::Progress { done, complete, .. } => Some((done, complete)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told, [(10, false), (100, true)]);
+        std::fs::remove_dir_all(&dir).expect("removed");
+    }
 
     #[test]
     fn a_voice_message_gets_its_length_from_its_file() {

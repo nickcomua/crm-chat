@@ -436,6 +436,8 @@ export const StoredFace = Schema.Struct({
   oldestId: Schema.optional(Schema.String),
   // 'Complete' once a page before `oldestId` came back empty.
   older: Schema.optional(Schema.Literals(['Idle', 'Loading', 'Complete'])),
+  // The last page asked for before `oldestId` did not come.
+  olderFailed: Schema.optional(Schema.Boolean),
   // The chat's unsent Telegram draft; absent or '' when there is none.
   draft: Schema.optional(Schema.String),
   // Unix seconds of the last message; newer chats sort first.
@@ -509,6 +511,7 @@ export type ChatFace = {
   readonly lines: ReadonlyArray<ChatLine>
   readonly oldestId?: string | undefined
   readonly older?: 'Idle' | 'Loading' | 'Complete' | undefined
+  readonly olderFailed?: boolean | undefined
   readonly draft?: string | undefined
   readonly date?: number | undefined
   readonly photo?: number | undefined

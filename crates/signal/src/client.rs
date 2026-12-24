@@ -17,8 +17,8 @@ use crm_chat_account_kit::model::{Chat, Message};
 use crm_chat_account_kit::polls::Vote;
 use crm_chat_account_kit::rooms::Invite;
 use crm_chat_account_kit::{
-    async_trait, Accounts, Client, DeleteScope, End, Features, Hub, Identity, LoginDesk, OutFile,
-    Outgoing, Protocol, Sent,
+    async_trait, Accounts, Client, DeleteScope, End, Far, Features, Hub, Identity, LoginDesk,
+    OutFile, Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{
     Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, EditRule,
@@ -671,7 +671,13 @@ impl Client for SignalClient {
 
     async fn download(&self, source: &serde_json::Value) -> Result<Vec<u8>> {
         let source = source.clone();
-        self.on(move |worker| async move { worker.download(&source).await })
+        self.on(move |worker| async move { worker.download(&source, None).await })
+            .await
+    }
+
+    async fn download_told(&self, source: &serde_json::Value, far: Far) -> Result<Vec<u8>> {
+        let source = source.clone();
+        self.on(move |worker| async move { worker.download(&source, Some(&far)).await })
             .await
     }
 
@@ -1305,8 +1311,12 @@ impl Worker {
     async fn keep_looking(&self) -> std::convert::Infallible {
         loop {
             self.look.notified().await;
-            if let Err(error) = self.look().await {
-                tracing::warn!("what the phone shares was not read: {error}");
+            let mut done = self.look().await;
+            if done.is_ok() {
+                done = self.write_waiting().await;
+            }
+            if let Err(error) = done {
+                tracing::warn!("what the phone shares was not read or written: {error}");
                 // Asked again, unless it is asked for sooner.
                 let _ = tokio::time::timeout(LOOK_AGAIN, self.look.notified()).await;
                 self.look.notify_one();
@@ -1908,7 +1918,7 @@ impl Worker {
             for file in timer::wanted(hub) {
                 let done = match self.source(file) {
                     Some(source) if !hub.has_file(file).unwrap_or(false) => self
-                        .download(&source)
+                        .download(&source, None)
                         .await
                         .and_then(|bytes| hub.put_file(file, &bytes)),
                     _ => Ok(()),
@@ -2296,20 +2306,20 @@ impl Worker {
         self.post_at(&thread, typing, time).await.map(drop)
     }
 
-    async fn download(&self, source: &serde_json::Value) -> Result<Vec<u8>> {
+    async fn download(&self, source: &serde_json::Value, far: Option<&Far>) -> Result<Vec<u8>> {
         let missing = || Error::new("Signal has no picture for them any more");
         let mut manager = self.manager().await.map_err(|e| say(&e))?;
         if let Some(pointer) = pointer(source) {
             if let Some(hash) = source.get("open").and_then(|hash| hash.as_str()) {
-                return match self.older_file(&pointer, hash).await {
+                return match self.older_file(&pointer, hash, far).await {
                     Ok(bytes) => Ok(bytes),
                     Err(error) => self.sticker(source).await?.ok_or(error),
                 };
             }
-            return match Box::pin(manager.get_attachment(&pointer)).await {
+            return match self.new_file(&pointer, far).await {
                 Ok(bytes) => Ok(bytes),
                 // A sticker is in its pack when the message's copy is gone.
-                Err(error) => self.sticker(source).await?.ok_or_else(|| say(&error)),
+                Err(error) => self.sticker(source).await?.ok_or(error),
             };
         }
         if let Some(bytes) = self.sticker(source).await? {
