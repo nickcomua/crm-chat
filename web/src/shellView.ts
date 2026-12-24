@@ -122,8 +122,8 @@ import { remembered } from './remembered'
 import { emojiText } from './richText'
 import {
   channelAccounts,
-  forumAccounts,
   folderAccounts,
+  forumAccounts,
   headcount,
   replyAccounts,
   unreadChats,

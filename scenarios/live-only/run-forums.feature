@@ -62,7 +62,7 @@ Feature: What a forum's admins and members do, on the network itself
     Given A and B are in the forum "Test forum"
     Then B is a member of the group "Test forum"
     When B sends "out of place" in the topic "Test topic" of the forum "Test forum"
-    Then A receives "out of place" from B in the topic "Test topic" of the forum "Test forum"
+    Then A has "out of place" exactly once in the topic "Test topic" of the forum "Test forum"
     When A deletes "out of place" in the topic "Test topic" of the forum "Test forum" for everyone
     Then "out of place" is gone from the topic "Test topic" of the forum "Test forum"
     And the recent actions in the group "Test forum" name B
