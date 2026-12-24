@@ -177,8 +177,10 @@ fn nameless() -> ProfileName<String> {
 impl Worker {
     pub(crate) async fn change_profile(&self, change: Change) -> Result<()> {
         let me = Aci::from(self.me);
-        // Written with an old key, the profile would be lost to all.
-        let key = self.newest_key().await?;
+        // Signal still gives the profile for an old key. Written with it, that
+        // one would be the current one again, against the phone.
+        self.own_credential().await?;
+        let key = self.own_key().await?;
         let mut service = self.service().await?;
         let path = format!(
             "/v1/profile/{}/{}",
@@ -188,7 +190,6 @@ impl Worker {
         let kept = ask(&service, Method::GET, &path, None).await?;
         let kept: Kept = serde_json::from_slice(&kept).map_err(failed)?;
         if kept.name.as_deref().is_none_or(str::is_empty) {
-            // Signal has it under a key that is not here yet.
             return Err(failed("the present one could not be read. Try again later"));
         }
         let picture = match &change {

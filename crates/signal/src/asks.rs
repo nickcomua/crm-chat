@@ -8,7 +8,7 @@
 //!
 //! Signal's apps also make a new profile key when somebody is blocked, so
 //! that they no longer see the profile. That is left to the phone, and the
-//! new key is taken over from what the devices share (`phone`).
+//! new key is taken over once the phone tells it (`phone`).
 
 use crm_chat_core::PersonAction;
 use crm_chat_network::{Error, Result};

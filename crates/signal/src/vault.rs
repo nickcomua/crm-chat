@@ -128,6 +128,9 @@ impl Vault {
         let key = manifest_key(&self.key, sealed.version);
         let bytes = open(&key, &sealed.value).ok_or_else(unreadable)?;
         let read = ManifestRecord::decode(&*bytes).map_err(|_| unreadable())?;
+        // Device 1 is the phone.
+        let (version, device) = (read.version, read.source_device);
+        tracing::info!("the shared list has version {version}, written by device {device}");
         Ok(Some(Manifest { read, bytes }))
     }
 
