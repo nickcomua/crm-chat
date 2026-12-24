@@ -83,10 +83,8 @@ test('a file still opening is let go of once it is open in WebKitGTK', () => {
   // Its error is not the end of it: the player may still be at work.
   stuck.fails()
   letGo(stuck.element, true)
-  vi.advanceTimersByTime(ASIDE_FOR_MS - 1)
+  vi.advanceTimersByTime(ASIDE_FOR_MS * 10)
   expect(stuck.load).not.toHaveBeenCalled()
-  vi.advanceTimersByTime(1)
-  expect(stuck.load).toHaveBeenCalledOnce()
   // Open already, or another browser: at once.
   const open = video()
   open.state.readyState = 4
@@ -97,7 +95,7 @@ test('a file still opening is let go of once it is open in WebKitGTK', () => {
   expect(elsewhere.load).toHaveBeenCalledOnce()
 })
 
-test('a file whose loading has not begun is let go of later too, and one that failed a while after', () => {
+test('a file whose loading has not begun is let go of later too, and one that failed is kept', () => {
   const { element, state, load, says } = video()
   state.networkState = 3
   letGo(element, true)
@@ -109,9 +107,10 @@ test('a file whose loading has not begun is let go of later too, and one that fa
   const failed = video()
   failed.fails()
   letGo(failed.element, true)
+  vi.advanceTimersByTime(ASIDE_FOR_MS * 10)
   expect(failed.load).not.toHaveBeenCalled()
-  vi.advanceTimersByTime(ASIDE_FOR_MS)
-  expect(failed.load).toHaveBeenCalledOnce()
+  // Nor is the page's end put off for it.
+  expect(letGoOfAll(document.createElement('div'), true)).toBe(0)
 })
 
 test('past the limit only files that have waited long are closed, the oldest first', () => {
@@ -364,7 +363,7 @@ test('a change after a file failed is made to a new element', () => {
   expect(load).not.toHaveBeenCalled()
   expect(changing.waits()).toBe(false)
   vi.advanceTimersByTime(ASIDE_FOR_MS)
-  expect(load).toHaveBeenCalledOnce()
+  expect(load).not.toHaveBeenCalled()
 })
 
 test('a change while a file opens waits until it is open in WebKitGTK, and only the last is made', () => {

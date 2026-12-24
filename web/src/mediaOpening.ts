@@ -24,18 +24,21 @@ import { fileOfStream } from './webStream'
  *   what needs it sooner opens it a second time beside it. An error is no
  *   end either: the player's thread can tell of the tracks right after it,
  *   and closing a file 10 ms after its error froze the page. So one that
- *   failed is kept aside for `ASIDE_FOR_MS`, and is not loaded again.
+ *   failed is kept aside too, and is not loaded again. What waits aside is
+ *   closed only past `ASIDE_LIMIT`. Nothing else ends a player: every way a
+ *   page has makes WebKit take it down on the page's own thread, the garbage
+ *   collector's too, so those aside are held on to.
  */
 
 /** How long a file may take to open before it is opened a second time, in
  *  another player beside the first. */
 export const STUCK_AFTER_MS = 10_000
-/** How many files that are done with may wait aside.
- *  Past that, those that have waited for `ASIDE_FOR_MS` are closed, the oldest
- *  first: one that has shown nothing for so long is stuck, not slow. Younger
- *  ones stay, however many: closing those is what freezes the page. */
-export const ASIDE_LIMIT = 12
-export const ASIDE_FOR_MS = 60_000
+/** How many files that are done with, and never showed anything, are kept.
+ *  Past that, those kept for `ASIDE_FOR_MS` are closed, the oldest first: a
+ *  player that has had so long is stuck or done, not busy. Younger ones stay,
+ *  however many: closing those is what freezes the page. */
+export const ASIDE_LIMIT = 8
+export const ASIDE_FOR_MS = 300_000
 /** How long a file that plays may stand still before it is nudged; twice as
  *  long each time that did not help. */
 export const NUDGE_AFTER_MS = 1_500
@@ -289,8 +292,8 @@ const thinOut = () => {
 }
 
 /** Stops a media element that is done with, and lets go of its file: at once,
- *  or in WebKitGTK once it has settled, and one that failed `ASIDE_FOR_MS`
- *  later. It must not be used again. */
+ *  or in WebKitGTK once it has settled. One that fails or never shows
+ *  anything is kept (`ASIDE_LIMIT`). It must not be used again. */
 export const letGo = (
   media: HTMLMediaElement,
   webKitGtk = onWebKitGtk(),
@@ -306,17 +309,13 @@ export const letGo = (
   // too, and a file that opens is closed before it plays.
   leaving.set(media, performance.now())
   media.volume = 0
-  // Asked for again meanwhile, it may be closed already.
-  const end = () => {
-    if (leaving.has(media)) {
-      close(media)
-    }
-  }
-  const endLater = () => void setTimeout(end, ASIDE_FOR_MS)
-  if (hasFailed(media)) {
-    endLater()
-  } else {
-    onceSettled(media, failed => (failed ? endLater() : end()))
+  if (!hasFailed(media)) {
+    onceSettled(media, failed => {
+      // Asked for again meanwhile, it may be closed already.
+      if (!failed && leaving.has(media)) {
+        close(media)
+      }
+    })
   }
   thinOut()
 }
@@ -445,7 +444,8 @@ export const endBeside = (media: HTMLMediaElement): void => {
  * Lets go of every video and sound in the page, which is about to close, and
  * tells how many still have to settle first: the page closing with one of
  * those in it never ends (as a file closed too soon, above). Asked again
- * until none is left (`leaving` in desktop/src/background.rs).
+ * until none is left (`leaving` in desktop/src/background.rs). One that
+ * failed is not counted: nothing more comes of it.
  */
 export const letGoOfAll = (
   root: ParentNode,
@@ -457,7 +457,7 @@ export const letGoOfAll = (
       letGo(media, webKitGtk)
     }
   }
-  return leaving.size
+  return [...leaving.keys()].filter(isUnsettled).length
 }
 
 /** Opens beside itself what does not open in the page (`standIn`), and
