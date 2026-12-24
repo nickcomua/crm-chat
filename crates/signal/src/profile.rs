@@ -153,6 +153,9 @@ async fn ask(
     path: &str,
     body: Option<Vec<u8>>,
 ) -> Result<Vec<u8>> {
+    if !vault::reads(&method, path) {
+        vault::may_write()?;
+    }
     let asked = service.request(
         method,
         Endpoint::service(path),
