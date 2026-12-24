@@ -182,11 +182,29 @@ were looked at.
 | I13 | Ghost mode hides that A is active | Not tried: it would pass without proving anything while the above is so |
 | I15 | Translate a message | **Failed** twice: no text; the second time code 10, for a German text into `en`. What 10 means is not known. Open |
 
+On 2026-12-24, three visits, each two hours or more after the one before. No
+security check and no refused call. All 11 scenarios passed in the end:
+
+| # | Tried | Result |
+|---|---|---|
+| I8 | A GIF searched for and sent; a sticker from the panel | Passed |
+| I11 | Forward the other side's photo | Passed |
+| I15 | Translate a message | Passed, with `en_US` for the language |
+| I15 | A chat's theme, and its usual look back | Passed after a fix (e4c9715d) |
+| I15 | A's own note, set and cleared | Passed after a fix. Taking it away is answered with nothing, so the app reads it back |
+| I13 | Going online and offline, seen both ways | Passed after a fix. An account that only closed its connection was still called active 150 seconds later, twice. The app now says goodbye first (5a9aa77d), and the other side was told within 30 seconds |
+| I13 | Ghost mode hides that A is active | Passed, before the goodbye was added. Behind it is one answer "not active", a minute after A opened the chat |
+| I10 | Block and unblock | Passed |
+| | 🦔 as a reaction | Passed |
+
+Of a person one does not follow, Instagram tells only when asked. The app asks
+every 150 seconds, and at most every 30 when the chat is opened, so a change
+can show that much later. Both accounts' activity status is off again.
+
 Not tried, and why:
 
-- **I10, blocking; I15, a chat's theme and B's note:** the runs had stopped for
-  the day after two refused calls.
-- **I15, a note of A's:** strangers who follow A could see it.
+- **I15, B reads A's note:** A and B do not follow each other, and the note is
+  shown only to people who do.
 - **I3, I6, I9:** lines, names and changes in a group need a group of test
   accounts only, and there is none.
 - **I1:** nobody looked at a received GIF or sticker on the page.

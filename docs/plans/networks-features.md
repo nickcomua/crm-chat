@@ -566,5 +566,6 @@ security check came.
 
 The features added on 2026-12-23 were tried the same day, each once, and once
 more where the cause had changed. The runs stopped for the day at the second
-call Instagram refused; no security check came. Item by item:
+call Instagram refused; no security check came. What was left open passed on
+2026-12-24. Item by item:
 `other-networks-gaps.md`, "Instagram: what the live runs showed".
