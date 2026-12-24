@@ -257,8 +257,11 @@ fn timed(seconds: u32) -> ServiceEvent {
 }
 
 fn described(some: bool) -> ServiceEvent {
-    let what = if some { "changed" } else { "removed" };
-    did(&format!("{what} the group's description"))
+    did(if some {
+        "changed the group's description"
+    } else {
+        "removed the group's description"
+    })
 }
 
 fn pictured(path: &str) -> ServiceEvent {

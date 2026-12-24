@@ -1,7 +1,8 @@
 /**
  * The page has Ukrainian words for sentences that Rust says, looked up by
- * their English text (`web/src/languages/fromRust.uk.json`,
- * docs/plans/languages.md). A sentence changed in Rust shows in English
+ * their English text: `web/src/languages/fromRust.uk.json`, and
+ * `patterns.uk.json` beside it for those with values in them
+ * (docs/plans/languages.md). A sentence changed in Rust shows in English
  * again and nothing else tells of it: this does.
  *
  *     node scripts/rust-sentences.mjs         fails for words whose sentence
@@ -13,6 +14,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 const WORDS = 'web/src/languages/fromRust.uk.json'
+/** Those with values in them. */
+const PATTERNS = 'web/src/languages/patterns.uk.json'
 
 /** Strings, and what must not be taken for one: comments and characters. */
 const TOKENS =
@@ -55,18 +58,27 @@ const strings = ['crates', 'desktop'].flatMap(rustFiles).flatMap(file => {
 })
 
 const words = Object.values(JSON.parse(fs.readFileSync(WORDS, 'utf8')))
-const known = new Set(words.flatMap(group => Object.keys(group)))
+const patterns = JSON.parse(fs.readFileSync(PATTERNS, 'utf8'))
+const keysOf = groups => Object.values(groups).flatMap(Object.keys)
+/** A grey line is written after a name: "{actor} joined", or without it. */
+const lines = new Set(keysOf(patterns.lines))
+const known = new Set([
+  ...words.flatMap(group => Object.keys(group)),
+  ...keysOf(patterns.sentences),
+  ...keysOf(patterns.log),
+  ...Object.keys(patterns.parts),
+  ...lines,
+])
 
 if (process.argv.includes('--new')) {
   const error =
-    /(?:Error::\w+|\bErr|bad|failed|refused|ok_or|Failed|Failed::\w+|\bno|unavailable|Refused|trouble)\($|(?:error|refusal|reason|note|also):$/
+    /(?:Error::\w+|\bErr|bad|failed|refused|ok_or|Failed|Failed::\w+|\bno|\bnote|unavailable|Refused|trouble)\($|(?:error|refusal|reason|note|also):$/
   const fresh = new Map(
     strings
       .filter(
         ({ text, before }) =>
           error.test(before) &&
           /^[A-Z].* /.test(text) &&
-          !/\{[^}]*\}/.test(text) &&
           !known.has(text),
       )
       .map(({ file, text }) => [text, file]),
@@ -76,13 +88,16 @@ if (process.argv.includes('--new')) {
   }
 } else {
   const there = new Set(strings.map(({ text }) => text))
-  const gone = [...known].filter(text => !there.has(text))
+  const gone = [...known].filter(
+    text =>
+      !there.has(text) && !(lines.has(text) && there.has(`{actor} ${text}`)),
+  )
   for (const text of gone) {
     console.error(`No longer said in Rust: ${text}`)
   }
   if (gone.length > 0) {
     console.error(
-      `\nChange or remove ${gone.length === 1 ? 'it' : 'them'} in ${WORDS}: the sentence is the key of its Ukrainian words.`,
+      `\nChange or remove ${gone.length === 1 ? 'it' : 'them'} in ${WORDS} or ${PATTERNS}: the sentence is the key of its Ukrainian words.`,
     )
     process.exit(1)
   }

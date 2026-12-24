@@ -1315,6 +1315,7 @@
                 (pkgs.lib.fileset.fileFilter (file: file.hasExt "rs") ./desktop)
                 ./scripts/rust-sentences.mjs
                 ./web/src/languages/fromRust.uk.json
+                ./web/src/languages/patterns.uk.json
               ];
             }}
             ${pkgs.nodejs}/bin/node scripts/rust-sentences.mjs

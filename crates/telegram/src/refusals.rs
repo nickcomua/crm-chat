@@ -17,19 +17,20 @@ fn wait(seconds: u64) -> String {
 
 /// The words for a code, if it is one of the settings'.
 fn known(code: &str) -> Option<String> {
+    // `{}`: how long. Each sentence whole, as the page finds its words by it.
     for (prefix, why) in [
-        ("FLOOD_WAIT_", "Telegram wants a pause. Try again in"),
+        ("FLOOD_WAIT_", "Telegram wants a pause. Try again in {}."),
         (
             "PASSWORD_TOO_FRESH_",
-            "The password was set only lately. Telegram allows this in",
+            "The password was set only lately. Telegram allows this in {}.",
         ),
         (
             "SESSION_TOO_FRESH_",
-            "This app logged in only lately. Telegram allows this in",
+            "This app logged in only lately. Telegram allows this in {}.",
         ),
     ] {
         if let Some(seconds) = code.strip_prefix(prefix).and_then(|n| n.parse().ok()) {
-            return Some(format!("{why} {}.", wait(seconds)));
+            return Some(why.replace("{}", &wait(seconds)));
         }
     }
     let words = match code {

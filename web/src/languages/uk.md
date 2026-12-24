@@ -4,7 +4,8 @@ Written by a machine; a speaker has to read them. Made by the page tests
 (`npx vitest run src/words.test.ts -u`): correct `uk.ts`, not this file.
 A word in brackets says where a text is used. Forms for one, few, many and
 part of a thing are divided by a slash. Last, by network, what the core
-says when something fails: that is in `fromRust.uk.json`.
+says when something fails: that is in `fromRust.uk.json`, and in
+`patterns.uk.json` where it has values.
 
 ## Account settings: devices
 
@@ -2211,6 +2212,7 @@ says when something fails: that is in `fromRust.uk.json`.
 
 | English | Ukrainian |
 | --- | --- |
+| {names} and {count} more | {names} та ще {count} |
 | Story | Історія |
 | Gift | Подарунок |
 | Giveaway | Розіграш |
@@ -2873,6 +2875,12 @@ says when something fails: that is in `fromRust.uk.json`.
 | 📍 Live location | 📍 Геопозиція наживо |
 | Message | Повідомлення |
 | View once: open it on your phone | Для одного перегляду: відкрийте на телефоні |
+| Missed video call | Пропущений відеодзвінок |
+| Your call was not answered | Немає відповіді на ваш дзвінок |
+| Your video call was not answered | Немає відповіді на ваш відеодзвінок |
+| Album | Альбом |
+| Media | Медіа |
+| Secret chat | Секретний чат |
 
 ## Said by the core: Discord
 
@@ -2981,6 +2989,12 @@ says when something fails: that is in `fromRust.uk.json`.
 | Message of a new kind | Повідомлення нового виду |
 | Message of an app | Повідомлення програми |
 | A poll ended | Опитування завершено |
+| Choose… | Вибрати… |
+| The thread is on a message of the channel | Ця гілка — до повідомлення каналу |
+| The server is no longer shown in Server Discovery | Сервер більше не показується в Server Discovery |
+| The server is shown in Server Discovery again | Сервер знову показується в Server Discovery |
+| The server may leave Server Discovery soon | Сервер незабаром може зникнути із Server Discovery |
+| Discord suggests to invite people here | Discord радить запросити сюди людей |
 
 ## Said by the core: Google Chat
 
@@ -3539,6 +3553,35 @@ says when something fails: that is in `fromRust.uk.json`.
 | Gift | Подарунок |
 | Winners of the giveaway | Переможці розіграшу |
 | The giveaway ended | Розіграш завершено |
+| Costs | Коштує |
+| Now | Зараз |
+| For | Для чого |
+| Prize | Приз |
+| Refunded | Кошти повернено |
+| Made into a collectible | Перетворено на колекційний |
+| Model | Модель |
+| Symbol | Символ |
+| Backdrop | Тло |
+| Winners | Переможців |
+| Drawn | Розіграш |
+| In | У |
+| And in | І в |
+| Those who join from now on | Тих, хто приєднається відтепер |
+| Countries | Країни |
+| Won by | Переміг |
+| Not claimed | Не забрано |
+| Price | Ціна |
+| A test: no money is taken | Тест: гроші не знімаються |
+| Paid | Оплачено |
+| Somebody who stays unnamed | Хтось, хто лишається без імені |
+| The group became a supergroup | Група стала супергрупою |
+| The owner left the group | Власник виходить із групи |
+| The group has a new owner | У групи новий власник |
+| The video chat ended | Відеочат завершено |
+| A payment was made | Платіж виконано |
+| A payment was refunded | Платіж повернено |
+| Something happened here that this app has no words for yet | Тут сталося щось, для чого ця програма ще не має слів |
+| Someone you share a location with is near | Поруч людина, з якою ви ділитеся геопозицією |
 
 ## Said by the core: TikTok
 
@@ -3688,6 +3731,20 @@ says when something fails: that is in `fromRust.uk.json`.
 | Event | Подія |
 | Group invite | Запрошення до групи |
 | View-once message | Повідомлення для одного перегляду |
+| Cancelled | Скасовано |
+| Ends | Закінчується |
+| Going | Іду |
+| Maybe | Можливо |
+| Can't go | Не зможу |
+| Sunday | Неділя |
+| Monday | Понеділок |
+| Tuesday | Вівторок |
+| Wednesday | Середа |
+| Thursday | Четвер |
+| Friday | П’ятниця |
+| Saturday | Субота |
+| all day | цілодобово |
+| by appointment | за попереднім записом |
 
 ## Said by the core: X
 
@@ -3735,3 +3792,546 @@ says when something fails: that is in `fromRust.uk.json`.
 | The app's folder was not found. | Папку програми не знайдено. |
 | The TikTok login window was closed. | Вікно входу в TikTok закрито. |
 | The login window was closed before the login was through. Try again | Вікно входу закрито, перш ніж вхід завершився. Спробуйте ще раз |
+
+Below, `{…}` stands for a value. What follows a stroke in it says how the
+value is written: `time` as "2 год", `people` as "вас" for "you".
+
+## With values: Every network
+
+| English | Ukrainian |
+| --- | --- |
+| The file is too big: at most {} MB here | Файл завеликий: тут щонайбільше {1} МБ |
+| {what}: not supported here yet | {what\|told}: тут поки що не підтримується |
+| {network} wants you to confirm something on its own site. This account is paused until that is done: nothing is sent or received. | {network} просить підтвердити щось на своєму сайті. Доки цього не зроблено, цей обліковий запис призупинено: нічого не надсилається й не надходить. |
+| This account is paused: {network} wants you to confirm something on its own site. | Цей обліковий запис призупинено: {network} просить підтвердити щось на своєму сайті. |
+| The kept messages cannot be opened: {error} | Не вдалося відкрити збережені повідомлення: {error\|told} |
+| The kept messages cannot be read: {error} | Не вдалося прочитати збережені повідомлення: {error\|told} |
+| Missing or expired: {}. Copy all cookies of {} while you are logged in there. | Немає або застаріло: {1}. Скопіюйте всі файли cookie сайту {2}, поки ви там увійшли. |
+| {name} did not accept this session. It may have ended: log in to {name} in your browser and copy it again. | {name} не приймає цей сеанс. Можливо, він закінчився: увійдіть у {name} у своєму браузері та скопіюйте його знову. |
+| No {} session was found in this. Paste the cookies as JSON, a Cookie header, or a request copied as cURL. | Тут не знайдено сеансу {1}. Вставте файли cookie як JSON, як заголовок Cookie або як запит, скопійований у форматі cURL. |
+| Paste your {} session first. | Спершу вставте свій сеанс {1}. |
+| This is another site's. Copy the cookies of {}. | Це від іншого сайту. Скопіюйте файли cookie сайту {1}. |
+| This request carries no cookies. Copy one that {} answered while you were logged in. | У цьому запиті немає файлів cookie. Скопіюйте такий, на який {1} відповідає, поки ви увійшли. |
+| {network} does not take this kind of file. | {network} не приймає файли такого типу. |
+| {network} takes no files here. | {network} не приймає тут файлів. |
+| {} takes no stickers here. | {1} не приймає тут стікерів. |
+| This file is {}. {network} takes up to {}. | Розмір цього файлу — {1\|size}. {network} приймає щонайбільше {2\|size}. |
+| The contacts could not be kept: {error} | Не вдалося зберегти контакти: {error\|told} |
+| The contacts could not be read: {error} | Не вдалося прочитати контакти: {error\|told} |
+| The contacts file is damaged: {error} | Файл контактів пошкоджено: {error\|told} |
+| No connection can be made: {error} | Не вдалося встановити з’єднання: {error\|told} |
+| Could not save the account: {error} | Не вдалося зберегти обліковий запис: {error\|told} |
+| {} The app keeps trying. | {1\|told} Програма пробує далі. |
+| Outgoing {call} | Вихідний {call\|told} |
+| Outgoing {call}, {long} | Вихідний {call\|told}, {long\|time} |
+| Incoming {call} | Вхідний {call\|told} |
+| Incoming {call}, {long} | Вхідний {call\|told}, {long\|time} |
+
+## With values: The desktop app
+
+| English | Ukrainian |
+| --- | --- |
+| The bio is too long: {long} characters, and {limit} fit | Опис задовгий: {long\|characters}, а вміщається {limit} |
+| Could not keep the reminder: {error} | Не вдалося зберегти нагадування: {error\|told} |
+| Could not read the reminders: {error} | Не вдалося прочитати нагадування: {error\|told} |
+| Could not keep the lock's setting: {error} | Не вдалося зберегти налаштування блокування: {error\|told} |
+| Could not keep the setting: {error} | Не вдалося зберегти налаштування: {error\|told} |
+| Could not turn off opening at login: {error} | Не вдалося вимкнути запуск під час входу в систему: {error\|told} |
+| Could not turn on opening at login: {error} | Не вдалося увімкнути запуск під час входу в систему: {error\|told} |
+| The chat could not be saved: {error} | Не вдалося зберегти чат: {error\|told} |
+| Could not save the file: {error} | Не вдалося зберегти файл: {error\|told} |
+
+## With values: Discord
+
+| English | Ukrainian |
+| --- | --- |
+| A name on Discord has at most {NAME_LENGTH} characters | Ім’я в Discord має щонайбільше {NAME_LENGTH\|characters} |
+| Discord takes a status of at most {STATUS_LENGTH} characters | Статус у Discord має щонайбільше {STATUS_LENGTH\|characters} |
+| Discord takes {NOTE_LENGTH} characters in a note | Нотатка в Discord має щонайбільше {NOTE_LENGTH\|characters} |
+| Give it a name of at most {CHANNEL_NAME} characters | Дайте назву, у якій щонайбільше {CHANNEL_NAME\|characters} |
+| Give it a name of at most {NAME_LENGTH} characters | Дайте назву, у якій щонайбільше {NAME_LENGTH\|characters} |
+| Give the server a name of {} to {} characters | Дайте серверу назву: щонайменше {1}, щонайбільше {2\|characters} |
+| An option has at most {ANSWER_MAX} characters | Варіант має щонайбільше {ANSWER_MAX\|characters} |
+| A poll has 2 to {ANSWERS_MAX} options | Опитування має щонайменше 2, щонайбільше {ANSWERS_MAX\|options} |
+| A poll's question has 1 to {QUESTION_MAX} characters | Запитання має щонайменше 1, щонайбільше {QUESTION_MAX\|characters} |
+| Not sent yet: {} is not your friend on Discord and you have never written to each other. Discord limits accounts that message strangers. Send it again to go ahead. | Ще не надіслано: {1} не серед ваших друзів у Discord, і ви ніколи не листувалися. Discord обмежує облікові записи, які пишуть незнайомцям. Щоб усе ж надіслати, надішліть ще раз. |
+| Discord refused this connection. A VPN or the network you are on can be the reason. Try again in {}. | Discord відхиляє це з’єднання. Причиною може бути VPN або мережа, у якій ви зараз. Спробуйте ще раз через {1\|time}. |
+| Discord cannot be reached: {0} | Немає зв’язку з Discord: {0\|told} |
+| Discord rejected authentication: {0} | Discord не приймає вхід: {0\|told} |
+| Invalid input: {0} | Неправильні дані: {0\|told} |
+| Media error: {0} | Помилка з медіафайлом: {0\|told} |
+| Session storage error: {0} | Не вдалося зберегти або прочитати сеанс: {0\|told} |
+| Discord API error (HTTP {status}, code {code:?}): {message} | Помилка Discord (HTTP {status}, код {code}): {message\|told} |
+| {} also needs {} | Для {1} потрібно ще {2} |
+| {} does not know “{}” | {1} не знає «{2}» |
+| “{name}” wants {wants} | Для «{name}» потрібно: {wants\|told} |
+| one of these: {} | одне з цього: {1} |
+| {} takes nothing more | {1} більше нічого не приймає |
+| The bot asks to fill in the form “{title}”, which works only in Discord's own app | Бот просить заповнити форму «{title}», а це працює лише в самій програмі Discord |
+| Competing in {name} | Змагається: {name} |
+| Listening to {name} | Слухає: {name} |
+| Playing {name} | Грає: {name} |
+| Streaming {name} | Транслює: {name} |
+| Watching {name} | Дивиться: {name} |
+| The poll “{question}” ended: “{winner}”, {} of {} votes | Опитування «{question}» завершено: «{winner}», голосів {1} з {2} |
+| The poll “{question}” ended without a winner | Опитування «{question}» завершено без переможця |
+| The thread is on {name}’s “{}” | Ця гілка — до повідомлення «{1}», автор: {name} |
+
+## With values: Google Chat
+
+| English | Ukrainian |
+| --- | --- |
+| Google Chat did not open its channel ({}) | Google Chat не відкриває свій канал ({1}) |
+| Google Chat's channel answered with an error ({status}) | Канал Google Chat повертає помилку ({status}) |
+| Google Chat answered with an error ({}) | Google Chat повертає помилку ({1}) |
+| Google Chat could not be reached: {error} | Немає зв’язку з Google Chat: {error\|told} |
+
+## With values: Google Messages
+
+| English | Ukrainian |
+| --- | --- |
+| You left the group, but it is not deleted: {error} | Ви вийшли з групи, але її не видалено: {error\|told} |
+| The pairing key is not usable: {error} | Ключ сполучення непридатний: {error\|told} |
+| Your phone did not pair (code {other}). Try again | Не вдалося створити пару з телефоном (код {other}). Спробуйте ще раз |
+| {} has no end-to-end encryption, and the group would lose it. Add them on your phone if you want that | {1} не має наскрізного шифрування, і група його втратить. Якщо ви цього хочете, додайте цю людину з телефона |
+| {} has no RCS, so they cannot be in this group | {1} не має RCS, тож не може бути в цій групі |
+| Your phone says: {words} | Телефон повідомляє: {words\|told} |
+| Google Messages could not be reached: {error} | Немає зв’язку з Google Messages: {error\|told} |
+
+## With values: Instagram
+
+| English | Ukrainian |
+| --- | --- |
+| Instagram could not translate this message ({}) | Instagram не може перекласти це повідомлення ({1}) |
+| Instagram is not connected yet: {problem} | Instagram ще не під’єднано: {problem\|told} |
+| Instagram has no user {user} | В Instagram немає користувача {user} |
+| Instagram did not take the push address ({}) | Instagram не приймає адресу для сповіщень ({1}) |
+| A note has at most {LONGEST} characters | Нотатка має щонайбільше {LONGEST\|characters} |
+
+## With values: LinkedIn
+
+| English | Ukrainian |
+| --- | --- |
+| LinkedIn could not be reached: {error} | Немає зв’язку з LinkedIn: {error\|told} |
+| LinkedIn refused this ({status}) | LinkedIn відхиляє цю дію ({status}) |
+| LinkedIn refused this ({status}, {code}) | LinkedIn відхиляє цю дію ({status}, {code}) |
+
+## With values: Media behind a link
+
+| English | Ukrainian |
+| --- | --- |
+| {site}: needs a signed-in account: {reason} | {site}: потрібно ввійти в обліковий запис: {reason\|told} |
+| {site}: not available: {reason} | {site}: недоступно: {reason\|told} |
+| {site}: unexpected response (the site may have changed): {detail} | {site}: неочікувана відповідь (можливо, сайт змінився): {detail} |
+| not a supported media link: {0} | це посилання не підтримується: {0} |
+
+## With values: Messenger
+
+| English | Ukrainian |
+| --- | --- |
+| Only {0} PIN attempts are left, so the PIN was not sent. Use the recovery code, or reset the PIN in Messenger on a phone that has these chats. | Спроб ввести PIN-код лишилося: {0}, тож його не надіслано. Скористайтеся кодом відновлення або скиньте PIN-код у Messenger на телефоні, де є ці чати. |
+| That PIN is wrong. {left} attempts are left. | Неправильний PIN-код. Спроб лишилося: {left}. |
+| Messenger refused the message: {error} | Messenger відхиляє повідомлення: {error\|told} |
+| Messenger did not take the push address ({}). | Messenger не приймає адресу для сповіщень ({1}). |
+| Facebook logged you in, but your chats could not be loaded. {} Log in again to retry. | Вхід у Facebook виконано, але не вдалося завантажити чати. {1\|told} Щоб спробувати ще раз, увійдіть знову. |
+
+## With values: Signal
+
+| English | Ukrainian |
+| --- | --- |
+| Signal could not start: {error} | Не вдалося запустити Signal: {error\|told} |
+| Signal did not link this device: {service} | Signal не прив’язує цей пристрій: {service\|told} |
+| The file could not be sent: {error} | Не вдалося надіслати файл: {error\|told} |
+| Your safety number with {name} changed: they may have a new phone | Ваш код безпеки з {name} змінився: можливо, у цієї людини новий телефон |
+| Signal did not answer: {error} | Signal не відповідає: {error\|told} |
+| Signal did not change the group: {error} | Signal не змінює групу: {error\|told} |
+| Signal did not answer for a member: {error} | Signal не відповідає щодо учасника: {error\|told} |
+| The group cannot be read: {error} | Не вдалося прочитати дані групи: {error\|told} |
+| The group cannot be changed: {error} | Не вдалося змінити групу: {error\|told} |
+| Signal did not take the profile: {error} | Signal не приймає профіль: {error\|told} |
+| {what} has {most} characters at most on Signal | {what\|told}: у Signal щонайбільше {most\|characters} |
+| Signal answered {status} | Signal відповідає {status} |
+| What your phone shares cannot be reached: {error} | Немає доступу до того, чим ділиться ваш телефон: {error\|told} |
+| Declined {} | Відхилений {1\|told} |
+
+## With values: Slack
+
+| English | Ukrainian |
+| --- | --- |
+| Slack answered with an error ({}) | Slack повертає помилку ({1}) |
+| Slack answered with an error ({code}) | Slack повертає помилку ({code}) |
+| Slack could not be reached: {error} | Немає зв’язку зі Slack: {error\|told} |
+
+## With values: Telegram
+
+| English | Ukrainian |
+| --- | --- |
+| Telegram wants a pause. Try again in {}. | Telegram просить зробити паузу. Спробуйте ще раз через {1\|time}. |
+| The password was set only lately. Telegram allows this in {}. | Пароль установлено зовсім недавно. Telegram дозволить це через {1\|time}. |
+| This app logged in only lately. Telegram allows this in {}. | Ця програма ввійшла зовсім недавно. Telegram дозволить це через {1\|time}. |
+| Checklist: {} | Список справ: {1} |
+| The bot asks for {what}, which this app cannot give it | Бот просить те, чого ця програма не може йому дати: {what\|told} |
+| {} to unlock. {NOT_PAID_HERE}. | Щоб відкрити: {1\|count}. {NOT_PAID_HERE\|told}. |
+| Turned into {} | Обміняно на {1\|count} |
+| {winners} × Telegram Premium for {} | {winners} × Telegram Premium: {1\|time} |
+| Username @{name} not found. | Ім’я користувача @{name} не знайдено. |
+| A name has at most {NAME_LIMIT} characters. | Ім’я має щонайбільше {NAME_LIMIT\|characters}. |
+| An option is longer than {OPTION_MAX} characters | Варіант задовгий: дозволено щонайбільше {OPTION_MAX\|characters} |
+| A poll has at most {OPTIONS_MAX} options | Опитування має щонайбільше {OPTIONS_MAX\|options} |
+| Telegram closes a poll after {} minutes at most | Telegram закриває опитування щонайпізніше через {1} хв |
+| The explanation is longer than {EXPLANATION_MAX} characters | Пояснення задовге: дозволено щонайбільше {EXPLANATION_MAX\|characters} |
+| The question is longer than {QUESTION_MAX} characters | Запитання задовге: дозволено щонайбільше {QUESTION_MAX\|characters} |
+| Also set in Telegram's own app, and kept: {}. | Також задано в самій програмі Telegram, і це збережено: {1\|list}. |
+| not allowed: {} | не дозволено: {1\|told} |
+| the members of {count} groups | учасники груп ({count}) |
+| Today's free searches of public posts are used up. Search again {when}, or for a #hashtag. | Безкоштовні пошуки публічних дописів на сьогодні вичерпано. Шукайте знову {when\|told} або шукайте #хештег. |
+| in {hours} hours | через {hours} год |
+| allowed: {} | дозволено: {1\|told} |
+
+## With values: TikTok
+
+| English | Ukrainian |
+| --- | --- |
+| TikTok refused this (code {code}) | TikTok відхиляє цю дію (код {code}) |
+| TikTok refused it (code {code}) | TikTok відхиляє це (код {code}) |
+| TikTok refused ({code}): {message} | TikTok відхиляє це ({code}): {message\|told} |
+| TikTok asks to verify the login: {e} | TikTok просить підтвердити вхід: {e\|told} |
+| unexpected answer from TikTok: {e} | неочікувана відповідь TikTok: {e\|told} |
+| Not found: {what} | Не знайдено: {what\|told} |
+| TikTok user {:04} | Користувач TikTok {1} |
+
+## With values: WhatsApp
+
+| English | Ukrainian |
+| --- | --- |
+| Asked to join {name}: an admin has to let you in | Запит на вступ надіслано: {name}. Вас має прийняти адміністратор |
+| Group invite: {name} | Запрошення до групи: {name} |
+| This app makes no calls. The number is {number} | Ця програма не телефонує. Номер: {number} |
+| You joined {name} | Ви приєдналися: {name} |
+| The channel did not take the reaction (error {code}) | Канал не приймає реакцію (помилка {code}) |
+| The channel did not take the vote (error {code}) | Канал не приймає голос (помилка {code}) |
+| This channel takes only these reactions: {} | Цей канал приймає лише такі реакції: {1} |
+| The community was made, but without its description: {error} | Спільноту створено, але без опису: {error\|told} |
+| WhatsApp refused it for this group: {code} | WhatsApp відхиляє це для цієї групи: {code} |
+| A name has at most {NAME_MAX} characters | Ім’я має щонайбільше {NAME_MAX\|characters} |
+| An event's description has at most {ABOUT_MAX} characters | Опис події має щонайбільше {ABOUT_MAX\|characters} |
+| An event's name has 1 to {TITLE_MAX} characters | Назва події має щонайменше 1, щонайбільше {TITLE_MAX\|characters} |
+| Event: {name} | Подія: {name} |
+| WhatsApp refused the message (error {code}) | WhatsApp відхиляє повідомлення (помилка {code}) |
+| No sign of the phone with this WhatsApp account for {days} days. Open WhatsApp on it: after 14 days without it, WhatsApp logs linked devices out. | Телефон із цим обліковим записом WhatsApp не з’являвся {days\|days}. Відкрийте на ньому WhatsApp: після 14 днів без телефона WhatsApp виводить з облікового запису прив’язані пристрої. |
+| WhatsApp banned this account until {end}. | WhatsApp блокує цей обліковий запис до {end\|date}. |
+| WhatsApp restricted this account until {end}: it can’t start new chats. Chats you already have still work. | WhatsApp обмежує цей обліковий запис до {end\|date}: не можна починати нові чати. Наявні чати працюють і далі. |
+| WhatsApp restricted this account until {end}: linked devices can’t send. Use your phone until then. | WhatsApp обмежує цей обліковий запис до {end\|date}: прив’язані пристрої не можуть надсилати. До того часу користуйтеся телефоном. |
+| Sticker pack “{name}” | Набір стікерів «{name}» |
+| They are found only with their key: write "@{name} 1234", with their numbers | Цю людину можна знайти лише з її ключем: напишіть «@{name} 1234» з її цифрами |
+| the picture did not come ({}) | зображення не надійшло ({1}) |
+| an option has at most {OPTION_MAX} characters | варіант має щонайбільше {OPTION_MAX\|characters} |
+| a poll has 2 to {OPTIONS_MAX} options | опитування має щонайменше 2, щонайбільше {OPTIONS_MAX\|options} |
+| a poll's question has 1 to {QUESTION_MAX} characters | запитання має щонайменше 1, щонайбільше {QUESTION_MAX\|characters} |
+| WhatsApp gave no code for this number. Check it, or use the QR code. ({}) | WhatsApp не дає коду для цього номера. Перевірте номер або скористайтеся QR-кодом. ({1}) |
+| Time in {} | Час: {1} |
+| My contacts except {}, as set on the phone | Мої контакти, крім вибраних ({1\|number}), як задано на телефоні |
+| Only {}, as set on the phone | Лише вибрані ({1\|number}), як задано на телефоні |
+| WhatsApp takes only {LIKE} on a status | На статус WhatsApp приймає лише {LIKE} |
+
+## With values: X
+
+| English | Ukrainian |
+| --- | --- |
+| X could not be reached: {error} | Немає зв’язку з X: {error\|told} |
+| X refused this ({status}) | X відхиляє цю дію ({status}) |
+| X refused this ({status}, reason {code}) | X відхиляє цю дію ({status}, причина {code}) |
+
+## Grey lines, after "Ви" / after a name: Every network
+
+| English | Ukrainian |
+| --- | --- |
+| joined | приєдналися / приєднується |
+| left | вийшли / виходить |
+| added {} | додали {1\|people} / додає {1\|people} |
+| removed {} | вилучили {1\|people} / вилучає {1\|people} |
+| created the group | створили групу / створює групу |
+| created “{title}” | створили «{title}» / створює «{title}» |
+| changed the name to “{title}” | змінили назву на «{title}» / змінює назву на «{title}» |
+| changed the photo | змінили фото / змінює фото |
+| removed the photo | прибрали фото / прибирає фото |
+| pinned a message | закріпили повідомлення / закріплює повідомлення |
+| turned off disappearing messages | вимкнули зникомі повідомлення / вимикає зникомі повідомлення |
+| set messages to disappear after {} | увімкнули зникомі повідомлення: {1\|time} / вмикає зникомі повідомлення: {1\|time} |
+
+## Grey lines, after "Ви" / after a name: Discord
+
+| English | Ukrainian |
+| --- | --- |
+| started a call | почали дзвінок / починає дзвінок |
+| boosted the server | підтримали сервер бустом / підтримує сервер бустом |
+| boosted the server {times} times | підтримали сервер бустами ({times}) / підтримує сервер бустами ({times}) |
+| boosted the server: it is now at level 1 | підтримали сервер бустом: тепер у нього рівень 1 / підтримує сервер бустом: тепер у нього рівень 1 |
+| boosted the server: it is now at level 2 | підтримали сервер бустом: тепер у нього рівень 2 / підтримує сервер бустом: тепер у нього рівень 2 |
+| boosted the server: it is now at level 3 | підтримали сервер бустом: тепер у нього рівень 3 / підтримує сервер бустом: тепер у нього рівень 3 |
+| followed “{content}”: its news come to this channel | підписалися на «{content}»: новини надходитимуть у цей канал / підписується на «{content}»: новини надходитимуть у цей канал |
+| started the thread “{content}” | почали гілку «{content}» / починає гілку «{content}» |
+| wrote something the server’s AutoMod stopped | написали те, що зупиняє AutoMod сервера / пише те, що зупиняє AutoMod сервера |
+| subscribed to “{name}” | оформили підписку «{name}» / оформлює підписку «{name}» |
+| subscribed to a role | оформили підписку на роль / оформлює підписку на роль |
+| started the stage “{content}” | почали трибуну «{content}» / починає трибуну «{content}» |
+| ended the stage “{content}” | завершили трибуну «{content}» / завершує трибуну «{content}» |
+| is now a speaker | тепер серед доповідачів / тепер серед доповідачів |
+| changed the stage’s topic to “{content}” | змінили тему трибуни на «{content}» / змінює тему трибуни на «{content}» |
+| upgraded an app of the server | оформили платну версію застосунку сервера / оформлює платну версію застосунку сервера |
+| paused invites or DMs in the server | призупинили запрошення або особисті повідомлення на сервері / призупиняє запрошення або особисті повідомлення на сервері |
+| let invites and DMs work again in the server | відновили запрошення й особисті повідомлення на сервері / відновлює запрошення й особисті повідомлення на сервері |
+| reported a raid on the server | повідомили про рейд на сервер / повідомляє про рейд на сервер |
+| said that the raid on the server was none | повідомили, що рейду на сервер не було / повідомляє, що рейду на сервер не було |
+| bought something in the server’s shop | купили щось у магазині сервера / купує щось у магазині сервера |
+
+## Grey lines, after "Ви" / after a name: Signal
+
+| English | Ukrainian |
+| --- | --- |
+| let only admins write | дозволили писати лише адміністраторам / дозволяє писати лише адміністраторам |
+| let everyone write | дозволили писати всім / дозволяє писати всім |
+| made {name} an admin | зробили адміністратором {name\|people} / робить адміністратором {name\|people} |
+| made {name} no longer an admin | забрали права адміністратора: {name\|names} / забирає права адміністратора: {name\|names} |
+| ended the poll “{}” | завершили опитування «{1}» / завершує опитування «{1}» |
+| changed the group's description | змінили опис групи / змінює опис групи |
+| removed the group's description | прибрали опис групи / прибирає опис групи |
+| invited {who} | запросили {who\|people} / запрошує {who\|people} |
+| declined the invitation | відхилили запрошення / відхиляє запрошення |
+| took back an invitation | відкликали запрошення / відкликає запрошення |
+| asked to join | попросилися до групи / проситься до групи |
+| no longer asks to join | більше не проситеся до групи / більше не проситься до групи |
+| turned down {who}, who asked to join | відхилили запит на вступ: {who\|names} / відхиляє запит на вступ: {who\|names} |
+| let {who} change what the group is called | дозволили змінювати дані групи: {who\|told} / дозволяє змінювати дані групи: {who\|told} |
+| let {} add people | дозволили додавати людей: {1\|told} / дозволяє додавати людей: {1\|told} |
+| turned on the group's link | увімкнули посилання на групу / вмикає посилання на групу |
+| turned on the group's link, with admins' approval | увімкнули посилання на групу зі схваленням адміністраторів / вмикає посилання на групу зі схваленням адміністраторів |
+| turned off the group's link | вимкнули посилання на групу / вимикає посилання на групу |
+| made a new link for the group | створили нове посилання на групу / створює нове посилання на групу |
+| ended the group | закрили групу назавжди / закриває групу назавжди |
+
+## Grey lines, after "Ви" / after a name: Telegram
+
+| English | Ukrainian |
+| --- | --- |
+| joined Telegram | приєдналися до Telegram / тепер у Telegram |
+| changed the wallpaper | змінили шпалери / змінює шпалери |
+| changed the chat's theme | змінили тему чату / змінює тему чату |
+| turned off saving and forwarding here | заборонили зберігати й пересилати звідси / забороняє зберігати й пересилати звідси |
+| allowed saving and forwarding here | дозволили зберігати й пересилати звідси / дозволяє зберігати й пересилати звідси |
+| boosted the group {} | підтримали групу бустом {1\|count} / підтримує групу бустом {1\|count} |
+| created the topic “{}” | створили тему «{1}» / створює тему «{1}» |
+| changed the topic's icon | змінили значок теми / змінює значок теми |
+| changed the topic's name to “{}” | змінили назву теми на «{1}» / змінює назву теми на «{1}» |
+| closed the topic | закрили тему / закриває тему |
+| reopened the topic | знову відкрили тему / знову відкриває тему |
+| hid the topic | приховали тему / приховує тему |
+| showed the topic again | знову показали тему / знову показує тему |
+| started a group call | почали груповий дзвінок / починає груповий дзвінок |
+| scheduled a video chat | запланували відеочат / планує відеочат |
+| started a video chat | почали відеочат / починає відеочат |
+| invited people to the video chat | запросили людей у відеочат / запрошує людей у відеочат |
+| took a screenshot | зробили знімок екрана / робить знімок екрана |
+| scored {} | набрали очок: {1} / набирає очок: {1} |
+| added “{}” to the poll | додали «{1}» до опитування / додає «{1}» до опитування |
+| removed “{}” from the poll | прибрали «{1}» з опитування / прибирає «{1}» з опитування |
+| ticked tasks in the checklist | позначили завдання у списку / позначає завдання у списку |
+| added tasks to the checklist | додали завдання до списку / додає завдання до списку |
+| suggested a profile photo | запропонували фото профілю / пропонує фото профілю |
+| suggested adding a birthday | запропонували додати день народження / пропонує додати день народження |
+| sent a gift | надіслали подарунок / надсилає подарунок |
+| gave Telegram Premium as a gift | подарували Telegram Premium / дарує Telegram Premium |
+| gave Telegram Stars as a gift | подарували Telegram Stars / дарує Telegram Stars |
+| started a giveaway | почали розіграш / починає розіграш |
+
+## Grey lines, after "Ви" / after a name: WhatsApp
+
+| English | Ukrainian |
+| --- | --- |
+| made {} an admin | зробили адміністратором {1\|people} / робить адміністратором {1\|people} |
+| made {} no longer an admin | забрали права адміністратора: {1\|names} / забирає права адміністратора: {1\|names} |
+| changed the group description | змінили опис групи / змінює опис групи |
+| removed the group description | прибрали опис групи / прибирає опис групи |
+| let only admins change the group | дозволили змінювати групу лише адміністраторам / дозволяє змінювати групу лише адміністраторам |
+| let everyone change the group | дозволили змінювати групу всім / дозволяє змінювати групу всім |
+| let admins approve who joins | увімкнули схвалення нових учасників / вмикає схвалення нових учасників |
+| let people join without approval | вимкнули схвалення нових учасників / вимикає схвалення нових учасників |
+| reset the invite link | скинули посилання-запрошення / скидає посилання-запрошення |
+| put this group into a community | додали цю групу до спільноти / додає цю групу до спільноти |
+| took this group out of its community | вилучили цю групу зі спільноти / вилучає цю групу зі спільноти |
+
+## What admins did: Telegram
+
+| English | Ukrainian |
+| --- | --- |
+| edited a message | редагує повідомлення |
+| deleted a message | видаляє повідомлення |
+| pinned a message | закріплює повідомлення |
+| unpinned a message | відкріплює повідомлення |
+| ended a poll | завершує опитування |
+| joined | приєднується |
+| joined by an invite link | приєднується за посиланням-запрошенням |
+| was let in | проходить схвалення і приєднується |
+| added {} | додає {1\|people} |
+| left | виходить |
+| made {} the owner | робить власником {1\|people} |
+| changed what {} may do as an admin | змінює права адміністратора: {1\|names} |
+| made {} an admin | робить адміністратором {1\|people} |
+| took {}'s admin rights | забирає права адміністратора: {1\|names} |
+| banned {} | блокує {1\|people} |
+| restricted {} | обмежує {1\|people} |
+| took {} off the banned | розблоковує {1\|people} |
+| lifted {}'s restrictions | знімає обмеження: {1\|names} |
+| removed {} | вилучає {1\|people} |
+| changed what {} may do | змінює дозволи: {1\|names} |
+| removed {}'s tag | прибирає позначку: {1\|names} |
+| changed {{}}'s tag to “{}” | змінює позначку на «{2}»: {1\|names} |
+| changed the reactions | змінює реакції |
+| changed the description | змінює опис |
+| changed the linked chat | змінює пов’язаний чат |
+| turned auto-delete off | вимикає автовидалення |
+| set messages to go after {} | вмикає автовидалення повідомлень: {1\|time} |
+| changed what members may do | змінює дозволи учасників |
+| removed the photo | прибирає фото |
+| changed the photo | змінює фото |
+| turned slow mode off | вимикає повільний режим |
+| set slow mode to {} | вмикає повільний режим: {1\|time} |
+| changed the name to “{}” | змінює назву на «{1}» |
+| changed the public link | змінює публічне посилання |
+| turned on {what} | вмикає {what\|told} |
+| turned off {what} | вимикає {what\|told} |
+| changed an invite link | змінює посилання-запрошення |
+| ended an invite link | скасовує посилання-запрошення |
+| deleted an invite link | видаляє посилання-запрошення |
+| started a video chat | починає відеочат |
+| ended the video chat | завершує відеочат |
+| made the topic “{}” | створює тему «{1}» |
+| changed the topic “{}” | змінює тему «{1}» |
+| closed the topic “{}” | закриває тему «{1}» |
+| opened the topic “{}” | відкриває тему «{1}» |
+| deleted the topic “{}” | видаляє тему «{1}» |
+| changed the pinned topics | змінює закріплені теми |
+| changed the settings | змінює налаштування |
+
+## What admins did: Discord
+
+| English | Ukrainian |
+| --- | --- |
+| changed the server's settings | змінює налаштування сервера |
+| made {} | створює {1\|channel} |
+| renamed #{} to #{} | перейменовує #{1} на #{2} |
+| turned slow mode off in {} | вимикає повільний режим у {1\|channel} |
+| set slow mode of {seconds} seconds in {} | вмикає повільний режим ({seconds} с) у {1\|channel} |
+| changed {} | змінює {1\|channel} |
+| deleted {} | видаляє {1\|channel} |
+| changed who may do what in {} | змінює права в {1\|channel} |
+| removed those who had been away | вилучає тих, хто давно не заходить |
+| removed {count} who had been away | вилучає тих, хто давно не заходить ({count}) |
+| lifted the ban on {} | розблоковує {1\|people} |
+| silenced {} for a time | тимчасово забороняє писати: {1\|names} |
+| let {} write again | знову дозволяє писати: {1\|names} |
+| changed their name here | змінює своє ім’я тут |
+| changed the name of {} here | змінює ім’я тут: {1\|names} |
+| gave {} the role {given} | надає роль {given\|quoted}: {1\|names} |
+| took the role {taken} from {} | забирає роль {taken\|quoted}: {1\|names} |
+| gave {} the role {given} for {taken} | надає роль {given\|quoted} замість {taken\|quoted}: {1\|names} |
+| changed the roles of {} | змінює ролі: {1\|names} |
+| moved {} to {} | переміщує людей ({1\|number}) у {2\|channel} |
+| ended the call for {} | завершує дзвінок для інших ({1\|number}) |
+| added the bot {} | додає бота {1\|people} |
+| made the role{} | створює роль{1\|quoted} |
+| changed the role{} | змінює роль{1\|quoted} |
+| deleted the role{} | видаляє роль{1\|quoted} |
+| made an invite | створює запрошення |
+| changed an invite | змінює запрошення |
+| ended an invite | скасовує запрошення |
+| made the webhook{} | створює вебхук{1\|quoted} |
+| changed the webhook{} | змінює вебхук{1\|quoted} |
+| deleted the webhook{} | видаляє вебхук{1\|quoted} |
+| added the emoji{} | додає емодзі{1\|quoted} |
+| renamed the emoji{} | перейменовує емодзі{1\|quoted} |
+| deleted the emoji{} | видаляє емодзі{1\|quoted} |
+| deleted {} of {} in {} | видаляє повідомлення ({1\|number}) у {3\|channel}, автор: {2\|names} |
+| deleted {} in {} | видаляє повідомлення ({1\|number}) у {2\|channel} |
+| pinned a message of {} in {} | закріплює повідомлення в {2\|channel}, автор: {1\|names} |
+| unpinned a message of {} in {} | відкріплює повідомлення в {2\|channel}, автор: {1\|names} |
+| added an integration | додає інтеграцію |
+| changed an integration | змінює інтеграцію |
+| removed an integration | прибирає інтеграцію |
+| opened a stage | відкриває трибуну |
+| changed a stage | змінює трибуну |
+| closed a stage | закриває трибуну |
+| added the sticker{} | додає стікер{1\|quoted} |
+| changed the sticker{} | змінює стікер{1\|quoted} |
+| deleted the sticker{} | видаляє стікер{1\|quoted} |
+| planned the event{} | планує подію{1\|quoted} |
+| changed the event{} | змінює подію{1\|quoted} |
+| called off the event{} | скасовує подію{1\|quoted} |
+| started the thread {} | починає гілку {1\|channel} |
+| changed the thread {} | змінює гілку {1\|channel} |
+| deleted the thread {} | видаляє гілку {1\|channel} |
+| changed who may use a bot's commands | змінює, хто може користуватися командами бота |
+| added the sound{} | додає звук{1\|quoted} |
+| changed the sound{} | змінює звук{1\|quoted} |
+| deleted the sound{} | видаляє звук{1\|quoted} |
+| made the AutoMod rule{} | створює правило AutoMod{1\|quoted} |
+| changed the AutoMod rule{} | змінює правило AutoMod{1\|quoted} |
+| deleted the AutoMod rule{} | видаляє правило AutoMod{1\|quoted} |
+| (AutoMod) had a message held back in {} | (AutoMod): повідомлення затримано в {1\|channel} |
+| (AutoMod) had a message reported in {} | (AutoMod): на повідомлення поскаржено в {1\|channel} |
+| was silenced by AutoMod for a time | тимчасово не може писати через AutoMod |
+| was put aside by AutoMod | під карантином AutoMod |
+| changed what newcomers are asked | змінює запитання для новачків |
+| changed the server's guide | змінює путівник сервера |
+| changed the status of {} | змінює статус {1\|channel} |
+| changed what newcomers have to accept | змінює умови для новачків |
+| changed the server's profile | змінює профіль сервера |
+| changed something this app has no words for | змінює щось, для чого ця програма не має слів |
+
+## Parts of those sentences
+
+| English | Ukrainian |
+| --- | --- |
+| someone | хтось |
+| a poll | опитування |
+| people | люди |
+| a chat | чат |
+| a bot | бот |
+| later | пізніше |
+| in an hour | через годину |
+| topics | теми |
+| signatures | підписи |
+| the protection of content | захист вмісту |
+| only admins | лише адміністратори |
+| every member | усі учасники |
+| a channel | каналі |
+| a whole number | ціле число |
+| yes or no | yes або no |
+| a person, as @name | людина, як @name |
+| a channel, which works only in Discord's own app | канал, а це працює лише в самій програмі Discord |
+| a role, which works only in Discord's own app | роль, а це працює лише в самій програмі Discord |
+| a number | число |
+| a file, which works only in Discord's own app | файл, а це працює лише в самій програмі Discord |
+| the members of 1 group | учасники 1 групи |
+| allowed: bots | дозволено: боти |
+| not allowed: bots | не дозволено: боти |
+| allowed: Premium accounts | дозволено: облікові записи з Premium |
+| not allowed: contacts | не дозволено: контакти |
+| one more rule | ще одне правило |
+| call | дзвінок |
+| video call | відеодзвінок |
+| characters | {count} символ / {count} символи / {count} символів / {count} символу |
+| options | {count} варіант / {count} варіанти / {count} варіантів / {count} варіанта |
+| days | {count} день / {count} дні / {count} днів / {count} дня |
+| Star | {count} зірка / {count} зірки / {count} зірок |
+| time | {count} раз / {count} рази / {count} разів / {count} раза |
+| You | Ви |
+| Someone | Хтось |
+| you##whom | вас |
+| someone##whom | когось |
+| several##whom | кількох людей |
+| you | ви |
+| someone | хтось |
+| several | кілька людей |
+| and | {first} і {last} |
+| more | {first} та ще {count} |

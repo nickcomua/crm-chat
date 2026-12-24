@@ -547,6 +547,16 @@ const markOf = (button: MessageButton): string => {
   }
 }
 
+/** What a button says: a bot's own words, but for an event's answers and a
+ *  menu without a name. */
+const wordsOn = (line: ChatLine, { text, does }: MessageButton): string => {
+  if (line.extras?.card?.kind === 'Event') {
+    const mark = text.startsWith('✓ ') ? '✓ ' : ''
+    return `${mark}${told(text.slice(mark.length))}`
+  }
+  return text === 'Choose…' && does._tag === 'Unavailable' ? told(text) : text
+}
+
 /** The buttons under a message. */
 export const buttonsUnder = (
   model: Model,
@@ -590,7 +600,7 @@ export const buttonsUnder = (
                 .children(
                   h.span
                     .class('block truncate')
-                    .children(...emojiText(button.text, h)),
+                    .children(...emojiText(wordsOn(line, button), h)),
                   mark === ''
                     ? null
                     : h.span

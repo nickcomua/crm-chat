@@ -341,7 +341,13 @@ fn changed_role(was: &ChatMemberStatus, now: &ChatMemberStatus) -> &'static str 
 /// What a log's line says after the name; `{}` is [`about`]'s name.
 fn action_words(action: &ChatEventAction) -> String {
     use ChatEventAction as E;
-    let on = |on: bool, what: &str| format!("turned {} {what}", if on { "on" } else { "off" });
+    let on = |on: bool, what: &str| {
+        if on {
+            format!("turned on {what}")
+        } else {
+            format!("turned off {what}")
+        }
+    };
     match action {
         E::ChatEventMessageEdited(_) => "edited a message".into(),
         E::ChatEventMessageDeleted(_) => "deleted a message".into(),
@@ -403,15 +409,12 @@ fn action_words(action: &ChatEventAction) -> String {
         E::ChatEventForumTopicEdited(event) => {
             format!("changed the topic “{}”", event.new_topic_info.name)
         }
-        E::ChatEventForumTopicToggleIsClosed(event) => format!(
-            "{} the topic “{}”",
-            if event.topic_info.is_closed {
-                "closed"
-            } else {
-                "opened"
-            },
-            event.topic_info.name
-        ),
+        E::ChatEventForumTopicToggleIsClosed(event) if event.topic_info.is_closed => {
+            format!("closed the topic “{}”", event.topic_info.name)
+        }
+        E::ChatEventForumTopicToggleIsClosed(event) => {
+            format!("opened the topic “{}”", event.topic_info.name)
+        }
         E::ChatEventForumTopicDeleted(event) => {
             format!("deleted the topic “{}”", event.topic_info.name)
         }
