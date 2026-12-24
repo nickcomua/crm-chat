@@ -47,7 +47,7 @@ test('a server is made with its name, and none without', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
     s.given(seeded)
-      .send(Message.OpenedRoom({ view: 'forum', chatId: '' }))
+      .send(Message.OpenedRoom({ view: 'forum', chatId: '', accountId: 'd' }))
       .send(Message.SubmittedRoom())
     expect(calls(s)).toEqual([])
     s.send(Message.EditedRoomField({ name: 'title', value: 'Den' }))
@@ -77,15 +77,14 @@ const asked = (owner: boolean): Model =>
 
 test('a server goes after a question that names it, and only by its owner', () =>
   Effect.gen(function* () {
-    const question = HtmlLocator.text('Delete Den with all its topics', {
-      exact: false,
-    })
+    const panel = HtmlLocator.role('dialog', { name: 'Delete server' })
     const yes = HtmlLocator.role('button', { name: 'Delete server' })
     const mine = yield* HtmlScene.make(App, {})
     mine.given(asked(true))
-    mine.expect(question).toExist()
+    mine.expect(panel).toHaveText(/Delete Den with all its topics/)
     mine.expect(yes).toExist()
     const theirs = yield* HtmlScene.make(App, {})
     theirs.given(asked(false))
+    theirs.expect(panel).toExist()
     theirs.expect(yes).toBeAbsent()
   }).pipe(Effect.scoped, Effect.runSync))

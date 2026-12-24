@@ -4825,7 +4825,7 @@ export const update = AppDef.update({
       const left =
         Option.exists(
           $.model.maybeOpenChatId,
-          open => baseChatId(open) === chatId,
+          open => Topics.baseChatId(open) === chatId,
         ) || Option.exists($.model.profile, ({ chatId: id }) => id === chatId)
       const closed = left
         ? $.evolve({
