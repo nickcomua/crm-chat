@@ -22,6 +22,7 @@ use std::time::Duration;
 use base64::Engine;
 use crm_chat_core as core;
 use crm_chat_network::renewal;
+use crm_chat_network::Ghosts;
 use tokio::sync::{mpsc, watch, Notify};
 
 use crate::model::{self, ChatKind, Connection, LoginStep, MediaKind, Update};
@@ -62,6 +63,8 @@ pub struct Accounts {
     hidden: AtomicBool,
     /// Counts what happened in any account (`news`).
     news: Arc<watch::Sender<u64>>,
+    /// Where ghost mode is on (`Network::ghosts`).
+    pub(crate) ghosts: Ghosts,
 }
 
 /// One open account: the client, and what the page has not fetched yet.
@@ -842,6 +845,7 @@ impl Accounts {
             renewed: tokio::sync::Mutex::new(HashMap::new()),
             hidden: AtomicBool::new(false),
             news: Arc::new(watch::Sender::new(1)),
+            ghosts: Ghosts::default(),
         }
     }
 
@@ -1405,6 +1409,19 @@ impl Accounts {
         chat_id: &str,
         message_ids: &[String],
     ) -> Result<(), String> {
+        let telling = self.read_now(id, chat_id, message_ids);
+        self.ghosts
+            .during(id, chat_id, telling)
+            .await
+            .unwrap_or(Ok(()))
+    }
+
+    async fn read_now(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+    ) -> Result<(), String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
         live.whatsapp
@@ -1483,6 +1500,19 @@ impl Accounts {
         chat_id: &str,
         action: core::Activity,
     ) -> Result<(), String> {
+        let telling = self.type_now(id, chat_id, action);
+        self.ghosts
+            .during(id, chat_id, telling)
+            .await
+            .unwrap_or(Ok(()))
+    }
+
+    async fn type_now(
+        &self,
+        id: &str,
+        chat_id: &str,
+        action: core::Activity,
+    ) -> Result<(), String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
         let activity = match action {
@@ -1525,6 +1555,14 @@ impl Accounts {
 
     /// Marks a whole chat read, or unread.
     pub async fn set_chat_read(&self, id: &str, chat_id: &str, read: bool) -> Result<(), String> {
+        let telling = self.chat_read_now(id, chat_id, read);
+        self.ghosts
+            .during(id, chat_id, telling)
+            .await
+            .unwrap_or(Ok(()))
+    }
+
+    async fn chat_read_now(&self, id: &str, chat_id: &str, read: bool) -> Result<(), String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
         live.whatsapp
@@ -1567,6 +1605,14 @@ impl Accounts {
         chat_id: &str,
         message_id: &str,
     ) -> Result<(), String> {
+        let telling = self.played_now(id, chat_id, message_id);
+        self.ghosts
+            .during(id, chat_id, telling)
+            .await
+            .unwrap_or(Ok(()))
+    }
+
+    async fn played_now(&self, id: &str, chat_id: &str, message_id: &str) -> Result<(), String> {
         let live = self.live(id).await?;
         live.whatsapp
             .mark_played(local(id, chat_id)?, message_id)
@@ -2280,6 +2326,39 @@ mod tests {
 
     fn state(state: core::Connection) -> Vec<core::LiveEvent> {
         vec![core::LiveEvent::Connection { state }]
+    }
+
+    /// Whatever tells the other side something waits for the account first,
+    /// and is over once ghost mode comes on; without that each goes on to
+    /// WhatsApp, which is not connected here.
+    #[tokio::test]
+    async fn what_waits_to_be_told_goes_by_ghost_mode() {
+        let root = root();
+        let (accounts, live) = open(&root).await;
+        let chat = "a:15552223333@s.whatsapp.net";
+        let read = ["m1".to_owned()];
+        for on in [false, true] {
+            accounts.ghosts.set("a", Arc::new(|_| false));
+            let held = accounts.open.lock().await;
+            let turned = async {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                accounts.ghosts.set("a", Arc::new(move |_| on));
+                tokio::task::yield_now().await;
+                drop(held);
+            };
+            let told = tokio::join!(
+                accounts.mark_read("a", chat, &read),
+                accounts.chat_action("a", chat, core::Activity::Typing),
+                accounts.open_content("a", chat, "m1"),
+                accounts.set_chat_read("a", chat, true),
+                turned,
+            );
+            let told = [told.0, told.1, told.2, told.3];
+            assert!(told.iter().all(|one| one.is_ok() == on), "{told:?}");
+        }
+        accounts.close().await;
+        drop(live);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[tokio::test]

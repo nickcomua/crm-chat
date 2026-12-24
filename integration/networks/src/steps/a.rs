@@ -1344,7 +1344,10 @@ pub async fn opens_link(w: &mut World, a: Args, which: Link) -> Result<()> {
         Link::Public => links.public,
         // The newest post's link now: a configured one names the newest
         // only until something else is posted.
-        Link::Post => newest_post_link(w, a.text(0)).await.or(links.post),
+        Link::Post => match newest_post_link(w, a.text(0)).await.or(links.post) {
+            Some(link) => Some(link),
+            None => numbered_post_link(w, links.public.as_deref()).await,
+        },
         Link::Invite => links.invite,
         Link::Broken => Some(w.run.config.broken_invite(joining.link_hosts())),
     }
@@ -1356,6 +1359,19 @@ pub async fn opens_link(w: &mut World, a: Args, which: Link) -> Result<()> {
             .map_err(|error| error.to_string()),
     );
     Ok(())
+}
+
+/// On WhatsApp a post's link is the channel's with the post's number, which is
+/// its id for whoever reads the channel.
+async fn numbered_post_link(w: &World, public: Option<&str>) -> Option<String> {
+    let public = public.filter(|_| w.run.network == "whatsapp")?;
+    let opened = w.a.joining()?.open_link(&w.aid, public).await.ok()?;
+    let LinkTarget::Chat { chat, .. } = opened else {
+        return None;
+    };
+    let newest = w.a.messages(&w.aid, &chat.id, None).await.ok()?.pop()?;
+    newest.id.parse::<u64>().ok()?;
+    Some(format!("{public}/{}", newest.id))
 }
 
 /// The link to the newest post of B's channel `alias`, as B's network

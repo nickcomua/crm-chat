@@ -24,6 +24,7 @@ use sha2::Sha256;
 
 use crate::convert::BASE64;
 use crate::folders;
+use crate::rules;
 use crate::wire;
 
 /// The fields of a manifest that change with a write.
@@ -128,6 +129,9 @@ impl Vault {
         let key = manifest_key(&self.key, sealed.version);
         let bytes = open(&key, &sealed.value).ok_or_else(unreadable)?;
         let read = ManifestRecord::decode(&*bytes).map_err(|_| unreadable())?;
+        // Device 1 is the phone.
+        let (version, device) = (read.version, read.source_device);
+        tracing::info!("the shared list has version {version}, written by device {device}");
         Ok(Some(Manifest { read, bytes }))
     }
 
@@ -138,6 +142,22 @@ impl Vault {
         manifest: &Manifest,
         ids: &[Vec<u8>],
     ) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+        let all = self.all_records(manifest, ids).await?.into_iter();
+        let open = all.filter_map(|(id, record)| {
+            if record.is_none() {
+                tracing::warn!("a record of the account could not be read");
+            }
+            Some((id, record?))
+        });
+        Ok(open.collect())
+    }
+
+    /// The same, with `None` for one that does not open.
+    pub async fn all_records(
+        &self,
+        manifest: &Manifest,
+        ids: &[Vec<u8>],
+    ) -> Result<Vec<(Vec<u8>, Option<Vec<u8>>)>> {
         let mut records = Vec::with_capacity(ids.len());
         for ids in ids.chunks(CHUNK) {
             let wanted = ReadOperation {
@@ -148,10 +168,8 @@ impl Vault {
             let items = StorageItems::decode(&*body).map_err(|_| unreadable())?;
             for item in items.items {
                 let key = item_key(&self.key, &item.key, &manifest.read.record_ikm);
-                match open(&key, &item.value) {
-                    Some(bytes) => records.push((item.key, bytes)),
-                    None => tracing::warn!("a record of the account could not be read"),
-                }
+                let bytes = open(&key, &item.value);
+                records.push((item.key, bytes));
             }
         }
         Ok(records)
@@ -165,6 +183,7 @@ impl Vault {
         records: &[Write],
         device: u32,
     ) -> Result<Option<u64>> {
+        may_write()?;
         let write = operation(&self.key, manifest, records, device);
         let write = write.ok_or_else(unreadable)?;
         let version = write.manifest.as_ref().map_or(0, |list| list.version);
@@ -176,6 +195,16 @@ impl Vault {
             _ => Ok(Some(version)),
         }
     }
+}
+
+/// A test build is told so to only read what the devices share, and to leave
+/// the profile alone.
+pub fn may_write() -> Result<()> {
+    #[cfg(any(test, feature = "testing"))]
+    if std::env::var_os("CRM_SIGNAL_READ_ONLY").is_some() {
+        return Err(Error::new("This test only reads"));
+    }
+    Ok(())
 }
 
 /// The write that puts each record under its new id, in the place of its
@@ -209,6 +238,12 @@ fn operation(
     }
     let list = wire::set_number(&list, VERSION, version)?;
     let list = wire::set_number(&list, DEVICE, device.into())?;
+    let now = ManifestRecord::decode(&*list).ok()?;
+    let broken = rules::newly(&rules::of_list(&manifest.read), &rules::of_list(&now));
+    if !broken.is_empty() {
+        tracing::warn!("a write to the shared list was held back: {broken:?}");
+        return None;
+    }
     Some(WriteOperation {
         manifest: Some(StorageManifest {
             version,
@@ -273,10 +308,11 @@ mod tests {
                 raw: vec![raw; 16],
                 r#type: 1,
             };
+            let account = Identifier { r#type: 4, ..id(3) };
             let read = ManifestRecord {
                 version: 41,
                 source_device: 1,
-                identifiers: vec![id(1), id(2)],
+                identifiers: vec![id(1), id(2), account.clone()],
                 record_ikm: secret.clone(),
             };
             let manifest = Manifest {
@@ -303,7 +339,7 @@ mod tests {
             let list = list.expect("the library reads it");
             assert_eq!((list.version, list.source_device), (42, 3));
             let folder = Identifier { r#type: 8, ..id(8) };
-            assert_eq!(list.identifiers, [id(2), id(9), folder]);
+            assert_eq!(list.identifiers, [id(2), account, id(9), folder]);
             assert_eq!(write.insert_item.len(), 2);
             let item = &write.insert_item[0];
             let read = StorageService::decrypt_item(&theirs, item, Some(&secret));
@@ -315,7 +351,9 @@ mod tests {
                 Some(bytes.clone())
             );
             // A record that is not listed is not written over.
-            assert!(operation(&key, &manifest, &[change(Some(3), 9)], 3).is_none());
+            assert!(operation(&key, &manifest, &[change(Some(7), 9)], 3).is_none());
+            // Nor one under an id that is taken.
+            assert!(operation(&key, &manifest, &[change(Some(1), 2)], 3).is_none());
         }
     }
 }

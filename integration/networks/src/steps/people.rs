@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
-use crm_chat_core::{ChatKind, Person, PersonAction, Relation, SendOptions};
+use crm_chat_core::{ChatKind, Person, PersonAction, Relation, Role, SendOptions};
 use crm_chat_network::{Network, People};
 
 use super::Args;
@@ -415,6 +415,11 @@ pub async fn b_leaves_group(w: &mut World, a: Args) -> Result<()> {
 pub async fn leaves_group(w: &mut World, a: Args) -> Result<()> {
     let alias = a.text(0).to_owned();
     let chat = ChatRef::Group(alias.clone());
+    if w.run.network == "signal" && w.made_groups.contains(&alias) {
+        // On Signal a group's only admin names another one before leaving.
+        let rights = Vec::new();
+        super::rooms::set_role(w, &chat, Role::Admin { rights }).await?;
+    }
     let id = w.a_chat(&chat).await?;
     let admin =
         w.a.group_admin()

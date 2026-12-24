@@ -199,7 +199,23 @@ struct Slot {
 /// Taken by one call at a time.
 type Turn = std::sync::Arc<tokio::sync::Mutex<()>>;
 
+/// How long something the other side is told waits for a connection being
+/// made (the app has just started, or an answer from a notification).
+const CONNECTING: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Waits up to `limit` for a connection; answers whether one stands.
+async fn stands(connected: impl Fn() -> bool, limit: std::time::Duration) -> bool {
+    let look = async {
+        while !connected() {
+            rt::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    };
+    connected() || rt::timeout(limit, look).await.is_ok()
+}
+
 struct Shared {
+    /// Where ghost mode is on, for what is told late.
+    ghosts: crm_chat_network::Ghosts,
     slots: Mutex<std::collections::HashMap<i32, Slot>>,
     ids: Mutex<std::collections::HashMap<String, i32>>,
     /// Each logged-in client's own user id, for telling Saved Messages apart.
@@ -280,6 +296,7 @@ struct Shared {
 impl Shared {
     fn new() -> Self {
         Self {
+            ghosts: crm_chat_network::Ghosts::default(),
             slots: Mutex::new(std::collections::HashMap::new()),
             standings: Mutex::default(),
             people: service::People::default(),
@@ -1186,13 +1203,15 @@ impl Client {
         let td_message_id = message_id
             .parse::<i64>()
             .map_err(|_| "bad message id".to_owned())?;
-        functions::open_message_content(td_chat_id, td_message_id, client_id)
-            .await
-            .map_err(public_error)
+        let opened = functions::open_message_content(td_chat_id, td_message_id, client_id);
+        let telling = async { opened.await.map_err(public_error) };
+        let told = self.telling(id, chat_id, client_id, telling);
+        told.await.map(drop)
     }
 
     /// Opens secret media: Telegram starts its self-destruct timer. The copy
     /// is saved first, so this client keeps it after Telegram destroys it.
+    /// Where ghost mode came on meanwhile it is only kept.
     pub async fn open_secret(
         &self,
         id: &str,
@@ -1207,9 +1226,12 @@ impl Client {
         let mut kept = kept::keep(&self.root, id, td_chat_id, td_message_id, client_id)
             .await?
             .ok_or("message has no secret media")?;
-        functions::open_message_content(td_chat_id, td_message_id, client_id)
-            .await
-            .map_err(public_error)?;
+        let opened = functions::open_message_content(td_chat_id, td_message_id, client_id);
+        let telling = async { opened.await.map_err(public_error) };
+        let told = self.telling(id, chat_id, client_id, telling);
+        if told.await?.is_none() {
+            return self.keep(id, chat_id, message_id).await;
+        }
         // Report the timer as TDLib now runs it.
         if let Ok(enums::Message::Message(fresh)) =
             functions::get_message(td_chat_id, td_message_id, client_id).await
@@ -1471,19 +1493,17 @@ impl Client {
         if ids.is_empty() {
             return Ok(());
         }
-        ids.extend(threads::answered(chat_id, td_chat_id, &ids, client_id).await);
-        if threads::source_of(chat_id).is_none() {
-            ids.extend(schedule::went_out(td_chat_id, &ids, client_id).await);
-        }
-        functions::view_messages(
-            td_chat_id,
-            ids,
-            threads::source_of(chat_id),
-            true,
-            client_id,
-        )
-        .await
-        .map_err(public_error)
+        let telling = async {
+            ids.extend(threads::answered(chat_id, td_chat_id, &ids, client_id).await);
+            if threads::source_of(chat_id).is_none() {
+                ids.extend(schedule::went_out(td_chat_id, &ids, client_id).await);
+            }
+            let source = threads::source_of(chat_id);
+            let viewed = functions::view_messages(td_chat_id, ids, source, true, client_id);
+            viewed.await.map_err(public_error)
+        };
+        let told = self.telling(id, chat_id, client_id, telling);
+        told.await.map(drop)
     }
 
     /// The logged-in user: their Telegram user id and display name.
@@ -1590,6 +1610,42 @@ impl Client {
             Phase::WaitPhone | Phase::Closed => Connection::LoggedOut,
             _ => Connection::Connecting,
         })
+    }
+
+    /// Where ghost mode is on (`Network::ghosts`).
+    pub fn ghosts(&self) -> &crm_chat_network::Ghosts {
+        &self.shared.ghosts
+    }
+
+    /// Tells the other side something in a chat (read, played, opened), or
+    /// nothing once ghost mode comes on there. Only over a connection that
+    /// stands: TDLib keeps what it is given without one, over restarts of
+    /// the app too, tells it whenever it connects again, and takes nothing
+    /// back. Whoever asked hears that it was not told, and asks again.
+    async fn telling<T>(
+        &self,
+        id: &str,
+        chat_id: &str,
+        client_id: i32,
+        telling: impl std::future::Future<Output = Result<T, String>>,
+    ) -> Result<Option<T>, String> {
+        let connected = || self.connected(client_id);
+        let told = self.shared.ghosts.during(id, chat_id, async {
+            if !stands(connected, CONNECTING).await {
+                return Err("Telegram is not connected".to_owned());
+            }
+            telling.await
+        });
+        told.await.transpose()
+    }
+
+    /// Whether what this client sends goes out now.
+    fn connected(&self, client_id: i32) -> bool {
+        let connection = self.shared.connection.lock().expect("connection");
+        matches!(
+            connection.get(&client_id),
+            Some(Connection::Ready | Connection::Updating)
+        )
     }
 
     fn ready_client(&self, id: &str) -> Result<i32, String> {
@@ -2595,6 +2651,18 @@ fn content_text(content: MessageContent) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Nothing the other side sees is handed to TDLib without a connection.
+    #[tokio::test]
+    async fn what_the_other_side_sees_waits_for_a_connection() {
+        use std::time::Duration;
+        let soon = Duration::from_millis(300);
+        assert!(super::stands(|| true, soon).await);
+        assert!(!super::stands(|| false, soon).await);
+        let looks = std::cell::Cell::new(0);
+        let later = || looks.replace(looks.get() + 1) > 1;
+        assert!(super::stands(later, Duration::from_secs(5)).await);
+    }
+
     use super::{
         apply_authorization, apply_parameter_response, apply_refreshed_phase, chat_kind,
         chat_tdlib_id, content_text, database_root_from, phase_from_authorization, public_error,

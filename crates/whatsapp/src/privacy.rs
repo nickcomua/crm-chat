@@ -75,7 +75,11 @@ fn setting(
     setting.audience = audience(value)?;
     setting.choices = match key {
         PrivacyKey::ReadReceipts => vec![Everyone, Nobody],
-        PrivacyKey::Calls | PrivacyKey::Messages => vec![Everyone, Contacts],
+        // WhatsApp takes "nobody" for groups without an error and does not
+        // keep it (seen live, 2026-12-24).
+        PrivacyKey::Calls | PrivacyKey::Messages | PrivacyKey::Groups => {
+            vec![Everyone, Contacts]
+        }
         _ => vec![Everyone, Contacts, Nobody],
     };
     match key {
@@ -134,7 +138,7 @@ impl WhatsApp {
             .find(|(known, _)| *known == key)
             .ok_or_else(unknown)?;
         let client = self.ready_client().await?;
-        let mut all = client.fetch_privacy_settings().await.map_err(wa_error)?;
+        let all = client.fetch_privacy_settings().await.map_err(wa_error)?;
         let now = setting(&all, key, category).ok_or_else(unknown)?;
         // As it is already: said again it would end the exceptions.
         if now.audience == rule.audience {
@@ -150,6 +154,22 @@ impl WhatsApp {
             .set_privacy_setting(category.clone(), wanted.clone())
             .await
             .map_err(wa_error)?;
+        // It may take a choice without an error and not keep it.
+        let mut kept = None;
+        for wait in [0, 2] {
+            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+            let all = client.fetch_privacy_settings().await.map_err(wa_error)?;
+            kept = setting(&all, key, category);
+            if kept.as_ref().map(|one| one.audience) == Some(rule.audience) {
+                break;
+            }
+        }
+        let set = kept.ok_or_else(unknown)?;
+        if set.audience != rule.audience {
+            return Err(Error::Unsupported(
+                "WhatsApp did not keep that choice".into(),
+            ));
+        }
         if key == PrivacyKey::ReadReceipts {
             // The library reads this when it connects, and would send
             // receipts until the next time.
@@ -160,12 +180,7 @@ impl WhatsApp {
             .await;
             kept.flush().await.map_err(wa_error)?;
         }
-        for one in &mut all.settings {
-            if one.category == *category {
-                one.value = wanted.clone();
-            }
-        }
-        setting(&all, key, category).ok_or_else(unknown)
+        Ok(set)
     }
 
     /// Those the account blocked, the last one first.
@@ -281,6 +296,13 @@ mod tests {
             online(Value::Contacts, Value::All),
             (Everyone, vec![Everyone, Contacts])
         );
+    }
+
+    #[test]
+    fn nobody_is_not_offered_for_groups_as_whatsapp_does_not_keep_it() {
+        let all = told(&[(Category::GroupAdd, Value::All)]);
+        let groups = setting(&all, PrivacyKey::Groups, &Category::GroupAdd).unwrap();
+        assert_eq!(groups.choices, vec![Audience::Everyone, Audience::Contacts]);
     }
 
     #[test]

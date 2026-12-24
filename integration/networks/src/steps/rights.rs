@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use anyhow::{anyhow, ensure, Context as _, Result};
-use crm_chat_core::{AdminRight, MemberRight, Role, SendOptions, WriteRule};
+use crm_chat_core::{AdminRight, MemberRight, Message, Role, SendOptions, Sending, WriteRule};
 use crm_chat_network::Moderation;
 
 use super::Args;
@@ -100,6 +100,13 @@ pub async fn slow(w: &mut World, a: Args) -> Result<()> {
     })
 }
 
+/// Whether a message was not taken: said at once, or shown in its row.
+pub(super) fn refused<E>(sent: std::result::Result<Message, E>) -> bool {
+    sent.map_or(true, |message| {
+        matches!(message.sending, Some(Sending::Failed { .. }))
+    })
+}
+
 pub async fn cannot_write(w: &mut World, a: Args) -> Result<()> {
     let chat = ChatRef::Group(a.text(0).to_owned());
     eventually!(a.bound(), {
@@ -112,9 +119,21 @@ pub async fn cannot_write(w: &mut World, a: Args) -> Result<()> {
     let row = w.row_of(&id).await?;
     ensure!(row.closed.is_some(), "the chat's row says A may write");
     let sent =
-        w.a.send_message(&w.aid, &id, "refused", None, &SendOptions::default())
-            .await;
-    ensure!(sent.is_err(), "the network took a message all the same");
+        w.a.send_message(
+            &w.aid,
+            &id,
+            &w.tag("refused"),
+            None,
+            &SendOptions::default(),
+        )
+        .await;
+    ensure!(refused(sent), "the network took a message all the same");
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let came = w.b_messages(&chat).await?;
+    ensure!(
+        !came.iter().any(|message| w.is(&message.text, "refused")),
+        "B has the message A may not write"
+    );
     Ok(())
 }
 

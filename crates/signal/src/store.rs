@@ -11,6 +11,7 @@ use std::path::Path;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 
+use base64::Engine as _;
 use chrono::{DateTime, TimeZone, Utc};
 use crm_chat_network::async_trait;
 use presage::libsignal_service::content::{Content, ContentBody, Metadata};
@@ -44,6 +45,8 @@ use presage::AvatarBytes;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+
+use crate::convert::BASE64;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -273,6 +276,48 @@ impl SignalStore {
         Self(Table::on(Connection::open_in_memory().expect("memory")).expect("table"))
     }
 
+    /// One with a login in it, whose profile key is all ones.
+    #[cfg(test)]
+    pub fn registered(uuid: Uuid) -> Self {
+        let store = Self::in_memory();
+        let phone = presage::libsignal_service::prelude::phonenumber::parse(None, "+15550100");
+        let data = serde_json::json!({
+            "signal_servers": "Production",
+            "device_name": "test",
+            "phone_number": phone.expect("a number"),
+            "uuid": uuid,
+            "password": "not a password",
+            "device_id": 2,
+            "registration_id": 7,
+            "pni_registration_id": 8,
+            "profile_key": BASE64.encode([1; 32]),
+        });
+        store
+            .0
+            .put_json(STATE, REGISTRATION, &data)
+            .expect("written");
+        store
+    }
+
+    /// Makes this the account's own profile key; whether it was another.
+    /// presage has no way to change it, so it is changed where it is kept.
+    pub fn take_own_key(&self, key: [u8; 32]) -> Result<bool> {
+        let Some(mut data) = self.0.get_json::<serde_json::Value>(STATE, REGISTRATION)? else {
+            return Ok(false);
+        };
+        let new = serde_json::Value::from(BASE64.encode(key));
+        if data.get("profile_key") == Some(&new) {
+            return Ok(false);
+        }
+        data["profile_key"] = new;
+        // Never leaves a login behind that cannot be read. From its bytes, as
+        // it is read later: presage's keys cannot be read from a `Value`.
+        let data = serde_json::to_vec(&data).map_err(unreadable)?;
+        serde_json::from_slice::<RegistrationData>(&data).map_err(unreadable)?;
+        self.0.put(STATE, REGISTRATION, &data)?;
+        Ok(true)
+    }
+
     /// People whose safety number changed since this was last asked.
     pub fn changed(&self) -> Vec<String> {
         std::mem::take(&mut *self.0.changed.lock().unwrap_or_else(|e| e.into_inner()))
@@ -298,8 +343,19 @@ impl SignalStore {
 impl StateStore for SignalStore {
     type StateStoreError = Error;
 
+    /// Without the second registration id, which is not for presage to have:
+    /// with it, presage writes the settings of the whole account anew each
+    /// time it connects. That takes away the registration lock, lets anybody
+    /// find the account by its number, and names the profile key this device
+    /// has, old or not. A linked device has no business there; without the id
+    /// presage logs an error and goes on. What this device can do is told by
+    /// `Worker::tell_abilities`.
     async fn load_registration_data(&self) -> Result<Option<RegistrationData>> {
-        self.0.get_json(STATE, REGISTRATION)
+        let mut data: Option<RegistrationData> = self.0.get_json(STATE, REGISTRATION)?;
+        if let Some(data) = &mut data {
+            data.pni_registration_id = None;
+        }
+        Ok(data)
     }
 
     async fn set_aci_identity_key_pair(&self, pair: IdentityKeyPair) -> Result<()> {
@@ -1233,9 +1289,6 @@ impl ProtocolStore for Keys {}
 mod tests {
     use std::time::SystemTime;
 
-    use base64::engine::general_purpose::STANDARD as BASE64;
-    use base64::Engine as _;
-    use presage::libsignal_service::prelude::phonenumber;
     use presage::libsignal_service::protocol::{
         kem, message_decrypt, message_encrypt, process_prekey_bundle, CiphertextMessage, KeyPair,
         PreKeyBundle, Timestamp,
@@ -1251,22 +1304,10 @@ mod tests {
 
     impl Person {
         async fn new(number: u128) -> Self {
-            let store = SignalStore::in_memory();
             let uuid = Uuid::from_u128(number);
+            let store = SignalStore::registered(uuid);
             let pair = IdentityKeyPair::generate(&mut rand::rng());
             store.set_aci_identity_key_pair(pair).await.unwrap();
-            let phone = phonenumber::parse(None, "+15550100").unwrap();
-            let data = serde_json::json!({
-                "signal_servers": "Production",
-                "device_name": "test",
-                "phone_number": phone,
-                "uuid": uuid,
-                "password": "not a password",
-                "device_id": 2,
-                "registration_id": 7,
-                "profile_key": BASE64.encode([1; 32]),
-            });
-            store.0.put_json(STATE, REGISTRATION, &data).unwrap();
             let address = ProtocolAddress::new(uuid.to_string(), DeviceId::new(2).unwrap());
             Self { store, address }
         }
@@ -1453,6 +1494,22 @@ mod tests {
             .await
             .unwrap();
         assert!(keys.get_pre_key(1.into()).await.is_err());
+    }
+
+    /// With the id, presage would write the settings of the whole account.
+    #[tokio::test]
+    async fn presage_does_not_get_the_id_it_writes_the_account_with() {
+        let bob = Person::new(2).await;
+        for key in [[1; 32], [9; 32]] {
+            bob.store.take_own_key(key).unwrap();
+            let data = bob.store.load_registration_data().await.unwrap().unwrap();
+            assert_eq!(data.pni_registration_id, None);
+            // The keys still go by it.
+            let keys = bob.store.pni_protocol_store();
+            assert_eq!(keys.get_local_registration_id().await.unwrap(), 8);
+            let keys = bob.store.aci_protocol_store();
+            assert_eq!(keys.get_local_registration_id().await.unwrap(), 7);
+        }
     }
 
     #[tokio::test]

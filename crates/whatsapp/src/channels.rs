@@ -25,7 +25,9 @@ use whatsapp_rust::wacore::iq::mex_operations::fetch_newsletter_directory_search
 use whatsapp_rust::wacore::types::events::NewsletterLiveUpdate;
 use whatsapp_rust::wacore::types::message::EditAttribute;
 use whatsapp_rust::waproto::whatsapp as wa;
-use whatsapp_rust::{NewsletterError, NewsletterMessage, NewsletterMetadata, NewsletterRole};
+use whatsapp_rust::{
+    NewsletterError, NewsletterMessage, NewsletterMetadata, NewsletterRole, NewsletterState,
+};
 
 use crate::live::{self, chat_update};
 use crate::model::Receipt;
@@ -148,7 +150,10 @@ pub(crate) fn keep(
     let (mut chat, new) = db.ensure_chat(&id, ChatKind::Channel)?;
     let before = chat.clone();
     let was = db.room(&id)?.1;
-    chat.title.clone_from(&channel.name);
+    // The answer to joining names no channel.
+    if !channel.name.is_empty() {
+        chat.title.clone_from(&channel.name);
+    }
     if let Some(muted) = channel.muted {
         chat.muted_until = if muted { -1 } else { 0 };
     }
@@ -164,14 +169,15 @@ pub(crate) fn keep(
 }
 
 /// The channels this account followed, now that `followed` are all of them:
-/// one left on the phone is in no list here either.
+/// one left on the phone is in no list here either, nor is one its
+/// owner deleted, which WhatsApp may go on naming.
 pub(crate) fn keep_followed(
     db: &Db<'_>,
     followed: &[NewsletterMetadata],
 ) -> rusqlite::Result<Vec<Update>> {
     let mut updates = Vec::new();
     let mut listed = Vec::new();
-    for channel in followed {
+    for channel in followed.iter().filter(|channel| !deleted(&channel.state)) {
         let place = match place_of(channel.role.as_ref()) {
             // It is in the list of those followed.
             Place::Out => Place::Member,
@@ -287,6 +293,20 @@ fn changed(
         text,
         entities,
     }))
+}
+
+/// Why a channel WhatsApp still names has nothing to open: a deleted one
+/// keeps its name and its link.
+fn why_closed(state: &NewsletterState) -> Option<&'static str> {
+    match state {
+        NewsletterState::Suspended => Some("WhatsApp has suspended this channel."),
+        state if deleted(state) => Some("This channel was deleted."),
+        _ => None,
+    }
+}
+
+fn deleted(state: &NewsletterState) -> bool {
+    matches!(state, NewsletterState::Other(state) if state.eq_ignore_ascii_case("deleted"))
 }
 
 /// A post was taken down: one's own goes, another's stays marked deleted.
@@ -838,6 +858,13 @@ impl WhatsApp {
             place => place,
         };
         let id = self.keep_channel(&joined, place)?;
+        // Joining tells no name: one not looked into before is asked about.
+        if self.chat(&id)?.title.is_empty() {
+            match client.newsletter().get_metadata(&jid).await {
+                Ok(channel) => drop(self.keep_channel(&channel, place)?),
+                Err(error) => log::warn!("whatsapp: a joined channel's name: {error}"),
+            }
+        }
         self.chat(&id)
     }
 
@@ -1185,6 +1212,11 @@ impl Accounts {
             }
             Err(error) => return Err(error.to_string()),
         };
+        if let Some(reason) = why_closed(&channel.state) {
+            return Ok(Some(LinkTarget::Notice {
+                reason: reason.into(),
+            }));
+        }
         let place = place_of(channel.role.as_ref());
         let opened = async {
             let chat_id = whatsapp.keep_channel(&channel, place)?;
@@ -1388,13 +1420,23 @@ mod tests {
     }
 
     #[test]
+    fn a_deleted_channel_opens_nothing() {
+        let deleted = NewsletterState::Other("DELETED".to_owned());
+        assert_eq!(why_closed(&deleted), Some("This channel was deleted."));
+        assert!(why_closed(&NewsletterState::Suspended).is_some());
+        assert_eq!(why_closed(&NewsletterState::Active), None);
+        let new = NewsletterState::Other("QUIET".to_owned());
+        assert_eq!(why_closed(&new), None);
+    }
+
+    #[test]
     fn a_channel_looked_into_is_in_no_list() {
         let channel = NewsletterMetadata::builder()
             .jid(ids::parse(CHAT).unwrap())
             .name("News".to_owned())
             .subscriber_count(9)
             .verification(whatsapp_rust::NewsletterVerification::Unverified)
-            .state(whatsapp_rust::NewsletterState::Active)
+            .state(NewsletterState::Active)
             .build();
         Store::memory()
             .write(|db| {
@@ -1407,6 +1449,17 @@ mod tests {
                 assert_eq!(shown.closed, Some(core::Closed::AdminsOnly));
                 keep(db, &channel, Place::Admin)?;
                 assert_eq!(view::chat(db, &row)?.closed, None);
+                // As joining answers: with no name.
+                let mut joined = channel.clone();
+                joined.name = String::new();
+                keep(db, &joined, Place::Member)?;
+                assert_eq!(db.chat(CHAT)?.unwrap().title, "News");
+                // Deleted by its owner, and named by WhatsApp all the same.
+                joined.state = NewsletterState::Other("DELETED".to_owned());
+                let told = keep_followed(db, &[joined])?;
+                assert!(matches!(&told[..], [Update::ChatRemoved { .. }]));
+                keep_followed(db, std::slice::from_ref(&channel))?;
+                assert!(db.chat(CHAT)?.is_some());
                 // Left on the phone.
                 let told = keep_followed(db, &[])?;
                 assert!(matches!(&told[..], [Update::ChatRemoved { .. }]));

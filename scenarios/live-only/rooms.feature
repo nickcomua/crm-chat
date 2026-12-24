@@ -44,7 +44,7 @@ Feature: Looking after groups, channels and folders, on the network itself
     Then that channel has the badge "Verified"
     And channels like that channel are named
 
-  @needs:groupAdmin @needs:members @needs:profile
+  @needs:groupAdmin @needs:members @needs:profile @needs:presence
   Scenario: A group says how many are online in it
     Given A has the group "Own group" of its own with B in it
     When B comes online
@@ -113,3 +113,26 @@ Feature: Looking after groups, channels and folders, on the network itself
     Then the topic "Quiet" in the forum "Own forum" is muted, and the forum is not
     When A gives the topic "Quiet" in the forum "Own forum" an icon
     Then the topic "Quiet" in the forum "Own forum" has that icon
+
+  @only:whatsapp @needs:join
+  Scenario: Any emoji goes under a post of a public channel
+    When A opens the link to the channel "Test channel"
+    And A joins the channel "Test channel"
+    And A gives the newest post of the channel "Test channel" the reaction "🦔"
+    Then the newest post of the channel "Test channel" has the reaction "🦔" for A and B
+    When A leaves the channel "Test channel"
+    Then the channel "Test channel" is not in the chat list
+
+  # At a restart the test build reads the account's shared list anew, so the
+  # last look shows what Signal has.
+  @only:signal @needs:groupAdmin @needs:mute
+  Scenario: A group made just now is muted for the whole account
+    Given A has the group "Just made" of its own with B in it
+    When A mutes the group "Just made"
+    Then the group "Just made" is muted
+    When 60 seconds pass
+    And A restarts the app
+    And 10 seconds pass
+    Then the group "Just made" is muted
+    When A unmutes the group "Just made"
+    Then the group "Just made" is not muted

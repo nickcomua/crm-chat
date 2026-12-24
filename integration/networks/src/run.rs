@@ -48,7 +48,7 @@ fn only_elsewhere(tags: &[&String], network: &str) -> Option<String> {
         .filter_map(|tag| tag.trim_start_matches('@').strip_prefix("only:"))
         .peekable();
     let first = *named.peek()?;
-    (!named.any(|name| name == network)).then(|| format!("{first}'s test hooks"))
+    (!named.any(|name| name == network)).then(|| format!("{first} alone"))
 }
 
 /// A scenario not run, and the capabilities it lacked.

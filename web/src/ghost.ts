@@ -53,6 +53,8 @@ export type GhostModel = {
   readonly threads: Readonly<Record<string, { readonly chatId?: string }>>
   readonly addressBook: {
     readonly book: { readonly people: ReadonlyArray<Joined> }
+    /** The book was read once since the page started. */
+    readonly loaded?: boolean
   }
 }
 
@@ -87,6 +89,16 @@ export const ghostWith = (
       : 'General'
 }
 
+/**
+ * Whether a chat may be with a person ghost mode is always on with: the book,
+ * which says who is joined with whom, is not read yet since the page started.
+ * Until it is, nobody is told anything; the open chat is read then
+ * (addressBookView.ts).
+ */
+const mayBeAlways = (model: GhostModel): boolean =>
+  model.addressBook.loaded === false &&
+  Object.values(model.settings.ghostPeople ?? {}).includes('Always')
+
 /** Which switch has ghost mode on for a chat; `undefined`: it is off. */
 export const ghostWhy = (
   model: GhostModel,
@@ -111,7 +123,9 @@ export const ghostWhy = (
     ? 'person'
     : choice === 'General' && ghost
       ? 'everywhere'
-      : undefined
+      : choice === 'General' && mayBeAlways(model)
+        ? 'person'
+        : undefined
 }
 
 /** Whether ghost mode is on for a chat. */
@@ -285,7 +299,14 @@ export const withHidden = <S extends GhostSettings>(
 export const ghostSubscriptions = (
   model: Online & { readonly fixturePreview: boolean },
 ) => {
-  if (model.fixturePreview || model.accounts.length === 0) {
+  if (
+    model.fixturePreview ||
+    model.accounts.length === 0 ||
+    // Whose chats a person's switch is for is not known yet: the shell has
+    // the rules it kept until then.
+    (model.addressBook.loaded === false &&
+      Object.keys(model.settings.ghostPeople ?? {}).length > 0)
+  ) {
     return []
   }
   const args = {

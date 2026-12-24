@@ -7,7 +7,7 @@ use std::sync::Mutex as StdMutex;
 
 use prost::Message as _;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use super::live::Pace;
 use super::state::{page_id, Step};
@@ -45,6 +45,8 @@ struct TikTok {
     inbox_says_out: AtomicBool,
     page_says_out: AtomicBool,
     photos: AtomicUsize,
+    /// While true, a photo's answer stays on its way.
+    slow: watch::Sender<bool>,
     socket: StdMutex<Option<mpsc::UnboundedSender<Event>>>,
 }
 
@@ -99,6 +101,7 @@ impl TikTok {
             inbox_says_out: AtomicBool::new(false),
             page_says_out: AtomicBool::new(false),
             photos: AtomicUsize::new(0),
+            slow: watch::Sender::new(false),
             socket: StdMutex::new(None),
         });
         let serving = tiktok.clone();
@@ -136,6 +139,10 @@ impl TikTok {
             return None;
         }
         let (extra, answer) = self.reply(&path, &read[head..head + length])?;
+        if path.starts_with("/photo/") {
+            let mut slow = self.slow.subscribe();
+            slow.wait_for(|slow| !slow).await.ok()?;
+        }
         let head = format!(
             "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n{extra}\r\n",
             answer.len()
@@ -795,6 +802,29 @@ async fn a_photo_keeps_its_own_file_after_a_restart() {
 }
 
 #[tokio::test]
+async fn a_file_that_comes_late_does_not_bring_a_removed_account_back() {
+    let tiktok = TikTok::start(Vec::new()).await;
+    *tiktok.messages.lock().unwrap() = vec![photo(1, &tiktok.address)];
+    let root = tiktok.saved();
+    let accounts = tiktok.accounts(&root.0);
+    ready(&accounts).await;
+    let messages = accounts.messages("a", PAGE_CHAT, None).await.unwrap();
+    let file = messages[0].media.as_ref().unwrap().file_id;
+    tiktok.slow.send_replace(true);
+    let (read, ()) = tokio::join!(accounts.file_path("a", file), async {
+        while tiktok.photos.load(Ordering::Relaxed) == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        accounts.logout("a").await.unwrap();
+        assert!(!root.0.join("a").exists());
+        tiktok.slow.send_replace(false);
+    });
+    assert!(read.is_err());
+    assert_eq!(tiktok.photos.load(Ordering::Relaxed), 1);
+    assert!(!root.0.join("a").exists(), "the account came back");
+}
+
+#[tokio::test]
 async fn reactions_reads_and_deletes() {
     let tiktok = TikTok::start(vec![body(1, BO, "hi"), body(2, ME, "yo")]).await;
     let root = tiktok.saved();
@@ -849,6 +879,8 @@ async fn a_removed_account_leaves_nothing() {
     ready(&accounts).await;
     accounts.logout("a").await.unwrap();
     a_while().await;
+    // Nor does what is still being written bring its folder back.
+    assert!(crate::session::write_private(&root.0.join("a"), "state.json", b"{}").is_err());
     assert!(!root.0.join("a").exists());
     assert!(accounts.load_account("a").await.is_err());
     assert!(accounts.logout("../a").await.is_err());
@@ -987,5 +1019,28 @@ async fn a_login_of_the_same_user_renews_the_account() {
     new.me.user_id = "7".into();
     new.save(&root.0.join("c")).unwrap();
     assert_eq!(accounts.renew("c").await, Ok(None));
+    accounts.close().await;
+}
+
+#[tokio::test]
+async fn a_read_that_waits_goes_by_ghost_mode() {
+    let tiktok = TikTok::start(vec![body(1, BO, "hi"), body(2, ME, "yo")]).await;
+    let root = tiktok.saved();
+    let accounts = tiktok.accounts(&root.0);
+    ready(&accounts).await;
+    let read = ["t1".to_owned()];
+    for (on, told) in [(true, 0), (false, 1)] {
+        accounts.ghosts.set("a", Arc::new(|_| false));
+        let held = accounts.open.lock().await;
+        let turned = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            accounts.ghosts.set("a", Arc::new(move |_| on));
+            tokio::task::yield_now().await;
+            drop(held);
+        };
+        let (marked, ()) = tokio::join!(accounts.mark_read("a", PAGE_CHAT, &read), turned);
+        marked.unwrap();
+        assert_eq!(tiktok.asked(2002), told);
+    }
     accounts.close().await;
 }

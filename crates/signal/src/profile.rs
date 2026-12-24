@@ -19,6 +19,7 @@ use presage::libsignal_service::protocol::Aci;
 use presage::libsignal_service::push_service::{
     AttachmentV2UploadAttributes, HttpAuthOverride, PushService,
 };
+use presage::libsignal_service::websocket::account::DeviceCapabilities;
 use presage::libsignal_service::websocket::profile::SignalServiceProfile;
 use presage::libsignal_service::zkgroup;
 use presage::store::{ContentsStore, StateStore};
@@ -30,6 +31,7 @@ use crate::client::{say, Worker, PROFILE_WAIT};
 use crate::convert::BASE64;
 use crate::groups::not_read;
 use crate::phone;
+use crate::vault;
 use crate::wire;
 
 /// Signal's apps take a first and a last name of this many bytes.
@@ -149,7 +151,7 @@ async fn ask(
     service: &PushService,
     method: Method,
     path: &str,
-    body: Option<&Write>,
+    body: Option<Vec<u8>>,
 ) -> Result<Vec<u8>> {
     let asked = service.request(
         method,
@@ -158,12 +160,24 @@ async fn ask(
     );
     let mut asked = asked.map_err(failed)?;
     if let Some(body) = body {
-        let body = serde_json::to_vec(body).map_err(failed)?;
         asked = asked.header("Content-Type", "application/json").body(body);
     }
     let answer = asked.send().await.map_err(failed)?;
     let answer = answer.error_for_status().map_err(failed)?;
     Ok(answer.bytes().await.map_err(failed)?.to_vec())
+}
+
+/// What this device can do, as presage would tell it with the settings of the
+/// whole account.
+fn abilities() -> DeviceCapabilities {
+    DeviceCapabilities {
+        storage: true,
+        transfer: false,
+        attachment_backfill: false,
+        spqr: true,
+        profiles_v2: false,
+        username_change_sync_message: true,
+    }
 }
 
 /// The name of a profile without one.
@@ -175,8 +189,26 @@ fn nameless() -> ProfileName<String> {
 }
 
 impl Worker {
+    /// Tells Signal what this device can do, and nothing about the account.
+    pub(crate) async fn tell_abilities(&self) -> std::convert::Infallible {
+        let told = async {
+            let body = serde_json::to_vec(&abilities()).map_err(failed)?;
+            let service = self.service().await?;
+            let path = "/v1/devices/capabilities";
+            ask(&service, Method::PUT, path, Some(body)).await
+        };
+        if told.await.is_err() {
+            tracing::warn!("Signal was not told what this device can do");
+        }
+        std::future::pending().await
+    }
+
     pub(crate) async fn change_profile(&self, change: Change) -> Result<()> {
         let me = Aci::from(self.me);
+        vault::may_write()?;
+        // Signal still gives the profile for an old key. Written with it, that
+        // one would be the current one again, against the phone.
+        self.own_credential().await?;
         let key = self.own_key().await?;
         let mut service = self.service().await?;
         let path = format!(
@@ -186,12 +218,16 @@ impl Worker {
         );
         let kept = ask(&service, Method::GET, &path, None).await?;
         let kept: Kept = serde_json::from_slice(&kept).map_err(failed)?;
+        if kept.name.as_deref().is_none_or(str::is_empty) {
+            return Err(failed("the present one could not be read. Try again later"));
+        }
         let picture = match &change {
             Change::Picture(Some(picture)) => Some(lock(&key, picture)?),
             _ => None,
         };
         let write = write(&key, me, kept, &change)?;
-        let answer = ask(&service, Method::PUT, "/v1/profile", Some(&write)).await?;
+        let write = serde_json::to_vec(&write).map_err(failed)?;
+        let answer = ask(&service, Method::PUT, "/v1/profile", Some(write)).await?;
         if let Some(picture) = picture {
             let form: AttachmentV2UploadAttributes =
                 serde_json::from_slice(&answer).map_err(failed)?;

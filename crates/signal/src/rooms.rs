@@ -11,7 +11,8 @@ use std::time::Duration;
 use crm_chat_account_kit::model::Chat;
 use crm_chat_account_kit::rooms::Invite;
 use crm_chat_core::{
-    ChatKind, Closed, GroupRules, InviteInfo, MemberRight, Role as PageRole, WriteRule,
+    ChatKind, Closed, GroupRules, InviteInfo, MemberRight, Role as PageRole, ServiceEvent,
+    WriteRule,
 };
 use crm_chat_network::{Error, Result};
 use presage::libsignal_service::configuration::{ServiceConfiguration, SignalServers};
@@ -36,6 +37,7 @@ use presage::store::{ContentsStore, Thread};
 use crate::client::Worker;
 use crate::convert::chat_id;
 use crate::groups::{operations, refused};
+use crate::lines;
 
 /// Signal's own limits, in characters.
 pub(crate) const TITLE: usize = 32;
@@ -328,7 +330,7 @@ impl Worker {
     /// where they gave this account no profile key.
     async fn credential_of(&self, who: Aci) -> Option<ExpiringProfileKeyCredential> {
         let key = self.store.profile_key(&who.into()).await.ok().flatten()?;
-        self.credential(who, key).await.ok()
+        self.credential(who, key).await.ok().flatten()
     }
 
     /// Tells someone who is not in the group (now) of a change.
@@ -359,7 +361,7 @@ impl Worker {
             return Err(Error::new("A group needs a name"));
         }
         let me = Aci::from(self.me);
-        let own = self.credential(me, self.own_key().await?).await?;
+        let own = self.own_credential().await?;
         let mut people = Vec::new();
         for member in members {
             let who = person(member)?;
@@ -407,7 +409,15 @@ impl Worker {
         let thread = Thread::Group(key);
         self.open_chat(&thread)?;
         self.made(&chat_id(&thread)).await?;
-        self.announce(&thread).await;
+        let time = self.announce(&thread).await;
+        let (chat, title) = (chat_id(&thread), String::new());
+        lines::tell(
+            &self.hub,
+            &chat,
+            time,
+            self.me,
+            ServiceEvent::Created { title },
+        )?;
         for one in people.iter().filter(|one| one.credential.is_none()) {
             if let ServiceId::Aci(who) = one.service_id {
                 self.tell_outside(key, who, None).await;
@@ -493,6 +503,37 @@ impl Worker {
         };
         self.hub.keep(&kept, &format!("{} {told}", group.version))?;
         Ok(group.announcements_only)
+    }
+
+    /// What `who` did to make `group` of the group last seen here.
+    pub(crate) async fn new_in(
+        &self,
+        key: [u8; 32],
+        chat: &str,
+        group: &presage::model::groups::Group,
+        who: Uuid,
+    ) -> Vec<ServiceEvent> {
+        let Some(before) = lines::seen(&self.hub, chat) else {
+            return Vec::new();
+        };
+        let now = lines::Seen::from(group);
+        let mut events = before.until(&now, who, &|who| self.name(who));
+        if events.is_empty() && before.just_before(&now) {
+            let silenced = self.silenced(key, before.version, now.version);
+            let silenced = tokio::time::timeout(crate::client::PROFILE_WAIT, silenced).await;
+            events.extend(silenced.ok().flatten().map(lines::silenced));
+        }
+        events
+    }
+
+    /// Whether only admins write since version `now`, where that is what is
+    /// new in it. `None` also where it is not known how it was before.
+    pub(crate) async fn silenced(&self, key: [u8; 32], before: u32, now: u32) -> Option<bool> {
+        let before = self.known_to_announce(key, before)?;
+        // Keeps what it reads by its version, which may be a later one.
+        self.announces(key).await.ok()?;
+        self.known_to_announce(key, now)
+            .filter(|now| *now != before)
     }
 
     /// The same, where that version was read before.
@@ -674,8 +715,7 @@ impl Worker {
             AccessRequired::Administrator => true,
             _ => return Err(Error::new("This invite link does not work any more")),
         };
-        let me = Aci::from(self.me);
-        let own = self.credential(me, self.own_key().await?).await?;
+        let own = self.own_credential().await?;
         let config = ServiceConfiguration::from(SignalServers::Production);
         let server = config.zkgroup_server_public_params;
         let operations = operations(&key);
@@ -724,6 +764,7 @@ pub(crate) fn fitting(text: &str, most: usize, what: &str) -> Result<String> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crm_chat_core::Sender;
     use presage::libsignal_service::groups_v2::{Member, PendingMember};
     use presage::libsignal_service::prelude::ProfileKey;
 
@@ -841,6 +882,45 @@ pub(crate) mod tests {
         assert_eq!(fitting(" Team ", TITLE, "It"), Ok("Team".into()));
         assert!(fitting(&"é".repeat(33), TITLE, "It").is_err());
         assert!(fitting(&"é".repeat(32), TITLE, "It").is_ok());
+    }
+
+    #[test]
+    fn who_let_this_account_in_is_told_by_the_version_that_did() {
+        let (ann, me) = (Uuid::from(who(1)), Uuid::from(who(2)));
+        let mut group = group();
+        group.version = 5;
+        group.members[1].joined_at_version = 4;
+        let group = presage::model::groups::Group::from(group);
+        let added = ServiceEvent::Added {
+            who: vec![Sender {
+                id: me.to_string(),
+                name: String::new(),
+            }],
+        };
+        assert_eq!(lines::let_in(&group, 4, ann, me), Some(added));
+        assert_eq!(
+            lines::let_in(&group, 4, me, me),
+            Some(ServiceEvent::Joined),
+            "by a link, on another device"
+        );
+        assert_eq!(lines::let_in(&group, 5, ann, me), None, "a later change");
+        assert_eq!(lines::let_in(&group, 4, me, ann), None, "someone else");
+    }
+
+    #[tokio::test]
+    async fn who_may_write_is_told_only_where_it_changed() {
+        let dir = std::env::temp_dir().join(format!("crm-signal-silenced-{}", std::process::id()));
+        let me = Uuid::from(who(2));
+        let hub = crm_chat_account_kit::Hub::for_test("signal", &dir, &me.to_string());
+        let store = crate::store::SignalStore::in_memory();
+        store.save_group(KEY, group()).await.expect("kept");
+        let worker = Worker::new(&dir, store, hub.expect("a hub"), me);
+        // Nothing is known of the version before: nothing is asked.
+        assert_eq!(worker.silenced(KEY, 0, 1).await, None);
+        let kept = format!("announces/{}", chat_id(&Thread::Group(KEY)));
+        worker.hub.keep(&kept, "1 yes").expect("kept");
+        assert_eq!(worker.silenced(KEY, 1, 1).await, None, "as before");
+        std::fs::remove_dir_all(&dir).expect("removed");
     }
 
     #[tokio::test]

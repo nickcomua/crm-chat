@@ -25,6 +25,7 @@ use std::time::Duration;
 use base64::Engine;
 use crm_chat_core as core;
 use crm_chat_network::renewal;
+use crm_chat_network::Ghosts;
 use tokio::sync::Mutex;
 
 use crate::web::{Browser, Jar};
@@ -62,6 +63,8 @@ pub struct Accounts {
     open: Mutex<HashMap<String, Arc<Live>>>,
     /// Logins are taken in one at a time (`finish_login`).
     adopting: Mutex<()>,
+    /// Where ghost mode is on (`Network::ghosts`).
+    pub(crate) ghosts: Ghosts,
 }
 
 /// An account id as the page makes them (a UUID): letters, digits, `-` and
@@ -116,6 +119,7 @@ impl Accounts {
             site: Arc::new(site),
             open: Mutex::new(HashMap::new()),
             adopting: Mutex::new(()),
+            ghosts: Ghosts::default(),
         }
     }
 
@@ -508,6 +512,19 @@ impl Accounts {
 
     /// Tells TikTok the chat is read up to the newest of these messages.
     pub async fn mark_read(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+    ) -> Result<(), String> {
+        let telling = self.read_now(id, chat_id, message_ids);
+        self.ghosts
+            .during(id, chat_id, telling)
+            .await
+            .unwrap_or(Ok(()))
+    }
+
+    async fn read_now(
         &self,
         id: &str,
         chat_id: &str,
