@@ -995,7 +995,7 @@ impl WhatsApp {
                 let Some(mut row) = db.chat(chat_id)? else {
                     return Ok((Vec::new(), None, None));
                 };
-                let mut by_sender: Vec<(String, Vec<String>)> = Vec::new();
+                let mut told = Vec::new();
                 for id in message_ids {
                     let Some(message) = db.message(chat_id, id)? else {
                         continue;
@@ -1004,14 +1004,9 @@ impl WhatsApp {
                     if message.from_me || message.body.is_empty() {
                         continue;
                     }
-                    match by_sender
-                        .iter_mut()
-                        .find(|(sender, _)| *sender == message.sender)
-                    {
-                        Some((_, ids)) => ids.push(message.id),
-                        None => by_sender.push((message.sender, vec![message.id])),
-                    }
+                    told.push((message.sender, message.ts, message.id));
                 }
+                let by_sender = newest_first(told);
                 row.unread = 0;
                 row.marked_unread = false;
                 db.put_chat(&row)?;
@@ -1644,6 +1639,26 @@ fn parse_chat(chat_id: &str) -> Result<Jid, Error> {
     ids::parse(chat_id).ok_or_else(|| Error::NoChat(chat_id.to_owned()))
 }
 
+/// What read receipts name: per sender the messages, the newest first.
+///
+/// A receipt goes by the id of its first message, and of two by one id that
+/// come soon after each other WhatsApp confirms both and passes on only the
+/// first (seen live 2026-12-24). The page marks all it has loaded each time,
+/// so with the oldest first the reading of what came last would get lost.
+fn newest_first(mut read: Vec<(String, i64, String)>) -> Vec<(String, Vec<String>)> {
+    // Of two in one second the later one in the page's order.
+    read.reverse();
+    read.sort_by_key(|(_, ts, _)| std::cmp::Reverse(*ts));
+    let mut by_sender: Vec<(String, Vec<String>)> = Vec::new();
+    for (sender, _, id) in read {
+        match by_sender.iter_mut().find(|(known, _)| *known == sender) {
+            Some((_, ids)) => ids.push(id),
+            None => by_sender.push((sender, vec![id])),
+        }
+    }
+    by_sender
+}
+
 /// A file name for downloaded media: a document's own name (made safe),
 /// else the message id with the type's extension.
 /// A name as part of a file's name.
@@ -1771,6 +1786,22 @@ fn actions_on(row: &MessageRow, now: i64) -> crm_chat_core::MessageActions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Another message read is another receipt: by its first id.
+    #[test]
+    fn a_read_receipt_names_the_newest_message_first() {
+        let read = |ids: &[(&str, i64, &str)]| {
+            let named = |(who, ts, id): &(&str, i64, &str)| (who.to_string(), *ts, id.to_string());
+            newest_first(ids.iter().map(named).collect())
+        };
+        let page = [("a", 1, "1"), ("b", 2, "2"), ("a", 3, "3"), ("a", 3, "4")];
+        let of = |who: &str, ids: &[&str]| {
+            let ids = ids.iter().map(ToString::to_string).collect::<Vec<_>>();
+            (who.to_owned(), ids)
+        };
+        assert_eq!(read(&page[..3]), [of("a", &["3", "1"]), of("b", &["2"])]);
+        assert_eq!(read(&page), [of("a", &["4", "3", "1"]), of("b", &["2"])]);
+    }
 
     #[test]
     fn a_message_offers_what_its_author_can_do() {
