@@ -418,8 +418,13 @@ const tile = (
       width: `${(6 * Math.max(gif.width, 1)) / Math.max(gif.height, 1)}rem`,
     })
     .children(
+      // The button takes the press, not the picture in it: a tap changes the
+      // still for the video and back, and a press on a picture that is gone
+      // before it ends is no click, so the GIF was not sent.
       h.button
-        .class('block size-full cursor-pointer border-0 bg-transparent p-0')
+        .class(
+          'block size-full cursor-pointer border-0 bg-transparent p-0 [&>*]:pointer-events-none',
+        )
         .attrs({
           type: 'button',
           'aria-label': t('Send GIF {number}', { number: index + 1 }),
