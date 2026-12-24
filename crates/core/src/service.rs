@@ -170,6 +170,7 @@ impl Message {
     pub fn tell(&mut self, me: &str) {
         if let Some(service) = &self.service {
             self.text = service.words(self.sender.as_ref(), self.outgoing, me);
+            self.label = true;
         }
     }
 }

@@ -454,6 +454,7 @@ mod tests {
             picture: None,
             members,
             text: String::new(),
+            label: false,
             date: 0,
             unread: false,
             muted: false,

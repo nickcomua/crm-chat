@@ -22,6 +22,7 @@ import {
   faceFor,
   facesById,
   fileKey,
+  shownText,
 } from './chatFace'
 import { cloneHint } from './cloneLogin'
 import { isExtra } from './duplicates'
@@ -1722,7 +1723,7 @@ export const composerBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
 /** A line as one row of text: its text, or what its media is. */
 const previewText = (line: ChatLine): string => {
   if (line.text !== '') {
-    return veiled(line.text, line.entities)
+    return veiled(shownText(line), line.entities)
   }
   switch (line.media?.kind) {
     case 'photo':

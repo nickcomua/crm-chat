@@ -454,6 +454,7 @@ impl State {
         Some(core::ChatPreview {
             id: viewer.chat_id(&chat.info.id),
             text: short_text(last),
+            label: last.text.is_none(),
             by: core::ChatPreview::by(&kind(&chat.info), mine, || {
                 self.name(last.sender).unwrap_or_default()
             }),
@@ -502,6 +503,7 @@ impl State {
                 .map(|m| self.sender(viewer.me, m.sender))
                 .unwrap_or_default(),
             text: quoted.map_or_else(|| "Earlier message".into(), short_text),
+            label: quoted.is_none_or(|m| m.text.is_none()),
             quoted: false,
         }
     }
@@ -544,6 +546,7 @@ impl State {
         core::Message {
             id: page_id(message.server_id),
             text: text_of(message),
+            label: message.text.is_none() && message.photo.is_none(),
             outgoing: message.sender == viewer.me,
             date: seconds(message.created),
             media,

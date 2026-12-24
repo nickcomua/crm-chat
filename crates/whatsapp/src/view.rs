@@ -107,6 +107,19 @@ fn chat_title(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<String> {
 
 pub fn chat(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<Chat> {
     let last = db.last_shown(&row.id)?;
+    let label = match &last {
+        Some(message) if message.deleted && !db.expired(&message.chat, &message.id)? => true,
+        Some(message) if message.body.is_empty() => true,
+        Some(message) => {
+            message
+                .edited_text
+                .as_deref()
+                .unwrap_or_default()
+                .is_empty()
+                && codec::message_decode(&message.body).is_ok_and(|body| content::is_label(&body))
+        }
+        None => false,
+    };
     let text = match &last {
         Some(message) if message.deleted && !db.expired(&message.chat, &message.id)? => {
             "Deleted message".to_owned()
@@ -132,6 +145,7 @@ pub fn chat(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<Chat> {
         title: chat_title(db, row)?,
         kind: row.kind,
         text,
+        label,
         last_by: match &last {
             Some(message)
                 if row.kind == ChatKind::Group
@@ -225,6 +239,7 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
             message_id,
             sender: quoted_author(db, row, kind, &author)?,
             text: mentions::shown(db, &text, None)?.0,
+            label: content::quotes_label(&body),
         }),
         None => None,
     };

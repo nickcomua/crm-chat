@@ -17,6 +17,9 @@ const FILE: &str = "last-lines.json";
 pub(super) struct LastLine {
     id: String,
     pub text: String,
+    /// `text` is the app's own words, not what somebody wrote.
+    #[serde(default)]
+    pub label: bool,
     pub outgoing: bool,
     /// Who wrote it; None for a line about the chat, which nobody wrote.
     #[serde(default)]
@@ -45,6 +48,7 @@ impl AccountInner {
             return Some(LastLine {
                 id: base_id(&last.id).to_owned(),
                 text: last.text.clone(),
+                label: last.label,
                 outgoing: last.outgoing,
                 sender: last.service.is_none().then(|| {
                     let sender = last.sender.as_ref();

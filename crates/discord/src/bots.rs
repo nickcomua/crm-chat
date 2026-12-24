@@ -19,6 +19,9 @@ use crate::model::{guess_mime, LiveEvent, Media, MediaKind};
 use crate::rest::WireMessage;
 use crate::snowflake;
 
+/// What a bot's message says until its answer is there.
+pub const THINKING: &str = "Thinking…";
+
 /// A bot has 3 s to answer; Discord says so itself when it did not.
 const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
 

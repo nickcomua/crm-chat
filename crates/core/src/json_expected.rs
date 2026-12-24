@@ -12,7 +12,7 @@ account	{"id":"a1","title":"Ann","network":"telegram","chats":[{"id":"-1001","ti
 write_rule	{"refused":["Voice"],"slow":30,"nextAt":1790000000}
 members	{"members":[{"user":{"id":"user:43","name":"Bob"},"role":{"_tag":"Admin","rights":["Ban"]},"tag":"cook","online":true}],"total":1}
 folder_rules	{"title":"Work","icon":"","chats":["-1001"],"without":[],"contacts":false,"others":false,"groups":false,"channels":false,"bots":false,"noMuted":true,"noRead":false,"noArchived":false}
-service	{"id":"5","text":"Ann added Bob","outgoing":false,"date":0,"service":{"_tag":"Added","who":[{"id":"user:43","name":"Bob"}]}}
+service	{"id":"5","text":"Ann added Bob","label":true,"outgoing":false,"date":0,"service":{"_tag":"Added","who":[{"id":"user:43","name":"Bob"}]}}
 service_events	[{"_tag":"Joined"},{"_tag":"Pinned","messageId":"7"},{"_tag":"Carriage","carriage":"Rcs"}]
 unshown	{"id":"","text":"Checklist","outgoing":false,"date":0,"unshown":"Checklist"}
 auth_steps	[{"_tag":"Code","id":"a1"},{"_tag":"Email","id":"a1"},{"_tag":"EmailCode","id":"a1","address":"a***@example.com"},{"_tag":"Password","id":"a1"},{"_tag":"Qr","id":"a1","link":"tg://login?token=x"},{"_tag":"Window","id":"a1"},{"_tag":"Emoji","id":"a1","emoji":"🦊"},{"_tag":"PairCode","id":"a1","code":"ABCD2345"}]

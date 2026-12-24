@@ -25,7 +25,13 @@ import {
   composerHint,
   goesEncrypted,
 } from './carriage'
-import { durationLabel, faceFor, facesById, kindStatus } from './chatFace'
+import {
+  durationLabel,
+  faceFor,
+  facesById,
+  kindStatus,
+  shownText,
+} from './chatFace'
 import { timerLabel } from './dates'
 import { deletedMenuItem } from './deletedView'
 import { shownAccounts } from './duplicates'
@@ -891,7 +897,10 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
     rowFace(mergedPeople(model), chat.id, id => facesById(model.faces).get(id)),
     () => faceFor(model.faces, chat.id),
   )
-  const preview = face.preview === '' ? t(kindStatus[chat.kind]) : face.preview
+  const preview =
+    face.preview === ''
+      ? t(kindStatus[chat.kind])
+      : shownText({ text: face.preview, label: face.label })
   // Like Telegram, an unsent draft replaces the preview, except in the open chat.
   const draft =
     face.draft === undefined ||

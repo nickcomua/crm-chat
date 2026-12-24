@@ -5,10 +5,12 @@ import { Story } from 'effect/ui/testing'
 import ts from 'typescript'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { shownText } from './chatFace'
 import { Language } from './languageSchema'
 import { fromRust, words as ukrainian } from './languages/uk'
 // main.ts first: the page's modules import each other.
 import { App, Message, type Model, initialModel } from './main'
+import { decodeFace } from './telegram'
 import { keptLanguage, loadLanguage, speak, t, tCount, told } from './words'
 
 const languages = { uk: ukrainian }
@@ -183,6 +185,19 @@ describe('a text', () => {
     expect(told(sentence)).toBe(fromRust['Every network'][sentence])
     expect(told('PEER_FLOOD: {wait}##x')).toBe('PEER_FLOOD: {wait}##x')
     expect(told('constructor')).toBe('constructor')
+  })
+
+  it('of a row is translated only where the core says it is its own', () => {
+    const row = { id: 'a:1', text: 'Photo', date: 1, unread: 0 }
+    const preview = (extra: object) =>
+      decodeFace({ ...row, ...extra }).map(face =>
+        shownText({ text: face.preview, label: face.label }),
+      )
+    expect(preview({ label: true })).toEqual(['Photo'])
+    speak('uk')
+    expect(preview({ label: true })).toEqual(['Фото'])
+    // Somebody wrote "Photo".
+    expect(preview({})).toEqual(['Photo'])
   })
 
   it('follows its number', () => {

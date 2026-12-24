@@ -17,7 +17,12 @@ import * as Schema from 'effect/Schema'
 import { Command, type Component } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import type { ChatLine, LiveEvent, StoredFace } from './chatFace'
+import {
+  type ChatLine,
+  type LiveEvent,
+  type StoredFace,
+  shownText,
+} from './chatFace'
 import { dateField, dateTimeRow, timeField } from './dateTimeRow'
 import { effectsFor, wantEffects } from './effects'
 import { sendsLater } from './later'
@@ -159,10 +164,10 @@ export const scheduledText = (line: ChatLine): string =>
   line.poll !== undefined
     ? `📊 ${line.poll.question}`
     : line.media === undefined
-      ? line.text
+      ? shownText(line)
       : line.text === ''
-        ? mediaLabel(line)
-        : `${mediaLabel(line)}, ${line.text}`
+        ? told(mediaLabel(line))
+        : `${told(mediaLabel(line))}, ${line.text}`
 
 const withFlag =
   (chatId: string, scheduled: boolean) =>

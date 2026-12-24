@@ -1696,11 +1696,9 @@ says when something fails: that is in `fromRust.uk.json`.
 | GIF | GIF |
 | Pause video message | Призупинити відеоповідомлення |
 | Play video message | Відтворити відеоповідомлення |
-| Video message | Відеоповідомлення |
 | Video message controls | Керування відеоповідомленням |
 | Seek | Перемотати |
 | Sticker {sticker}: open its pack | Стікер {sticker}: відкрити його набір |
-| Sticker | Стікер |
 | Not played yet | Ще не прослухано |
 | Pause voice message | Призупинити голосове повідомлення |
 | Pause audio | Призупинити аудіо |
@@ -1714,8 +1712,6 @@ says when something fails: that is in `fromRust.uk.json`.
 | Preparing… | Підготовка… |
 | Download failed · tap to retry | Не вдалося завантажити · торкніться, щоб повторити |
 | {size} · tap to save | {size} · торкніться, щоб зберегти |
-| Photo | Фото |
-| Video | Відео |
 | Media viewer | Перегляд медіа |
 | Close viewer | Закрити перегляд |
 | {number} of {count} | {number} з {count} |
@@ -2320,8 +2316,13 @@ says when something fails: that is in `fromRust.uk.json`.
 | Enter the code | Ввести код |
 | Enter your e-mail address | Введіть свою електронну адресу |
 | Enter your password | Введіть свій пароль |
-| {network} does not take such a file from here | {network} не приймає звідси таких файлів |
+| Photo | Фото |
+| Video | Відео |
+| Sticker | Стікер |
 | Voice message | Голосове повідомлення |
+| Video message | Відеоповідомлення |
+| Audio file | Аудіофайл |
+| {network} does not take such a file from here | {network} не приймає звідси таких файлів |
 | Could not send a message: {error}. | Не вдалося надіслати повідомлення: {error}. |
 | Telegram refused it | Telegram відмовив |
 | Enter your phone number | Введіть свій номер телефону |
@@ -2742,6 +2743,12 @@ says when something fails: that is in `fromRust.uk.json`.
 | Delete {name} with all its topics and messages? It goes for everyone in it, and cannot be brought back. | Видалити {name} з усіма темами й повідомленнями? Сервер зникне для всіх, і повернути його не можна. |
 | Delete server | Видалити сервер |
 
+## mediaFacts
+
+| English | Ukrainian |
+| --- | --- |
+| The file did not open. | Файл не відкрився. |
+
 ## outgoing
 
 | English | Ukrainian |
@@ -2847,6 +2854,25 @@ says when something fails: that is in `fromRust.uk.json`.
 | This chat now goes by SMS and MMS | Тепер цей чат іде через SMS і MMS |
 | This message is not sent yet. | Це повідомлення ще не надіслано. |
 | This message is still scheduled. | Це повідомлення ще заплановане. |
+| Photo | Фото |
+| Video | Відео |
+| Sticker | Стікер |
+| Voice message | Голосове повідомлення |
+| Video message | Відеоповідомлення |
+| Audio | Аудіо |
+| File | Файл |
+| Contact | Контакт |
+| Poll | Опитування |
+| Game | Гра |
+| Call | Дзвінок |
+| Missed call | Пропущений дзвінок |
+| Deleted message | Видалене повідомлення |
+| Story | Історія |
+| Attachment | Вкладення |
+| 📍 Location | 📍 Місце |
+| 📍 Live location | 📍 Геопозиція наживо |
+| Message | Повідомлення |
+| View once: open it on your phone | Для одного перегляду: відкрийте на телефоні |
 
 ## Said by the core: Discord
 
@@ -2951,6 +2977,10 @@ says when something fails: that is in `fromRust.uk.json`.
 | A channel is renamed in its server's list | Канал перейменовують у списку його сервера |
 | Give the group a name | Дайте групі назву |
 | The link would have ended already | Термін дії цього посилання вже минув би |
+| Thinking… | Думає… |
+| Message of a new kind | Повідомлення нового виду |
+| Message of an app | Повідомлення програми |
+| A poll ended | Опитування завершено |
 
 ## Said by the core: Google Chat
 
@@ -3122,6 +3152,8 @@ says when something fails: that is in `fromRust.uk.json`.
 | Open the chat again, then try once more. | Відкрийте чат знову й спробуйте ще раз. |
 | Instagram account is not open | Обліковий запис Instagram не відкрито |
 | People you follow and anyone you message see when you are online or last were. Turned off, you do not see it of others either. | Люди, на яких ви підписані, і всі, кому ви пишете, бачать, коли ви онлайн або були востаннє. Якщо вимкнути, ви теж не бачитимете цього в інших. |
+| Reel | Reel |
+| Shared link | Посилання |
 
 ## Said by the core: LinkedIn
 
@@ -3486,6 +3518,26 @@ says when something fails: that is in `fromRust.uk.json`.
 | Telegram searches public posts by words for Premium accounts only. Search for a #hashtag. | Telegram шукає публічні дописи за словами лише для облікових записів Premium. Шукайте за #хештегом. |
 | Telegram reads no voice messages for this account now: without Premium it has only a few free tries. | Telegram зараз не розпізнає голосових повідомлень для цього облікового запису: без Premium є лише кілька безкоштовних спроб. |
 | Telegram could not read this recording. | Telegram не зміг прочитати цей запис. |
+| Audio file | Аудіофайл |
+| Location | Місце |
+| Live location | Геопозиція наживо |
+| Photo has expired | Час фото минув |
+| Video has expired | Час відео минув |
+| Video message has expired | Час відеоповідомлення минув |
+| Voice message has expired | Час голосового повідомлення минув |
+| Post | Допис |
+| Long formatted post | Довгий оформлений допис |
+| Paid photos or videos | Платні фото чи відео |
+| Checklist | Список справ |
+| Bill | Рахунок |
+| Dice | Кубик |
+| Interactive message | Інтерактивне повідомлення |
+| Giveaway | Розіграш |
+| Giveaway winners | Переможці розіграшу |
+| A message this version of the app does not know | Повідомлення, якого ця версія програми не знає |
+| Gift | Подарунок |
+| Winners of the giveaway | Переможці розіграшу |
+| The giveaway ended | Розіграш завершено |
 
 ## Said by the core: TikTok
 
@@ -3522,6 +3574,17 @@ says when something fails: that is in `fromRust.uk.json`.
 | TikTok account is not open | Обліковий запис TikTok не відкрито |
 | Not a TikTok user | Це не користувач TikTok |
 | TikTok has not said who this is | TikTok ще не сказав, хто це |
+| Earlier message | Раніше повідомлення |
+| Photo (open TikTok to see it) | Фото (відкрийте TikTok, щоб побачити) |
+| Voice message (open TikTok to hear it) | Голосове повідомлення (відкрийте TikTok, щоб послухати) |
+| Video (open TikTok to see it) | Відео (відкрийте TikTok, щоб побачити) |
+| Sticker (open TikTok to see it) | Стікер (відкрийте TikTok, щоб побачити) |
+| File (open TikTok to see it) | Файл (відкрийте TikTok, щоб побачити) |
+| Shared a LIVE (open TikTok to see it) | LIVE (відкрийте TikTok, щоб побачити) |
+| Shared a profile (open TikTok to see it) | Профіль (відкрийте TikTok, щоб побачити) |
+| Shared a video (open TikTok to see it) | Поширене відео (відкрийте TikTok, щоб побачити) |
+| Shared a story (open TikTok to see it) | Поширена історія (відкрийте TikTok, щоб побачити) |
+| Message this app cannot show (open TikTok to see it) | Повідомлення, якого ця програма не показує (відкрийте TikTok, щоб побачити) |
 
 ## Said by the core: WhatsApp
 
@@ -3621,6 +3684,9 @@ says when something fails: that is in `fromRust.uk.json`.
 | Only the people I pick | Лише вибрані люди |
 | WhatsApp did not keep that choice | WhatsApp не зберіг цього вибору |
 | This channel takes no reactions. | Цей канал не приймає реакцій. |
+| Event | Подія |
+| Group invite | Запрошення до групи |
+| View-once message | Повідомлення для одного перегляду |
 
 ## Said by the core: X
 

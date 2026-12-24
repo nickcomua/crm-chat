@@ -301,6 +301,12 @@ impl Message {
         })
     }
 
+    /// Whether [`Self::summary`] is this app's own words: nobody wrote
+    /// anything in it.
+    pub fn is_label(&self) -> bool {
+        self.text.is_empty() && self.card.is_none()
+    }
+
     /// Its line in the chat list and in a quote.
     pub fn summary(&self) -> String {
         if !self.text.is_empty() {

@@ -603,7 +603,7 @@ pub fn message_from_wire(
             .flags
             .is_some_and(|flags| flags.contains(MessageFlags::LOADING));
         if waits && text.is_empty() {
-            text = "Thinking…".to_owned();
+            text = crate::bots::THINKING.to_owned();
         }
     }
     let mut named: Vec<(String, String)> = wire.mentions.iter().map(name_of).collect();

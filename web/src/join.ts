@@ -24,7 +24,7 @@ import { Command, type Component } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { accountsWith, forAccount } from './accountManager'
-import { StoredFace, fileKey, markFor, tintFor } from './chatFace'
+import { StoredFace, fileKey, markFor, shownText, tintFor } from './chatFace'
 import { OpenLink } from './commands'
 import { shownAccounts } from './duplicates'
 import type { Chat } from './generated/core'
@@ -649,7 +649,12 @@ export const requestsList = (model: Model, h: Html.H<Message>) =>
                   .class(
                     'line-clamp-8 text-[14px] wrap-anywhere whitespace-pre-line text-tg-muted',
                   )
-                  .children(...emojiText(face.preview, h)),
+                  .children(
+                    ...emojiText(
+                      shownText({ text: face.preview, label: face.label }),
+                      h,
+                    ),
+                  ),
                 h.div.class('-ml-3 flex').children(
                   h.button
                     .class(primaryButton)

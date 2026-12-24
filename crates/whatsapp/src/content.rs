@@ -328,6 +328,20 @@ pub fn quote(message: &wa::Message) -> Option<(String, String, String)> {
     Some((id, sender, text))
 }
 
+/// Whether [`summary`] says what a message carries, as nothing is written in
+/// it.
+pub fn is_label(message: &wa::Message) -> bool {
+    text_of(message).is_empty()
+}
+
+/// The same of the message this one quotes.
+pub fn quotes_label(message: &wa::Message) -> bool {
+    message
+        .context_info()
+        .and_then(|context| context.quoted_message.as_option())
+        .is_some_and(is_label)
+}
+
 /// The album a message belongs to: the id of the album's first message.
 pub fn album(message: &wa::Message) -> Option<String> {
     let association = message

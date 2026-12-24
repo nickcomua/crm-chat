@@ -1282,6 +1282,11 @@ impl State {
         }
     }
 
+    /// Whether [`Self::line_of`] is the app's own words.
+    fn is_label(m: &Msg) -> bool {
+        m.service.is_some() || m.text.is_empty() || m.unshown.as_ref() == Some(&m.text)
+    }
+
     /// The text a chat list shows for a message.
     fn line_of(m: &Msg) -> String {
         if let Some(service) = &m.service {
@@ -1368,6 +1373,7 @@ impl State {
         ChatPreview {
             id: Self::chat_id(who, &chat.key, None),
             text: last.map(Self::line_of).unwrap_or_default(),
+            label: last.is_some_and(Self::is_label),
             by: match last {
                 Some(m) if m.service.is_none() => {
                     ChatPreview::by(&chat.kind, m.from == who.user, || {
@@ -1560,6 +1566,7 @@ impl State {
                 None if original.deleted => String::new(),
                 None => Self::line_of(original),
             },
+            label: m.extra.quote.is_none() && Self::is_label(original),
             quoted: m.extra.quote.is_some(),
         });
         let comments = (chat.kind == ChatKind::Channel && m.thread.is_none()).then(|| {
@@ -1578,6 +1585,7 @@ impl State {
                 shown(m.id)
             },
             text: m.text.clone(),
+            label: m.service.is_some() || m.unshown.as_ref() == Some(&m.text),
             typed: None,
             entities: format::shown_on(self.pose, &m.entities),
             big_emoji: (self.world.emoji_animation != 0

@@ -26,6 +26,9 @@ pub enum Receipt {
 pub struct ChatPreview {
     pub id: String,
     pub text: String,
+    /// `text` is this app's own words, as [`crate::Message::label`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub label: bool,
     /// Who wrote that newest message, where the row names them: a group's
     /// member, or [`ChatPreview::ME`] for this account. None in a chat of
     /// two and a channel, for a grey line, and when the network does not

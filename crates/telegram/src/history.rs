@@ -224,6 +224,7 @@ impl Seen {
         let reply = old.reply.as_ref()?;
         Some(Reply {
             text: DELETED_REPLY.to_owned(),
+            label: true,
             ..reply.clone()
         })
     }
@@ -1351,6 +1352,7 @@ mod tests {
                     text: "the question".into(),
                     chat_id: String::new(),
                     sender: "Ann".into(),
+                    label: false,
                     quoted: false,
                 }),
                 ..message("10", "the answer", false)

@@ -437,6 +437,8 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
     core::ChatPreview {
         id: namespaced(account, &chat.id),
         text: chat.snippet.clone(),
+        // The server's words, in the account's own language.
+        label: false,
         by: core::ChatPreview::by(&kind(chat.kind), chat.last_outgoing, || {
             chat.last_by.clone()
         }),
@@ -791,6 +793,7 @@ impl Live {
                 chat_id: String::new(),
                 sender: reply.sender_id.as_deref().map(name).unwrap_or_default(),
                 text: reply.text.clone().unwrap_or_default(),
+                label: false,
                 quoted: false,
             }),
             edited: message.edited,

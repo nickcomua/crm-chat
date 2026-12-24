@@ -28,6 +28,7 @@ import {
   faceFor,
   hasOlder,
   shortCount,
+  shownText,
 } from './chatFace'
 import { contactsView } from './contactsView'
 import { effectMark } from './effects'
@@ -406,7 +407,7 @@ const replyQuote = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
       type: 'button',
       'aria-label': t('Reply to {name}: {text}', {
         name: sender || t('a message'),
-        text: reply.text,
+        text: shownText(reply),
       }),
     })
     .on('click', target)
@@ -422,7 +423,7 @@ const replyQuote = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
             ? 'line-clamp-3 text-[13.5px] leading-[1.25] italic text-tg-bubble-text'
             : 'truncate text-[13.5px] leading-[1.25] text-tg-bubble-text',
         )
-        .children(...emojiText(reply.text || t('Message'), h)),
+        .children(...emojiText(shownText(reply) || t('Message'), h)),
     )
 }
 
@@ -754,7 +755,7 @@ const textBubble = (
     : h.div
         .class('tg-unshown text-tg-bubble-meta italic')
         .children(
-          t('{what} (not shown in this app yet)', { what: line.unshown }),
+          t('{what} (not shown in this app yet)', { what: told(line.unshown) }),
         ),
   line.linkPreview?.aboveText === true
     ? linkPreviewCard(model, chat.id, line, h)
@@ -767,7 +768,7 @@ const textBubble = (
     )
     .children(
       ...richText(
-        line.text === line.unshown ? '' : line.text,
+        line.text === line.unshown ? '' : shownText(line),
         withLinks(line.text, line.entities),
         customEmojiShown(model),
         h,
@@ -959,12 +960,12 @@ const serviceClass =
 const serviceLine = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
   const pinned = line.service?.messageId ?? ''
   return pinned === ''
-    ? h.div.class(serviceClass).children(...emojiText(line.text, h))
+    ? h.div.class(serviceClass).children(...emojiText(shownText(line), h))
     : h.button
         .class(`${serviceClass} cursor-pointer`)
         .attrs({ type: 'button' })
         .on('click', Message.ClickedQuote({ chatId, messageId: pinned }))
-        .children(...emojiText(line.text, h))
+        .children(...emojiText(shownText(line), h))
 }
 
 /** One row of the thread: a day pill when the day changes, then the bubble. */

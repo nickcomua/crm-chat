@@ -94,7 +94,26 @@
     "This chat now goes by RCS": "Тепер цей чат іде через RCS",
     "This chat now goes by SMS and MMS": "Тепер цей чат іде через SMS і MMS",
     "This message is not sent yet.": "Це повідомлення ще не надіслано.",
-    "This message is still scheduled.": "Це повідомлення ще заплановане."
+    "This message is still scheduled.": "Це повідомлення ще заплановане.",
+    "Photo": "Фото",
+    "Video": "Відео",
+    "Sticker": "Стікер",
+    "Voice message": "Голосове повідомлення",
+    "Video message": "Відеоповідомлення",
+    "Audio": "Аудіо",
+    "File": "Файл",
+    "Contact": "Контакт",
+    "Poll": "Опитування",
+    "Game": "Гра",
+    "Call": "Дзвінок",
+    "Missed call": "Пропущений дзвінок",
+    "Deleted message": "Видалене повідомлення",
+    "Story": "Історія",
+    "Attachment": "Вкладення",
+    "📍 Location": "📍 Місце",
+    "📍 Live location": "📍 Геопозиція наживо",
+    "Message": "Повідомлення",
+    "View once: open it on your phone": "Для одного перегляду: відкрийте на телефоні"
   },
   "Discord": {
     "Discord takes a PNG, JPEG, GIF or WebP picture": "Discord приймає зображення PNG, JPEG, GIF або WebP",
@@ -195,7 +214,11 @@
     "There is no such category": "Такої категорії немає",
     "A channel is renamed in its server's list": "Канал перейменовують у списку його сервера",
     "Give the group a name": "Дайте групі назву",
-    "The link would have ended already": "Термін дії цього посилання вже минув би"
+    "The link would have ended already": "Термін дії цього посилання вже минув би",
+    "Thinking…": "Думає…",
+    "Message of a new kind": "Повідомлення нового виду",
+    "Message of an app": "Повідомлення програми",
+    "A poll ended": "Опитування завершено"
   },
   "Google Chat": {
     "Google Chat went silent": "Google Chat замовк",
@@ -357,7 +380,9 @@
     "Instagram is not connected yet.": "Instagram ще не під’єднано.",
     "Open the chat again, then try once more.": "Відкрийте чат знову й спробуйте ще раз.",
     "Instagram account is not open": "Обліковий запис Instagram не відкрито",
-    "People you follow and anyone you message see when you are online or last were. Turned off, you do not see it of others either.": "Люди, на яких ви підписані, і всі, кому ви пишете, бачать, коли ви онлайн або були востаннє. Якщо вимкнути, ви теж не бачитимете цього в інших."
+    "People you follow and anyone you message see when you are online or last were. Turned off, you do not see it of others either.": "Люди, на яких ви підписані, і всі, кому ви пишете, бачать, коли ви онлайн або були востаннє. Якщо вимкнути, ви теж не бачитимете цього в інших.",
+    "Reel": "Reel",
+    "Shared link": "Посилання"
   },
   "LinkedIn": {
     "LinkedIn did not say whose account this is": "LinkedIn не сказав, чий це обліковий запис",
@@ -700,7 +725,27 @@
     "Telegram does not take this password.": "Telegram не приймає цього пароля.",
     "Telegram searches public posts by words for Premium accounts only. Search for a #hashtag.": "Telegram шукає публічні дописи за словами лише для облікових записів Premium. Шукайте за #хештегом.",
     "Telegram reads no voice messages for this account now: without Premium it has only a few free tries.": "Telegram зараз не розпізнає голосових повідомлень для цього облікового запису: без Premium є лише кілька безкоштовних спроб.",
-    "Telegram could not read this recording.": "Telegram не зміг прочитати цей запис."
+    "Telegram could not read this recording.": "Telegram не зміг прочитати цей запис.",
+    "Audio file": "Аудіофайл",
+    "Location": "Місце",
+    "Live location": "Геопозиція наживо",
+    "Photo has expired": "Час фото минув",
+    "Video has expired": "Час відео минув",
+    "Video message has expired": "Час відеоповідомлення минув",
+    "Voice message has expired": "Час голосового повідомлення минув",
+    "Post": "Допис",
+    "Long formatted post": "Довгий оформлений допис",
+    "Paid photos or videos": "Платні фото чи відео",
+    "Checklist": "Список справ",
+    "Bill": "Рахунок",
+    "Dice": "Кубик",
+    "Interactive message": "Інтерактивне повідомлення",
+    "Giveaway": "Розіграш",
+    "Giveaway winners": "Переможці розіграшу",
+    "A message this version of the app does not know": "Повідомлення, якого ця версія програми не знає",
+    "Gift": "Подарунок",
+    "Winners of the giveaway": "Переможці розіграшу",
+    "The giveaway ended": "Розіграш завершено"
   },
   "TikTok": {
     "TikTok logs in on its own page, or with a pasted session": "У TikTok входять на його власній сторінці або зі вставленим сеансом",
@@ -733,7 +778,18 @@
     "TikTok answered something this app does not understand": "TikTok відповів щось, чого ця програма не розуміє",
     "TikTok account is not open": "Обліковий запис TikTok не відкрито",
     "Not a TikTok user": "Це не користувач TikTok",
-    "TikTok has not said who this is": "TikTok ще не сказав, хто це"
+    "TikTok has not said who this is": "TikTok ще не сказав, хто це",
+    "Earlier message": "Раніше повідомлення",
+    "Photo (open TikTok to see it)": "Фото (відкрийте TikTok, щоб побачити)",
+    "Voice message (open TikTok to hear it)": "Голосове повідомлення (відкрийте TikTok, щоб послухати)",
+    "Video (open TikTok to see it)": "Відео (відкрийте TikTok, щоб побачити)",
+    "Sticker (open TikTok to see it)": "Стікер (відкрийте TikTok, щоб побачити)",
+    "File (open TikTok to see it)": "Файл (відкрийте TikTok, щоб побачити)",
+    "Shared a LIVE (open TikTok to see it)": "LIVE (відкрийте TikTok, щоб побачити)",
+    "Shared a profile (open TikTok to see it)": "Профіль (відкрийте TikTok, щоб побачити)",
+    "Shared a video (open TikTok to see it)": "Поширене відео (відкрийте TikTok, щоб побачити)",
+    "Shared a story (open TikTok to see it)": "Поширена історія (відкрийте TikTok, щоб побачити)",
+    "Message this app cannot show (open TikTok to see it)": "Повідомлення, якого ця програма не показує (відкрийте TikTok, щоб побачити)"
   },
   "WhatsApp": {
     "Only a group has members": "Учасники є лише в групі",
@@ -829,7 +885,10 @@
     "All my contacts": "Усі мої контакти",
     "Only the people I pick": "Лише вибрані люди",
     "WhatsApp did not keep that choice": "WhatsApp не зберіг цього вибору",
-    "This channel takes no reactions.": "Цей канал не приймає реакцій."
+    "This channel takes no reactions.": "Цей канал не приймає реакцій.",
+    "Event": "Подія",
+    "Group invite": "Запрошення до групи",
+    "View-once message": "Повідомлення для одного перегляду"
   },
   "X": {
     "X did not confirm the message": "X не підтвердив повідомлення",
