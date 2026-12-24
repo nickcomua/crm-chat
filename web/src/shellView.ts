@@ -121,6 +121,7 @@ import { RecordButton, type RecordGesture, recordHint } from './recordButton'
 import { remembered } from './remembered'
 import { emojiText } from './richText'
 import {
+  canBeChosen,
   channelAccounts,
   folderAccounts,
   forumAccounts,
@@ -1395,12 +1396,14 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                               h,
                             )
                           : null,
-                        menuButton(
-                          checkIcon(h),
-                          'Choose chats',
-                          Message.ClickedChooseChats({}),
-                          h,
-                        ),
+                        model.faces.some(face => canBeChosen(model, face.id))
+                          ? menuButton(
+                              checkIcon(h),
+                              'Choose chats',
+                              Message.ClickedChooseChats({}),
+                              h,
+                            )
+                          : null,
                         unreadChats(model).length > 0
                           ? menuButton(
                               checksIcon(h),

@@ -87,7 +87,7 @@ import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
 import { QUICK_REACTIONS, quickReactionSetting } from './reactions'
 import { hasReplyDialog } from './replying'
 import { customEmojiView, emojiText, veiled } from './richText'
-import { pinnedBeside } from './rooms'
+import { canBeChosen, pinnedBeside } from './rooms'
 import { rowKeys } from './rowKeys'
 import {
   memberPicker,
@@ -908,7 +908,9 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
       ? item(bellIcon(h), 'Unsnooze', Message.ClickedUnsnooze({ chatId }), h)
       : item(moonIcon(h), 'Snooze', Message.ClickedSnooze({ chatId }), h),
     item(timerIcon(h), 'Remind me', Message.ClickedRemind({ chatId }), h),
-    item(checkIcon(h), 'Choose', Message.ClickedChooseChats({ chatId }), h),
+    canBeChosen(model, chatId)
+      ? item(checkIcon(h), 'Choose', Message.ClickedChooseChats({ chatId }), h)
+      : null,
   ]
   return h.div.children(
     h.button

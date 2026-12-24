@@ -170,18 +170,27 @@ export const offersSteps = [
       // The chat's row, the main menu and the settings.
       await w.rowMenu(B_ROW)
       await menu('Chat actions').waitFor({ timeout: DEFAULT })
-      compare('row menu', await entriesOf(menu('Chat actions')), ROW_MENU)
-      // The same for several chats: the bar over the list.
-      await w.entry('Choose', menu('Chat actions')).click()
-      const chosen = w.page.getByRole('toolbar', { name: 'Chosen chats', exact: true })
-      await chosen.waitFor({ timeout: DEFAULT })
-      compare('chosen chats', await entriesOf(chosen), ROW_MENU)
-      await chosen.getByRole('button', { name: 'Stop choosing chats', exact: true }).click()
-      await eventually(DEFAULT, async () => (await chosen.count()) === 0, 'the bar of chosen chats closes')
+      const row = await entriesOf(menu('Chat actions'))
+      compare('row menu', row, ROW_MENU)
+      // The same for several chats: the bar over the list. Where it could do
+      // nothing, chats are not chosen.
+      const choosing = ROW_MENU.some(([, need]) => can.includes(need))
+      if (row.includes('Choose') !== choosing) wrong.push(`row menu: Choose is ${choosing ? 'not ' : ''}there, and the bar of chosen chats has ${choosing ? 'something' : 'nothing'} to do`)
+      if (row.includes('Choose')) {
+        await w.entry('Choose', menu('Chat actions')).click()
+        const chosen = w.page.getByRole('toolbar', { name: 'Chosen chats', exact: true })
+        await chosen.waitFor({ timeout: DEFAULT })
+        compare('chosen chats', await entriesOf(chosen), ROW_MENU)
+        await chosen.getByRole('button', { name: 'Stop choosing chats', exact: true }).click()
+        await eventually(DEFAULT, async () => (await chosen.count()) === 0, 'the bar of chosen chats closes')
+      } else {
+        await shut('Chat actions')
+      }
       await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
       await menu('Menu').waitFor({ timeout: DEFAULT })
       const main = await entriesOf(menu('Menu'))
       compare('main menu', main, [[/^Saved messages$/, 'savedMessages'], [/^Archived chats$/, 'archive']])
+      if (main.includes('Choose chats') !== choosing) wrong.push(`main menu: Choose chats is ${choosing ? 'not ' : ''}there`)
       await shut('Menu')
       const settings = await accountsTab(w)
       await settings.getByRole('button', { name: /^Log out of / }).first().waitFor({ timeout: DEFAULT })

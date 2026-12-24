@@ -1668,6 +1668,11 @@ export const CHOSEN_NEEDS: Readonly<Record<ChosenChange, Feature>> = {
   Unpin: 'pinChats',
 }
 
+/** Whether choosing this chat leads anywhere: its network can take one of the
+ *  changes the bar of chosen chats has. TikTok's takes none. */
+export const canBeChosen = (model: Model, chatId: string): boolean =>
+  Object.values(CHOSEN_NEEDS).some(need => canInChat(model, chatId, need))
+
 /** The chats "Mark all as read" marks: unread, and not in the Archive. */
 export const unreadChats = (model: Model): ReadonlyArray<string> =>
   model.faces
