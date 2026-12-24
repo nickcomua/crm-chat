@@ -154,6 +154,11 @@
   }
 }
 
+/* A video that another stands in for, or one on trial (mediaOpening.ts). */
+[data-aside] {
+  display: none !important;
+}
+
 @keyframes tg-spin {
   to {
     transform: rotate(360deg);

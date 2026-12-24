@@ -263,6 +263,8 @@ const picture = (item: SendItem, alone: boolean, h: Html.H<Message>) =>
     .children(
       item.kind === 'video'
         ? h.video
+            // By its file, never another in the same element (mediaView.ts).
+            .key(`video:${item.url}`)
             .class(
               alone ? 'max-h-[46dvh] max-w-full' : 'size-full object-cover',
             )

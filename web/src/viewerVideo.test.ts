@@ -198,6 +198,40 @@ const key = (target: Element, name: string) => {
 }
 
 describe('the viewer video player', () => {
+  it('is built anew in WebKitGTK when its file does not open or changes meanwhile', () => {
+    vi.useFakeTimers()
+    const load = vi
+      .spyOn(HTMLMediaElement.prototype, 'load')
+      .mockImplementation(() => {})
+    const opening = vi
+      .spyOn(HTMLMediaElement.prototype, 'networkState', 'get')
+      .mockReturnValue(2)
+    const host = document.createElement('div')
+    document.body.append(host)
+    const player = attachViewerVideo(
+      host,
+      { src: 'blob:clip' },
+      () => undefined,
+      true,
+    )
+    const first = host.querySelector('video')
+    vi.advanceTimersByTime(10_000)
+    const second = host.querySelector('video')
+    expect(second).not.toBe(first)
+    player.update({ src: 'blob:other' })
+    const third = host.querySelector('video')
+    expect(third).not.toBe(second)
+    expect(third?.getAttribute('src')).toBe('blob:other')
+    expect(host.querySelectorAll('video')).toHaveLength(1)
+    player.dispose()
+    // None of them was closed while it opened.
+    expect(load).not.toHaveBeenCalled()
+    host.remove()
+    opening.mockRestore()
+    load.mockRestore()
+    vi.useRealTimers()
+  })
+
   it('starts where another size of the video was, once it knows its length', () => {
     const { player, seeks, video, seeked } = setUp()
     player.update({ src: 'blob:small', from: 42 })

@@ -34,7 +34,7 @@ test('a slow file still counts when it opens first', async () => {
   expect(await opened).toBe('first')
 })
 
-test('a file that cannot be read is not tried again', async () => {
+test('a file that fails is tried again at once, five times in all', async () => {
   let tries = 0
   const opened = firstOf(() => {
     tries += 1
@@ -42,7 +42,19 @@ test('a file that cannot be read is not tried again', async () => {
   }, true)
   await expect(opened).rejects.toThrow('no')
   await vi.advanceTimersByTimeAsync(20_000)
-  expect(tries).toBe(1)
+  expect(tries).toBe(5)
+})
+
+test('a file none of whose tries opens or fails is given up', async () => {
+  let tries = 0
+  const opened = firstOf(() => {
+    tries += 1
+    return never()
+  }, true)
+  const given = expect(opened).rejects.toThrow('did not open')
+  await vi.advanceTimersByTimeAsync(140_000)
+  await given
+  expect(tries).toBe(5)
 })
 
 test('elsewhere one try is all', async () => {

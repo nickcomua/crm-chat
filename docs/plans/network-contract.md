@@ -960,6 +960,16 @@ later every time. The same features as WhatsApp ran on the desktop shell that
 evening (dddceeaa, 147 scenarios, a shorter work folder) without it. If it
 comes back, look first at the processes under the waiting WebKitWebDriver.
 
+It came back on 2026-12-23, and now it is explained. Only WebKitWebDriver was
+left: the app had ended with code 0 one or two seconds after its start, and
+the driver waits for it for ever. Apps of earlier runs in the same work folder
+were still running. There is one app per data folder (`desktop/src/bus.rs`):
+the second start shows the first one's window and ends. So a run that was
+stopped halfway leaves an app behind, and the next run in that folder gets no
+session. Look for such apps with `busctl --user list | grep crmchat`; the
+folder is `XDG_DATA_HOME` in the process's environment. End your own, or use
+another `CRM_CHAT_UI_WORK`.
+
 No port is opened, and the page needs no test flag for it. What this tests is
 the page in that browser's engine, size and input. What it does not test is
 the website's own client, storage and downloads: scenarios tagged for the web

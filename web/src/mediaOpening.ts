@@ -17,16 +17,28 @@ import { fileOfStream } from './webStream'
  * - Closing a file while its first data comes in, at the start or after a
  *   seek, freezes the whole page: the page waits for the player's thread,
  *   which holds a pad while it tells the page of the file's tracks
- *   (`handleStreamCollectionMessage`) and waits for the page.
+ *   (`handleStreamCollectionMessage`) and waits for the page. No clock tells
+ *   when that is over: on a busy machine it takes many seconds. So a file
+ *   that has not shown its first data is never closed for having taken long.
+ *   It is kept aside, unseen and unheard, until its data comes (`letGo`), and
+ *   what needs it sooner opens it a second time beside it. An error is no
+ *   end either: the player's thread can tell of the tracks right after it,
+ *   and closing a file 10 ms after its error froze the page. So one that
+ *   failed is kept aside too, and is not loaded again. What waits aside is
+ *   closed only past `ASIDE_LIMIT`. Nothing else ends a player: every way a
+ *   page has makes WebKit take it down on the page's own thread, the garbage
+ *   collector's too, so those aside are held on to.
  */
 
-/** How long a file may take to open before it is opened again. That closes
- *  it, which must not hit one that is only slow: on a busy machine a chat's
- *  GIFs take seconds. */
+/** How long a file may take to open before it is opened a second time, in
+ *  another player beside the first. */
 export const STUCK_AFTER_MS = 10_000
-/** How long a file that is done with may take to settle before it is closed
- *  anyway: closing it too soon freezes the page. */
-export const SETTLED_AFTER_MS = 30_000
+/** How many files that are done with, and never showed anything, are kept.
+ *  Past that, those kept for `ASIDE_FOR_MS` are closed, the oldest first: a
+ *  player that has had so long is stuck or done, not busy. Younger ones stay,
+ *  however many: closing those is what freezes the page. */
+export const ASIDE_LIMIT = 8
+export const ASIDE_FOR_MS = 300_000
 /** How long a file that plays may stand still before it is nudged; twice as
  *  long each time that did not help. */
 export const NUDGE_AFTER_MS = 1_500
@@ -48,8 +60,9 @@ const LOOK_EVERY_MS = 500
 /** How often a file is opened before giving up. */
 const OPENINGS = 3
 
-// HTMLMediaElement's NETWORK_LOADING and HAVE_FUTURE_DATA.
+// HTMLMediaElement's NETWORK_LOADING, NETWORK_NO_SOURCE and HAVE_FUTURE_DATA.
 const LOADING = 2
+const NO_SOURCE = 3
 const FUTURE_DATA = 3
 
 /** Whether a file plays while it downloads (`playableUrl`). */
@@ -61,12 +74,27 @@ export const isStream = (src: string): boolean =>
 const isOpening = (media: HTMLMediaElement) =>
   media.readyState === 0 && media.networkState === LOADING
 
-/** Whether the file's first data is still to come: it is opening, or seeking. */
-const isUnsettled = (media: HTMLMediaElement) =>
-  media.seeking || (media.readyState < 2 && media.networkState === LOADING)
+/** Whether the file's first data is still to come: it is opening, or seeking.
+ *  One whose address was set just now has no source yet, and no error. */
+export const isUnsettled = (media: HTMLMediaElement): boolean =>
+  media.hasAttribute('src') &&
+  (media.seeking ||
+    (media.readyState < 2 &&
+      (media.networkState === LOADING ||
+        (media.networkState === NO_SOURCE && media.error === null))))
 
-// What is being let go of, once its file is open.
-const leaving = new Set<HTMLMediaElement>()
+/** Whether the file failed before its first data: its player may still be at
+ *  work. */
+const hasFailed = (media: HTMLMediaElement) =>
+  media.error !== null && media.readyState < 2
+
+/** Whether taking the element's file away now can freeze WebKitGTK. */
+export const isBusy = (media: HTMLMediaElement): boolean =>
+  isUnsettled(media) || hasFailed(media)
+
+// What is being let go of, once its file is open, and since when. The oldest
+// comes first.
+const leaving = new Map<HTMLMediaElement, number>()
 
 // What plays or is measured outside the document, until it is let go of.
 const apart = new Set<HTMLMediaElement>()
@@ -79,82 +107,47 @@ export const apartFromPage = <M extends HTMLMediaElement>(media: M): M => {
 }
 
 /** Resolves once the file set as the element's `src` is open: its metadata
- *  read, or its first frame there. Rejects when it cannot be opened. */
+ *  read, or its first frame there. Rejects when it cannot be opened. One that
+ *  neither opens nor fails is waited for: see `firstOf` in mediaFacts.ts. */
 export const opened = (
   media: HTMLMediaElement,
   until: 'loadedmetadata' | 'loadeddata',
-  webKitGtk = onWebKitGtk(),
 ): Promise<void> =>
   new Promise((resolve, reject) => {
-    const { src } = media
-    const retries = webKitGtk && src.startsWith('blob:')
-    let openings = 1
-    let timer: ReturnType<typeof setTimeout> | undefined
     const settle = (finish: () => void) => {
-      clearTimeout(timer)
       media.removeEventListener(until, onOpen)
       media.removeEventListener('error', onError)
       finish()
     }
     const onOpen = () => settle(resolve)
-    const fail = () => settle(() => reject(new Error('The file did not open.')))
-    const again = () => {
-      openings += 1
-      const plays = !media.paused
-      media.load()
-      if (plays) {
-        media.play().catch(() => undefined)
-      }
-      watch()
-    }
-    const onError = () => {
-      if (retries && openings < OPENINGS && media.src === src) {
-        again()
-      } else {
-        fail()
-      }
-    }
-    const watch = () => {
-      clearTimeout(timer)
-      timer = setTimeout(() => {
-        if (media.src !== src || leaving.has(media)) {
-          fail()
-        } else if (openings < OPENINGS && isOpening(media)) {
-          again()
-        }
-      }, STUCK_AFTER_MS)
-    }
+    const onError = () =>
+      settle(() => reject(new Error('The file did not open.')))
     media.addEventListener(until, onOpen)
     media.addEventListener('error', onError)
-    if (retries) {
-      watch()
-    }
   })
 
-/** Runs `then` once a file that is opening or seeking has settled, or after
- *  `limit` anyway. */
+/** Runs `then` once a file that is opening or seeking has settled, and tells
+ *  whether it failed. Gives what stops the wait. */
 const onceSettled = (
   media: HTMLMediaElement,
-  limit: number,
-  then: () => void,
-) => {
+  then: (failed: boolean) => void,
+): (() => void) => {
   const events = ['loadeddata', 'seeked', 'error']
-  const finish = () => {
-    clearTimeout(timer)
+  const stop = () => {
     for (const event of events) {
       media.removeEventListener(event, look)
     }
-    then()
   }
   const look = (event: Event) => {
     if (event.type === 'error' || !isUnsettled(media)) {
-      finish()
+      stop()
+      then(event.type === 'error')
     }
   }
-  const timer = setTimeout(finish, limit)
   for (const event of events) {
     media.addEventListener(event, look)
   }
+  return stop
 }
 
 const moving = new WeakSet<HTMLMediaElement>()
@@ -220,13 +213,18 @@ export const keepMoving = (
  * Changes to a media element that plays one file after another: in the Linux
  * app one asked for while a file is still opening or seeking waits until it
  * has settled, as taking the file away before that is closing it. Only the
- * last one asked for is made, and there is no sound until then.
+ * last one asked for is made, and there is no sound until then. A file that
+ * takes too long or fails is let go of (`letGo`), and the change is made to
+ * the new element `renew` gives.
  */
 export const changesOf = (
-  media: HTMLMediaElement,
+  first: HTMLMediaElement,
+  renew: () => HTMLMediaElement,
   webKitGtk = onWebKitGtk(),
 ) => {
+  let media = first
   let next: (() => void) | undefined
+  let stop = () => undefined as void
   return {
     /** Whether a change waits. */
     waits: () => next !== undefined,
@@ -235,64 +233,219 @@ export const changesOf = (
         next = change
         return
       }
-      if (!webKitGtk || !isUnsettled(media)) {
+      if (!webKitGtk || !isBusy(media)) {
         change()
         return
       }
       const { volume } = media
       media.volume = 0
       next = change
-      onceSettled(media, STUCK_AFTER_MS, () => {
+      const run = () => {
+        stop()
         const last = next
         next = undefined
         media.volume = volume
         last?.()
-      })
+      }
+      const runAnew = () => {
+        const old = media
+        media = renew()
+        letGo(old, webKitGtk)
+        run()
+      }
+      if (hasFailed(media)) {
+        runAnew()
+        return
+      }
+      const settled = onceSettled(media, failed => (failed ? runAnew() : run()))
+      const timer = setTimeout(runAnew, STUCK_AFTER_MS)
+      stop = () => {
+        settled()
+        clearTimeout(timer)
+      }
     },
     /** Drops the change that waits: the element is done with. */
     drop: () => {
-      if (next !== undefined) {
-        next = () => undefined
-      }
+      stop()
+      next = undefined
     },
   }
 }
 
-/** Stops a media element that is done with, and lets go of its file. */
+const close = (media: HTMLMediaElement) => {
+  leaving.delete(media)
+  apart.delete(media)
+  media.pause()
+  media.removeAttribute('src')
+  media.load()
+}
+
+/** Closes what has waited aside longest, when too much does. */
+const thinOut = () => {
+  const now = performance.now()
+  for (const [media, since] of leaving) {
+    if (leaving.size <= ASIDE_LIMIT || now - since < ASIDE_FOR_MS) {
+      return
+    }
+    close(media)
+  }
+}
+
+/** Stops a media element that is done with, and lets go of its file: at once,
+ *  or in WebKitGTK once it has settled. One that fails or never shows
+ *  anything is kept (`ASIDE_LIMIT`). It must not be used again. */
 export const letGo = (
   media: HTMLMediaElement,
   webKitGtk = onWebKitGtk(),
 ): void => {
-  const close = () => {
-    leaving.delete(media)
-    apart.delete(media)
-    media.pause()
-    media.removeAttribute('src')
-    media.load()
-  }
-  if (!webKitGtk || !isUnsettled(media)) {
-    close()
+  if (!webKitGtk || !isBusy(media)) {
+    close(media)
     return
   }
   if (leaving.has(media)) {
     return
   }
-  // Once it has settled; not a sound until then.
-  leaving.add(media)
+  // Not a sound until then. It is not paused: that is an order to the player
+  // too, and a file that opens is closed before it plays.
+  leaving.set(media, performance.now())
   media.volume = 0
-  onceSettled(media, SETTLED_AFTER_MS, () => {
-    // Asked for again meanwhile, it may be closed already.
-    if (leaving.has(media)) {
-      close()
+  if (!hasFailed(media)) {
+    onceSettled(media, failed => {
+      // Asked for again meanwhile, it may be closed already.
+      if (!failed && leaving.has(media)) {
+        close(media)
+      }
+    })
+  }
+  thinOut()
+}
+
+/** On an element that is in the page but not to be seen (styles.css). */
+export const ASIDE = 'data-aside'
+/** Said by a video in the page when another took its place: `detail`. */
+export const STANDS_IN = 'crmstandsin'
+
+// The other tries of a video in the page that takes long to open.
+const beside = new WeakMap<HTMLMediaElement, () => void>()
+// What is in the page and sees to its own opening.
+const minding = new WeakSet<HTMLMediaElement>()
+
+/** Marks a video that is made anew by its owner when it does not open, so
+ *  none stands in for it. */
+export const mindsItself = (media: HTMLMediaElement): void => {
+  minding.add(media)
+}
+
+/**
+ * Opens a video of the page a second time beside it when it takes long or
+ * fails, and a third. The first to open is the one to be seen; the others are
+ * let go of.
+ * The page's own element stays where it was, unseen, as the page's renderer
+ * counts on it.
+ */
+const standIn = (media: HTMLVideoElement, webKitGtk: boolean) => {
+  const { src } = media
+  const tries: Array<HTMLVideoElement> = []
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let ended = false
+  const end = (shown: HTMLVideoElement | undefined) => {
+    ended = true
+    clearTimeout(timer)
+    media.removeEventListener('loadedmetadata', onOwn)
+    media.removeEventListener('error', look)
+    beside.delete(media)
+    for (const other of tries) {
+      if (other !== shown) {
+        other.remove()
+        letGo(other, webKitGtk)
+      }
     }
-  })
+  }
+  const onOwn = () => end(undefined)
+  const take = (shown: HTMLVideoElement) => {
+    end(shown)
+    // Its place in the page went meanwhile.
+    if (!media.isConnected || media.src !== src) {
+      shown.remove()
+      letGo(shown, webKitGtk)
+      return
+    }
+    const { volume, playbackRate } = media
+    const plays = !media.paused || media.autoplay
+    media.setAttribute(ASIDE, '')
+    shown.removeAttribute(ASIDE)
+    shown.volume = volume
+    shown.playbackRate = playbackRate
+    letGo(media, webKitGtk)
+    if (plays) {
+      shown.play().catch(() => undefined)
+    }
+    // Gone with the page's own element.
+    beside.set(media, () => {
+      beside.delete(media)
+      shown.remove()
+      letGo(shown, webKitGtk)
+    })
+    media.dispatchEvent(
+      new CustomEvent(STANDS_IN, { bubbles: true, detail: shown }),
+    )
+  }
+  const look = () => {
+    clearTimeout(timer)
+    if (
+      !media.isConnected ||
+      media.src !== src ||
+      (media.error === null && !isOpening(media))
+    ) {
+      end(undefined)
+      return
+    }
+    // They may still open.
+    if (tries.length >= OPENINGS - 1) {
+      return
+    }
+    const other = media.cloneNode(false)
+    if (!(other instanceof HTMLVideoElement)) {
+      return
+    }
+    tries.push(other)
+    minding.add(other)
+    other.removeAttribute('autoplay')
+    other.preload = 'auto'
+    other.setAttribute(ASIDE, '')
+    other.volume = 0
+    other.addEventListener('loadedmetadata', () => {
+      if (!ended) {
+        take(other)
+      }
+    })
+    other.addEventListener('error', () => {
+      if (!ended) {
+        other.remove()
+        letGo(other, webKitGtk)
+        look()
+      }
+    })
+    media.after(other)
+    timer = setTimeout(look, STUCK_AFTER_MS)
+  }
+  beside.set(media, () => end(undefined))
+  media.addEventListener('loadedmetadata', onOwn)
+  media.addEventListener('error', look)
+  timer = setTimeout(look, STUCK_AFTER_MS)
+}
+
+/** Ends what was opened beside a video that has left the page. */
+export const endBeside = (media: HTMLMediaElement): void => {
+  beside.get(media)?.()
 }
 
 /**
  * Lets go of every video and sound in the page, which is about to close, and
  * tells how many still have to settle first: the page closing with one of
  * those in it never ends (as a file closed too soon, above). Asked again
- * until none is left (`leaving` in desktop/src/background.rs).
+ * until none is left (`leaving` in desktop/src/background.rs). One that
+ * failed is not counted: nothing more comes of it.
  */
 export const letGoOfAll = (
   root: ParentNode,
@@ -304,11 +457,11 @@ export const letGoOfAll = (
       letGo(media, webKitGtk)
     }
   }
-  return leaving.size
+  return [...leaving.keys()].filter(isUnsettled).length
 }
 
-/** Opens again what does not open in the page (`opened`), and nudges what
- *  stands still (`keepMoving`). */
+/** Opens beside itself what does not open in the page (`standIn`), and
+ *  nudges what stands still (`keepMoving`). */
 export const watchOpenings = (
   root: Document,
   webKitGtk = onWebKitGtk(),
@@ -316,7 +469,6 @@ export const watchOpenings = (
   if (!webKitGtk) {
     return
   }
-  const watched = new WeakSet<HTMLMediaElement>()
   // Media events do not bubble.
   root.addEventListener(
     'play',
@@ -330,11 +482,14 @@ export const watchOpenings = (
   root.addEventListener(
     'loadstart',
     ({ target }) => {
-      if (target instanceof HTMLMediaElement && !watched.has(target)) {
-        watched.add(target)
-        void opened(target, 'loadedmetadata', webKitGtk)
-          .catch(() => undefined)
-          .then(() => watched.delete(target))
+      if (
+        target instanceof HTMLVideoElement &&
+        target.src.startsWith('blob:') &&
+        !minding.has(target) &&
+        !beside.has(target) &&
+        !leaving.has(target)
+      ) {
+        standIn(target, webKitGtk)
       }
     },
     true,
