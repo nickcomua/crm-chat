@@ -36,8 +36,6 @@ const LISTED: Duration = Duration::from_secs(60);
 struct Server {
     title: String,
     a_chat: String,
-    /// The invite the run made into it.
-    link: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -84,7 +82,6 @@ async fn left_up(run: &Run) -> Result<Option<Server>> {
             return Ok(Some(Server {
                 title: row.title,
                 a_chat: row.id,
-                link: None,
             }));
         }
     }
@@ -133,11 +130,17 @@ impl Servers {
         })
     }
 
-    /// The invite into it: the one this run made, else a new one.
+    /// The invite into it: one that still lets people in, whichever run made
+    /// it, else a new one.
     pub async fn invite(&self, run: &Run) -> Result<String> {
         let server = self.server()?;
-        if let Some(link) = server.link {
-            return Ok(link);
+        let invites = run
+            .a
+            .invites()
+            .ok_or_else(|| anyhow!("the network has no inviteLinks"))?;
+        let known = invites.invite_links(&run.a_id, &server.a_chat).await?;
+        if let Some(valid) = known.into_iter().find(|link| !link.ended) {
+            return Ok(valid.link);
         }
         tokio::time::sleep(PAUSE).await;
         let day = 24 * 60 * 60;
@@ -146,19 +149,15 @@ impl Servers {
             .as_secs();
         let rules = LinkRules {
             expires: i64::try_from(now)? + day,
-            limit: 1,
+            // More than B alone: an invite that is used up is gone, and could
+            // not be ended by the scenario.
+            limit: 5,
             ..LinkRules::default()
         };
-        let made = run
-            .a
-            .invites()
-            .ok_or_else(|| anyhow!("the network has no inviteLinks"))?
+        let made = invites
             .make_link(&run.a_id, &server.a_chat, &rules)
             .await
             .context("making the invite")?;
-        if let Some(server) = self.lock().server.as_mut() {
-            server.link = Some(made.link.clone());
-        }
         Ok(made.link)
     }
 
@@ -257,11 +256,7 @@ async fn make(run: &Run) -> Result<Server> {
         .new_forum(&run.a_id, &title, None)
         .await
         .with_context(|| format!("making {title:?}"))?;
-    Ok(Server {
-        title,
-        a_chat,
-        link: None,
-    })
+    Ok(Server { title, a_chat })
 }
 
 /// Deletes it if it is, as the network has it now, a run's own.

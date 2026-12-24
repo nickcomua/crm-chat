@@ -34,7 +34,8 @@ Feature: Forums made and run from the app
     When A makes an invite link to the forum "Den"
     And B comes into the forum "Den" by that link
     Then B is in the forum "Den"
-    When A sends "welcome" to the topic "general" of the forum "Den"
-    Then B receives "welcome" in the topic "general" of the forum "Den"
+    When A makes the topic "lounge" for messages in the forum "Den"
+    And A sends "welcome" to the topic "lounge" of the forum "Den"
+    Then B receives "welcome" in the topic "lounge" of the forum "Den"
     When A ends that invite link of the forum "Den"
     Then that invite link of the forum "Den" has ended
