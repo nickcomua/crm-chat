@@ -139,7 +139,7 @@ that load, the fourth much less.
   of it, ten words were found, though the same eleven seconds alone gave 31.
 - A second language in one recording is lost, since the language is decided
   from the start.
-- Not measured: a phone, a noisy room, and the other packs.
+- Not measured: a noisy room, and the other packs.
 
 The same recordings on a desktop computer: x86_64, AMD Ryzen 7 5800H (8 cores,
 16 threads), four threads used, load 1.5 to 3.5, the program held to six
@@ -162,3 +162,29 @@ whole program, its start included.
 - The waiting cannot be compared with the server's, which was busy; the
   processor time can, roughly: this computer needs a little over half of it.
 - The program has 5 MB before anything here.
+
+The same recordings on a phone: Pixel 9 Pro XL, Android 17, on USB power and
+cool (thermal status 0 all the time). These numbers come from the test program
+`crates/speech/examples/read.rs`, started over adb beside the app. They do
+not come from the app's own button.
+
+| Language (pack) | Threads | Screen | Words wrong | Seconds of waiting per second of speech | Seconds of processor per second of speech | Most memory |
+|---|---|---|---|---|---|---|
+| English (en-ru-uk) | 4, any core | on | 7.8 % | 0.19 | 0.46 | 141 MB |
+| Ukrainian (en-ru-uk) | 4, any core | on | 7.8 % | 0.19 | 0.46 | 142 MB |
+| English (en-ru-uk) | 2, cores 4 to 7 | off | 7.8 % | 0.18 | 0.29 | 142 MB |
+| Ukrainian (en-ru-uk) | 2, cores 4 to 7 | off | 7.8 % | 0.18 | 0.29 | 142 MB |
+
+- So half a minute of speech takes five to six seconds in the program. The
+  app's own button was faster in two single tries with the app in front: 14.7 s
+  of Ukrainian read in 1.1 s, and 15.6 s of English in 1.6 s with the model's
+  loading. Why is not known; Android gives the app in front more speed.
+- Two threads on the faster cores waited no longer than four on any core, and
+  took over a third less processor time. The passes differ in the cores and in
+  the screen too, so this does not yet prove that two threads are enough.
+- The 14 and a half minutes of English, four threads: 9.4 % of the words
+  wrong, 128 s, 186 MB, the first words after 5.6 s.
+- The pack en-ru-uk is a download of 38 MB with its helper files, and 46 MB on
+  the phone.
+- Not measured there: Russian to the end (the run broke off; 25 of the 30
+  recordings had 9.7 % of the words wrong), German, Spanish, French, battery.
