@@ -1494,9 +1494,10 @@ try {
       await page.evaluate(() => document.querySelector('.tg-open-chat header button[aria-label="Back"]')?.click())
       return waitFor(async () => !(await composer.isVisible()), 5_000)
     }
+    // Unread for B too, or a later "read" would say nothing.
     const fromB = async (text, count) => {
       await helperRun('peer-send', 'text', `b-${text}-${nonce}`)
-      return badgeIs(count, 30_000)
+      return (await badgeIs(count, 30_000)) && (await receipt()) === 'sent'
     }
     // Opens the chat, as a person reads it, and closes it; how soon its
     // number went, in ms, or undefined.

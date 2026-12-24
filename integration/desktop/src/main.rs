@@ -1197,6 +1197,7 @@ async fn peer_do(action: &str, first: &str, second: &str) -> Result<(), String> 
             // How A's chat with B stands in Telegram, as another device of
             // A's sees it: pinned, archived, marked unread by hand.
             let (a_chat, _) = pair_chats(&pair).await?;
+            wait_up_to_date(&pair.client, &pair.a).await?;
             let previews = pair.client.chat_previews(&pair.a).await?;
             let row = previews.iter().find(|preview| preview.id == a_chat);
             println!(
@@ -1288,6 +1289,7 @@ async fn peer_do(action: &str, first: &str, second: &str) -> Result<(), String> 
             }
         }
         "receipt" => {
+            wait_up_to_date(&pair.client, &pair.b).await?;
             let previews = pair.client.chat_previews(&pair.b).await?;
             let receipt = previews
                 .iter()
