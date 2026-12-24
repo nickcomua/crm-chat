@@ -494,7 +494,10 @@ Settings (the menu's Settings, kept in `localStorage` on the device):
   two differ); splitting one leaves it with both.
   The page also gives the shell the rules (`ghost_rules`, kept in
   `.ghost.json` next to the accounts), so that Reply and Mark as read in a
-  notification follow them while no page is open.
+  notification follow them while no page is open. They hold in the running
+  app also when the file cannot be written (a full disk), Discord's
+  "invisible" too; the page then says that ghost mode may be off when the
+  app starts again (`ghostNotice`).
 - **What waited for a connection** goes by ghost mode as it is when it could
   go, not as it was when the chat was read (`Network::ghosts`,
   `scenarios/ghost-late.feature`): a read or played mark, typing, on every

@@ -591,6 +591,8 @@ export const words: Words = {
     '{name} не бачить, що ви читаєте, відтворюєте чи набираєте{where}. {online}',
   '{name} sees what you read and play, and that you type{where}, also with ghost mode on in Settings. Your online status still follows Settings.':
     '{name} бачить, що ви читаєте, відтворюєте й набираєте{where}, навіть коли в налаштуваннях увімкнено режим привида. Ваш статус «онлайн» і далі залежить від налаштувань.',
+  'Ghost mode could not be saved. It works now, but may be off when the app starts again.':
+    'Не вдалося зберегти режим привида. Зараз він діє, але після перезапуску програми може бути вимкнений.',
   'Ghost mode is on in Settings.': 'У налаштуваннях режим привида ввімкнено.',
   'Ghost mode is off in Settings.': 'У налаштуваннях режим привида вимкнено.',
   'Ghost mode with {name}': 'Режим привида: {name}',

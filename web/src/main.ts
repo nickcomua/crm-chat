@@ -105,7 +105,7 @@ import * as Formatting from './formatting'
 import { LinkField } from './formattingSchema'
 import * as Forward from './forward'
 import * as Ghost from './ghost'
-import { PersonGhost, isGhost } from './ghost'
+import { PersonGhost, ghostNotice, isGhost } from './ghost'
 import * as Gifs from './gifs'
 import { GifPanel } from './gifsSchema'
 import { historyFailed, withoutHistory } from './historyFailure'
@@ -6044,6 +6044,7 @@ export const update = AppDef.update({
       presence: current => ({ ...current, [chatId]: presence }),
     }),
   CompletedQuietly: $ => $,
+  ToldGhost: ($, { kept }) => $.evolve({ error: ghostNotice($.model, kept) }),
   // Marked unread by hand while its read mark waited: that is the later
   // word, and the read mark undid it.
   CompletedMarkRead: ($, { accountId, chatId }) =>

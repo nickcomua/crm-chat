@@ -2746,6 +2746,12 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Delete {name} with all its topics and messages? It goes for everyone in it, and cannot be brought back. | Видалити {name} з усіма темами й повідомленнями? Сервер зникне для всіх, і повернути його не можна. |
 | Delete server | Видалити сервер |
 
+## ghost
+
+| English | Ukrainian |
+| --- | --- |
+| Ghost mode could not be saved. It works now, but may be off when the app starts again. | Не вдалося зберегти режим привида. Зараз він діє, але після перезапуску програми може бути вимкнений. |
+
 ## mediaFacts
 
 | English | Ukrainian |

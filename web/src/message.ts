@@ -431,6 +431,8 @@ export const Message = UiSchema.TaggedEnum({
   ChoseAttachment: { files: Files },
   LoadedPresence: { chatId: Schema.String, presence: Presence },
   CompletedQuietly: {},
+  // The shell heard the rules of ghost mode, and kept them or could not.
+  ToldGhost: { kept: Schema.Boolean },
   CompletedSaveDraft: {},
   // `localUrl`: the picked file, shown while it uploads.
   SentMessage: {

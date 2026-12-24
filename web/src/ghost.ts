@@ -30,6 +30,7 @@ import { type Joined, chatsOf, personOfChat } from './addressBookState'
 import { Message } from './message'
 import { type Network, type ReportedFeatures, canInChat } from './networks'
 import { accountCall, invoke } from './telegram'
+import { t } from './words'
 
 export const PersonGhost = Schema.Literals(['Always', 'Never'])
 export type PersonGhost = typeof PersonGhost.Type
@@ -291,6 +292,26 @@ export const withHidden = <S extends GhostSettings>(
   }
 }
 
+/**
+ * The error to show once the shell heard the rules: they hold in the running
+ * app also when it could not keep them, but the next start would not know
+ * them. Nobody needs to hear that while ghost mode is off everywhere.
+ */
+export const ghostNotice = (
+  model: Pick<GhostModel, 'addressBook' | 'settings'> & {
+    readonly error: string
+  },
+  kept: boolean,
+): string => {
+  const notice = t(
+    'Ghost mode could not be saved. It works now, but may be off when the app starts again.',
+  )
+  const { everywhere, on } = ghostRules(model)
+  if (!kept && (everywhere || on.length > 0)) return notice
+  // Kept since, or not wanted any more.
+  return model.error === notice ? '' : model.error
+}
+
 /** How many changes this page told the shell. */
 let ghostTold = 0
 
@@ -334,8 +355,8 @@ export const ghostSubscriptions = (
           }),
         ).pipe(
           Effect.match({
-            onSuccess: () => Message.CompletedQuietly(),
-            onFailure: () => Message.CompletedQuietly(),
+            onSuccess: () => Message.ToldGhost({ kept: true }),
+            onFailure: () => Message.ToldGhost({ kept: false }),
           }),
         ),
       ),

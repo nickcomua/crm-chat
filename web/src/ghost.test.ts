@@ -1,6 +1,7 @@
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Scope from 'effect/Scope'
+import * as Stream from 'effect/Stream'
 import { UiStruct } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
@@ -12,6 +13,7 @@ import { EmojiField } from './emojiField'
 import { SwipeGestures } from './gestures'
 import {
   HideOnline,
+  ghostNotice,
   ghostRules,
   ghostSubscriptions,
   ghostWhy,
@@ -388,4 +390,45 @@ test('until the page knows who is joined with whom nobody is told', () => {
       }
     }).pipe(Effect.scoped, Effect.runSync)
   }
+})
+
+test('ghost mode that could not be saved says so, until it is', async () => {
+  const notice =
+    'Ghost mode could not be saved. It works now, but may be off when the app starts again.'
+  // As the shell answers: refused, then kept.
+  const heard = async (now: Model, fails: boolean) => {
+    Reflect.set(globalThis, '__TAURI_INTERNALS__', {
+      invoke: () =>
+        fails
+          ? Promise.reject('ghost mode was not kept: disk full')
+          : Promise.resolve(null),
+    })
+    try {
+      const told = ghostSubscriptions(now).find(
+        ({ name }) => name === 'ghost-rules',
+      )
+      const stream: Stream.Stream<Message> = told?.stream ?? Stream.empty
+      return await Effect.runPromise(Stream.runCollect(stream))
+    } finally {
+      Reflect.deleteProperty(globalThis, '__TAURI_INTERNALS__')
+    }
+  }
+  const on = model({ ghost: true })
+  expect(await heard(on, true)).toEqual([Message.ToldGhost({ kept: false })])
+  expect(await heard(on, false)).toEqual([Message.ToldGhost({ kept: true })])
+
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(on).send(Message.ToldGhost({ kept: false }))
+    expect(s.model.error).toBe(notice)
+    s.send(Message.ToldGhost({ kept: true }))
+    expect(s.model.error).toBe('')
+  }).pipe(Effect.scoped, Effect.runSync)
+
+  // Off everywhere there is nothing to forget; on in one chat there is.
+  expect(ghostNotice(model(), false)).toBe('')
+  expect(ghostNotice(model({ ghostChats: ['tg:1'] }), false)).toBe(notice)
+  expect(ghostNotice({ ...model(), error: notice }, false)).toBe('')
+  // Another error stays.
+  expect(ghostNotice({ ...on, error: 'Other' }, true)).toBe('Other')
 })
