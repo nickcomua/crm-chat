@@ -483,11 +483,16 @@ export class World {
    * a moment before may be another chat's by then.
    */
   async clickRow(chat) {
+    await (await this.rowAt(chat)).click()
+  }
+
+  /** A chat's row, once it shows, found by its title at each use: a message that comes meanwhile moves it. */
+  async rowAt(chat) {
     await this.rowIndex(chat)
     const title = this.titleOf(chat).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     const titled = this.page.locator('.min-w-0.flex-1 > :first-child > :first-child').filter({ hasText: new RegExp(`^${title}$`, 'u') })
     const row = this.also === undefined ? '.chat-row' : rowsOf(this.pose)
-    await this.page.locator(row).filter({ has: titled }).first().click()
+    return this.page.locator(row).filter({ has: titled }).first()
   }
 
   /** Opens the chat with B on the second network. */
@@ -609,7 +614,7 @@ export class World {
 
   /** A chat row's context menu. */
   async rowMenu(chat) {
-    await this.page.locator('.chat-row').nth(await this.rowIndex(chat)).rightClick()
+    await (await this.rowAt(chat)).rightClick()
   }
 
   /** The notifications the shell shows (desktop/src/mock.rs). */
