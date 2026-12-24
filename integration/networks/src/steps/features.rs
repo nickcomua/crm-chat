@@ -386,12 +386,20 @@ pub async fn b_sees_mark(w: &mut World, a: Args, mark: BMark, positive: bool) ->
         b_hears(w).await?;
     }
     check!(!positive, a.bound(), {
+        let mut seen = String::new();
         let holds = match mark {
             BMark::Read => {
                 let conversation = w.b_conversation(&w.chat_of(&message))?;
                 let view = w.b.view(&conversation).await?;
                 let found = w.b_find(&message).await?;
                 let newest_own = view.messages.iter().rev().find(|m| m.outgoing);
+                let not = |holds: bool| if holds { "" } else { "not " };
+                seen = format!(
+                    " (B's row is {}about it and says {:?}; it is {}B's newest)",
+                    not(super::checks::row_is_about(&view.preview, &found)),
+                    view.preview.receipt,
+                    not(newest_own.is_some_and(|m| m.id == found.id)),
+                );
                 (!view.preview.read_outbox.is_empty()
                     && super::checks::read_up_to(&found, &view.preview.read_outbox))
                     || (newest_own.is_some_and(|m| m.id == found.id)
@@ -422,7 +430,7 @@ pub async fn b_sees_mark(w: &mut World, a: Args, mark: BMark, positive: bool) ->
         };
         ensure!(
             holds == positive,
-            "B sees it {}{mark:?}",
+            "B sees it {}{mark:?}{seen}",
             if holds { "" } else { "not " }
         );
         Ok(())

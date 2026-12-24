@@ -407,6 +407,12 @@ impl World {
             // the presence and ghost scenarios check.
             let _ = other.network.set_in_use(&other.id, false).await;
         }
+        // A's client is the same through the run: the scenario before may have
+        // left it in ghost mode, and what this one reads before `A is online`
+        // (`fresh`) would only be hidden here, not read.
+        if run.a.ghost() {
+            let _ = run.a.set_ghost(&run.a_id, false).await;
+        }
         let elsewhere = run
             .elsewhere
             .as_ref()
