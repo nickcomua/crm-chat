@@ -428,6 +428,7 @@ test.each([
     s.given(UiStruct.evolve(model, { messageMenu: menu }))
       .expectMount(SwipeGestures({ back: true, reply: true }))
       .expectMount(EmojiField({ text: '' }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expect(HtmlLocator.role('button', { name: 'React 👍' }))
       .toExist()
     if (only) {

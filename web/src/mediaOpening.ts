@@ -224,7 +224,7 @@ export const changesOf = (
 ) => {
   let media = first
   let next: (() => void) | undefined
-  let stop = () => undefined as void
+  let stop: () => void = () => undefined
   return {
     /** Whether a change waits. */
     waits: () => next !== undefined,

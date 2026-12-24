@@ -6,8 +6,8 @@ import { Mount } from 'effect/ui'
 
 import {
   STUCK_AFTER_MS as OPENS_WITHIN_MS,
-  isStream,
   isBusy,
+  isStream,
   isUnsettled,
   letGo,
   mindsItself,
