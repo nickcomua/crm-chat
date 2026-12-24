@@ -218,7 +218,7 @@ const accountRow = (model: Model, account: Account, h: Html.H<Message>) => {
         // On a phone they have a line of their own, or the name has no room.
         h.div
           .class(
-            `flex shrink-0 items-center gap-3 ${removes ? '' : 'max-sm:w-full max-sm:justify-end'}`,
+            `flex items-center gap-3 ${removes ? 'shrink-0' : 'max-sm:w-full max-sm:flex-wrap max-sm:justify-end max-sm:gap-x-1 sm:shrink-0'}`,
           )
           .children(
             // Its own profile photos: set, added and deleted (ownPhotos.ts).

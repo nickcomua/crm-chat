@@ -6147,8 +6147,9 @@ export const update = AppDef.update({
   // Telegram's Delete chat (Leave for a group or channel) asks first.
   ClickedDeleteChat: $ =>
     $.evolve({
+      // A topic is not left: the group it is in is.
       deletingChat: Option.map($.model.maybeOpenChatId, chatId => ({
-        chatId,
+        chatId: Topics.baseChatId(chatId),
         revoke: false,
       })),
       headerMenuOpen: false,

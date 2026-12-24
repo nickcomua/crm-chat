@@ -2145,7 +2145,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | --- | --- |
 | This language could not be loaded. | Не вдалося завантажити цю мову. |
 | Language | Мова |
-| Only a part of the app is in this language yet; the rest is in English. | Цією мовою поки що лише частина програми, решта — англійською. |
+| A machine made this translation; nobody who speaks the language has read it yet. | Цей переклад зробила машина; ніхто, хто володіє мовою, його ще не читав. |
 
 ## Settings: the look
 

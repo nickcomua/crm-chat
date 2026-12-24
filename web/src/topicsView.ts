@@ -300,7 +300,8 @@ export const topicListPane = (model: Model, chat: Chat, h: Html.H<Message>) => {
   const chatId = baseChatId(chat.id)
   const forum = { ...chat, id: chatId }
   const list = model.topics[chatId]
-  const count = list?.total ?? 0
+  // One made since the list came is in it, not in its total.
+  const count = Math.max(list?.total ?? 0, list?.topics.length ?? 0)
   return h.div
     .key(`topics:${chatId}`)
     .class('tg-topic-list flex h-full w-full touch-pan-y flex-col')

@@ -82,6 +82,7 @@ import { LoadShelf } from './stickerShelf'
 import { ForwardTarget } from './telegram'
 import { albumLayout, heldRows, rowsOf } from './threadView'
 import { WatchThread } from './threadWatch'
+import { topicThreadId } from './topics'
 import { RecordVideo } from './videoRecorder'
 import { LoadVideoSizes, StreamFile } from './videoSizes'
 import { ViewerVideo } from './viewerVideo'
@@ -3193,6 +3194,20 @@ test('a group is left from its menu, as Telegram does', () => {
       .toHaveCount(1)
       .expect(HtmlLocator.role('region', { name: 'Open chat' }))
       .toHaveText(/Select a chat/)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('leaving from a topic leaves the group it is in, by its name', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(
+      UiStruct.evolve(signedIn, {
+        maybeOpenChatId: Option.some(topicThreadId('a:2', 5)),
+      }),
+    ).send(Message.ClickedDeleteChat())
+    expect(s.model.deletingChat).toEqual(
+      Option.some({ chatId: 'a:2', revoke: false }),
+    )
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

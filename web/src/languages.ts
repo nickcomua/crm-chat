@@ -89,7 +89,7 @@ export const languageSettings = (model: Model, h: Html.H<Message>) => {
         ? null
         : panelHint(
             t(
-              'Only a part of the app is in this language yet; the rest is in English.',
+              'A machine made this translation; nobody who speaks the language has read it yet.',
             ),
             h,
           ),
