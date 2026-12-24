@@ -605,7 +605,7 @@ impl EditChat for MockNetwork {
     async fn edit_rule(&self, id: &str, chat_id: &str) -> Result<EditRule> {
         let (key, _) = self.chat(id, chat_id)?;
         // A network that tells no chat's profile (Discord) has only its name.
-        let profile = self.profiles().is_some();
+        let profile = self.has(crm_chat_network::vocabulary::PROFILE);
         self.read(|state| {
             let chat = state.chat(&key)?;
             let room = matches!(chat.kind, ChatKind::Group | ChatKind::Channel);
