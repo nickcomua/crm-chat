@@ -32,6 +32,7 @@ use serde_json::json;
 use crate::client::Worker;
 use crate::convert::{chat_id, hex};
 use crate::folders;
+use crate::rules;
 use crate::vault::{Manifest, Vault, Write};
 use crate::wire;
 
@@ -458,7 +459,7 @@ fn understood(me: Uuid, records: &[(Vec<u8>, Vec<u8>)]) -> Known {
 }
 
 /// The account's own profile key, as the records have it.
-fn profile_key(records: &[(Vec<u8>, Vec<u8>)]) -> Option<[u8; 32]> {
+pub fn profile_key(records: &[(Vec<u8>, Vec<u8>)]) -> Option<[u8; 32]> {
     records.iter().find_map(
         |(_, bytes)| match StorageRecord::decode(&**bytes).ok()?.record? {
             Record::Account(one) => one.profile_key.as_slice().try_into().ok(),
@@ -527,7 +528,7 @@ pub fn sweep(hub: &Hub, now: i64) -> Result<()> {
 }
 
 impl Worker {
-    async fn vault(&self) -> Result<Vault> {
+    pub(crate) async fn vault(&self) -> Result<Vault> {
         let key = self.store.fetch_master_key().await;
         let key = key.map_err(|error| Error::new(error.to_string()))?;
         let key = key.ok_or_else(|| Error::new("Your phone has not shared its settings yet"))?;
@@ -768,8 +769,8 @@ impl Worker {
     pub(crate) async fn rewrite_all(&self, of: &[String], make: &Make<'_>) -> Result<()> {
         let _one = self.sharing.lock().await;
         let vault = self.vault().await?;
-        let device = self.store.load_registration_data().await;
-        let device = device.ok().flatten().and_then(|data| data.device_id);
+        let device = self.device().await;
+        let own = self.own_ids().await?;
         for _ in 0..TRIES {
             let manifest = vault.manifest(None).await?.ok_or_else(not_shared)?;
             let mut known = known(&self.hub);
@@ -793,6 +794,16 @@ impl Worker {
                 };
                 let new = make(at, old.map(|(_, bytes)| bytes.as_slice()))?;
                 if old.is_none_or(|(_, bytes)| *bytes != new) {
+                    let entries = &manifest.read.identifiers;
+                    let entry = old.and_then(|(id, _)| entries.iter().find(|one| one.raw == *id));
+                    let kind = entry.map_or(folders::KIND.cast_signed(), |one| one.r#type);
+                    let before = old.map(|(_, bytes)| rules::of_record(kind, bytes, &own));
+                    let after = rules::of_record(kind, &new, &own);
+                    let broken = rules::newly(&before.unwrap_or_default(), &after);
+                    if !broken.is_empty() {
+                        tracing::warn!("a shared record was not written: {broken:?}");
+                        return Err(Error::new("Signal would not take this change"));
+                    }
                     changes.push((of, Write::new(old.map(|(id, _)| id.clone()), new)));
                 }
             }
@@ -800,7 +811,6 @@ impl Worker {
                 return Ok(());
             }
             let (names, changes): (Vec<_>, Vec<_>) = changes.into_iter().unzip();
-            let device = device.unwrap_or(1);
             let Some(version) = vault.write(&manifest, &changes, device).await? else {
                 continue;
             };
@@ -1197,6 +1207,62 @@ mod tests {
         }
         assert_eq!(few.offered, ["b", "c", "d"]);
         std::fs::remove_dir_all(&dir).expect("removed");
+    }
+
+    #[test]
+    fn no_change_breaks_a_rule_of_signals_apps() {
+        let own = rules::tests::own();
+        let group = Thread::Group([7; 32]);
+        let records = [
+            (
+                1,
+                person(ANN),
+                Record::Contact(ContactRecord {
+                    aci_binary: ANN.as_bytes().to_vec(),
+                    ..Default::default()
+                }),
+            ),
+            (
+                3,
+                group.clone(),
+                Record::GroupV2(GroupV2Record {
+                    master_key: vec![7; 32],
+                    ..Default::default()
+                }),
+            ),
+            (
+                4,
+                group,
+                Record::Account(AccountRecord {
+                    profile_key: vec![1; 32],
+                    ..Default::default()
+                }),
+            ),
+        ];
+        for (kind, thread, record) in records {
+            let mut record = bytes(record);
+            let mut made = 0;
+            for change in [
+                Change::Archived(true),
+                Change::Unread(true),
+                Change::Muted(i64::MAX),
+                Change::Muted(-1),
+                Change::Blocked(true),
+                Change::Accepted,
+                Change::Pinned(true),
+                Change::Pinned(true),
+                Change::Archived(false),
+            ] {
+                // The account's own record has the pins, the others not.
+                if matches!(change, Change::Pinned(_)) != (kind == 4) {
+                    continue;
+                }
+                record = changed(&record, &thread, change).expect("changed");
+                assert!(rules::of_record(kind, &record, &own).is_empty());
+                made += 1;
+            }
+            assert_eq!(made, if kind == 4 { 2 } else { 7 });
+        }
     }
 
     #[test]

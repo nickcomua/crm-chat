@@ -30,6 +30,7 @@ use crate::client::{say, Worker, PROFILE_WAIT};
 use crate::convert::BASE64;
 use crate::groups::not_read;
 use crate::phone;
+use crate::vault;
 use crate::wire;
 
 /// Signal's apps take a first and a last name of this many bytes.
@@ -177,6 +178,7 @@ fn nameless() -> ProfileName<String> {
 impl Worker {
     pub(crate) async fn change_profile(&self, change: Change) -> Result<()> {
         let me = Aci::from(self.me);
+        vault::may_write()?;
         // Signal still gives the profile for an old key. Written with it, that
         // one would be the current one again, against the phone.
         self.own_credential().await?;
