@@ -445,7 +445,11 @@ export const roomSteps = [
     'the post {text} in the channel {text} says how many saw it',
     async (w, a) => {
       await w.open({ kind: 'channel', name: a.text(1) })
-      await w.world('views', { chat: { channel: a.text(1) }, text: a.text(0), views: 1234 })
+      // The post may still be on its way.
+      await eventually(DEFAULT, async () => {
+        await w.world('views', { chat: { channel: a.text(1) }, text: a.text(0), views: 1234 })
+        return true
+      }, 'the network has the post')
       await w.page.locator('.tg-message', { hasText: a.text(0) }).locator('.tg-views', { hasText: '1.2K' }).waitFor({ timeout: DEFAULT })
     },
   ],
