@@ -42,8 +42,6 @@ use crm_chat_network::{
 use crate::page::{valid_id, Accounts};
 use crate::window_login;
 
-/// What a page of Discord's makes in Discord's own app.
-
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl Network for Accounts {

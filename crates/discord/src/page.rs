@@ -3826,7 +3826,7 @@ impl Accounts {
     /// Leaves a group DM.
     pub async fn leave_group(&self, id: &str, chat_id: &str) -> Result<(), String> {
         let rt = self.active(id).await?;
-        if let Ok((server, None)) = rt.server_of(chat_id).await {
+        if let Ok((server, None)) = rt.known_server(chat_id).await {
             let left = rt.client()?.leave_server(&server).await;
             return left.map_err(|err| err.to_string());
         }
@@ -3842,7 +3842,7 @@ impl Accounts {
     /// is taken down.
     pub async fn delete_group(&self, id: &str, chat_id: &str) -> Result<(), String> {
         let rt = self.active(id).await?;
-        if let Ok((server, None)) = rt.server_of(chat_id).await {
+        if let Ok((server, None)) = rt.known_server(chat_id).await {
             let gone = rt.client()?.delete_server(&server).await;
             return gone.map_err(|err| err.to_string());
         }
