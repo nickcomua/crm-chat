@@ -328,6 +328,37 @@ pub async fn b_reads_description(w: &mut World, a: Args) -> Result<()> {
     })
 }
 
+// The grey lines of a group.
+
+/// What A did is told in A's chat, and in B's. A name the words cannot know
+/// is "…" in them.
+pub async fn tells(w: &mut World, a: Args, both: bool) -> Result<()> {
+    let (chat, words) = (group(&a, 0), a.text(1));
+    let (start, end) = words.split_once('…').unwrap_or((words, ""));
+    let line_in = |page: &[Message], own: bool| -> Result<()> {
+        let lines = page.iter().filter(|message| message.service.is_some());
+        let lines: Vec<_> = lines.map(|line| (line.outgoing, &line.text)).collect();
+        let told = lines.iter().any(|(outgoing, text)| {
+            *outgoing == own
+                && text.starts_with("You ") == own
+                && text.contains(start)
+                && text.ends_with(end)
+        });
+        ensure!(told, "no line says {words:?}, only {lines:?}");
+        Ok(())
+    };
+    eventually!(HEARD, {
+        let id = w.a_chat(&chat).await?;
+        line_in(&w.history(&id).await?, true).context("A's chat")
+    })?;
+    if both {
+        eventually!(HEARD, {
+            line_in(&w.b_messages(&chat).await?, false).context("B's chat")
+        })?;
+    }
+    Ok(())
+}
+
 // Restricting and banning.
 
 pub async fn silences(w: &mut World, a: Args) -> Result<()> {

@@ -750,7 +750,7 @@ one has no tags, log or links that ask.
 
 ### Only on the network itself
 
-`scenarios/live-only/rooms.feature` (`steps/live_rooms.rs`). It uses the steps
+`scenarios/live-only/rooms.feature` and `told.feature` (`steps/live_rooms.rs`). It uses the steps
 above too. `Strict group` and `Second group` are made as `Own group` is; the
 folders and links a failed scenario leaves are deleted at the run's end.
 `@only:<network>` marks what only that network can do, what needs its test hooks
@@ -769,6 +769,8 @@ has on its page: such a scenario runs only while the mock poses as it.
 | `A looks at the public channel {text}` / `that channel has the badge {text}` / `channels like that channel are named` | `Joining::open_link`; `ChatProfile::badge`; `Related::similar_channels`. A does not join |
 | `A gives the newest post of the channel {text} the reaction {text}` | `react` to the newest post in the channel A joined |
 | `the newest post of the channel {text} has the reaction {text} for A and B` | the newest post's `reactions` in A's and B's account, with a count |
+| `A has the group {text} of its own that B was never in` | `Joining::create_chat` with nobody else in it; taken down at the run's end |
+| `the group {text} tells A that A {text}` / `the group {text} tells A and B that A {text}` | a grey line in A's chat that begins with "You", and one in B's that does not; "…" stands for a name |
 | `the group {text} says how many are online, B among them` | `Profiles::count_online` for the time of the check; `ChatProfile::online` is the number of members who are online, and a `LiveEvent::Headcount` said the same |
 | `B reads {text} in the profile of the group {text}` | B's `chat_profile` |
 | `A lets B write nothing in the group {text}` / `A bans B from the group {text}` / `A lifts B's ban from the group {text}` | `Moderation::set_role`: `Restricted`, `Banned`, and `Member` as the page sends it |
