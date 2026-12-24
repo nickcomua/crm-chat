@@ -1740,6 +1740,11 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                 Option.isNone(model.recording)
               const wait = waitIn(model, chat.id)
               const selecting = selectionHeader(model, chat, h)
+              // The way a chat goes, and of a group how many are in it.
+              const count =
+                chat.kind === 'Dialog' ? '' : headcount(model, chat.id)
+              const besideCount = (words: string): string =>
+                count === '' ? words : `${words} · ${count}`
               // Its header says that the account's own online status is off.
               const offAt =
                 chat.kind === 'Dialog' &&
@@ -1848,17 +1853,21 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                           )
                                                           .children(
                                                             lockIcon(h),
-                                                            t(
-                                                              '{way}, end-to-end encrypted now',
-                                                              {
-                                                                way: carriageStatus(
-                                                                  face.carriage,
-                                                                ),
-                                                              },
+                                                            besideCount(
+                                                              t(
+                                                                '{way}, end-to-end encrypted now',
+                                                                {
+                                                                  way: carriageStatus(
+                                                                    face.carriage,
+                                                                  ),
+                                                                },
+                                                              ),
                                                             ),
                                                           )
-                                                      : carriageStatus(
-                                                          face.carriage,
+                                                      : besideCount(
+                                                          carriageStatus(
+                                                            face.carriage,
+                                                          ),
                                                         )
                                                     : chat.kind === 'Dialog'
                                                       ? personStatus(

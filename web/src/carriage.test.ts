@@ -137,6 +137,36 @@ test('with RCS off on the phone a closed chat says that', () => {
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('a group’s header says its way and how many are in it', () => {
+  const group = (over: Partial<StoredFace>): Model =>
+    UiStruct.evolve(opened('g:trip'), {
+      accounts: accounts =>
+        accounts.map(account => ({
+          ...account,
+          chats: [{ id: 'g:trip', title: 'Trip', kind: 'Group' as const }],
+        })),
+      faces: () => [face({ id: 'g:trip', closed: 'NoReplies', ...over })],
+      chatInfos: () => ({
+        'g:trip': { username: '', phone: '', bio: '', members: 3, online: 0 },
+      }),
+    })
+  const info = HtmlLocator.role('button', { name: 'Chat info' })
+  Effect.gen(function* () {
+    const sms = yield* HtmlScene.make(App, {})
+    sms
+      .given(group({ carriage: 'Mms' }))
+      .expectMount(SwipeGestures({ back: true, reply: false }))
+      .expect(info)
+      .toHaveText(/Text message \(SMS\/MMS\) · 3 members/)
+    const rcs = yield* HtmlScene.make(App, {})
+    rcs
+      .given(group({ carriage: 'Rcs', encrypted: true }))
+      .expectMount(SwipeGestures({ back: true, reply: false }))
+      .expect(info)
+      .toHaveText(/RCS, end-to-end encrypted now · 3 members/)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('the ways are decoded and named', () => {
   const [row] = decodeFace({
     id: 'g:1',
