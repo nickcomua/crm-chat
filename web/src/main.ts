@@ -305,7 +305,7 @@ import * as Unsent from './unsentTexts'
 import { canRecordVideoNotes } from './videoRecorder'
 import * as VideoSizesOf from './videoSizes'
 import { VideoSizes } from './videoSizesSchema'
-import { locale, speak } from './words'
+import { english, locale, speak, t, told } from './words'
 import * as WritingRules from './writing'
 import { Writing } from './writingSchema'
 
@@ -1195,10 +1195,10 @@ const answerTo = {
 } as const satisfies Record<LoginAnswer, unknown>
 
 const nothingTyped: Readonly<Record<LoginAnswer, string>> = {
-  Code: 'Enter the code',
-  Email: 'Enter your e-mail address',
-  EmailCode: 'Enter the code',
-  Password: 'Enter your password',
+  Code: english('Enter the code'),
+  Email: english('Enter your e-mail address'),
+  EmailCode: english('Enter the code'),
+  Password: english('Enter your password'),
 }
 
 export const SubmitAnswer = Command.make(
@@ -2669,7 +2669,9 @@ const previewFiles = (
     taken.length === files.length
       ? next
       : next.evolve({
-          notice: `${networkName[networkOfChat(model, chatId)]} does not take such a file from here`,
+          notice: t('{network} does not take such a file from here', {
+            network: networkName[networkOfChat(model, chatId)],
+          }),
         })
   return taken.length === 0
     ? said
@@ -2696,7 +2698,8 @@ const nowPlayingArgs = (model: Model, { track, ...player }: Player) => {
   const song = Library.playingSong(model)
   const voice = track.kind !== 'audio'
   return {
-    title: song?.title ?? (voice ? 'Voice message' : (track.title ?? 'Audio')),
+    title:
+      song?.title ?? (voice ? t('Voice message') : (track.title ?? t('Audio'))),
     artist: song?.artist ?? (voice ? (track.title ?? '') : ''),
     cover: song?.cover ?? '',
     playing: player.playing,
@@ -3327,7 +3330,9 @@ const applyLive = (
         oldId,
         line,
       ).evolve({
-        error: `Could not send a message: ${line.failed?.error ?? 'Telegram refused it'}.`,
+        error: t('Could not send a message: {error}.', {
+          error: told(line.failed?.error ?? english('Telegram refused it')),
+        }),
         faces: faces => settled($.model, faces, chatId, oldId, line),
       })
     }
@@ -3730,7 +3735,7 @@ const startLogin = (
   }
   // Without a number only the country's code would go to Telegram.
   if (!qr && !/\d/.test(Redacted.value(model.phone))) {
-    return $.evolve({ error: 'Enter your phone number' })
+    return $.evolve({ error: t('Enter your phone number') })
   }
   const begun = $.evolve({ status: 'Busy', error: '' })
   const phone = phoneForLogin(model)
@@ -4069,7 +4074,7 @@ const seekOn = (
     face.older === 'Complete' ||
     seeking.pages === 0
   ) {
-    return done.evolve({ error: MESSAGE_NOT_FOUND })
+    return done.evolve({ error: t(MESSAGE_NOT_FOUND) })
   }
   return $.evolve({
     seeking: Option.some({ ...seeking, pages: seeking.pages - 1 }),
@@ -4080,7 +4085,9 @@ const seekOn = (
   }).run(LoadHistory.make({ accountId, chatId, before: face.oldestId }))
 }
 
-const MESSAGE_NOT_FOUND = 'That message could not be found in this chat.'
+const MESSAGE_NOT_FOUND = english(
+  'That message could not be found in this chat.',
+)
 
 /**
  * Opens where a forward's "Forwarded from" led: the chat joins the
@@ -4109,7 +4116,7 @@ const openForwardTarget = (
                 ...account.chats,
                 {
                   id: face.id,
-                  title: face.title ?? 'Chat',
+                  title: face.title ?? t('Chat'),
                   kind: face.kind ?? 'Dialog',
                 },
               ],
@@ -4779,7 +4786,7 @@ export const update = AppDef.update({
       ? $
       : canEdit
         ? startEdit($, chatId, messageId)
-        : $.evolve({ notice: 'This message cannot be edited' }),
+        : $.evolve({ notice: t('This message cannot be edited') }),
   // Bots' buttons, keyboards and commands (bots.ts).
   ...Bots.botUpdates({
     send: (step, chatId, text, replyTo) =>
@@ -4994,7 +5001,7 @@ export const update = AppDef.update({
     }
     if (Redacted.value(model.answer).trim() === '') {
       return $.evolve({
-        error: nothingTyped[model.login._tag],
+        error: t(nothingTyped[model.login._tag]),
       })
     }
     return $.evolve({
@@ -5225,7 +5232,7 @@ export const update = AppDef.update({
           ? $.evolve({ recordMode: 'Voice' })
           : canRecordVideoNotes() && canHere($.model, 'roundVideo')
             ? $.evolve({ recordMode: 'Video' })
-            : $.evolve({ notice: 'Video messages cannot be recorded here' }),
+            : $.evolve({ notice: t('Video messages cannot be recorded here') }),
     }),
   // Held: it records what the button shows, until let go.
   HeldRecord: $ => startRecording($, $.model.recordMode, true),
@@ -5479,7 +5486,7 @@ export const update = AppDef.update({
       ? next
       : next.evolve({
           pendingSave: others,
-          error: 'Could not download the file.',
+          error: t('Could not download the file.'),
         })
   },
   // A tap loads the full file: a video, a voice note, a document. A failed
@@ -5574,7 +5581,9 @@ export const update = AppDef.update({
     // ghost mode tells it nothing. The media shows here either way.
     if (isGhost(model, chatId)) {
       return $.evolve({
-        notice: 'Ghost mode is on: turn it off here to open this in Telegram',
+        notice: t(
+          'Ghost mode is on: turn it off here to open this in Telegram',
+        ),
       })
     }
     return model.fixturePreview || model.selectedAccountId === ''
@@ -6027,7 +6036,7 @@ export const update = AppDef.update({
             chatId =>
               $.model.accounts
                 .flatMap(account => account.chats)
-                .find(chat => chat.id === chatId)?.title ?? 'a chat',
+                .find(chat => chat.id === chatId)?.title ?? t('a chat'),
           ) || current,
       }),
   ClickedAutoDelete: $ =>
@@ -6199,7 +6208,14 @@ export const update = AppDef.update({
       notice: current =>
         unread.length === 0
           ? current
-          : `Could not open the saved ${unread.map(network => networkName[network]).join(', ')} accounts. Restart the app to try again.`,
+          : t(
+              'Could not open the saved {networks} accounts. Restart the app to try again.',
+              {
+                networks: unread
+                  .map(network => networkName[network])
+                  .join(', '),
+              },
+            ),
     })
     const { model } = known
     const first = accounts[0]
@@ -6531,7 +6547,7 @@ export const update = AppDef.update({
   FailedOlderHistory: ($, { id, error }) =>
     $.evolve({
       ...(Option.exists($.model.seeking, seeking => seeking.chatId === id)
-        ? { seeking: Option.none(), error: MESSAGE_NOT_FOUND }
+        ? { seeking: Option.none(), error: t(MESSAGE_NOT_FOUND) }
         : {}),
       // Messages from an encrypted backup say why they do not come; the
       // other chats ask again as the person scrolls.
@@ -6590,7 +6606,7 @@ export const update = AppDef.update({
   FailedRefresh: $ =>
     $.evolve({
       status: 'Ready',
-      error: 'Could not load chats. Try refreshing again.',
+      error: t('Could not load chats. Try refreshing again.'),
     }),
   CompletedDisconnect: $ => $,
   FailedHistory: ($, { id, error }) =>
@@ -6621,7 +6637,7 @@ export const update = AppDef.update({
                 item.id === id ? withoutHistory(item, undefined) : item,
               ),
           })
-        : $.evolve({ error: MESSAGE_NOT_FOUND })
+        : $.evolve({ error: t(MESSAGE_NOT_FOUND) })
     }
     return seekOn(
       $.evolve({
@@ -7018,7 +7034,7 @@ export const update = AppDef.update({
   // One without an id is deleted, or in a chat others do not see.
   ClickedQuote: ($, { chatId, messageId }) =>
     messageId === ''
-      ? $.evolve({ notice: 'This message cannot be opened from here' })
+      ? $.evolve({ notice: t('This message cannot be opened from here') })
       : jumpTo($, chatId, messageId),
   ClickedShowEarlier: ($, { key }) =>
     $.evolve({
@@ -7091,7 +7107,9 @@ export const update = AppDef.update({
   SavedToDevice: ($, { where }) =>
     $.evolve({
       notice:
-        where === 'clipboard' ? 'Copied to clipboard' : `Saved to ${where}`,
+        where === 'clipboard'
+          ? t('Copied to clipboard')
+          : t('Saved to {where}', { where }),
     }),
   // The context menu's Save: a photo, video, round video, voice or file.
   ClickedSaveMedia: ($, { chatId, messageId }) => {
@@ -7270,7 +7288,7 @@ export const update = AppDef.update({
                   ...account.chats,
                   {
                     id: face.id,
-                    title: face.title ?? 'Chat',
+                    title: face.title ?? t('Chat'),
                     kind: face.kind ?? 'Dialog',
                   },
                 ],
@@ -7562,7 +7580,7 @@ export const update = AppDef.update({
       Option.flatMap($.model.pack, current => current.pack),
     )
     return $.evolve({
-      notice: installed ? 'Stickers added' : 'Stickers removed',
+      notice: installed ? t('Stickers added') : t('Stickers removed'),
       pack: current =>
         Option.map(current, value => ({
           ...value,
@@ -7739,7 +7757,7 @@ export const update = AppDef.update({
     Option.exists($.model.firstLoad, load => load.chatId === chatId)
       ? $.evolve({
           firstLoad: Option.none(),
-          notice: `Could not load the messages: ${error}`,
+          notice: t('Could not load the messages: {error}', { error }),
         })
       : $,
   ClickedCancelFirstLoad: $ =>
@@ -8348,7 +8366,9 @@ const themeToggle = (model: Model, h: Html.H<Message>) =>
     )
     .attr(
       'aria-label',
-      model.theme === 'Night' ? 'Switch to day theme' : 'Switch to night theme',
+      model.theme === 'Night'
+        ? t('Switch to day theme')
+        : t('Switch to night theme'),
     )
     .on('click', Message.ClickedTheme())
     .children(model.theme === 'Night' ? sunIcon(h) : moonIcon(h))

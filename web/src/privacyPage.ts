@@ -23,7 +23,7 @@ import {
   panelSelect,
 } from './panelParts'
 import { switchRow } from './switchRow'
-import { english, t } from './words'
+import { english, t, told } from './words'
 
 type H = Html.H<Message>
 
@@ -52,11 +52,6 @@ const audienceName: Readonly<Record<Audience, string>> = {
 }
 
 const list = (people: ReadonlyArray<Named> | undefined) => people ?? []
-
-/** What Instagram's core says of its switch, word for word. */
-const activityNote = english(
-  'People you follow and anyone you message see when you are online or last were. Turned off, you do not see it of others either.',
-)
 
 /** The settings that are on or off, off for nobody. */
 const isSwitch = (setting: PrivacySetting) => setting.key === 'activityStatus'
@@ -220,7 +215,7 @@ const switchPage = (setting: PrivacySetting, ghost: boolean, h: H) => {
       switchRow(
         eyeIcon(h),
         t(settingName[setting.key]),
-        setting.note === activityNote ? t(activityNote) : (setting.note ?? ''),
+        told(setting.note ?? ''),
         on,
         set(setting, audience === undefined ? {} : { audience }),
         h,
@@ -264,10 +259,10 @@ const settingPage = (setting: PrivacySetting, panel: AccountPanel, h: H) =>
           ),
       setting.also === undefined || setting.also === ''
         ? null
-        : panelHint(setting.also, h),
+        : panelHint(told(setting.also), h),
       setting.note === undefined || setting.note === ''
         ? null
-        : panelHint(setting.note, h),
+        : panelHint(told(setting.note), h),
       setting.namesAlways ? exceptions(setting, 'always', panel, h) : null,
       setting.namesNever ? exceptions(setting, 'never', panel, h) : null,
       setting.namesAlways || setting.namesNever

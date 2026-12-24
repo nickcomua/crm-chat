@@ -54,6 +54,7 @@ import type {
   RoomView,
 } from './roomsSchema'
 import { opensTopics } from './topics'
+import { english, t, tCount } from './words'
 
 type H = Html.H<Message>
 type Child = View.Input<Message>
@@ -143,7 +144,7 @@ const select = (
               .key(value)
               .attrs({ value })
               .prop('selected', field(panel, name) === value)
-              .children(words),
+              .children(t(words)),
           ),
         ),
     )
@@ -175,7 +176,7 @@ const ticks = (
     .key(label)
     .class(listClass)
     .attrs({ 'aria-label': label })
-    .children(...choices.map(([pick, words]) => tick(panel, pick, words, h)))
+    .children(...choices.map(([pick, words]) => tick(panel, pick, t(words), h)))
 
 /** The form's own button, asleep until there is something whole to send. */
 const submit = (panel: RoomPanel, label: string, h: H, style = textButton) =>
@@ -190,7 +191,7 @@ const submit = (panel: RoomPanel, label: string, h: H, style = textButton) =>
           : submission(panel) === undefined),
     )
     .on('click', Message.SubmittedRoom())
-    .children(panel.status === 'Busy' ? 'Saving…' : label)
+    .children(panel.status === 'Busy' ? t('Saving…') : label)
 
 const face = (
   name: string,
@@ -229,7 +230,7 @@ const more = (panel: RoomPanel, h: H) =>
   panel.next === undefined
     ? null
     : button(
-        'Show more',
+        t('Show more'),
         Message.ClickedMoreRoom(),
         h,
         `${textButton} self-center`,
@@ -241,27 +242,27 @@ const day = (unix: number): string => `${dayLabel(unix)}, ${clockTime(unix)}`
 // Who is in it.
 
 const roleWords: Readonly<Record<Role['_tag'], string>> = {
-  Owner: 'owner',
-  Admin: 'admin',
+  Owner: english('owner'),
+  Admin: english('admin'),
   Member: '',
-  Restricted: 'restricted',
-  Banned: 'banned',
+  Restricted: english('restricted'),
+  Banned: english('banned'),
   Left: '',
 }
 
 const FILTERS: ReadonlyArray<readonly [MemberFilter, string]> = [
-  ['All', 'All'],
-  ['Admins', 'Admins'],
-  ['Restricted', 'Restricted'],
-  ['Banned', 'Banned'],
+  ['All', english('All##people')],
+  ['Admins', english('Admins')],
+  ['Restricted', english('Restricted##people')],
+  ['Banned', english('Banned##people')],
 ]
 
 /** A member: a tap opens them; an admin's Edit changes what they are. */
 const memberRow = (model: Model, panel: RoomPanel, member: Member, h: H) => {
   const { accountId, chatId } = panel
   const words = [
-    member.online === true ? 'online' : '',
-    roleWords[member.role._tag],
+    member.online === true ? t('online') : '',
+    t(roleWords[member.role._tag]),
     member.tag ?? '',
   ].filter(part => part !== '')
   const own = member.own === true
@@ -279,7 +280,10 @@ const memberRow = (model: Model, panel: RoomPanel, member: Member, h: H) => {
         .class(
           `${rowClass} min-w-0 flex-1 ${own ? 'cursor-default' : 'cursor-pointer hover:bg-tg-hover'}`,
         )
-        .attrs({ type: 'button', 'aria-label': `Open ${member.user.name}` })
+        .attrs({
+          type: 'button',
+          'aria-label': t('Open {user}', { user: member.user.name }),
+        })
         .disabled(own)
         .on(
           'click',
@@ -288,7 +292,9 @@ const memberRow = (model: Model, panel: RoomPanel, member: Member, h: H) => {
         .children(
           face(member.user.name, member.mini, 'Dialog', h),
           named(
-            own ? `${member.user.name} (you)` : member.user.name,
+            own
+              ? t('{user} (you)', { user: member.user.name })
+              : member.user.name,
             words.join(' · '),
             h,
           ),
@@ -298,10 +304,10 @@ const memberRow = (model: Model, panel: RoomPanel, member: Member, h: H) => {
             .class(textButton)
             .attrs({
               type: 'button',
-              'aria-label': `Change ${member.user.name}`,
+              'aria-label': t('Change {user}', { user: member.user.name }),
             })
             .on('click', Message.OpenedRoom({ view: 'member', chatId, member }))
-            .children('Change')
+            .children(t('Change'))
         : null,
     )
 }
@@ -316,8 +322,8 @@ const membersView = (
     .class(fieldClass)
     .attrs({
       type: 'search',
-      placeholder: 'Search members',
-      'aria-label': 'Search members',
+      placeholder: t('Search members'),
+      'aria-label': t('Search members'),
     })
     .value(panel.query)
     .on('input', ({ value }) => Message.SearchedRoomMembers({ query: value })),
@@ -326,7 +332,7 @@ const membersView = (
     : h.div
         .key('filters')
         .class('flex gap-1')
-        .attrs({ role: 'tablist', 'aria-label': 'Which members' })
+        .attrs({ role: 'tablist', 'aria-label': t('Which members') })
         .children(
           ...FILTERS.filter(
             ([filter]) =>
@@ -347,12 +353,12 @@ const membersView = (
                 'aria-selected': filter === panel.filter ? 'true' : 'false',
               })
               .on('click', Message.FilteredRoomMembers({ filter }))
-              .children(label),
+              .children(t(label)),
           ),
         ),
   may(model, panel.chatId, 'Invite') && panel.filter === 'All'
     ? button(
-        'Add people',
+        t('Add people##button'),
         Message.OpenedRoom({ view: 'add', chatId: panel.chatId }),
         h,
         `${textButton} self-start`,
@@ -361,12 +367,12 @@ const membersView = (
   h.ul
     .key('list')
     .class(listClass)
-    .attrs({ 'aria-label': 'Members' })
+    .attrs({ 'aria-label': t('Members') })
     .children(
       ...panel.members.map(member => memberRow(model, panel, member, h)),
     ),
   panel.members.length === 0 && panel.status === 'Loaded'
-    ? h.p.key('none').class(muted).children('Nobody here')
+    ? h.p.key('none').class(muted).children(t('Nobody here'))
     : null,
   more(panel, h),
 ]
@@ -384,12 +390,14 @@ const memberView = (
   const role = field(panel, 'role')
 
   const roles: ReadonlyArray<readonly [string, string]> = [
-    ['Member', channel ? 'Subscriber' : 'Member'],
-    ...(may(model, chatId, 'AddAdmins') ? [['Admin', 'Admin'] as const] : []),
+    ['Member', channel ? english('Subscriber') : english('Member')],
+    ...(may(model, chatId, 'AddAdmins')
+      ? [['Admin', english('Admin')] as const]
+      : []),
     ...(may(model, chatId, 'Ban') && canInChat(model, chatId, 'limitMembers')
       ? [
-          ...(channel ? [] : [['Restricted', 'Restricted'] as const]),
-          ['Banned', 'Banned'] as const,
+          ...(channel ? [] : [['Restricted', english('Restricted')] as const]),
+          ['Banned', english('Banned')] as const,
         ]
       : []),
   ]
@@ -408,15 +416,15 @@ const memberView = (
       .class('flex items-center gap-3')
       .children(
         face(member.user.name, member.mini, 'Dialog', h),
-        named(member.user.name, roleWords[member.role._tag], h),
+        named(member.user.name, t(roleWords[member.role._tag]), h),
       ),
     roles.length === 1
       ? null
-      : select(panel, 'role', 'What they are here', roles, h),
+      : select(panel, 'role', t('What they are here'), roles, h),
     role === 'Admin' && canInChat(model, chatId, 'adminRights')
       ? ticks(
           panel,
-          'What this admin may do',
+          t('What this admin may do'),
           ADMIN_RIGHTS.filter(([right]) =>
             channel
               ? !['Pin', 'Topics', 'Tags', 'Anonymous'].includes(right)
@@ -426,10 +434,10 @@ const memberView = (
         )
       : null,
     role === 'Restricted'
-      ? ticks(panel, 'What they may still do', MEMBER_RIGHTS, h)
+      ? ticks(panel, t('What they may still do'), MEMBER_RIGHTS, h)
       : null,
     role === 'Restricted' || role === 'Banned'
-      ? select(panel, 'span', 'For how long', SPANS, h)
+      ? select(panel, 'span', t('For how long'), SPANS, h)
       : null,
 
     channel ||
@@ -437,21 +445,21 @@ const memberView = (
     !canInChat(model, chatId, 'memberTags') ||
     !(may(model, chatId, 'Tags') || role === 'Admin')
       ? null
-      : text(panel, 'tag', 'Tag beside the name', h),
+      : text(panel, 'tag', t('Tag beside the name'), h),
     h.div
       .key('buttons')
       .class('flex justify-between')
       .children(
         may(model, chatId, 'Ban') && member.role._tag !== 'Banned'
           ? button(
-              channel ? 'Remove from channel' : 'Remove from group',
+              channel ? t('Remove from channel') : t('Remove from group'),
               Message.PressedRoom(removed),
               h,
               danger,
               panel.status !== 'Loaded',
             )
           : h.span,
-        roles.length === 1 ? null : submit(panel, 'Save', h),
+        roles.length === 1 ? null : submit(panel, t('Save'), h),
       ),
   ]
 }
@@ -467,7 +475,7 @@ const addView = (
   h.ul
     .key('people')
     .class(listClass)
-    .attrs({ 'aria-label': 'People to add' })
+    .attrs({ 'aria-label': t('People to add') })
     .children(
       ...chatsOf(model, panel.accountId)
         .filter(chat => chat.kind === 'Dialog')
@@ -477,14 +485,14 @@ const addView = (
     ),
   panel.refused !== undefined && canInChat(model, panel.chatId, 'inviteMembers')
     ? button(
-        'Send an invite',
+        t('Send an invite'),
         Message.ClickedInviteRefused(),
         h,
         `${textButton} self-start`,
         panel.status !== 'Loaded',
       )
     : null,
-  submit(panel, 'Add', h),
+  submit(panel, t('Add'), h),
 ]
 
 const kindIn = (model: Model, chatId: string): Chat['kind'] | undefined =>
@@ -500,14 +508,14 @@ const editView = (
 ): ReadonlyArray<Child> => {
   const rule = editRule(model, panel.chatId)
   return [
-    text(panel, 'title', 'Name', h, { off: rule?.title !== true }),
+    text(panel, 'title', t('Name'), h, { off: rule?.title !== true }),
     rule?.description === true
-      ? longText(panel, 'description', 'Description', h)
+      ? longText(panel, 'description', t('Description'), h)
       : null,
     rule?.publicName === true
-      ? text(panel, 'name', 'Public address (empty: private)', h)
+      ? text(panel, 'name', t('Public address (empty: private)'), h)
       : null,
-    submit(panel, 'Save', h),
+    submit(panel, t('Save'), h),
   ]
 }
 
@@ -523,29 +531,39 @@ const permissionsView = (
         .key('topic')
         .class(muted)
         .children(...emojiText(panel.title, h)),
-  ticks(panel, 'What members may do', rightsToChoose(panel), h),
+  ticks(panel, t('What members may do'), rightsToChoose(panel), h),
   canInChat(model, panel.chatId, 'slowMode')
-    ? select(panel, 'slow', 'Slow mode: between two messages of one', SLOW, h)
+    ? select(
+        panel,
+        'slow',
+        t('Slow mode: between two messages of one'),
+        SLOW,
+        h,
+      )
     : null,
-  submit(panel, 'Save', h),
+  submit(panel, t('Save'), h),
 ]
 
 // Coming in.
 
 const linkFacts = (link: RoomPanel['links'][number], many: boolean): string =>
   [
-    !many ? '' : link.main ? 'the lasting link' : link.name,
-    link.ended ? 'ended' : link.expires > 0 ? `ends ${day(link.expires)}` : '',
+    !many ? '' : link.main ? t('the lasting link') : link.name,
+    link.ended
+      ? t('ended')
+      : link.expires > 0
+        ? t('ends {day}', { day: day(link.expires) })
+        : '',
     !many
       ? ''
       : link.limit > 0
-        ? `${link.used} of ${link.limit} came`
-        : `${link.used} came`,
+        ? t('{used} of {limit} came', { used: link.used, limit: link.limit })
+        : t('{used} came', { used: link.used }),
     link.asks
-      ? 'an admin lets each in'
+      ? t('an admin lets each in')
       : many
         ? ''
-        : 'everyone with it comes in',
+        : t('everyone with it comes in'),
   ]
     .filter(part => part !== '')
     .join(' · ')
@@ -561,7 +579,7 @@ const linksView = (
   return [
     many
       ? button(
-          'New link',
+          t('New link'),
           Message.OpenedRoom({ view: 'link', chatId }),
           h,
           `${textButton} self-start`,
@@ -570,7 +588,7 @@ const linksView = (
     h.ul
       .key('list')
       .class(listClass)
-      .attrs({ 'aria-label': 'Invite links' })
+      .attrs({ 'aria-label': t('Invite links') })
       .children(
         ...panel.links.map(link =>
           h.li
@@ -585,11 +603,15 @@ const linksView = (
                 .class('text-[13px] text-tg-muted')
                 .children(linkFacts(link, many)),
               h.span.class('flex gap-1').children(
-                button('Copy', Message.CopiedRoomLink({ link: link.link }), h),
+                button(
+                  t('Copy'),
+                  Message.CopiedRoomLink({ link: link.link }),
+                  h,
+                ),
                 link.ended || (link.main && many)
                   ? null
                   : button(
-                      'Change',
+                      t('Change'),
                       Message.OpenedRoom({
                         view: 'link',
                         chatId,
@@ -600,7 +622,7 @@ const linksView = (
                 link.ended
                   ? null
                   : button(
-                      many ? 'End' : 'Make another',
+                      many ? t('End##link') : t('Make another'),
                       Message.PressedRoom({
                         calls: [
                           {
@@ -628,23 +650,25 @@ const linkView = (
 ): ReadonlyArray<Child> => [
   ...(canInChat(model, panel.chatId, 'manyLinks')
     ? [
-        text(panel, 'name', 'Name (only admins see it)', h),
+        text(panel, 'name', t('Name (only admins see it)'), h),
         select(
           panel,
           'span',
-          'Ends after',
+          t('Ends after'),
           [
             ...(Number(field(panel, 'expires')) > 0
               ? [
                   [
                     'kept',
-                    `As it is: ${day(Number(field(panel, 'expires')))}`,
+                    t('As it is: {day}', {
+                      day: day(Number(field(panel, 'expires'))),
+                    }),
                   ] as const,
                 ]
               : []),
             ...SPANS.map(([value, words]) =>
               value === '0'
-                ? ([value, 'Never'] as const)
+                ? ([value, english('Never')] as const)
                 : ([value, words] as const),
             ),
           ],
@@ -652,23 +676,23 @@ const linkView = (
         ),
       ]
     : []),
-  ticks(panel, 'Coming in', [['asks', 'An admin lets each one in']], h),
+  ticks(panel, t('Coming in'), [['asks', t('An admin lets each one in')]], h),
   panel.picks.includes('asks') || !canInChat(model, panel.chatId, 'manyLinks')
     ? null
-    : text(panel, 'limit', 'How many may come (0: any number)', h, {
+    : text(panel, 'limit', t('How many may come (0: any number)'), h, {
         type: 'number',
       }),
-  submit(panel, panel.link === undefined ? 'Make link' : 'Save', h),
+  submit(panel, panel.link === undefined ? t('Make link') : t('Save'), h),
 ]
 
 const asksView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
   panel.asks.length === 0 && panel.status === 'Loaded'
-    ? h.p.key('none').class(muted).children('Nobody asks to join')
+    ? h.p.key('none').class(muted).children(t('Nobody asks to join'))
     : null,
   h.ul
     .key('list')
     .class(listClass)
-    .attrs({ 'aria-label': 'Requests to join' })
+    .attrs({ 'aria-label': t('Requests to join') })
     .children(
       ...panel.asks.map(({ user, about, date }) => {
         const answer = (accept: boolean) =>
@@ -693,8 +717,8 @@ const asksView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
               (about ?? '') === '' ? day(date) : (about ?? ''),
               h,
             ),
-            button('Let in', answer(true), h, textButton, busy),
-            button('Turn down', answer(false), h, danger, busy),
+            button(t('Let in'), answer(true), h, textButton, busy),
+            button(t('Turn down'), answer(false), h, danger, busy),
           )
       }),
     ),
@@ -702,12 +726,12 @@ const asksView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
 
 const logView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
   panel.log.length === 0 && panel.status === 'Loaded'
-    ? h.p.key('none').class(muted).children('Nothing lately')
+    ? h.p.key('none').class(muted).children(t('Nothing lately'))
     : null,
   h.ul
     .key('list')
     .class(listClass)
-    .attrs({ 'aria-label': 'Recent actions' })
+    .attrs({ 'aria-label': t('Recent actions') })
     .children(
       ...panel.log.map(action =>
         h.li
@@ -742,28 +766,30 @@ const clearView = (
       ? select(
           panel,
           'what',
-          'What to clear',
+          t('What to clear'),
           [
-            ['all', 'Everything'],
-            ['days', 'Some days'],
+            ['all', english('Everything')],
+            ['days', t('Some days')],
           ],
           h,
         )
       : null,
-    days ? text(panel, 'from', 'From', h, { type: 'date' }) : null,
-    days ? text(panel, 'to', 'Up to and with', h, { type: 'date' }) : null,
+    days ? text(panel, 'from', t('From##date'), h, { type: 'date' }) : null,
+    days ? text(panel, 'to', t('Up to and with'), h, { type: 'date' }) : null,
     rule?.everyone === true && rule.own && (!days || rule.daysEveryone)
-      ? ticks(panel, 'For whom', [['everyone', 'For everyone in it']], h)
+      ? ticks(panel, t('For whom'), [['everyone', t('For everyone in it')]], h)
       : null,
     h.p
       .key('warning')
       .class(muted)
       .children(
         rule?.own === false
-          ? 'It goes for everyone, and cannot be brought back. The chat stays.'
-          : 'It cannot be brought back. The chat stays in the list.',
+          ? t(
+              'It goes for everyone, and cannot be brought back. The chat stays.',
+            )
+          : t('It cannot be brought back. The chat stays in the list.'),
       ),
-    submit(panel, 'Clear', h, danger),
+    submit(panel, t('Clear'), h, danger),
   ]
 }
 
@@ -771,18 +797,21 @@ const clearView = (
 
 const chatsView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
   panel.chats.length === 0 && panel.status === 'Loaded'
-    ? h.p.key('none').class(muted).children('None')
+    ? h.p.key('none').class(muted).children(t('None'))
     : null,
   h.ul
     .key('list')
     .class(listClass)
-    .attrs({ 'aria-label': viewTitle[panel.view] })
+    .attrs({ 'aria-label': t(viewTitle[panel.view]) })
     .children(
       ...panel.chats.map(chat =>
         h.li.key(chat.id).children(
           h.button
             .class(`${rowClass} cursor-pointer hover:bg-tg-hover`)
-            .attrs({ type: 'button', 'aria-label': `Open ${chat.title}` })
+            .attrs({
+              type: 'button',
+              'aria-label': t('Open {chat}', { chat: chat.title }),
+            })
             .on('click', Message.ClickedNamedChat({ chat }))
             .children(
               face(chat.title, chat.mini, chat.kind, h),
@@ -790,7 +819,17 @@ const chatsView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
                 chat.title,
                 (chat.members ?? 0) === 0
                   ? ''
-                  : `${chat.members} ${chat.kind === 'Channel' ? 'subscribers' : 'members'}`,
+                  : chat.kind === 'Channel'
+                    ? tCount(
+                        chat.members ?? 0,
+                        '{count} subscriber',
+                        '{count} subscribers',
+                      )
+                    : tCount(
+                        chat.members ?? 0,
+                        '{count} member',
+                        '{count} members',
+                      ),
                 h,
               ),
             ),
@@ -825,12 +864,12 @@ const foldersView = (
   return [
     accountPick(model, panel, folderAccounts(model), h),
     folders.length === 0
-      ? h.p.key('none').class(muted).children('No folders yet')
+      ? h.p.key('none').class(muted).children(t('No folders yet'))
       : null,
     h.ul
       .key('list')
       .class(listClass)
-      .attrs({ 'aria-label': 'Folders' })
+      .attrs({ 'aria-label': t('Folders') })
       .children(
         ...folders.map((folder, at) =>
           h.li
@@ -842,7 +881,7 @@ const foldersView = (
                 .class(`${rowClass} cursor-pointer hover:bg-tg-hover`)
                 .attrs({
                   type: 'button',
-                  'aria-label': `Change ${folder.title}`,
+                  'aria-label': t('Change {folder}', { folder: folder.title }),
                 })
                 .on(
                   'click',
@@ -853,9 +892,9 @@ const foldersView = (
                   }),
                 )
                 .children(...emojiText(folder.title, h)),
-              button('Up', moved(at, -1), h, textButton, busy || at === 0),
+              button(t('Up'), moved(at, -1), h, textButton, busy || at === 0),
               button(
-                'Down',
+                t('Down'),
                 moved(at, 1),
                 h,
                 textButton,
@@ -865,7 +904,7 @@ const foldersView = (
         ),
       ),
     button(
-      'New folder',
+      t('New folder'),
       Message.OpenedRoom({ view: 'folder', chatId: '' }),
       h,
       `${textButton} self-start`,
@@ -886,13 +925,15 @@ const repliesView = (
     .class(muted)
     .children(
       panel.replies.length === 0 && panel.status === 'Loaded'
-        ? 'No quick replies yet. Keep words you send often, and put them into a message with “/”.'
-        : 'Type “/” and the shortcut in an empty message.',
+        ? t(
+            'No quick replies yet. Keep words you send often, and put them into a message with “/”.',
+          )
+        : t('Type “/” and the shortcut in an empty message.'),
     ),
   h.ul
     .key('list')
     .class(listClass)
-    .attrs({ 'aria-label': 'Quick replies' })
+    .attrs({ 'aria-label': t('Quick replies') })
     .children(
       ...panel.replies.map(reply =>
         h.li.key(reply.id).children(
@@ -900,7 +941,9 @@ const repliesView = (
             .class(`${rowClass} w-full cursor-pointer hover:bg-tg-hover`)
             .attrs({
               type: 'button',
-              'aria-label': `Change /${reply.shortcut}`,
+              'aria-label': t('Change /{shortcut}', {
+                shortcut: reply.shortcut,
+              }),
             })
             .on(
               'click',
@@ -918,7 +961,7 @@ const repliesView = (
       ),
     ),
   button(
-    'New quick reply',
+    t('New quick reply'),
     Message.OpenedRoom({ view: 'reply', chatId: '' }),
     h,
     `${textButton} self-start`,
@@ -926,8 +969,8 @@ const repliesView = (
 ]
 
 const replyView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
-  text(panel, 'shortcut', 'Shortcut, one word', h),
-  longText(panel, 'text', 'Text', h),
+  text(panel, 'shortcut', t('Shortcut, one word'), h),
+  longText(panel, 'text', t('Text##of a quick reply'), h),
   h.div
     .key('buttons')
     .class('flex flex-wrap justify-end gap-1')
@@ -935,7 +978,7 @@ const replyView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
       panel.reply === undefined
         ? null
         : button(
-            'Delete quick reply',
+            t('Delete quick reply'),
             Message.PressedRoom({
               calls: [
                 {
@@ -949,7 +992,7 @@ const replyView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
             danger,
             panel.status !== 'Loaded',
           ),
-      submit(panel, 'Save', h),
+      submit(panel, t('Save'), h),
     ),
 ]
 
@@ -965,18 +1008,18 @@ const folderView = (
   const press = (command: string, then: 'Back' | 'Link') =>
     Message.PressedRoom({ calls: [{ command, args: { folder } }], then })
   return [
-    text(panel, 'title', 'Folder name', h),
+    text(panel, 'title', t('Folder name'), h),
     kinds
-      ? ticks(panel, 'Kinds of chat', [...FOLDER_KINDS, ...FOLDER_LESS], h)
+      ? ticks(panel, t('Kinds of chat'), [...FOLDER_KINDS, ...FOLDER_LESS], h)
       : null,
     h.h3
       .key('chats-title')
       .class('m-0 text-[14px] font-semibold text-tg-muted')
-      .children(kinds ? 'Always in it' : 'Chats in it'),
+      .children(kinds ? t('Always in it') : t('Chats in it')),
     h.ul
       .key('chats')
       .class(`${listClass} max-h-60 overflow-y-auto`)
-      .attrs({ 'aria-label': 'Chats in the folder' })
+      .attrs({ 'aria-label': t('Chats in the folder') })
       .children(
         ...chatsOf(model, panel.accountId).map(chat =>
           tick(panel, chat.id, h.span.children(...emojiText(chat.title, h)), h),
@@ -991,7 +1034,7 @@ const folderView = (
             h.span
               .class('tg-folder-link min-w-0 flex-1 truncate select-text')
               .children(shared),
-            button('Copy', Message.CopiedRoomLink({ link: shared }), h),
+            button(t('Copy'), Message.CopiedRoomLink({ link: shared }), h),
           ),
     h.div
       .key('buttons')
@@ -1000,7 +1043,7 @@ const folderView = (
         folder === undefined
           ? null
           : button(
-              'Delete folder',
+              t('Delete folder'),
               press('delete_folder', 'Back'),
               h,
               danger,
@@ -1010,13 +1053,13 @@ const folderView = (
           !foldersCan(model, panel.accountId, 'shareFolders')
           ? null
           : button(
-              'Share folder',
+              t('Share folder'),
               press('folder_link', 'Link'),
               h,
               textButton,
               busy,
             ),
-        submit(panel, 'Save', h),
+        submit(panel, t('Save'), h),
       ),
   ]
 }
@@ -1033,7 +1076,7 @@ const accountPick = (
     : h.select
         .key('account')
         .class(`${fieldClass} bg-tg-panel`)
-        .attrs({ 'aria-label': 'Account' })
+        .attrs({ 'aria-label': t('Account') })
         .on('change', ({ value }) =>
           Message.PickedRoomAccount({ accountId: value }),
         )
@@ -1053,9 +1096,9 @@ const channelView = (
   h: H,
 ): ReadonlyArray<Child> => [
   accountPick(model, panel, channelAccounts(model), h),
-  text(panel, 'title', 'Channel name', h),
-  longText(panel, 'description', 'Description', h),
-  submit(panel, 'Create', h),
+  text(panel, 'title', t('Channel name'), h),
+  longText(panel, 'description', t('Description'), h),
+  submit(panel, t('Create'), h),
 ]
 
 // A forum's topic.
@@ -1085,14 +1128,14 @@ const topicView = (
       busy,
     )
   return [
-    text(panel, 'name', 'Topic name', h),
+    text(panel, 'name', t('Topic name'), h),
     // The General topic has no picture, and a new one gets its colour.
     topicId === undefined || topic?.general === true
       ? null
       : h.div
           .key('icons')
           .class('flex max-h-40 flex-wrap gap-1 overflow-y-auto')
-          .attrs({ role: 'radiogroup', 'aria-label': 'Icon' })
+          .attrs({ role: 'radiogroup', 'aria-label': t('Icon') })
           .children(
             ...[{ id: '', emoji: '' }, ...panel.icons].map(icon =>
               h.button
@@ -1105,7 +1148,7 @@ const topicView = (
                   role: 'radio',
                   'aria-checked':
                     field(panel, 'icon') === icon.id ? 'true' : 'false',
-                  'aria-label': icon.id === '' ? 'No icon' : icon.emoji,
+                  'aria-label': icon.id === '' ? t('No icon') : icon.emoji,
                 })
                 .on(
                   'click',
@@ -1122,23 +1165,27 @@ const topicView = (
           .key('state')
           .class('flex flex-wrap gap-1')
           .children(
-            press(topic.muted ? 'Unmute' : 'Mute', 'set_topic_muted', {
+            press(topic.muted ? t('Unmute') : t('Mute'), 'set_topic_muted', {
               muted: !topic.muted,
             }),
             manages
-              ? press(topic.pinned ? 'Unpin' : 'Pin', 'set_topic_pinned', {
-                  pinned: !topic.pinned,
-                })
+              ? press(
+                  topic.pinned ? t('Unpin') : t('Pin'),
+                  'set_topic_pinned',
+                  {
+                    pinned: !topic.pinned,
+                  },
+                )
               : null,
             manages
               ? press(
-                  topic.closed === true ? 'Reopen' : 'Close topic',
+                  topic.closed === true ? t('Reopen') : t('Close topic'),
                   'set_topic_closed',
                   { closed: topic.closed !== true },
                 )
               : null,
           ),
-    submit(panel, topicId === undefined ? 'Create' : 'Save', h),
+    submit(panel, topicId === undefined ? t('Create') : t('Save'), h),
   ]
 }
 
@@ -1188,7 +1235,7 @@ export const roomDialog = (model: Model, h: H) => {
   if (panel === undefined) {
     return null
   }
-  const title = viewTitle[panel.view]
+  const title = t(viewTitle[panel.view])
   const iconButton =
     'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover'
   return h.div
@@ -1215,7 +1262,7 @@ export const roomDialog = (model: Model, h: H) => {
                 ? null
                 : h.button
                     .class(iconButton)
-                    .attrs({ type: 'button', 'aria-label': 'Back' })
+                    .attrs({ type: 'button', 'aria-label': t('Back') })
                     .on('click', Message.ClickedRoomBack())
                     .children(backIcon(h)),
               h.h2
@@ -1223,7 +1270,7 @@ export const roomDialog = (model: Model, h: H) => {
                 .children(title),
               h.button
                 .class(iconButton)
-                .attrs({ type: 'button', 'aria-label': 'Close' })
+                .attrs({ type: 'button', 'aria-label': t('Close') })
                 .on('click', Message.ClosedRoom())
                 .children(closeIcon(h)),
             ),
@@ -1239,7 +1286,7 @@ export const roomDialog = (model: Model, h: H) => {
                 .key('loading')
                 .class(muted)
                 .attr('role', 'status')
-                .children('Loading…')
+                .children(t('Loading…'))
             : null,
           h.div
             .key(panel.view)
@@ -1264,22 +1311,22 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
       'members',
       // A group's plain list is its Members tab (membersView.ts).
       chat.kind === 'Channel'
-        ? 'Subscribers'
+        ? t('Subscribers')
         : runs(model, chatId)
-          ? 'Manage members'
-          : 'Search members',
+          ? t('Manage members')
+          : t('Search members'),
       group &&
         offers('members') &&
         (chat.kind === 'Group' || runs(model, chatId)),
     ],
     [
       'edit',
-      chat.kind === 'Channel' ? 'Edit channel' : 'Edit group',
+      chat.kind === 'Channel' ? t('Edit channel') : t('Edit group'),
       edit?.title === true || edit?.description === true,
     ],
     [
       'permissions',
-      viewTitle.permissions,
+      t(viewTitle.permissions),
       chat.kind === 'Group' &&
         offers('groupRules') &&
         !(opensTopics(model, chatId) && offers('topicRules')) &&
@@ -1287,28 +1334,32 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
     ],
     [
       'links',
-      viewTitle.links,
+      t(viewTitle.links),
       group && offers('inviteLinks') && may(model, chatId, 'Invite'),
     ],
     [
       'asks',
-      viewTitle.asks,
+      t(viewTitle.asks),
       group && offers('inviteLinks') && may(model, chatId, 'Invite'),
     ],
-    ['log', viewTitle.log, group && offers('adminLog') && runs(model, chatId)],
+    [
+      'log',
+      t(viewTitle.log),
+      group && offers('adminLog') && runs(model, chatId),
+    ],
     [
       'common',
-      `Groups in common${(info?.common ?? 0) > 0 ? `: ${info?.common}` : ''}`,
+      t('Groups in common: {count}', { count: info?.common ?? 0 }),
       chat.kind === 'Dialog' && offers('related') && (info?.common ?? 0) > 0,
     ],
     [
       'similar',
-      viewTitle.similar,
+      t(viewTitle.similar),
       chat.kind === 'Channel' && offers('related'),
     ],
     [
       'clear',
-      viewTitle.clear,
+      t(viewTitle.clear),
       offers('clearHistory') &&
         (clear?.own === true || clear?.everyone === true),
     ],
@@ -1341,12 +1392,12 @@ export const shopFacts = (
   shop === undefined
     ? []
     : [
-        ['About the business', shop.about === bio.trim() ? '' : shop.about],
-        ['Address', shop.address],
-        ['Opening hours', shop.hours.join('\n')],
-        ['Email', shop.email],
-        ['Website', shop.websites.join('\n')],
-        ['Catalogue', shop.catalogue],
+        [t('About the business'), shop.about === bio.trim() ? '' : shop.about],
+        [t('Address'), shop.address],
+        [t('Opening hours'), shop.hours.join('\n')],
+        [t('Email'), shop.email],
+        [t('Website'), shop.websites.join('\n')],
+        [t('Catalogue'), shop.catalogue],
       ]
 
 /** A person's birthday and business, for the profile's facts. */
@@ -1356,16 +1407,16 @@ export const personFacts = (
 ): ReadonlyArray<readonly [string, string]> => {
   const info = model.chatInfos[chatId]
   return [
-    ['Birthday', birthdayLabel(info?.birthday)],
+    [t('Birthday'), birthdayLabel(info?.birthday)],
     ...shopFacts(info?.shop, info?.bio ?? ''),
   ]
 }
 
 const badgeLook: Readonly<Record<Badge, readonly [string, string, string]>> = {
-  Verified: ['✓', 'bg-tg-primary text-tg-primary-text', 'Verified'],
-  Premium: ['★', 'bg-[#8b6cf0] text-white', 'Premium'],
-  Scam: ['SCAM', 'bg-tg-danger text-white', 'Scam'],
-  Fake: ['FAKE', 'bg-tg-danger text-white', 'Fake'],
+  Verified: ['✓', 'bg-tg-primary text-tg-primary-text', english('Verified')],
+  Premium: ['★', 'bg-[#8b6cf0] text-white', english('Premium')],
+  Scam: ['SCAM', 'bg-tg-danger text-white', english('Scam')],
+  Fake: ['FAKE', 'bg-tg-danger text-white', english('Fake')],
 }
 
 /** What stands after a name: checked, paying, or a warning. */
@@ -1373,7 +1424,8 @@ export const nameBadge = (badge: Badge | undefined, h: H) => {
   if (badge === undefined) {
     return null
   }
-  const [mark, look, label] = badgeLook[badge]
+  const [mark, look, name] = badgeLook[badge]
+  const label = t(name)
   return h.span
     .key('badge')
     .class(
@@ -1393,34 +1445,36 @@ export const chosenBar = (model: Model, h: H) => {
   const every = (is: (face: Model['faces'][number]) => boolean) =>
     faces.length > 0 && faces.every(is)
   const changes: ReadonlyArray<readonly [ChosenChange, string]> = [
-    ['Read', 'Mark as read'],
+    ['Read', t('Mark as read')],
     every(face => face.muted === true)
-      ? ['Unmute', 'Unmute']
-      : ['Mute', 'Mute'],
-    every(face => face.pinned === true) ? ['Unpin', 'Unpin'] : ['Pin', 'Pin'],
+      ? ['Unmute', t('Unmute')]
+      : ['Mute', t('Mute')],
+    every(face => face.pinned === true)
+      ? ['Unpin', t('Unpin')]
+      : ['Pin', t('Pin')],
     every(face => face.archived === true)
-      ? ['Unarchive', 'Unarchive']
-      : ['Archive', 'Archive'],
+      ? ['Unarchive', t('Unarchive')]
+      : ['Archive', t('Archive')],
   ]
   return h.div
     .key('chosen')
     .class(
       'tg-chosen-chats flex flex-wrap items-center gap-1 border-b border-tg-border px-3 py-2',
     )
-    .attrs({ role: 'toolbar', 'aria-label': 'Chosen chats' })
+    .attrs({ role: 'toolbar', 'aria-label': t('Chosen chats') })
     .children(
       h.button
         .key('close')
         .class(
           'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
         )
-        .attrs({ type: 'button', 'aria-label': 'Stop choosing chats' })
+        .attrs({ type: 'button', 'aria-label': t('Stop choosing chats') })
         .on('click', Message.ClosedChosenChats())
         .children(closeIcon(h)),
       h.span
         .key('count')
         .class('mr-auto text-[15px] font-medium')
-        .children(`${chosen.length} chosen`),
+        .children(t('{count} chosen', { count: chosen.length })),
       ...changes.map(([change, label]) =>
         button(
           label,

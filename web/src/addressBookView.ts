@@ -56,6 +56,7 @@ import { Message } from './message'
 import { type Network, networkName } from './networks'
 import { switchRow } from './switchRow'
 import { desktopFailure } from './telegram'
+import { english, t, tCount } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -113,7 +114,7 @@ export const ReadVcfFiles = Command.make(
       Effect.match({
         onSuccess: texts => Message.ReadVcf({ text: texts.join('\r\n') }),
         onFailure: () =>
-          Message.FailedPeople({ error: 'The file could not be read.' }),
+          Message.FailedPeople({ error: t('The file could not be read.') }),
       }),
     ),
 )
@@ -127,7 +128,9 @@ export const FindMemberChat = Command.make(
         onSuccess: face =>
           face === undefined
             ? Message.FailedPeople({
-                error: `${member.name} has no chat on this account.`,
+                error: t('{member} has no chat on this account.', {
+                  member: member.name,
+                }),
               })
             : Message.FoundMemberChat({ face }),
         onFailure: error =>
@@ -270,8 +273,9 @@ export const addressBookUpdates = ({ openFace, readOpen }: PeopleSteps) => ({
         phone: 'Refused',
         ...(asked
           ? {
-              error:
+              error: t(
                 "Contacts access is off for this app. Allow it in Android's settings to import the phone's contacts.",
+              ),
             }
           : {}),
       }))
@@ -350,7 +354,7 @@ export const addressBookUpdates = ({ openFace, readOpen }: PeopleSteps) => ({
     }
     if ((member.user ?? '') === '') {
       return evolvePeople($, () => ({
-        error: `${member.name} has no chat here yet.`,
+        error: t('{member} has no chat here yet.', { member: member.name }),
       }))
     }
     return evolvePeople($, () => ({ busy: true, error: '' })).run(
@@ -450,8 +454,12 @@ const memberLabel = (model: Model, member: Member): string => {
     account !== undefined &&
     model.accounts.filter(other => other.network === account.network).length > 1
   return twins
-    ? `${member.name} on ${network} (${accountName(model, account)})`
-    : `${member.name} on ${network}`
+    ? t('{member} on {network} ({account})', {
+        member: member.name,
+        network,
+        account: accountName(model, account),
+      })
+    : t('{member} on {network}', { member: member.name, network })
 }
 
 const memberIcon = (member: Member, h: H, className = 'size-3.5 shrink-0') =>
@@ -466,7 +474,7 @@ const memberChip = (model: Model, member: Member, h: H) =>
     .class(chipClass)
     .attrs({
       type: 'button',
-      'aria-label': `Open ${memberLabel(model, member)}`,
+      'aria-label': t('Open {member}', { member: memberLabel(model, member) }),
     })
     .on('click', Message.ClickedMember({ member }))
     .children(
@@ -474,11 +482,11 @@ const memberChip = (model: Model, member: Member, h: H) =>
       h.span.class('truncate').children(member.name),
     )
 
-const REASONS: Readonly<Record<Suggestion['reason'], string>> = {
-  phone: 'The same number',
-  email: 'The same email address',
-  name: 'The same name, a username alike',
-}
+const REASONS = {
+  phone: english('The same number'),
+  email: english('The same email address'),
+  name: english('The same name, a username alike'),
+} as const satisfies Readonly<Record<Suggestion['reason'], string>>
 
 const suggestionRow = (model: Model, suggestion: Suggestion, h: H) =>
   h.li
@@ -487,7 +495,7 @@ const suggestionRow = (model: Model, suggestion: Suggestion, h: H) =>
     .attrs({ 'aria-label': `Suggested: ${suggestion.name}` })
     .children(
       h.div.class('text-[15px] font-medium').children(suggestion.name),
-      h.div.class(lineClass).children(REASONS[suggestion.reason]),
+      h.div.class(lineClass).children(t(REASONS[suggestion.reason])),
       h.div
         .class('mt-1 flex flex-wrap gap-1')
         .children(...suggestion.members.map(m => memberChip(model, m, h))),
@@ -497,13 +505,13 @@ const suggestionRow = (model: Model, suggestion: Suggestion, h: H) =>
           .attrs({ type: 'button' })
           .disabled(model.addressBook.busy)
           .on('click', Message.ClickedNotSame({ key: suggestion.key }))
-          .children('Not the same'),
+          .children(t('Not the same')),
         h.button
           .class(rowButton)
           .attrs({ type: 'button' })
           .disabled(model.addressBook.busy)
           .on('click', Message.ClickedJoinPeople({ key: suggestion.key }))
-          .children('Join'),
+          .children(t('Join##people')),
       ),
     )
 
@@ -519,10 +527,13 @@ const personRow = (model: Model, person: Joined, h: H) =>
           .children(person.name),
         h.button
           .class(rowButton)
-          .attrs({ type: 'button', 'aria-label': `Split ${person.name}` })
+          .attrs({
+            type: 'button',
+            'aria-label': t('Split {person}', { person: person.name }),
+          })
           .disabled(model.addressBook.busy)
           .on('click', Message.ClickedSplit({ person: person.id }))
-          .children('Split'),
+          .children(t('Split')),
       ),
       h.div
         .class('mt-1 flex flex-wrap gap-1')
@@ -539,7 +550,7 @@ const contactRow = (
   return h.li
     .key(`${index}`)
     .class('rounded-xl px-3 py-1.5 hover:bg-tg-hover')
-    .attrs({ 'aria-label': `Contact: ${card.name}` })
+    .attrs({ 'aria-label': t('Contact: {name}', { name: card.name }) })
     .children(
       h.div.class('truncate text-[15px]').children(card.name),
       h.div.class(`${lineClass} truncate`).children(cardDetails(card)),
@@ -556,12 +567,18 @@ const contactRow = (
                 .class(chipClass)
                 .attrs({
                   type: 'button',
-                  'aria-label': `${card.name} is on ${network} as ${match.person.name}`,
+                  'aria-label': t('{card} is on {network} as {person}', {
+                    card: card.name,
+                    network,
+                    person: match.person.name,
+                  }),
                 })
                 .on('click', Message.ClickedMember({ member }))
                 .children(
                   memberIcon(member, h),
-                  h.span.class('truncate').children(`On ${network}`),
+                  h.span
+                    .class('truncate')
+                    .children(t('On {network}', { network })),
                 )
             }),
           ),
@@ -571,14 +588,14 @@ const contactRow = (
 /** A label around a hidden input: the shell's own file picker. */
 const vcfPicker = (h: H) =>
   h.label.class(`${rowButton} focus-within:bg-tg-hover`).children(
-    'Import a .vcf file',
+    t('Import a .vcf file'),
     h.input
       .class('sr-only')
       .attrs({
         type: 'file',
         multiple: '',
         accept: '.vcf,text/vcard,text/x-vcard',
-        'aria-label': 'Import a .vcf file',
+        'aria-label': t('Import a .vcf file'),
       })
       .on('change', ({ files }) => Message.ChoseVcfFiles({ files })),
   )
@@ -595,8 +612,8 @@ const importRow = (model: Model, h: H) =>
           .on('click', Message.ClickedImportPhone())
           .children(
             model.addressBook.phone === 'On'
-              ? 'Read phone contacts again'
-              : 'Import phone contacts',
+              ? t('Read phone contacts again')
+              : t('Import phone contacts'),
           )
       : null,
     vcfPicker(h),
@@ -642,32 +659,34 @@ export const contactsPanel = (model: Model, h: H) => {
   return h.div.class(dialogBackdrop).children(
     h.div
       .class(dialogClass)
-      .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Contacts' })
+      .attrs({
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-label': t('Contacts'),
+      })
       .children(
-        h.div
-          .class('mb-1 flex items-center gap-2')
-          .children(
-            h.h2
-              .class('m-0 flex-1 text-[18px] font-semibold')
-              .children('Contacts'),
-            h.button
-              .class(
-                'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-              )
-              .attrs({ type: 'button', 'aria-label': 'Close' })
-              .on('click', Message.ClosedContacts())
-              .children(closeIcon(h)),
-          ),
+        h.div.class('mb-1 flex items-center gap-2').children(
+          h.h2
+            .class('m-0 flex-1 text-[18px] font-semibold')
+            .children(t('Contacts')),
+          h.button
+            .class(
+              'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+            )
+            .attrs({ type: 'button', 'aria-label': t('Close') })
+            .on('click', Message.ClosedContacts())
+            .children(closeIcon(h)),
+        ),
         importRow(model, h),
         ...statusLines(model, h),
         h.div.class('min-h-0 overflow-y-auto').children(
           book.suggestions.length === 0
             ? null
             : h.div.key('suggestions').children(
-                h.h3.class(headingClass).children('Maybe the same person'),
+                h.h3.class(headingClass).children(t('Maybe the same person')),
                 h.ul
                   .class(listClass)
-                  .attr('aria-label', 'Suggestions')
+                  .attr('aria-label', t('Suggestions'))
                   .children(
                     ...book.suggestions.map(s => suggestionRow(model, s, h)),
                   ),
@@ -675,10 +694,10 @@ export const contactsPanel = (model: Model, h: H) => {
           book.people.length === 0
             ? null
             : h.div.key('people').children(
-                h.h3.class(headingClass).children('People'),
+                h.h3.class(headingClass).children(t('People')),
                 h.ul
                   .class(listClass)
-                  .attr('aria-label', 'People')
+                  .attr('aria-label', t('People'))
                   .children(...book.people.map(p => personRow(model, p, h))),
               ),
           h.h3
@@ -686,8 +705,8 @@ export const contactsPanel = (model: Model, h: H) => {
             .class(headingClass)
             .children(
               book.contacts.length === 0
-                ? 'Contacts'
-                : `Contacts (${book.contacts.length})`,
+                ? t('Contacts')
+                : t('Contacts ({length})', { length: book.contacts.length }),
             ),
           book.contacts.length === 0
             ? h.p
@@ -695,8 +714,12 @@ export const contactsPanel = (model: Model, h: H) => {
                 .class('m-0 text-[14px] text-tg-muted')
                 .children(
                   accountsWith(model, 'phoneBook').length > 0
-                    ? 'None yet. Turn on the contacts of an account’s phone in Settings → Contacts, or import a .vcf file: they stay on this device.'
-                    : 'None yet. Import your phone’s contacts or a .vcf file: they stay on this device. Settings → Contacts says which networks may look for them.',
+                    ? t(
+                        'None yet. Turn on the contacts of an account’s phone in Settings → Contacts, or import a .vcf file: they stay on this device.',
+                      )
+                    : t(
+                        'None yet. Import your phone’s contacts or a .vcf file: they stay on this device. Settings → Contacts says which networks may look for them.',
+                      ),
                 )
             : h.div.key('list').children(
                 h.label
@@ -711,8 +734,8 @@ export const contactsPanel = (model: Model, h: H) => {
                       )
                       .attrs({
                         type: 'search',
-                        placeholder: 'Search contacts',
-                        'aria-label': 'Search contacts',
+                        placeholder: t('Search contacts'),
+                        'aria-label': t('Search contacts'),
                       })
                       .value(model.addressBook.query)
                       .on('input', ({ value }) =>
@@ -721,7 +744,7 @@ export const contactsPanel = (model: Model, h: H) => {
                   ),
                 h.ul
                   .class(listClass)
-                  .attr('aria-label', 'Contacts')
+                  .attr('aria-label', t('Contacts'))
                   .children(
                     ...contacts
                       .slice(0, SHOWN_CONTACTS)
@@ -730,11 +753,11 @@ export const contactsPanel = (model: Model, h: H) => {
                       ),
                   ),
                 contacts.length > SHOWN_CONTACTS
-                  ? h.p
-                      .class(`${lineClass} m-0 px-3 py-1`)
-                      .children(
-                        `${contacts.length - SHOWN_CONTACTS} more: search to find them`,
-                      )
+                  ? h.p.class(`${lineClass} m-0 px-3 py-1`).children(
+                      t('{value} more: search to find them', {
+                        value: contacts.length - SHOWN_CONTACTS,
+                      }),
+                    )
                   : null,
               ),
         ),
@@ -746,13 +769,24 @@ const matchingDetail = (model: Model, account: string, network: Network) => {
   const name = networkName[network]
   const matched = matchedOn(model.addressBook.book, account)
   if (!isMatching(model.addressBook.book, account) || matched === undefined) {
-    return `Off. On, your contacts' numbers go to ${name} to see who is on it.`
+    return t(
+      "Off. On, your contacts' numbers go to {name} to see who is on it.",
+      { name },
+    )
   }
   if ((matched.error ?? '') !== '') {
-    return `${name} could not be asked: ${matched.error ?? ''}`
+    return t('{network} could not be asked: {error}', {
+      network: name,
+      error: matched.error ?? '',
+    })
   }
   const found = matched.found.length
-  return `Your contacts' numbers go to ${name}. ${found === 1 ? '1 contact is' : `${found} contacts are`} on it.`
+  return tCount(
+    found,
+    "Your contacts' numbers go to {network}. {count} contact is on it.",
+    "Your contacts' numbers go to {network}. {count} contacts are on it.",
+    { network: name },
+  )
 }
 
 /** Settings → Contacts. */
@@ -768,14 +802,24 @@ export const contactsSettings = (model: Model, h: H) => {
       h.div
         .class('text-[15px] font-medium')
         .children(
-          book.contacts.length === 1
-            ? '1 contact on this device'
-            : `${book.contacts.length} contacts on this device`,
+          tCount(
+            book.contacts.length,
+            '{count} contact on this device',
+            '{count} contacts on this device',
+          ),
         ),
       h.div
         .class(lineClass)
         .children(
-          `From the phone: ${phone}. ${accounts === 0 && holders.length === 0 ? '' : `From accounts: ${accounts}. `}From files: ${files}. They are sent nowhere unless a switch below is on.`,
+          accounts === 0 && holders.length === 0
+            ? t(
+                'From the phone: {phone}. From files: {files}. They are sent nowhere unless a switch below is on.',
+                { phone, files },
+              )
+            : t(
+                'From the phone: {phone}. From accounts: {accounts}. From files: {files}. They are sent nowhere unless a switch below is on.',
+                { phone, accounts, files },
+              ),
         ),
       importRow(model, h),
       ...statusLines(model, h),
@@ -792,7 +836,7 @@ export const contactsSettings = (model: Model, h: H) => {
                     'click',
                     Message.ClickedForgetContacts({ source: 'phone' }),
                   )
-                  .children('Forget phone contacts'),
+                  .children(t('Forget phone contacts')),
             files === 0
               ? null
               : h.button
@@ -803,16 +847,20 @@ export const contactsSettings = (model: Model, h: H) => {
                     'click',
                     Message.ClickedForgetContacts({ source: 'file' }),
                   )
-                  .children('Forget imported files'),
+                  .children(t('Forget imported files')),
           ),
     ),
     ...holders.map(account =>
       switchRow(
         networkIcon(h, account.network, 'size-6'),
-        `Contacts of ${accountName(model, account)}`,
+        t('Contacts of {account}', { account: accountName(model, account) }),
         hasBook(book, account.id)
-          ? 'The contacts of its phone are here too, and change as they change there.'
-          : 'Off. On, the contacts of its phone are kept on this device too.',
+          ? t(
+              'The contacts of its phone are here too, and change as they change there.',
+            )
+          : t(
+              'Off. On, the contacts of its phone are kept on this device too.',
+            ),
         hasBook(book, account.id),
         Message.ToggledAccountBook({
           network: account.network,
@@ -821,16 +869,18 @@ export const contactsSettings = (model: Model, h: H) => {
         h,
       ),
     ),
-    h.h3.class(`${headingClass} px-3`).children('Find contacts on networks'),
+    h.h3.class(`${headingClass} px-3`).children(t('Find contacts on networks')),
     matchers.length === 0
       ? h.p
           .class(`${lineClass} m-0 px-3 py-1`)
-          .children('None of your accounts’ networks can look for contacts.')
+          .children(t('None of your accounts’ networks can look for contacts.'))
       : null,
     ...matchers.map(account =>
       switchRow(
         networkIcon(h, account.network, 'size-6'),
-        `Find contacts on ${accountName(model, account)}`,
+        t('Find contacts on {account}', {
+          account: accountName(model, account),
+        }),
         matchingDetail(model, account.id, account.network),
         isMatching(book, account.id),
         Message.ToggledMatching({
@@ -840,11 +890,13 @@ export const contactsSettings = (model: Model, h: H) => {
         h,
       ),
     ),
-    h.h3.class(`${headingClass} px-3`).children('People'),
+    h.h3.class(`${headingClass} px-3`).children(t('People')),
     switchRow(
       usersIcon(h),
-      'One row per person',
-      'Chats with someone you joined across networks show as one row, with their networks to switch between in the chat.',
+      t('One row per person'),
+      t(
+        'Chats with someone you joined across networks show as one row, with their networks to switch between in the chat.',
+      ),
       model.settings.onePerPerson === true,
       Message.ToggledOnePerPerson(),
       h,
@@ -867,9 +919,9 @@ export const alsoOn = (
   return h.div
     .key('also-on')
     .class('tg-profile-also border-t border-tg-border px-2 py-2')
-    .attrs({ role: 'group', 'aria-label': 'Also on' })
+    .attrs({ role: 'group', 'aria-label': t('Also on') })
     .children(
-      h.div.class('px-2 pb-1 text-[13px] text-tg-muted').children('Also on'),
+      h.div.class('px-2 pb-1 text-[13px] text-tg-muted').children(t('Also on')),
       ...others.map(member =>
         h.button
           .key(memberKey(member))
@@ -878,7 +930,9 @@ export const alsoOn = (
           )
           .attrs({
             type: 'button',
-            'aria-label': `Open ${memberLabel(model, member)}`,
+            'aria-label': t('Open {member}', {
+              member: memberLabel(model, member),
+            }),
           })
           .on('click', Message.ClickedMember({ member }))
           .children(
@@ -905,7 +959,7 @@ export const alsoOn = (
               'click',
               Message.ClickedTakeOut({ person: person.id, member: self }),
             )
-            .children('Not the same person'),
+            .children(t('Not the same person')),
     )
 }
 
@@ -928,7 +982,7 @@ export const networkSwitch = (
   }
   return h.span
     .class('tg-network-switch flex shrink-0 items-center gap-0.5')
-    .attrs({ role: 'group', 'aria-label': 'Networks' })
+    .attrs({ role: 'group', 'aria-label': t('Networks') })
     .children(
       ...person.members
         .filter(m => (m.chat ?? '') !== '' && listed(model, m.chat ?? ''))
@@ -941,7 +995,9 @@ export const networkSwitch = (
             )
             .attrs({
               type: 'button',
-              'aria-label': `Open ${memberLabel(model, member)}`,
+              'aria-label': t('Open {member}', {
+                member: memberLabel(model, member),
+              }),
               'aria-pressed': open ? 'true' : 'false',
             })
             .on('click', Message.ClickedMember({ member }))

@@ -9,6 +9,8 @@
  */
 import * as Schema from 'effect/Schema'
 
+import { t } from './words'
+
 const Point = Schema.Struct({ x: Schema.Number, y: Schema.Number })
 export type Point = typeof Point.Type
 
@@ -337,7 +339,7 @@ export const editedPicture = async (
     canvas.height = made.height
     const pen = canvas.getContext('2d')
     if (pen === null) {
-      throw new Error('The photo cannot be edited here')
+      throw new Error(t('The photo cannot be edited here'))
     }
     // A drawing stays sharp and keeps what is see-through.
     const type = file.type === 'image/png' ? 'image/png' : 'image/jpeg'
@@ -346,7 +348,7 @@ export const editedPicture = async (
       canvas.toBlob(resolve, type, 0.92),
     )
     if (blob === null) {
-      throw new Error('The edited photo could not be made')
+      throw new Error(t('The edited photo could not be made'))
     }
     const name = file.name.replace(/\.[^.]*$/, '')
     return new File([blob], `${name}.${type === 'image/png' ? 'png' : 'jpg'}`, {

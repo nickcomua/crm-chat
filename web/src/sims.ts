@@ -20,6 +20,7 @@ import { Message } from './message'
 import { accountIdOf } from './networks'
 import { SimCard, type SimPick } from './simsSchema'
 import { accountCall, decodeFace, desktopFailure } from './telegram'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -146,8 +147,8 @@ const simDetail = (card: SimCard): string =>
   card.rcs === true
     ? 'RCS'
     : card.rcs === false
-      ? 'SMS and MMS only'
-      : 'Your phone does not say whether it has RCS'
+      ? t('SMS and MMS only')
+      : t('Your phone does not say whether it has RCS')
 
 /** The line above the message field; null where there is no choice. */
 export const simBar = (model: Model, chatId: string, h: Html.H<Message>) => {
@@ -168,26 +169,26 @@ export const simBar = (model: Model, chatId: string, h: Html.H<Message>) => {
         )
         .attrs({
           type: 'button',
-          'aria-label': `SIM card: ${simName(sim)}`,
+          'aria-label': t('SIM card: {sim}', { sim: simName(sim) }),
           'aria-expanded': pick === undefined ? 'false' : 'true',
         })
         .on('click', Message.ClickedSimCards({ chatId }))
         .children(
           h.span
             .class('min-w-0 flex-1 truncate')
-            .children(`From ${simName(sim)}`),
+            .children(t('From {sim}', { sim: simName(sim) })),
           h.span
             .class('shrink-0 font-semibold text-tg-primary')
-            .children(pick === undefined ? 'Change SIM' : 'Close'),
+            .children(pick === undefined ? t('Change SIM') : t('Close')),
         ),
       pick?.cards === undefined
         ? null
         : pick.cards.length < 2
           ? h.p
               .class('m-0 py-1 text-[13px] text-tg-muted')
-              .children('This chat stays with this SIM card')
+              .children(t('This chat stays with this SIM card'))
           : h.div
-              .attrs({ role: 'radiogroup', 'aria-label': 'SIM card' })
+              .attrs({ role: 'radiogroup', 'aria-label': t('SIM card') })
               .children(
                 ...pick.cards.map(card =>
                   h.button

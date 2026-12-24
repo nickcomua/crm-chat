@@ -33,6 +33,7 @@ import {
   seenKey,
 } from './storySchema'
 import { TdMessage, accountCall, desktopFailure, lineFrom } from './telegram'
+import { t, told } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -59,7 +60,7 @@ const read = <A>(
 ): A =>
   Option.getOrThrowWith(
     decode(value),
-    () => new Error('The network answered something the page cannot read.'),
+    () => new Error(t('The network answered something the page cannot read.')),
   )
 
 const AuthorWire = Schema.Struct({
@@ -181,7 +182,7 @@ export const postsOf = async (
 ): Promise<ReadonlyArray<PostItem>> => {
   const user = await userOfChat(accountId, chatId, known)
   if (user === undefined) {
-    throw new Error('The network does not say who this chat is with.')
+    throw new Error(t('The network does not say who this chat is with.'))
   }
   return read(
     Schema.decodeUnknownOption(PostPage),
@@ -296,7 +297,7 @@ export const LoadStoryViewers = Command.make(
       Effect.match({
         onSuccess: ({ people, refusal }) => ({
           names: people.map(person => person.who.name),
-          refusal: refusal ?? '',
+          refusal: told(refusal ?? ''),
         }),
         onFailure: error => ({
           names: [],
@@ -702,7 +703,7 @@ export const storyUpdates = (steps: StorySteps) => ({
       })),
       steps,
     ).pipe(step =>
-      evolveViewer(step, viewer => ({ ...viewer, note: 'Reply sent' })),
+      evolveViewer(step, viewer => ({ ...viewer, note: t('Reply sent') })),
     ),
   FailedStoryReply: ($: Step, { error }: Of<'FailedStoryReply'>): Step =>
     evolveViewer($, viewer => ({ ...viewer, sending: false, note: error })),

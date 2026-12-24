@@ -20,6 +20,7 @@ import { Message } from './message'
 import { accountIdOf, can } from './networks'
 import { switchRow } from './switchRow'
 import { accountCall, desktopFailure } from './telegram'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -92,8 +93,8 @@ export const turnOf = (line: ChatLine, before: Carriage | undefined): string =>
   byCarrier(line.carriage) === byCarrier(before)
     ? ''
     : byCarrier(line.carriage)
-      ? 'Sent as text message (SMS/MMS)'
-      : 'Sent by RCS'
+      ? t('Sent as text message (SMS/MMS)')
+      : t('Sent by RCS')
 
 /** The chat list's mark of a chat that goes by the carrier. */
 export const carriageMark = (way: Carriage | undefined): string =>
@@ -101,7 +102,7 @@ export const carriageMark = (way: Carriage | undefined): string =>
 
 /** The chat's way, for its header; '' where the network has only one. */
 export const carriageStatus = (way: Carriage | undefined): string =>
-  way === undefined ? '' : byCarrier(way) ? 'Text message (SMS/MMS)' : 'RCS'
+  way === undefined ? '' : byCarrier(way) ? t('Text message (SMS/MMS)') : 'RCS'
 
 /**
  * Whether the chat's next messages go end-to-end encrypted, as the network
@@ -116,10 +117,10 @@ export const goesEncrypted = (face: {
 /** The composer's placeholder: what is about to be sent. */
 export const composerHint = (way: Carriage | undefined): string =>
   way === undefined
-    ? 'Message'
+    ? t('Message')
     : byCarrier(way)
-      ? 'Text message'
-      : 'RCS message'
+      ? t('Text message')
+      : t('RCS message')
 
 // The handlers.
 
@@ -209,12 +210,18 @@ export const carrierSwitch = (
     .children(
       switchRow(
         phoneIcon(h),
-        'Allow SMS and MMS',
+        t('Allow SMS and MMS'),
         on
-          ? 'Your carrier may charge for each one. Turned off, no new one is sent from here; one that already waits for your phone still goes.'
+          ? t(
+              'Your carrier may charge for each one. Turned off, no new one is sent from here; one that already waits for your phone still goes.',
+            )
           : rcsOff
-            ? 'Off, and RCS is off on your phone or not connected yet: this app sends nothing for now. Turn RCS on in Google Messages on the phone. Your carrier may charge for SMS and MMS.'
-            : 'Off: this app sends by RCS only. Your carrier may charge for SMS and MMS. If your phone is set to resend failed RCS messages as text, turn that off there too.',
+            ? t(
+                'Off, and RCS is off on your phone or not connected yet: this app sends nothing for now. Turn RCS on in Google Messages on the phone. Your carrier may charge for SMS and MMS.',
+              )
+            : t(
+                'Off: this app sends by RCS only. Your carrier may charge for SMS and MMS. If your phone is set to resend failed RCS messages as text, turn that off there too.',
+              ),
         on,
         Message.ClickedCarrierTexts({ accountId: account.id, on: !on }),
         h,
@@ -241,11 +248,15 @@ export const closedBar = (model: Model, chatId: string, h: Html.H<Message>) => {
     .attrs({ role: 'note' })
     .children(
       closed === 'NoReplies'
-        ? 'This sender takes no answers'
+        ? t('This sender takes no answers')
         : h.span.children(
             closed === 'RcsOff'
-              ? 'RCS is off on your phone or not connected yet, so this chat would go by SMS or MMS. Your carrier may charge for each message. Turn RCS on in Google Messages on the phone, or allow SMS and MMS here.'
-              : 'This chat goes by SMS or MMS, which is off. Your carrier may charge for each message.',
+              ? t(
+                  'RCS is off on your phone or not connected yet, so this chat would go by SMS or MMS. Your carrier may charge for each message. Turn RCS on in Google Messages on the phone, or allow SMS and MMS here.',
+                )
+              : t(
+                  'This chat goes by SMS or MMS, which is off. Your carrier may charge for each message.',
+                ),
           ),
       closed === 'NoReplies'
         ? null
@@ -256,7 +267,7 @@ export const closedBar = (model: Model, chatId: string, h: Html.H<Message>) => {
             .attrs({ type: 'button' })
             .disabled(state?.busy === true)
             .on('click', Message.ClickedCarrierTexts({ accountId, on: true }))
-            .children('Allow SMS and MMS'),
+            .children(t('Allow SMS and MMS')),
       closed === 'NoReplies' ? null : noteLine(state?.note ?? '', h),
     )
 }

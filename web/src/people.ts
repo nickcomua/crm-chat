@@ -31,6 +31,7 @@ import type { Model } from './main'
 import { Message } from './message'
 import { accountOfChat, can } from './networks'
 import { accountCall, decodeFace, desktopFailure } from './telegram'
+import { english, t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -261,7 +262,7 @@ const decodeChat = Schema.decodeUnknownOption(
 )
 
 const failed = () =>
-  new Error('The network gave an answer the page cannot read.')
+  new Error(t('The network gave an answer the page cannot read.'))
 
 const person = (value: unknown): Person =>
   Option.getOrThrowWith(decodePerson(value), failed)
@@ -369,7 +370,7 @@ export const createGroup = async (
       }
       const found = await personOfChat(id, chatId)
       if (found === null) {
-        throw new Error('Someone picked is no person to add.')
+        throw new Error(t('Someone picked is no person to add.'))
       }
       return found.user
     }),
@@ -558,7 +559,9 @@ export const LeaveGroup = Command.make(
         onSuccess: () => Message.DeletedChat({ accountId, chatId }),
         onFailure: error =>
           Message.FailedDeleteChat({
-            error: `Could not leave the group: ${reason(error)}`,
+            error: t('Could not leave the group: {reason}', {
+              reason: reason(error),
+            }),
           }),
       }),
     ),
@@ -593,26 +596,32 @@ export const peopleAccounts = (model: Model) => accountsWith(model, 'people')
 
 /** A person's button label, the same on every network. */
 export const actionLabel: Readonly<Record<PersonAction, string>> = {
-  add: 'Add',
-  cancel: 'Cancel request',
-  accept: 'Accept',
-  decline: 'Decline',
-  remove: 'Remove',
-  follow: 'Follow',
-  unfollow: 'Unfollow',
-  block: 'Block',
-  unblock: 'Unblock',
+  add: english('Add'),
+  cancel: english('Cancel request'),
+  accept: english('Accept'),
+  decline: english('Decline'),
+  remove: english('Remove'),
+  follow: english('Follow'),
+  unfollow: english('Unfollow'),
+  block: english('Block'),
+  unblock: english('Unblock'),
 }
+
+/** The question before a button that asks first (`asksFirst`). */
+export const actionQuestion = (action: PersonAction, name: string): string =>
+  action === 'block'
+    ? t('Block {name}?', { name })
+    : t('Remove {name}?', { name })
 
 /** What the account is to someone, in words; '' for nothing. */
 export const relationLabel: Readonly<Record<Relation, string>> = {
   none: '',
-  me: 'You',
-  friend: 'Friends',
-  following: 'Following',
-  asked: 'Request sent',
-  asks: 'Asks to be friends',
-  blocked: 'Blocked',
+  me: english('You'),
+  friend: english('Friends'),
+  following: english('Following'),
+  asked: english('Request sent'),
+  asks: english('Asks to be friends'),
+  blocked: english('Blocked'),
 }
 
 const busyKey = (accountId: string, user: string) => `${accountId} ${user}`
@@ -830,7 +839,7 @@ export const peopleHandlers = (steps: PeopleSteps) => ({
       return idle
     }
     return face === undefined
-      ? idle.evolve({ notice: error ?? 'Could not open the chat' })
+      ? idle.evolve({ notice: error ?? t('Could not open the chat') })
       : steps.openChat(
           idle.evolve({ query: '', chatKey: Option.none() }),
           face,
@@ -869,7 +878,7 @@ export const peopleHandlers = (steps: PeopleSteps) => ({
       busy: state.busy.filter(key => key !== busyKey(accountId, user)),
     }))
     return person === undefined
-      ? idle.evolve({ notice: error ?? 'The network did not do it' })
+      ? idle.evolve({ notice: error ?? t('The network did not do it') })
       : evolvePeople(idle, state => withPerson(state, accountId, user, person))
   },
   LoadedPeopleAsking: (

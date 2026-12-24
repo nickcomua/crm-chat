@@ -10,6 +10,8 @@
  */
 import * as Schema from 'effect/Schema'
 
+import { english, t } from './words'
+
 /** What the person changed of one shortcut. */
 const Changed = Schema.Struct({
   // Its keys instead of the usual ones; none once cleared.
@@ -46,130 +48,141 @@ type Shortcut = {
 }
 
 const chats = {
-  search: { title: 'Search all chats', keys: ['ctrl+k'] },
-  searchChat: { title: 'Search in the chat', keys: ['ctrl+f'] },
+  search: { title: english('Search all chats'), keys: ['ctrl+k'] },
+  searchChat: { title: english('Search in the chat'), keys: ['ctrl+f'] },
   nextChat: {
-    title: 'Next chat',
+    title: english('Next chat'),
     keys: ['alt+ArrowDown', 'ctrl+PageDown', 'ctrl+Tab'],
     held: true,
   },
   previousChat: {
-    title: 'Previous chat',
+    title: english('Previous chat'),
     keys: ['alt+ArrowUp', 'ctrl+PageUp', 'ctrl+shift+Tab'],
     held: true,
   },
   nextUnread: {
-    title: 'Next chat with unread messages',
+    title: english('Next chat with unread messages'),
     keys: ['alt+shift+ArrowDown'],
   },
   previousUnread: {
-    title: 'Previous chat with unread messages',
+    title: english('Previous chat with unread messages'),
     keys: ['alt+shift+ArrowUp'],
   },
-  closeChat: { title: 'Close the chat', keys: ['ctrl+w', 'ctrl+F4'] },
-  savedMessages: { title: 'Saved messages', keys: ['ctrl+0'] },
-  archive: { title: 'Archived chats', keys: ['ctrl+9'] },
-  contacts: { title: 'Contacts', keys: ['ctrl+j'] },
-  newGroup: { title: 'New group', keys: [] },
+  closeChat: { title: english('Close the chat'), keys: ['ctrl+w', 'ctrl+F4'] },
+  savedMessages: { title: english('Saved messages'), keys: ['ctrl+0'] },
+  archive: { title: english('Archived chats'), keys: ['ctrl+9'] },
+  contacts: { title: english('Contacts'), keys: ['ctrl+j'] },
+  newGroup: { title: english('New group'), keys: [] },
 } satisfies Record<string, Shortcut>
 
 const folders = {
-  folder1: { title: 'All chats', keys: ['ctrl+1'] },
-  folder2: { title: 'Folder 2', keys: ['ctrl+2'] },
-  folder3: { title: 'Folder 3', keys: ['ctrl+3'] },
-  folder4: { title: 'Folder 4', keys: ['ctrl+4'] },
-  folder5: { title: 'Folder 5', keys: ['ctrl+5'] },
-  folder6: { title: 'Folder 6', keys: ['ctrl+6'] },
-  folder7: { title: 'Folder 7', keys: ['ctrl+7'] },
-  folder8: { title: 'Folder 8', keys: ['ctrl+8'] },
-  nextFolder: { title: 'Next folder', keys: ['ctrl+shift+ArrowDown'] },
-  previousFolder: { title: 'Previous folder', keys: ['ctrl+shift+ArrowUp'] },
+  folder1: { title: english('All chats'), keys: ['ctrl+1'] },
+  folder2: { title: english('Folder 2'), keys: ['ctrl+2'] },
+  folder3: { title: english('Folder 3'), keys: ['ctrl+3'] },
+  folder4: { title: english('Folder 4'), keys: ['ctrl+4'] },
+  folder5: { title: english('Folder 5'), keys: ['ctrl+5'] },
+  folder6: { title: english('Folder 6'), keys: ['ctrl+6'] },
+  folder7: { title: english('Folder 7'), keys: ['ctrl+7'] },
+  folder8: { title: english('Folder 8'), keys: ['ctrl+8'] },
+  nextFolder: { title: english('Next folder'), keys: ['ctrl+shift+ArrowDown'] },
+  previousFolder: {
+    title: english('Previous folder'),
+    keys: ['ctrl+shift+ArrowUp'],
+  },
 } satisfies Record<string, Shortcut>
 
 const chat = {
-  markRead: { title: 'Mark the chat as read', keys: ['ctrl+r'] },
-  mute: { title: 'Mute or unmute the chat', keys: [] },
-  pin: { title: 'Pin or unpin the chat', keys: [] },
-  archiveChat: { title: 'Archive or unarchive the chat', keys: [] },
-  deleteChat: { title: 'Delete the chat (asks first)', keys: [] },
-  profile: { title: 'Chat info', keys: [] },
-  chatMenu: { title: 'Chat menu', keys: ['ctrl+\\'] },
-  scheduled: { title: 'Scheduled messages', keys: ["ctrl+'"] },
+  markRead: { title: english('Mark the chat as read'), keys: ['ctrl+r'] },
+  mute: { title: english('Mute or unmute the chat'), keys: [] },
+  pin: { title: english('Pin or unpin the chat'), keys: [] },
+  archiveChat: { title: english('Archive or unarchive the chat'), keys: [] },
+  deleteChat: { title: english('Delete the chat (asks first)'), keys: [] },
+  profile: { title: english('Chat info'), keys: [] },
+  chatMenu: { title: english('Chat menu'), keys: ['ctrl+\\'] },
+  scheduled: { title: english('Scheduled messages'), keys: ["ctrl+'"] },
 } satisfies Record<string, Shortcut>
 
 const messages = {
   editLast: {
-    title: 'Edit your last message (in an empty message field)',
+    title: english('Edit your last message (in an empty message field)'),
     keys: ['ArrowUp'],
   },
   replyPrevious: {
-    title: 'Reply to the message above',
+    title: english('Reply to the message above'),
     keys: ['ctrl+ArrowUp'],
     held: true,
   },
   replyNext: {
-    title: 'Reply to the message below',
+    title: english('Reply to the message below'),
     keys: ['ctrl+ArrowDown'],
     held: true,
   },
-  attach: { title: 'Attach a file', keys: ['ctrl+o'] },
-  emoji: { title: 'Emoji and stickers', keys: [] },
-  recordVoice: { title: 'Record a voice message', keys: [] },
+  attach: { title: english('Attach a file'), keys: ['ctrl+o'] },
+  emoji: { title: english('Emoji and stickers'), keys: [] },
+  recordVoice: { title: english('Record a voice message'), keys: [] },
 } satisfies Record<string, Shortcut>
 
 const formatting = {
-  bold: { title: 'Bold', keys: ['ctrl+b'], where: 'text' },
-  italic: { title: 'Italic', keys: ['ctrl+i'], where: 'text' },
-  underline: { title: 'Underline', keys: ['ctrl+u'], where: 'text' },
-  strike: { title: 'Strikethrough', keys: ['ctrl+shift+x'], where: 'text' },
-  code: { title: 'Monospace', keys: ['ctrl+shift+m'], where: 'text' },
-  spoiler: { title: 'Spoiler', keys: ['ctrl+shift+p'], where: 'text' },
-  quote: { title: 'Quote', keys: ['ctrl+shift+.'], where: 'text' },
-  link: { title: 'Link', keys: ['ctrl+k'], where: 'text' },
+  bold: { title: english('Bold'), keys: ['ctrl+b'], where: 'text' },
+  italic: { title: english('Italic'), keys: ['ctrl+i'], where: 'text' },
+  underline: { title: english('Underline'), keys: ['ctrl+u'], where: 'text' },
+  strike: {
+    title: english('Strikethrough'),
+    keys: ['ctrl+shift+x'],
+    where: 'text',
+  },
+  code: { title: english('Monospace'), keys: ['ctrl+shift+m'], where: 'text' },
+  spoiler: { title: english('Spoiler'), keys: ['ctrl+shift+p'], where: 'text' },
+  quote: { title: english('Quote'), keys: ['ctrl+shift+.'], where: 'text' },
+  link: { title: english('Link'), keys: ['ctrl+k'], where: 'text' },
 } satisfies Record<string, Shortcut>
 
 const player = {
-  playPause: { title: 'Play or pause', keys: [] },
-  nextTrack: { title: 'Next track', keys: [] },
-  previousTrack: { title: 'Previous track', keys: [] },
-  stopPlayer: { title: 'Close the player', keys: [] },
+  playPause: { title: english('Play or pause'), keys: [] },
+  nextTrack: { title: english('Next track'), keys: [] },
+  previousTrack: { title: english('Previous track'), keys: [] },
+  stopPlayer: { title: english('Close the player'), keys: [] },
 } satisfies Record<string, Shortcut>
 
 const viewer = {
   viewerPrevious: {
-    title: 'Previous photo, video or story',
+    title: english('Previous photo, video or story'),
     keys: ['ArrowLeft'],
     where: 'viewer',
   },
   viewerNext: {
-    title: 'Next photo, video or story',
+    title: english('Next photo, video or story'),
     keys: ['ArrowRight'],
     where: 'viewer',
   },
 } satisfies Record<string, Shortcut>
 
 const app = {
-  close: { title: 'Close what is open on top', keys: ['Escape'] },
-  settings: { title: 'Settings', keys: ['ctrl+,'] },
-  shortcuts: { title: 'Keyboard shortcuts', keys: ['ctrl+/'] },
-  music: { title: 'Music', keys: [] },
-  theme: { title: 'Day or night mode', keys: [] },
-  ghost: { title: 'Ghost mode', keys: [] },
-  minimise: { title: 'Minimise the window', keys: ['ctrl+m'], desktop: true },
-  hide: { title: 'Close the window', keys: [], desktop: true },
-  quit: { title: 'Quit', keys: ['ctrl+q'], desktop: true },
+  close: { title: english('Close what is open on top'), keys: ['Escape'] },
+  settings: { title: english('Settings'), keys: ['ctrl+,'] },
+  shortcuts: { title: english('Keyboard shortcuts'), keys: ['ctrl+/'] },
+  music: { title: english('Music'), keys: [] },
+  theme: { title: english('Day or night mode'), keys: [] },
+  ghost: { title: english('Ghost mode'), keys: [] },
+  minimise: {
+    title: english('Minimise the window'),
+    keys: ['ctrl+m'],
+    desktop: true,
+  },
+  hide: { title: english('Close the window'), keys: [], desktop: true },
+  quit: { title: english('Quit'), keys: ['ctrl+q'], desktop: true },
 } satisfies Record<string, Shortcut>
 
-const GROUPS = {
-  Chats: chats,
-  Folders: folders,
-  'The open chat': chat,
-  Messages: messages,
-  'Chosen text in the message field': formatting,
-  Player: player,
-  Viewer: viewer,
-  App: app,
-}
+const GROUPS: ReadonlyArray<readonly [string, Record<string, Shortcut>]> = [
+  [english('Chats'), chats],
+  [english('Folders'), folders],
+  [english('The open chat'), chat],
+  [english('Messages'), messages],
+  [english('Chosen text in the message field'), formatting],
+  [english('Player'), player],
+  [english('Viewer'), viewer],
+  [english('App'), app],
+]
 
 const EVERY = {
   ...chats,
@@ -190,11 +203,10 @@ export const isShortcut = (id: string): id is ShortcutId =>
 type Listed = Shortcut & { readonly id: ShortcutId; readonly group: string }
 
 /** Every shortcut, as the settings list them. */
-export const SHORTCUTS: ReadonlyArray<Listed> = Object.entries(GROUPS).flatMap(
-  ([group, of]) =>
-    Object.entries<Shortcut>(of).flatMap(([id, shortcut]) =>
-      isShortcut(id) ? [{ ...shortcut, id, group }] : [],
-    ),
+export const SHORTCUTS: ReadonlyArray<Listed> = GROUPS.flatMap(([group, of]) =>
+  Object.entries<Shortcut>(of).flatMap(([id, shortcut]) =>
+    isShortcut(id) ? [{ ...shortcut, id, group }] : [],
+  ),
 )
 
 const MODIFIERS = new Set([
@@ -296,7 +308,7 @@ export const refusal = (keys: string): string => {
   const held = parts.includes('ctrl') || parts.includes('alt')
   return held || (base.length > 1 && !WRITING.has(base))
     ? ''
-    : 'That key writes text: hold Ctrl or Alt with it'
+    : t('That key writes text: hold Ctrl or Alt with it')
 }
 
 /** A shortcut's keys now, also while it is off. */

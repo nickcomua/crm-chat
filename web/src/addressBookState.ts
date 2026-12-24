@@ -12,6 +12,7 @@ import { UiSchema } from 'effect/ui'
 
 import { StoredFace } from './chatFace'
 import { Network } from './networks'
+import { t, tCount } from './words'
 
 /** A contact as the app keeps it. */
 export const Card = Schema.Struct({
@@ -369,10 +370,8 @@ export const knownNetwork = Schema.is(Network)
 /** "3 contacts added", "No new contacts". */
 export const addedText = (added: number): string =>
   added === 0
-    ? 'No new contacts: they were all here already'
-    : added === 1
-      ? '1 contact added'
-      : `${added} contacts added`
+    ? t('No new contacts: they were all here already')
+    : tCount(added, '{count} contact added', '{count} contacts added')
 
 /** Whether a member's chat is one of the page's. */
 export const memberKey = (member: Member): string =>

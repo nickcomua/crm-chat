@@ -11,6 +11,7 @@
 import * as Schema from 'effect/Schema'
 
 import type { ChatLine } from './chatFace'
+import { english, locale, t } from './words'
 
 /** What a recording says (crates/core `Transcript`). */
 export const Transcript = Schema.Struct({
@@ -267,42 +268,50 @@ export const awaitsNews = (state: SpeechState): boolean =>
 
 // Languages Android's WebView knows no name for: it gives the code back.
 const UNNAMED: Readonly<Record<string, string>> = {
-  as: 'Assamese',
-  ba: 'Bashkir',
-  be: 'Belarusian',
-  bs: 'Bosnian',
-  ku: 'Kurdish',
-  or: 'Odia',
-  tg: 'Tajik',
-  tk: 'Turkmen',
-  tt: 'Tatar',
-  yue: 'Cantonese',
+  as: english('Assamese'),
+  ba: english('Bashkir'),
+  be: english('Belarusian'),
+  bs: english('Bosnian'),
+  ku: english('Kurdish'),
+  or: english('Odia'),
+  tg: english('Tajik'),
+  tk: english('Turkmen'),
+  tt: english('Tatar'),
+  yue: english('Cantonese'),
 }
+
+const unnamed = (code: string): string => {
+  const name = UNNAMED[code] ?? code
+  return t(name)
+}
+
+/** What `Intl` speaks: the app's language, or the device's for English. */
+const speaks = (): string | undefined => locale('') || undefined
 
 /** A language in the person's own words; its code when nobody knows it. */
 export const languageName = (code: string): string => {
   try {
     const tag = code.replaceAll('_', '-')
-    const name = new Intl.DisplayNames(undefined, { type: 'language' }).of(tag)
+    const name = new Intl.DisplayNames(speaks(), { type: 'language' }).of(tag)
     return name === undefined || name.toLowerCase() === tag.toLowerCase()
-      ? (UNNAMED[code] ?? code)
+      ? unnamed(code)
       : name
   } catch {
-    return UNNAMED[code] ?? code
+    return unnamed(code)
   }
 }
 
 // What the codes of the models say that no locale's name does.
 const VARIANTS: Readonly<Record<string, string>> = {
-  sr_latn: 'Latin',
-  sr: 'Cyrillic',
+  sr_latn: english('Latin'),
+  sr: english('Cyrillic'),
 }
 
 /** A way of writing, without the language's name: "Cyrillic". */
 export const variantName = (code: string): string => {
   const known = VARIANTS[code]
   if (known !== undefined) {
-    return known
+    return t(known)
   }
   const [language = '', ...rest] = code.split(/[-_]/)
   const script = rest[0]
@@ -311,9 +320,9 @@ export const variantName = (code: string): string => {
   }
   try {
     const name = /^[A-Z][a-z]{3}$/.test(script)
-      ? new Intl.DisplayNames(undefined, { type: 'script' }).of(script)
+      ? new Intl.DisplayNames(speaks(), { type: 'script' }).of(script)
       : /^[A-Z]{2}$/.test(script)
-        ? new Intl.DisplayNames(undefined, { type: 'region' }).of(script)
+        ? new Intl.DisplayNames(speaks(), { type: 'region' }).of(script)
         : undefined
     return [name ?? script, ...rest.slice(1)].join(', ')
   } catch {
@@ -344,9 +353,10 @@ export const allowanceLabel = (allowance: SpeechAllowance): string =>
   allowance.left === undefined
     ? ''
     : allowance.left === 0
-      ? 'None left for this account now.'
-      : `${allowance.left} left${
-          allowance.longest === undefined
-            ? ''
-            : `, of up to ${Math.floor(allowance.longest / 60)}:${String(allowance.longest % 60).padStart(2, '0')} each`
-        }.`
+      ? t('None left for this account now.')
+      : allowance.longest === undefined
+        ? t('{left} left.', { left: allowance.left })
+        : t('{left} left, of up to {length} each.', {
+            left: allowance.left,
+            length: `${Math.floor(allowance.longest / 60)}:${String(allowance.longest % 60).padStart(2, '0')}`,
+          })

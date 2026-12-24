@@ -5,6 +5,7 @@ import * as Stream from 'effect/Stream'
 import { Mount } from 'effect/ui'
 
 import { diag, since } from './diag'
+import { t } from './words'
 
 /*
  * Voice messages, recorded the way Telegram stores them: Opus in an Ogg
@@ -427,7 +428,7 @@ export const RecordVoice = Mount.makeStream(
             .catch(() =>
               Queue.offerUnsafe(queue, {
                 kind: 'failed',
-                error: 'Could not finish the recording.',
+                error: t('Could not finish the recording.'),
               }),
             )
         }
@@ -467,8 +468,8 @@ export const RecordVoice = Mount.makeStream(
               Queue.offerUnsafe(queue, {
                 kind: 'failed',
                 error: denied
-                  ? 'Allow the microphone to record a voice message.'
-                  : 'No microphone to record with.',
+                  ? t('Allow the microphone to record a voice message.')
+                  : t('No microphone to record with.'),
               })
             }
           }),

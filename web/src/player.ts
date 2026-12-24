@@ -23,6 +23,7 @@ import { type Model, isServerId } from './main'
 import { type AudioTrack, Message } from './message'
 import { networkOfChat } from './networks'
 import { emojiText } from './richText'
+import { t } from './words'
 
 /** The speeds the bar steps through, as Telegram's. */
 export const PLAYBACK_RATES = [1, 1.5, 2] as const
@@ -46,9 +47,9 @@ export const trackOf = (
         : 'voice',
   title:
     media.kind === 'audio'
-      ? media.name || 'Audio'
+      ? media.name || t('Audio')
       : line.mine
-        ? 'You'
+        ? t('You')
         : (line.sender?.name ?? ''),
 })
 
@@ -107,10 +108,10 @@ const BUTTON =
 /** The kind of a track, as the bar says it. */
 const kindLabel = (track: AudioTrack): string =>
   track.kind === 'audio'
-    ? 'Audio'
+    ? t('Audio')
     : track.kind === 'videoNote'
-      ? 'Video message'
-      : 'Voice message'
+      ? t('Video message')
+      : t('Voice message')
 
 /**
  * The bar's place: always there (and empty while nothing plays), so the
@@ -158,13 +159,13 @@ const playerBar = (model: Model, h: Html.H<Message>) => {
     .class(
       'tg-player relative z-5 flex shrink-0 items-center gap-1 border-b border-tg-border bg-tg-panel px-2 py-1',
     )
-    .attrs({ role: 'region', 'aria-label': 'Player' })
+    .attrs({ role: 'region', 'aria-label': t('Player') })
     .children(
       track.kind === 'videoNote'
         ? null
         : stepButton(
             -1,
-            'Previous track',
+            t('Previous track'),
             previousTrackIcon(h),
             previous !== undefined,
           ),
@@ -172,18 +173,18 @@ const playerBar = (model: Model, h: Html.H<Message>) => {
         .class(BUTTON)
         .attrs({
           type: 'button',
-          'aria-label': current.playing ? 'Pause' : 'Play',
+          'aria-label': current.playing ? t('Pause') : t('Play'),
         })
         .on('click', Message.ClickedPlayerToggle())
         .children(current.playing ? pauseIcon(h) : playIcon(h)),
       track.kind === 'videoNote'
         ? null
-        : stepButton(1, 'Next track', nextTrackIcon(h), next !== undefined),
+        : stepButton(1, t('Next track'), nextTrackIcon(h), next !== undefined),
       h.button
         .class(
           'tg-player-title flex min-w-0 flex-1 cursor-pointer flex-col items-start border-0 bg-transparent px-1 text-left',
         )
-        .attrs({ type: 'button', 'aria-label': `Go to ${title}` })
+        .attrs({ type: 'button', 'aria-label': t('Go to {title}', { title }) })
         .on('click', Message.ClickedPlayerTitle())
         .children(
           h.span
@@ -201,13 +202,15 @@ const playerBar = (model: Model, h: Html.H<Message>) => {
         )
         .attrs({
           type: 'button',
-          'aria-label': `Playback speed ${model.playbackRate}×`,
+          'aria-label': t('Playback speed {rate}×', {
+            rate: model.playbackRate,
+          }),
         })
         .on('click', Message.ClickedPlayerRate())
         .children(`${model.playbackRate}×`),
       h.button
         .class(`${BUTTON} text-tg-muted`)
-        .attrs({ type: 'button', 'aria-label': 'Close player' })
+        .attrs({ type: 'button', 'aria-label': t('Close player') })
         .on('click', Message.ClickedPlayerClose())
         .children(closeIcon(h)),
       // Along the bottom: how far it has played, and a handle to drag
@@ -219,8 +222,11 @@ const playerBar = (model: Model, h: Html.H<Message>) => {
           min: '0',
           max: String(SEEK_STEPS),
           step: '1',
-          'aria-label': 'Seek',
-          'aria-valuetext': `${durationLabel(current.time)} of ${durationLabel(duration)}`,
+          'aria-label': t('Seek'),
+          'aria-valuetext': t('{at} of {length}', {
+            at: durationLabel(current.time),
+            length: durationLabel(duration),
+          }),
         })
         .prop('value', String(Math.round(progress * SEEK_STEPS)))
         .style({ '--tg-seek': seekTrack(progress) })

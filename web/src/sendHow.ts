@@ -7,6 +7,8 @@
  */
 import * as Schema from 'effect/Schema'
 
+import { t, tCount } from './words'
+
 export const SendHow = Schema.Struct({
   // Every byte as it was picked, shown as a file.
   asFile: Schema.Boolean,
@@ -67,12 +69,16 @@ export const timersOf = (
 }> =>
   offered.once || offered.timer
     ? [
-        { value: '', label: 'Keep in the chat' },
-        ...(offered.once ? [{ value: 0 as const, label: 'View once' }] : []),
+        { value: '', label: t('Keep in the chat') },
+        ...(offered.once ? [{ value: 0 as const, label: t('View once') }] : []),
         ...(offered.timer
           ? ([3, 5, 10, 30, 60] as const).map(value => ({
               value,
-              label: `${value} seconds after opening`,
+              label: tCount(
+                value,
+                '{count} second after opening',
+                '{count} seconds after opening',
+              ),
             }))
           : []),
       ]

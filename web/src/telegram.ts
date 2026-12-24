@@ -59,6 +59,7 @@ import {
 } from './upload'
 import { onWebKitGtk } from './webKitGtk'
 import { type GetPiece, fileOfStream, webStreamUrl } from './webStream'
+import { t, told } from './words'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
@@ -180,7 +181,7 @@ export const shellFeatures = async (): Promise<
 }
 
 const failed = (): Error =>
-  new Error('Telegram could not complete the request.')
+  new Error(t('Telegram could not complete the request.'))
 
 const stringField = (value: Record<string, unknown>, key: string): string => {
   const field = value[key]
@@ -304,38 +305,40 @@ export const desktopFailure = (error: unknown): string => {
           ? error['message']
           : ''
   if (message.includes('EMAIL_NOT_ALLOWED')) {
-    return 'Telegram does not take this e-mail address. Enter another one.'
+    return t('Telegram does not take this e-mail address. Enter another one.')
   }
   if (message.includes('EMAIL_INVALID')) {
-    return 'The e-mail address is incorrect. Try again.'
+    return t('The e-mail address is incorrect. Try again.')
   }
   if (message.includes('EMAIL_VERIFY_EXPIRED')) {
-    return 'The code expired. Cancel and start again.'
+    return t('The code expired. Cancel and start again.')
   }
   // A code from an app, a phone or an e-mail (PHONE_CODE_INVALID,
   // CODE_INVALID).
   if (message.includes('CODE_INVALID')) {
-    return 'The code is incorrect. Try again.'
+    return t('The code is incorrect. Try again.')
   }
   if (message.includes('PHONE_CODE_EXPIRED')) {
-    return 'The code expired. Cancel and start again.'
+    return t('The code expired. Cancel and start again.')
   }
   if (message.includes('PASSWORD_HASH_INVALID')) {
-    return 'The password is incorrect. Try again.'
+    return t('The password is incorrect. Try again.')
   }
   if (message.includes('FLOOD_WAIT')) {
-    return 'Telegram requires a wait before trying again.'
+    return t('Telegram requires a wait before trying again.')
   }
   if (message.includes('API_ID_INVALID')) {
-    return 'Check your Telegram API ID and hash.'
+    return t('Check your Telegram API ID and hash.')
   }
   if (message.includes('PHONE_NUMBER_INVALID')) {
-    return 'Enter your phone number with its country code.'
+    return t('Enter your phone number with its country code.')
   }
   if (message !== '') {
-    return message
+    return told(message)
   }
-  return 'Telegram could not complete the request. Retry or cancel and start again.'
+  return t(
+    'Telegram could not complete the request. Retry or cancel and start again.',
+  )
 }
 
 /**
@@ -1714,7 +1717,7 @@ export const saveToDevice = async (
   }
   const saved = await bridge.save(path, name, mime)
   if (saved === '') {
-    throw new Error('Could not save the file.')
+    throw new Error(t('Could not save the file.'))
   }
   return saved
 }

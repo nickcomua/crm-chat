@@ -41,6 +41,7 @@ import {
   stickerPacks,
 } from './telegram'
 import { looping, silent } from './webKitGtk'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -419,7 +420,7 @@ export const shelfHandlers = (steps: ShelfSteps) => ({
           SaveSticker.make({ accountId: model.selectedAccountId, sticker }),
         )
   },
-  SavedSticker: ($: Step): Step => $.evolve({ notice: 'Sticker saved' }),
+  SavedSticker: ($: Step): Step => $.evolve({ notice: t('Sticker saved') }),
   FailedShelf: ($: Step, { error }: Of<'FailedShelf'>): Step =>
     $.evolve({ notice: error }),
   ToggledRemoveStickers: ($: Step): Step =>
@@ -533,7 +534,9 @@ const grid = (
           )
           .attrs({
             type: 'button',
-            'aria-label': `${removing ? 'Remove sticker' : 'Sticker'} ${drawn.label}`,
+            'aria-label': removing
+              ? t('Remove sticker {sticker}', { sticker: drawn.label })
+              : t('Sticker {sticker}', { sticker: drawn.label }),
           })
           .on('click', drawn.message)
           .children(
@@ -612,10 +615,10 @@ const searched = (model: Model, query: string, h: Html.H<Message>) => {
     mine.length === 0 &&
     accounts.every(({ stickers }) => stickers.length === 0)
   ) {
-    return said(waiting ? 'Searching…' : 'No stickers found', 'status', h)
+    return said(waiting ? t('Searching…') : t('No stickers found'), 'status', h)
   }
   return h.div.children(
-    section(model, 'Saved and recent', mine, h),
+    section(model, t('Saved and recent'), mine, h),
     ...accounts.map(({ title, stickers }) =>
       section(model, title, stickers, h),
     ),
@@ -683,8 +686,10 @@ const shown = (model: Model, h: Html.H<Message>) => {
     }
     return said(
       stickers.packs.length === 0
-        ? 'No stickers yet. Save one from a chat, or tap a sticker to add its pack.'
-        : 'No recent stickers',
+        ? t(
+            'No stickers yet. Save one from a chat, or tap a sticker to add its pack.',
+          )
+        : t('No recent stickers'),
       'status',
       h,
     )
@@ -693,7 +698,9 @@ const shown = (model: Model, h: Html.H<Message>) => {
     const { saved } = shelf.shelf
     return saved.length === 0
       ? said(
-          'No saved stickers. A sticker’s menu in a chat has “Save sticker”.',
+          t(
+            'No saved stickers. A sticker’s menu in a chat has “Save sticker”.',
+          ),
           'status',
           h,
         )
@@ -705,7 +712,7 @@ const shown = (model: Model, h: Html.H<Message>) => {
               )
               .attrs({ type: 'button' })
               .on('click', Message.ToggledRemoveStickers())
-              .children(shelf.removing ? 'Done' : 'Remove…'),
+              .children(shelf.removing ? t('Done') : t('Remove…')),
           ),
           grid(model, saved.map(kept(shelf.removing)), h, shelf.removing),
         )
@@ -714,7 +721,7 @@ const shown = (model: Model, h: Html.H<Message>) => {
   const pack = other?.pack ?? stickers.packs.find(known => known.id === tab)
   const account = other?.accountId ?? model.selectedAccountId
   return pack === undefined || pack.stickers.length === 0
-    ? said('Loading stickers…', 'status', h)
+    ? said(t('Loading stickers…'), 'status', h)
     : grid(model, pack.stickers.map(owned(model, account)), h)
 }
 
@@ -729,8 +736,8 @@ export const stickerPanel = (model: Model, h: Html.H<Message>) => {
       )
       .attrs({
         type: 'search',
-        placeholder: 'Search by emoji or name',
-        'aria-label': 'Search stickers',
+        placeholder: t('Search by emoji or name'),
+        'aria-label': t('Search stickers'),
       })
       .value(shelf.query)
       .on('input', ({ value }) => Message.UpdatedStickerQuery({ value })),
@@ -740,12 +747,12 @@ export const stickerPanel = (model: Model, h: Html.H<Message>) => {
           .class(
             `flex shrink-0 gap-1 overflow-x-auto border-b border-tg-border px-2 py-1 ${SIDE_SCROLL}`,
           )
-          .attrs({ role: 'tablist', 'aria-label': 'Sticker packs' })
+          .attrs({ role: 'tablist', 'aria-label': t('Sticker packs') })
           .children(
-            tabButton('recent', 'Recent stickers', model, h)
+            tabButton('recent', t('Recent stickers'), model, h)
               .class(`${tabClass(stickers.tab === 'recent')} shrink-0`)
               .children(...emojiText('🕓', h)),
-            tabButton('saved', 'Saved stickers', model, h)
+            tabButton('saved', t('Saved stickers'), model, h)
               .class(`${tabClass(stickers.tab === 'saved')} shrink-0`)
               .children('★'),
             ...stickers.packs.map(pack =>
@@ -769,9 +776,9 @@ export const stickerPanel = (model: Model, h: Html.H<Message>) => {
       .class('min-h-0 flex-1 overflow-y-auto')
       .children(
         stickers.status === 'Loading' || stickers.status === 'Idle'
-          ? said('Loading stickers…', 'status', h)
+          ? said(t('Loading stickers…'), 'status', h)
           : stickers.status === 'Failed'
-            ? said('Could not load stickers', 'alert', h)
+            ? said(t('Could not load stickers'), 'alert', h)
             : query === ''
               ? shown(model, h)
               : searched(model, query, h),

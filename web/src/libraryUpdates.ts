@@ -42,6 +42,7 @@ import {
 import { musicType, readTags, smallCover } from './songTags'
 import { desktopFailure, fileBytesUrl, linkSites } from './telegram'
 import { readBase64 } from './upload'
+import { t, tCount } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -114,7 +115,7 @@ const keepFiles = async (
       const mime = musicType(file)
       if (mime === '' || file.size === 0) {
         added.failed += 1
-        added.error = 'This is not a music file'
+        added.error = t('This is not a music file')
         continue
       }
       const tags = await readTags(file, file.name)
@@ -153,7 +154,7 @@ const keepFiles = async (
       added.failed += 1
       added.error =
         error instanceof DOMException && error.name === 'QuotaExceededError'
-          ? 'There is no space left for more songs'
+          ? t('There is no space left for more songs')
           : desktopFailure(error)
     }
   }
@@ -300,7 +301,7 @@ export const KeepLink = Command.make(
         title:
           details?.title ||
           title ||
-          `${musicService(url) ?? 'Link'}: ${new URL(url).pathname.split('/').filter(Boolean).at(-1) ?? ''}`,
+          `${musicService(url) ?? t('Link')}: ${new URL(url).pathname.split('/').filter(Boolean).at(-1) ?? ''}`,
         artist: details?.artist ?? '',
         album: '',
         duration: Math.round(details?.duration ?? 0),
@@ -476,16 +477,22 @@ const addedNotice = (message: Of<'AddedSongs'>): string => {
   const [song] = songs
   if (song === undefined) {
     return failed > 0
-      ? `Could not add to the library: ${error}`
+      ? t('Could not add to the library: {error}', { error })
       : known > 1
-        ? 'These songs are in your library already'
-        : 'This is in your library already'
+        ? t('These songs are in your library already')
+        : t('This is in your library already')
   }
   const added =
     songs.length === 1
-      ? `Added to your library: ${songName(song)}`
-      : `Added ${songs.length} songs to your library`
-  return failed > 0 ? `${added}; ${failed} could not be added` : added
+      ? t('Added to your library: {song}', { song: songName(song) })
+      : tCount(
+          songs.length,
+          'Added {count} song to your library',
+          'Added {count} songs to your library',
+        )
+  return failed > 0
+    ? t('{added}; {failed} could not be added', { added, failed })
+    : added
 }
 
 /** Files or a message's music, as the page's messages say it. */
@@ -562,7 +569,7 @@ export const libraryUpdates = (steps: LibrarySteps) => {
         playlists,
       }),
     FailedLibrary: ($: Step, { error }: Of<'FailedLibrary'>): Step =>
-      $.evolve({ notice: `Music library: ${error}` }),
+      $.evolve({ notice: t('Music library: {error}', { error }) }),
     UpdatedLibraryQuery: (
       $: Step,
       { value }: Of<'UpdatedLibraryQuery'>,
@@ -588,11 +595,12 @@ export const libraryUpdates = (steps: LibrarySteps) => {
       }
       const url = linkIn(panel.value)
       return url === ''
-        ? $.evolve({ notice: 'This is not a link' })
+        ? $.evolve({ notice: t('This is not a link') })
         : musicService(url) === undefined
           ? $.evolve({
-              notice:
+              notice: t(
                 'Links to YouTube, YouTube Music, Spotify, SoundCloud, Apple Music, Deezer, Tidal and Bandcamp can be added',
+              ),
             })
           : adding($, 1).run(KeepLink.make({ url, title: '' }))
     },
@@ -605,7 +613,7 @@ export const libraryUpdates = (steps: LibrarySteps) => {
       return !isMusic(media) || $.model.selectedAccountId === ''
         ? closed
         : adding(closed, 1)
-            .evolve({ notice: 'Adding to your library…' })
+            .evolve({ notice: t('Adding to your library…') })
             .run(
               KeepMessageSong.make({
                 accountId: $.model.selectedAccountId,
@@ -625,7 +633,7 @@ export const libraryUpdates = (steps: LibrarySteps) => {
       return line === undefined || musicLinkOf(line) !== url
         ? closed
         : adding(closed, 1)
-            .evolve({ notice: 'Adding to your library…' })
+            .evolve({ notice: t('Adding to your library…') })
             .run(KeepLink.make({ url, title: line.linkPreview?.title ?? '' }))
     },
     AddedSongs: ($: Step, message: Of<'AddedSongs'>): Step => {
@@ -775,7 +783,7 @@ export const libraryUpdates = (steps: LibrarySteps) => {
       return change($, {
         panel: Option.none(),
         queue: [...queue.slice(0, at), id, ...queue.slice(at)],
-      }).evolve({ notice: `Plays next: ${songName(song)}` })
+      }).evolve({ notice: t('Plays next: {song}', { song: songName(song) }) })
     },
     ClickedShuffle: ($: Step): Step => {
       const { library } = $.model
@@ -817,7 +825,10 @@ export const libraryUpdates = (steps: LibrarySteps) => {
         : $.run(DropPictures.make({ urls: [url] })),
     FailedSong: ($: Step, { id, error }: Of<'FailedSong'>): Step =>
       playingSong($.model)?.id === id
-        ? $.evolve({ audio: Option.none(), notice: `Could not play: ${error}` })
+        ? $.evolve({
+            audio: Option.none(),
+            notice: t('Could not play: {error}', { error }),
+          })
         : $,
     ClickedOpenSongLink: ($: Step, { id }: Of<'ClickedOpenSongLink'>): Step => {
       const song = songIn($.model.library, id)

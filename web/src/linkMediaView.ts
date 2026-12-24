@@ -15,6 +15,7 @@ import { downloadableLink, linkItems, linkKey, siteName } from './linkMedia'
 import type { Model } from './main'
 import { albumCell, listen } from './mediaView'
 import { Message } from './message'
+import { t } from './words'
 
 // View
 
@@ -29,8 +30,10 @@ const progressLabel = (model: Model, chatId: string, messageId: string) => {
       ? undefined
       : model.transfers[fileKey(model.selectedAccountId, loading)]
   return moving === undefined || moving.total <= 0
-    ? 'Downloading…'
-    : `Downloading… ${Math.round(Math.min(1, moving.done / moving.total) * 100)}%`
+    ? t('Downloading…')
+    : t('Downloading… {percent}%', {
+        percent: Math.round(Math.min(1, moving.done / moving.total) * 100),
+      })
 }
 
 /** The downloaded media, laid out as Telegram lays out media. */
@@ -56,8 +59,8 @@ const keptMedia = (
             role: 'group',
             'aria-label':
               visual.length === 1
-                ? 'Downloaded media'
-                : `Album of ${visual.length}`,
+                ? t('Downloaded media')
+                : t('Album of {count}', { count: visual.length }),
           })
           .children(
             ...visual.map(item =>
@@ -132,7 +135,9 @@ export const linkMediaBlock = (
       .attrs({
         type: 'button',
         'data-site': link.site,
-        'aria-label': `${music ? 'Play' : 'Play or download'} from ${siteName[link.site]}`,
+        'aria-label': music
+          ? t('Play from {site}', { site: siteName[link.site] })
+          : t('Play or download from {site}', { site: siteName[link.site] }),
         ...(loading ? { disabled: '', 'aria-busy': 'true' } : {}),
       })
       .on(
@@ -144,8 +149,8 @@ export const linkMediaBlock = (
         loading
           ? progressLabel(model, chatId, messageId)
           : music
-            ? 'Play'
-            : 'Play / Download',
+            ? t('Play')
+            : t('Play / Download'),
       ),
     failed === undefined
       ? null

@@ -23,6 +23,7 @@ import { detailRows, lineOf, serverNumber, shownId } from './messageInfo'
 import { networkOfChat } from './networks'
 import { emojiText } from './richText'
 import { messageDetails } from './telegram'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -134,20 +135,24 @@ export const detailsDialog = (model: Model, h: Html.H<Message>) => {
   return h.div.class(dialogBackdrop).children(
     h.button
       .class('fixed inset-0 cursor-default border-0 bg-transparent')
-      .attrs({ type: 'button', 'aria-label': 'Close details', tabindex: '-1' })
+      .attrs({
+        type: 'button',
+        'aria-label': t('Close details'),
+        tabindex: '-1',
+      })
       .on('click', Message.ClosedDetails()),
     h.div
       .class(`${dialogClass} relative`)
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
-        'aria-label': 'Message details',
+        'aria-label': t('Message details'),
         'aria-busy': status === 'Loading' ? 'true' : 'false',
       })
       .children(
         h.h2
           .class('m-0 mb-3 text-[18px] font-semibold')
-          .children('Message details'),
+          .children(t('Message details')),
         h.dl
           .class('tg-details m-0 flex min-h-0 flex-col overflow-y-auto')
           .children(
@@ -174,13 +179,13 @@ export const detailsDialog = (model: Model, h: Html.H<Message>) => {
                         )
                         .attrs({
                           type: 'button',
-                          'aria-label': `Copy ${row.label}`,
+                          'aria-label': t('Copy {row}', { row: row.label }),
                         })
                         .on(
                           'click',
                           Message.ClickedCopyDetail({ text: row.copy }),
                         )
-                        .children('Copy'),
+                        .children(t('Copy')),
                 ),
             ),
           ),
@@ -188,14 +193,18 @@ export const detailsDialog = (model: Model, h: Html.H<Message>) => {
           ? h.p
               .class('m-0 mt-2 text-[13px] text-tg-muted')
               .attr('role', 'status')
-              .children('Asking Telegram…')
+              .children(t('Asking Telegram…'))
           : status === 'Kept' && line.deleted === true
             ? h.p
                 .class('m-0 mt-2 text-[13px] text-tg-muted')
                 .children(
                   line.expired === true
-                    ? 'The timer of this message ran out; this is the copy kept here.'
-                    : 'This message was deleted; this is the copy kept here.',
+                    ? t(
+                        'The timer of this message ran out; this is the copy kept here.',
+                      )
+                    : t(
+                        'This message was deleted; this is the copy kept here.',
+                      ),
                 )
             : null,
         h.div.class('mt-3 flex flex-wrap justify-end gap-1').children(
@@ -205,19 +214,19 @@ export const detailsDialog = (model: Model, h: Html.H<Message>) => {
                 .class(textButton)
                 .attrs({ type: 'button' })
                 .on('click', Message.ClickedCopyDetail({ text: link }))
-                .children('Copy link'),
+                .children(t('Copy link')),
           id === ''
             ? null
             : h.button
                 .class(textButton)
                 .attrs({ type: 'button' })
                 .on('click', Message.ClickedCopyDetail({ text: id }))
-                .children('Copy ID'),
+                .children(t('Copy ID')),
           h.button
             .class(textButton)
             .attrs({ type: 'button' })
             .on('click', Message.ClosedDetails())
-            .children('Close'),
+            .children(t('Close')),
         ),
       ),
   )

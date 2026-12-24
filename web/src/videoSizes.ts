@@ -16,6 +16,7 @@ import { Message } from './message'
 import * as Outgoing from './outgoing'
 import { accountCall, playableUrl } from './telegram'
 import { VideoSize, type VideoSizes } from './videoSizesSchema'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -182,7 +183,7 @@ export const sizeButtons = (
     : h.div
         .key('sizes')
         .class('flex items-center gap-[2px]')
-        .attrs({ role: 'radiogroup', 'aria-label': 'Video quality' })
+        .attrs({ role: 'radiogroup', 'aria-label': t('Video quality') })
         .children(
           known.sizes.map(size =>
             h.button

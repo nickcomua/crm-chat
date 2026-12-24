@@ -25,6 +25,7 @@ import { Message } from './message'
 import { chatSearchKey } from './messageInfo'
 import { emojiText } from './richText'
 import { chatMembers } from './telegram'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -65,7 +66,7 @@ export const senderOf = (
     return undefined
   }
   if (line.mine) {
-    return { id: 'me', name: account?.title ?? 'You' }
+    return { id: 'me', name: account?.title ?? t('You') }
   }
   return line.sender !== undefined && line.sender.name !== ''
     ? line.sender
@@ -263,7 +264,7 @@ export const senderControl = (model: Model, chat: Chat, h: Html.H<Message>) => {
         'tg-search-sender flex max-w-[45%] shrink-0 items-center gap-1 rounded-full bg-tg-hover py-0.5 pr-0.5 pl-2.5 text-[13.5px] text-tg-text',
       )
       .children(
-        h.span.class('text-tg-muted').children('from:'),
+        h.span.class('text-tg-muted').children(t('from:')),
         h.span
           .class('truncate font-medium')
           .children(...emojiText(sender.name, h)),
@@ -271,7 +272,7 @@ export const senderControl = (model: Model, chat: Chat, h: Html.H<Message>) => {
           .class(`${roundButton} size-6 text-[15px] leading-none`)
           .attrs({
             type: 'button',
-            'aria-label': `Clear from: ${sender.name}`,
+            'aria-label': t('Clear from: {sender}', { sender: sender.name }),
           })
           .on('click', Message.ClearedSearchSender())
           .children('×'),
@@ -284,7 +285,7 @@ export const senderControl = (model: Model, chat: Chat, h: Html.H<Message>) => {
         .class(`${roundButton}${picking === true ? ' text-tg-primary' : ''}`)
         .attrs({
           type: 'button',
-          'aria-label': 'Search by member',
+          'aria-label': t('Search by member'),
           'aria-pressed': picking === true ? 'true' : 'false',
         })
         .on('click', Message.ClickedSearchByMember())
@@ -303,14 +304,14 @@ export const memberPicker = (model: Model, h: Html.H<Message>) => {
     .class(
       'absolute top-full right-0 left-0 z-30 mt-1 max-h-[18rem] overflow-y-auto rounded-xl bg-tg-panel py-1 shadow-[0_0.25rem_1rem_rgba(0,0,0,0.3)]',
     )
-    .attrs({ role: 'listbox', 'aria-label': 'Members' })
+    .attrs({ role: 'listbox', 'aria-label': t('Members') })
     .children(
       ...(members.length === 0
         ? [
             h.p
               .key('empty')
               .class('m-0 px-4 py-3 text-[14px] text-tg-muted')
-              .children(asked ? 'No members found' : 'Loading members…'),
+              .children(asked ? t('No members found') : t('Loading members…')),
           ]
         : members.map(member =>
             h.button

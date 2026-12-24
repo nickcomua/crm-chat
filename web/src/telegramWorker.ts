@@ -11,6 +11,7 @@
 // time. So the module runs here, and one tab at a time holds the storage lock.
 
 import type { Reply, Request } from './telegramProtocol'
+import { english } from './words'
 
 // Under the site's base path: / in the shells, /crm-chat/ on GitHub Pages.
 // Absolute: this worker starts from a `blob:` URL (telegramWasm.ts), which
@@ -63,7 +64,7 @@ const holdStorageLock = (): Promise<void> =>
         },
       )
       .catch(() => {
-        reject(new Error('Telegram is open in another tab'))
+        reject(new Error(english('Telegram is open in another tab')))
       })
   })
 

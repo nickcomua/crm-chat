@@ -11,6 +11,7 @@ import { Message } from './message'
 import type { Person } from './people'
 import { richText } from './richText'
 import { withLinks } from './textLinks'
+import { t } from './words'
 
 // More than this shows its first lines, and the rest on a tap.
 const LONG = 320
@@ -61,10 +62,10 @@ export const bioRow = (
               'aria-expanded': whole ? 'true' : 'false',
             })
             .on('click', Message.ToggledProfileBio())
-            .children(whole ? 'Show less' : 'Show more')
+            .children(whole ? t('Show less') : t('Show more'))
         : null,
       h.div
         .class('text-[13px] text-tg-muted')
-        .children(ofPerson ? 'Bio' : 'Description'),
+        .children(ofPerson ? t('Bio') : t('Description')),
     )
 }

@@ -3,6 +3,8 @@ import * as Queue from 'effect/Queue'
 import * as Stream from 'effect/Stream'
 import { Mount } from 'effect/ui'
 
+import { t } from './words'
+
 /*
  * The composer's record button, as Telegram's: a click switches between a
  * voice and a video message; holding it records one, which goes when it is
@@ -235,5 +237,5 @@ export const RecordButton = Mount.makeStream(
 /** Telegram Desktop's hint on the button. */
 export const recordHint = (mode: 'Voice' | 'Video'): string =>
   mode === 'Voice'
-    ? 'Hold to record audio. Click to switch to video.'
-    : 'Hold to record video. Click to switch to audio.'
+    ? t('Hold to record audio. Click to switch to video.')
+    : t('Hold to record video. Click to switch to audio.')

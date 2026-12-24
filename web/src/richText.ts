@@ -15,6 +15,7 @@ import { MARKS } from './marks'
 import { Message } from './message'
 import type { Markup } from './networks'
 import { looping, silent } from './webKitGtk'
+import { t } from './words'
 
 /** A custom emoji's file, once it is here: its object URL and type. */
 export type CustomShown = { readonly src: string; readonly mime: string }
@@ -185,7 +186,7 @@ const wrap = (
       return [
         h.span
           .class('tg-spoiler')
-          .attrs({ tabindex: '0', 'aria-label': 'Spoiler: tap to show' })
+          .attrs({ tabindex: '0', 'aria-label': t('Spoiler: tap to show') })
           .children(...content),
       ]
     // An @username opens its chat in the app, as in Telegram (join.ts). A

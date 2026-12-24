@@ -30,6 +30,7 @@ import { accountOfChat, canInChat, networkName, showsBadges } from './networks'
 import { byOrder, dialogBackdrop, dialogClass, primaryButton } from './overlays'
 import { emojiText } from './richText'
 import { desktopFailure, lineFrom, showable } from './telegram'
+import { t, tCount } from './words'
 import { closedChat } from './writing'
 
 type Step = Component.Step<Model, Message, never>
@@ -178,7 +179,7 @@ const start = (run: ForwardRun) => [
   WatchForward.make({ job: run.job }),
 ]
 
-const chats = (count: number) => (count === 1 ? '1 chat' : `${count} chats`)
+const chats = (count: number) => tCount(count, '{count} chat', '{count} chats')
 
 /** With nothing left to tell, the tray goes and a note says it went. */
 const settle = ($: Step): Step => {
@@ -191,10 +192,10 @@ const settle = ($: Step): Step => {
     forwards: [],
     notice:
       runs.length > 1
-        ? `Forwarded to ${chats(runs.length)}`
+        ? t('Forwarded to {chats}', { chats: chats(runs.length) })
         : only !== undefined &&
             !Option.contains($.model.maybeOpenChatId, only.to.chatId)
-          ? `Forwarded to ${only.title}`
+          ? t('Forwarded to {only}', { only: only.title })
           : $.model.notice,
   })
 }
@@ -324,14 +325,14 @@ const choices = (model: Model, h: Html.H<Message>) => {
     .class('flex flex-col border-t border-tg-border px-3 py-2')
     .children(
       canInChat(model, fromChatId, 'hideForwardSender')
-        ? check('Hide the sender', how.hideSender, {
+        ? check(t('Hide the sender'), how.hideSender, {
             hideSender: !how.hideSender,
             // The words stay only with whose they are.
             hideCaption: false,
           })
         : null,
       captions === true
-        ? check('Leave out captions', how.hideCaption, {
+        ? check(t('Leave out captions'), how.hideCaption, {
             hideSender: how.hideSender || !how.hideCaption,
             hideCaption: !how.hideCaption,
           })
@@ -343,8 +344,8 @@ const choices = (model: Model, h: Html.H<Message>) => {
         )
         .attrs({
           type: 'text',
-          placeholder: 'Add a comment',
-          'aria-label': 'Comment',
+          placeholder: t('Add a comment'),
+          'aria-label': t('Comment'),
         })
         .value(how.comment)
         .on('input', ({ value }) =>
@@ -394,7 +395,7 @@ export const forwardPicker = (model: Model, h: Html.H<Message>) => {
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
-        'aria-label': 'Forward to',
+        'aria-label': t('Forward to'),
       })
       .children(
         h.div
@@ -404,17 +405,21 @@ export const forwardPicker = (model: Model, h: Html.H<Message>) => {
               .class(
                 'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
               )
-              .attrs({ type: 'button', 'aria-label': 'Close' })
+              .attrs({ type: 'button', 'aria-label': t('Close') })
               .on('click', Message.ClosedForward())
               .children(closeIcon(h)),
             h.div
               .class('flex-1 text-[16px] font-semibold')
               .children(
                 text !== undefined
-                  ? 'Send to…'
+                  ? t('Send to…')
                   : messageIds.length > 1
-                    ? `Forward ${messageIds.length} messages to…`
-                    : 'Forward to…',
+                    ? tCount(
+                        messageIds.length,
+                        'Forward {count} message to…',
+                        'Forward {count} messages to…',
+                      )
+                    : t('Forward to…'),
               ),
           ),
         h.input
@@ -423,8 +428,8 @@ export const forwardPicker = (model: Model, h: Html.H<Message>) => {
           )
           .attrs({
             type: 'search',
-            placeholder: 'Search',
-            'aria-label': 'Search chats to forward to',
+            placeholder: t('Search'),
+            'aria-label': t('Search chats to forward to'),
           })
           .value(query)
           .on('input', ({ value }) => Message.UpdatedForwardQuery({ value })),
@@ -435,7 +440,7 @@ export const forwardPicker = (model: Model, h: Html.H<Message>) => {
               ? [
                   h.li
                     .class('px-3 py-6 text-center text-[14px] text-tg-muted')
-                    .children('No chats'),
+                    .children(t('No chats')),
                 ]
               : shown.map(({ account, chat }) => {
                   const on = picked.includes(chat.id)
@@ -451,8 +456,8 @@ export const forwardPicker = (model: Model, h: Html.H<Message>) => {
                         .attrs({
                           type: 'button',
                           'aria-label': several
-                            ? `Pick ${chat.title}`
-                            : `Forward to ${chat.title}`,
+                            ? t('Pick {chat}', { chat: chat.title })
+                            : t('Forward to {chat}', { chat: chat.title }),
                         })
                         .on(
                           'click',
@@ -492,7 +497,9 @@ export const forwardPicker = (model: Model, h: Html.H<Message>) => {
                           type: 'button',
                           role: 'checkbox',
                           'aria-checked': on ? 'true' : 'false',
-                          'aria-label': `Select ${chat.title}`,
+                          'aria-label': t('Select {chat}', {
+                            chat: chat.title,
+                          }),
                         })
                         .on(
                           'click',
@@ -521,7 +528,9 @@ export const forwardPicker = (model: Model, h: Html.H<Message>) => {
                 )
                 .attrs({ type: 'button' })
                 .on('click', Message.ClickedForwardPicked())
-                .children(`Forward to ${chats(picked.length)}`),
+                .children(
+                  t('Forward to {chats}', { chats: chats(picked.length) }),
+                ),
             )
           : null,
       ),
@@ -544,16 +553,22 @@ const moving = (model: Model, run: ForwardRun, stage: ForwardStage) => {
 const progressLabel = (model: Model, run: ForwardRun): string => {
   const { stage } = run
   if (stage === undefined) {
-    return 'Sending…'
+    return t('Sending…')
   }
-  const count = stage.of > 1 ? ` ${stage.done + 1} of ${stage.of}` : ''
+  const count =
+    stage.of > 1
+      ? t(' {at} of {all}', { at: stage.done + 1, all: stage.of })
+      : ''
   if (stage.step === 'send') {
-    return `Sending${count}…`
+    return t('Sending{count}…', { count })
   }
   const file = moving(model, run, stage)
   return file === undefined
-    ? `Getting the file${count}…`
-    : `Getting the file${count}… ${percent(file)}%`
+    ? t('Getting the file{count}…', { count })
+    : t('Getting the file{count}… {percent}%', {
+        count,
+        percent: percent(file),
+      })
 }
 
 const failureLabel = (run: ForwardRun): string => {
@@ -561,7 +576,10 @@ const failureLabel = (run: ForwardRun): string => {
   const what =
     run.lines.length === 1
       ? ''
-      : `${run.failed.length} of ${run.lines.length} not sent. `
+      : t('{failed} of {all} not sent. ', {
+          failed: run.failed.length,
+          all: run.lines.length,
+        })
   return `${what}${reasons.join(' ')}`
 }
 
@@ -582,7 +600,7 @@ export const forwardTray = (model: Model, h: Html.H<Message>) => {
     .class(
       'tg-forward-tray animate-menu-in fixed top-[calc(0.75rem+env(safe-area-inset-top))] left-1/2 z-95 flex max-h-[50dvh] w-[min(22rem,calc(100%-1.5rem))] -translate-x-1/2 flex-col gap-1 overflow-y-auto rounded-xl bg-tg-menu p-2 text-tg-text shadow-[0_0.25rem_1rem_rgba(0,0,0,0.35)] backdrop-blur-[12px]',
     )
-    .attr('aria-label', 'Forwarding')
+    .attr('aria-label', t('Forwarding'))
     .children(
       ...runs.map(run =>
         h.div
@@ -602,7 +620,9 @@ export const forwardTray = (model: Model, h: Html.H<Message>) => {
                     .class('m-0 text-[13px] text-tg-muted')
                     .attr('role', 'status')
                     .children(
-                      run.state === 'Sent' ? 'Sent' : progressLabel(model, run),
+                      run.state === 'Sent'
+                        ? t('Sent')
+                        : progressLabel(model, run),
                     ),
             ),
             run.state === 'Failed'
@@ -610,10 +630,10 @@ export const forwardTray = (model: Model, h: Html.H<Message>) => {
                   .class(`${primaryButton} shrink-0 py-1`)
                   .attrs({
                     type: 'button',
-                    'aria-label': `Try again: ${run.title}`,
+                    'aria-label': t('Try again: {chat}', { chat: run.title }),
                   })
                   .on('click', Message.ClickedRetryForward({ job: run.job }))
-                  .children('Retry')
+                  .children(t('Retry'))
               : null,
             run.state === 'Sending'
               ? null

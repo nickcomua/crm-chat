@@ -11,6 +11,7 @@
  *
  * The format is ISO/IEC 14496-12.
  */
+import { t } from './words'
 
 type Box = {
   readonly type: string
@@ -31,7 +32,7 @@ const typeAt = (data: DataView, at: number): string =>
 
 class Unreadable extends Error {
   constructor() {
-    super('This video cannot be trimmed here')
+    super(t('This video cannot be trimmed here'))
   }
 }
 

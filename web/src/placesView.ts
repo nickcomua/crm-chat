@@ -61,6 +61,7 @@ import {
 } from './placesCalls'
 import { emojiText } from './richText'
 import { desktopFailure, lineFrom } from './telegram'
+import { english, t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -228,7 +229,7 @@ export const TellService = Command.make(
     }),
 )
 
-const MAP_FAILED = 'The map could not be loaded. Check the connection.'
+const MAP_FAILED = english('The map could not be loaded. Check the connection.')
 
 // Updates
 
@@ -314,7 +315,7 @@ export const placesUpdates = ({ sentLine }: PlacesSteps) => ({
       point: Option.some({ latitude, longitude }),
     })),
   FailedMap: ($: Step): Step =>
-    evolvePicker($, picker => ({ ...picker, error: MAP_FAILED })).evolve({
+    evolvePicker($, picker => ({ ...picker, error: t(MAP_FAILED) })).evolve({
       places: places => ({ ...places, mapFailed: true }),
     }),
   LocatedDevice: (
@@ -472,7 +473,7 @@ export const placesUpdates = ({ sentLine }: PlacesSteps) => ({
   },
   // Still shared, then: the bar comes back with why.
   FailedStopLive: ($: Step, { accountId, error }: Of<'FailedStopLive'>): Step =>
-    $.evolve({ notice: `Could not stop sharing: ${error}` }).run(
+    $.evolve({ notice: t('Could not stop sharing: {error}', { error }) }).run(
       LoadShares.make({ accountId, wait: 0 }),
     ),
   TickedPlaces: ($: Step, { now }: Of<'TickedPlaces'>): Step =>
@@ -726,7 +727,10 @@ export const locationView = (
         .class(
           'flex w-full cursor-pointer flex-col gap-1.5 border-0 bg-transparent p-0 text-left text-inherit',
         )
-        .attrs({ type: 'button', 'aria-label': `Show on the map: ${title}` })
+        .attrs({
+          type: 'button',
+          'aria-label': t('Show on the map: {title}', { title }),
+        })
         .on('click', Message.ClickedLocation({ chatId, messageId }))
         .children(
           drawnMap(live, h),
@@ -759,7 +763,7 @@ const stopButton = (chatId: string, messageId: string, h: Html.H<Message>) =>
     )
     .attrs({ type: 'button' })
     .on('click', Message.ClickedStopLive({ chatId, messageId }))
-    .children('Stop sharing')
+    .children(t('Stop sharing'))
 
 /**
  * Over the thread while this device shares its position in the chat: how
@@ -777,7 +781,7 @@ export const sharingBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
         )
         .attrs({
           role: 'status',
-          'aria-label': 'Sharing your live location',
+          'aria-label': t('Sharing your live location'),
           'data-no-swipe': '',
         })
         .children(...shares.map(share => sharingRow(model, chat, share, h)))
@@ -793,10 +797,10 @@ const sharingRow = (
   const { chatId, messageId, until } = share
   const title =
     chatId === chat?.id
-      ? 'this chat'
+      ? t('this chat')
       : (accountOfChat(model.accounts, chatId)?.chats.find(
           item => item.id === chatId,
-        )?.title ?? 'a chat')
+        )?.title ?? t('a chat'))
   return h.div
     .key(`${chatId}/${messageId}`)
     .class('flex items-center gap-2.5 px-3 py-1.5')
@@ -809,7 +813,9 @@ const sharingRow = (
         .children(
           h.span
             .class('block truncate text-[14px] font-semibold')
-            .children(...emojiText(`Live location in ${title}`, h)),
+            .children(
+              ...emojiText(t('Live location in {chat}', { chat: title }), h),
+            ),
           h.span
             .class('block text-[13px] text-tg-muted')
             .children(leftText(until, model.places.now)),
@@ -820,10 +826,12 @@ const sharingRow = (
         )
         .attrs({
           type: 'button',
-          'aria-label': `Stop sharing your live location in ${title}`,
+          'aria-label': t('Stop sharing your live location in {chat}', {
+            chat: title,
+          }),
         })
         .on('click', Message.ClickedStopLive({ chatId, messageId }))
-        .children('Stop'),
+        .children(t('Stop')),
     )
 }
 
@@ -835,7 +843,7 @@ export const sharingList = (model: Model, h: Html.H<Message>) => {
     : h.div
         .key('sharing-list')
         .class('tg-sharing-list shrink-0 border-b border-tg-border')
-        .attrs({ role: 'status', 'aria-label': 'Live locations you share' })
+        .attrs({ role: 'status', 'aria-label': t('Live locations you share') })
         .children(
           ...shares.map(share => sharingRow(model, undefined, share, h)),
         )
@@ -850,20 +858,18 @@ const rowButton =
   'flex w-full cursor-pointer items-center gap-3 rounded-lg border-0 bg-transparent px-2 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
 
 const dialogHead = (title: string, close: Message, h: Html.H<Message>) =>
-  h.div
-    .class('flex items-center gap-2 px-4 py-2.5')
-    .children(
-      h.h2
-        .class('m-0 min-w-0 flex-1 truncate text-[17px] font-semibold')
-        .children(...emojiText(title, h)),
-      h.button
-        .class(
-          'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-tg-muted hover:bg-tg-hover',
-        )
-        .attrs({ type: 'button', 'aria-label': 'Close' })
-        .on('click', close)
-        .children(icon(h, 'M6 6l12 12M18 6 6 18')),
-    )
+  h.div.class('flex items-center gap-2 px-4 py-2.5').children(
+    h.h2
+      .class('m-0 min-w-0 flex-1 truncate text-[17px] font-semibold')
+      .children(...emojiText(title, h)),
+    h.button
+      .class(
+        'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-tg-muted hover:bg-tg-hover',
+      )
+      .attrs({ type: 'button', 'aria-label': t('Close') })
+      .on('click', close)
+      .children(icon(h, 'M6 6l12 12M18 6 6 18')),
+  )
 
 /** The point's own label in a list row, with a round icon before it. */
 const rowLabel = (
@@ -907,10 +913,10 @@ export const locationPicker = (model: Model, h: Html.H<Message>) => {
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
-        'aria-label': 'Send location',
+        'aria-label': t('Send location'),
       })
       .children(
-        dialogHead('Send location', Message.ClosedLocationPicker(), h),
+        dialogHead(t('Send location'), Message.ClosedLocationPicker(), h),
         h.div.class(mapClass).children(
           h.div
             .key('map')
@@ -947,7 +953,7 @@ export const locationPicker = (model: Model, h: Html.H<Message>) => {
             .class(
               'absolute right-3 bottom-9 flex size-10 cursor-pointer items-center justify-center rounded-full border-0 bg-tg-panel p-0 text-tg-primary shadow-[0_1px_4px_rgba(0,0,0,0.35)] disabled:opacity-60',
             )
-            .attrs({ type: 'button', 'aria-label': 'My location' })
+            .attrs({ type: 'button', 'aria-label': t('My location') })
             .disabled(picker.locating)
             .on('click', Message.ClickedMyLocation())
             .children(hereIcon(h)),
@@ -965,7 +971,7 @@ export const locationPicker = (model: Model, h: Html.H<Message>) => {
                 .key('locating')
                 .class('m-0 px-2 py-1 text-[14px] text-tg-muted')
                 .attr('role', 'status')
-                .children('Finding where you are…')
+                .children(t('Finding where you are…'))
             : null,
           h.input
             .key('title')
@@ -974,8 +980,8 @@ export const locationPicker = (model: Model, h: Html.H<Message>) => {
             )
             .attrs({
               type: 'text',
-              placeholder: 'Name of the place (optional)',
-              'aria-label': 'Name of the place',
+              placeholder: t('Name of the place (optional)'),
+              'aria-label': t('Name of the place'),
               maxlength: '64',
             })
             .value(picker.title)
@@ -983,16 +989,16 @@ export const locationPicker = (model: Model, h: Html.H<Message>) => {
           h.button
             .key('send')
             .class(rowButton)
-            .attrs({ type: 'button', 'aria-label': 'Send this location' })
+            .attrs({ type: 'button', 'aria-label': t('Send this location') })
             .disabled(point === undefined)
             .on('click', Message.ClickedSendLocation())
             .children(
               ...rowLabel(
                 locationIcon(h),
                 'bg-[#3390ec]',
-                'Send this location',
+                t('Send this location'),
                 point === undefined
-                  ? 'Move the map, or tap the target for where you are'
+                  ? t('Move the map, or tap the target for where you are')
                   : pointText(point),
                 h,
               ),
@@ -1003,7 +1009,7 @@ export const locationPicker = (model: Model, h: Html.H<Message>) => {
                 .class(rowButton)
                 .attrs({
                   type: 'button',
-                  'aria-label': 'Share live location',
+                  'aria-label': t('Share live location'),
                   'aria-expanded': picker.choosing ? 'true' : 'false',
                 })
                 .disabled(picker.locating)
@@ -1012,8 +1018,8 @@ export const locationPicker = (model: Model, h: Html.H<Message>) => {
                   ...rowLabel(
                     liveIcon(h),
                     'bg-[#31b545]',
-                    'Share live location…',
-                    'Updates as you move, until its time ends',
+                    t('Share live location…'),
+                    t('Updates as you move, until its time ends'),
                     h,
                   ),
                 )
@@ -1022,7 +1028,7 @@ export const locationPicker = (model: Model, h: Html.H<Message>) => {
             ? h.div
                 .key('times')
                 .class('flex gap-1.5 px-2 pb-1')
-                .attrs({ role: 'group', 'aria-label': 'Share for' })
+                .attrs({ role: 'group', 'aria-label': t('Share for') })
                 .children(
                   ...LIVE_TIMES.map(([seconds, label]) =>
                     h.button
@@ -1032,10 +1038,10 @@ export const locationPicker = (model: Model, h: Html.H<Message>) => {
                       )
                       .attrs({
                         type: 'button',
-                        'aria-label': `Share for ${label}`,
+                        'aria-label': t('Share for {time}', { time: t(label) }),
                       })
                       .on('click', Message.ClickedShareLive({ seconds }))
-                      .children(label),
+                      .children(t(label)),
                   ),
                 )
             : null,
@@ -1089,7 +1095,7 @@ export const locationMap = (model: Model, h: Html.H<Message>) => {
                 .key('error')
                 .class('m-0 px-2 py-1 text-[14px] text-tg-danger')
                 .attr('role', 'alert')
-                .children(MAP_FAILED)
+                .children(t(MAP_FAILED))
             : null,
           h.p
             .key('line')
@@ -1098,13 +1104,13 @@ export const locationMap = (model: Model, h: Html.H<Message>) => {
           h.button
             .key('maps')
             .class(rowButton)
-            .attrs({ type: 'button', 'aria-label': 'Open in maps app' })
+            .attrs({ type: 'button', 'aria-label': t('Open in maps app') })
             .on('click', Message.ClickedOpenInMaps({ chatId, messageId }))
             .children(
               ...rowLabel(
                 locationIcon(h),
                 'bg-[#3390ec]',
-                'Open in maps app',
+                t('Open in maps app'),
                 pointText(place),
                 h,
               ),

@@ -19,6 +19,7 @@ import { accountIdOf } from './networks'
 import { dialogBackdrop, previewText, primaryButton } from './overlays'
 import { emojiText } from './richText'
 import { accountCall, desktopFailure, foundMessages } from './telegram'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -184,7 +185,7 @@ export const starredDialog = (model: Model, h: Html.H<Message>) => {
   }
   const chats = model.accounts.flatMap(account => account.chats)
   const title = (chatId: string) =>
-    chats.find(chat => chat.id === chatId)?.title ?? 'Chat'
+    chats.find(chat => chat.id === chatId)?.title ?? t('Chat')
   return h.div
     .key('starred')
     .class(dialogBackdrop)
@@ -196,21 +197,21 @@ export const starredDialog = (model: Model, h: Html.H<Message>) => {
         .attrs({
           role: 'dialog',
           'aria-modal': 'true',
-          'aria-label': 'Starred messages',
+          'aria-label': t('Starred messages'),
           'aria-busy': state.loading ? 'true' : 'false',
         })
         .children(
           h.h2
             .class('m-0 mb-2 text-[18px] font-semibold')
-            .children('Starred messages'),
+            .children(t('Starred messages')),
           state.found.length > 0
             ? null
             : h.p
                 .class('m-0 text-[15px] text-tg-muted')
                 .children(
                   state.loading
-                    ? 'Loading…'
-                    : (state.error ?? 'No message has a star yet.'),
+                    ? t('Loading…')
+                    : (state.error ?? t('No message has a star yet.')),
                 ),
           h.ul
             .class('m-0 flex min-h-0 list-none flex-col overflow-y-auto p-0')
@@ -241,7 +242,7 @@ export const starredDialog = (model: Model, h: Html.H<Message>) => {
                           ...emojiText(
                             [
                               title(chatId),
-                              line.mine ? 'You' : (line.sender?.name ?? ''),
+                              line.mine ? t('You') : (line.sender?.name ?? ''),
                               line.time,
                             ]
                               .filter(
@@ -263,7 +264,7 @@ export const starredDialog = (model: Model, h: Html.H<Message>) => {
                 .class(primaryButton)
                 .attrs({ type: 'button' })
                 .on('click', Message.ClosedStarred())
-                .children('Close'),
+                .children(t('Close')),
             ),
         ),
     )

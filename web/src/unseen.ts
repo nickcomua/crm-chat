@@ -21,6 +21,7 @@ import { Message } from './message'
 import { canInChat } from './networks'
 import { accountCall } from './telegram'
 import { type Shown, type Unseen, UnseenKind } from './unseenSchema'
+import { english, t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -305,8 +306,14 @@ export const unseenUpdates = {
 // View
 
 const LABELS = {
-  mention: ['Go to the next mention', 'mentions'],
-  reaction: ['Go to the next reaction to you', 'reactions'],
+  mention: [
+    english('Go to the next mention'),
+    english('Right click: all mentions seen'),
+  ],
+  reaction: [
+    english('Go to the next reaction to you'),
+    english('Right click: all reactions seen'),
+  ],
 } as const
 
 /** The buttons, over the thread's corner with the others. */
@@ -318,7 +325,7 @@ export const unseenButtons = (
 ) =>
   KINDS.flatMap(kind => {
     const count = stateOf(model, chatId)[kind].length
-    const [label, many] = LABELS[kind]
+    const [label, all] = LABELS[kind]
     return count === 0
       ? []
       : [
@@ -327,8 +334,8 @@ export const unseenButtons = (
             .class(`${className} relative`)
             .attrs({
               type: 'button',
-              'aria-label': `${label} (${count})`,
-              title: `${label}. Right click: all ${many} seen`,
+              'aria-label': `${t(label)} (${count})`,
+              title: `${t(label)}. ${t(all)}`,
             })
             .on('click', Message.ClickedUnseen({ kind }))
             .on('contextmenu', () => Message.SawAllUnseen({ kind }), {
