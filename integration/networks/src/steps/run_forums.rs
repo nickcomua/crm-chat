@@ -191,7 +191,10 @@ pub async fn opens_at(w: &mut World, a: Args) -> Result<()> {
     eventually!(HEARD, {
         let (id, topic) = known(w, &chat).await?;
         ensure!(topic.unread > 0, "nothing is unread");
-        ensure!(!topic.read_inbox.is_empty(), "how far it is read is not said");
+        ensure!(
+            !topic.read_inbox.is_empty(),
+            "how far it is read is not said"
+        );
         let page = w.a.messages(&w.aid, &id, None).await?;
         let read: u64 = topic.read_inbox.parse()?;
         let first = page.iter().find(|message| {

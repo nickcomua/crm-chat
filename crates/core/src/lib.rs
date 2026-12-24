@@ -101,7 +101,8 @@ pub use settings::{
 pub use speech::{SpeechAllowance, SpokenWord, Transcript};
 pub use stickers::{StickerFit, StickerFormat, StickerItem, StickerPack, StickerSpec};
 pub use threads::{
-    CommentThread, ForumRule, ForumTopic, NewTopic, TopicGroup, TopicInfo, TopicKind, TopicPage, TopicState,
+    CommentThread, ForumRule, ForumTopic, NewTopic, TopicGroup, TopicInfo, TopicKind, TopicPage,
+    TopicState,
 };
 pub use typing::{Activity, ChatActivity};
 

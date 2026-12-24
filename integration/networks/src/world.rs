@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context as _, Result};
 use crm_chat_core::{
-    AuthStep, ChatKind, ChatPreview, Connection, ForumTopic, FoundChat, LinkTarget, LiveEvent, Message,
+    AuthStep, ChatKind, ChatPreview, Connection, ForumTopic, FoundChat, LinkTarget, LiveEvent,
+    Message,
 };
 use crm_chat_network::notices::Shown;
 use crm_chat_network::peer::{AccountPeer, Conversation};
@@ -1023,7 +1024,11 @@ pub fn same_topic(is: &str, wanted: &str) -> bool {
 /// The topic of that very name, else one the network writes otherwise.
 pub fn named_topic<'a>(topics: &'a [ForumTopic], name: &str) -> Option<&'a ForumTopic> {
     let exact = topics.iter().find(|topic| topic.info.name == name);
-    exact.or_else(|| topics.iter().find(|topic| same_topic(&topic.info.name, name)))
+    exact.or_else(|| {
+        topics
+            .iter()
+            .find(|topic| same_topic(&topic.info.name, name))
+    })
 }
 
 pub async fn topic_id(network: &dyn Network, id: &str, forum: &str, topic: &str) -> Result<String> {

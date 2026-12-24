@@ -10,6 +10,7 @@ import type { Model } from './main'
 import { Message } from './message'
 import { emojiText } from './richText'
 import { forumAccounts, forumRule } from './rooms'
+import type { RoomPanel } from './roomsSchema'
 import {
   accountPick,
   button,
@@ -22,7 +23,6 @@ import {
   text,
   textButton,
 } from './roomsView'
-import type { RoomPanel } from './roomsSchema'
 import { t } from './words'
 
 type H = Html.H<Message>
@@ -41,12 +41,10 @@ export const forumView = (model: Model, panel: RoomPanel, h: H): Children => {
       .children(
         photo === ''
           ? null
-          : h.img
-              .class('size-16 rounded-full object-cover')
-              .attrs({
-                src: `data:image/jpeg;base64,${photo}`,
-                alt: t('The server’s picture'),
-              }),
+          : h.img.class('size-16 rounded-full object-cover').attrs({
+              src: `data:image/jpeg;base64,${photo}`,
+              alt: t('The server’s picture'),
+            }),
         // A label around a hidden file input opens the shell's picker.
         h.label
           .class(`${textButton} ${off ? 'pointer-events-none opacity-50' : ''}`)

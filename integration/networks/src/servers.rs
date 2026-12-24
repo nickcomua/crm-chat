@@ -271,7 +271,11 @@ async fn delete(run: &Run, server: &Server) -> Result<()> {
     let Some(row) = row else {
         bail!("A does not list it");
     };
-    ensure!(is_made(&row.title, row.forum), "it is called {:?} now: left alone", row.title);
+    ensure!(
+        is_made(&row.title, row.forum),
+        "it is called {:?} now: left alone",
+        row.title
+    );
     ensure!(owned(run, &row.id).await, "A does not own it: left alone");
     run.a
         .group_admin()

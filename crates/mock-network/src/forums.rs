@@ -2,7 +2,9 @@
 //! new one starts with a text and a voice topic, topics stand in groups, and
 //! one of posts holds each post as a topic of its own.
 
-use crm_chat_core::{AdminRight, ForumRule, LiveEvent, NewTopic, TopicGroup, TopicInfo, TopicKind, Upload};
+use crm_chat_core::{
+    AdminRight, ForumRule, LiveEvent, NewTopic, TopicGroup, TopicInfo, TopicKind, Upload,
+};
 use crm_chat_network::{async_trait, vocabulary as v, Error, Network, Result, RunForums};
 
 use crate::network::new_chat;

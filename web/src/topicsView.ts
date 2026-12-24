@@ -128,30 +128,28 @@ const topicRow = (
     .children(
       topicIcon(model, topic, h),
       h.div.class('min-w-0 flex-1').children(
-        h.div
-          .class('flex items-baseline justify-between gap-3')
-          .children(
-            h.div
-              .class('flex min-w-0 items-center gap-1 text-[16px] font-medium')
-              .children(
-                topic.voice === true
-                  ? h.span
-                      .class('flex shrink-0 text-tg-muted')
-                      .attrs({ role: 'img', 'aria-label': t('Voice') })
-                      .children(speakerIcon(h))
-                  : null,
-                h.span.class('truncate').children(...emojiText(topic.name, h)),
-                topic.closed === true
-                  ? h.span
-                      .class('flex shrink-0 text-tg-muted')
-                      .attrs({ role: 'img', 'aria-label': 'Closed' })
-                      .children(lockIcon(h))
-                  : null,
-              ),
-            h.div
-              .class('shrink-0 text-xs text-tg-muted')
-              .children(topic.last?.time ?? ''),
-          ),
+        h.div.class('flex items-baseline justify-between gap-3').children(
+          h.div
+            .class('flex min-w-0 items-center gap-1 text-[16px] font-medium')
+            .children(
+              topic.voice === true
+                ? h.span
+                    .class('flex shrink-0 text-tg-muted')
+                    .attrs({ role: 'img', 'aria-label': t('Voice') })
+                    .children(speakerIcon(h))
+                : null,
+              h.span.class('truncate').children(...emojiText(topic.name, h)),
+              topic.closed === true
+                ? h.span
+                    .class('flex shrink-0 text-tg-muted')
+                    .attrs({ role: 'img', 'aria-label': 'Closed' })
+                    .children(lockIcon(h))
+                : null,
+            ),
+          h.div
+            .class('shrink-0 text-xs text-tg-muted')
+            .children(topic.last?.time ?? ''),
+        ),
         h.div.class('flex items-center justify-between gap-3').children(
           h.div
             .class('truncate text-[15px] text-tg-muted')
@@ -341,7 +339,7 @@ export const topicListPane = (model: Model, chat: Chat, h: Html.H<Message>) => {
                 ),
             ),
           canInChat(model, chatId, 'manageTopics') ||
-          forumRule(model, chatId)?.topics === true
+            forumRule(model, chatId)?.topics === true
             ? h.button
                 .class(iconButtonClass)
                 .attrs({ type: 'button', 'aria-label': 'New topic' })

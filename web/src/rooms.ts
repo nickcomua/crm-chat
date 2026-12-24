@@ -295,12 +295,9 @@ const load = async (
       }
     case 'topicGroups':
       return {
-        groups: await ask(
-          Schema.Array(TopicGroup),
-          accountId,
-          'topic_groups',
-          { chatId },
-        ),
+        groups: await ask(Schema.Array(TopicGroup), accountId, 'topic_groups', {
+          chatId,
+        }),
         fields: { name: '' },
       }
     case 'replies':
@@ -633,9 +630,9 @@ export const roomSubscriptions = (model: Model) => {
   const accountId = accountOfChat(model.accounts, chatId)?.id
   return accountId === undefined ||
     model.fixturePreview ||
-    !(
-      ['members', 'editChat', 'clearHistory', 'runForums'] as const
-    ).some(feature => canInChat(model, chatId, feature))
+    !(['members', 'editChat', 'clearHistory', 'runForums'] as const).some(
+      feature => canInChat(model, chatId, feature),
+    )
     ? []
     : [
         Subscription.make(

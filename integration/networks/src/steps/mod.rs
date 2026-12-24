@@ -9,7 +9,9 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context as _, Result};
-use crm_chat_core::{Activity, MemberRight, NoticeLevel, PersonAction, Relation, TopicKind, UnseenKind};
+use crm_chat_core::{
+    Activity, MemberRight, NoticeLevel, PersonAction, Relation, TopicKind, UnseenKind,
+};
 use futures::future::LocalBoxFuture;
 use regex::Regex;
 

@@ -1364,8 +1364,7 @@ impl State {
             let date = last.map_or(0, |m| m.date.max(0) as u64);
             (date << 32) + chat.last_seq.max(1)
         };
-        let (unread, unread_at_least) =
-            Self::told_unread(chat, who, self.unread(chat, who, None));
+        let (unread, unread_at_least) = Self::told_unread(chat, who, self.unread(chat, who, None));
         ChatPreview {
             id: Self::chat_id(who, &chat.key, None),
             text: last.map(Self::line_of).unwrap_or_default(),

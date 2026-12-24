@@ -95,7 +95,8 @@ export const button = (
     .on('click', message)
     .children(label)
 
-export const field = (panel: RoomPanel, name: string) => panel.fields[name] ?? ''
+export const field = (panel: RoomPanel, name: string) =>
+  panel.fields[name] ?? ''
 
 /** A form's text field, named by its label. */
 export const text = (
@@ -190,7 +191,12 @@ const ticks = (
     .children(...choices.map(([pick, words]) => tick(panel, pick, words, h)))
 
 /** The form's own button, asleep until there is something whole to send. */
-export const submit = (panel: RoomPanel, label: string, h: H, style = textButton) =>
+export const submit = (
+  panel: RoomPanel,
+  label: string,
+  h: H,
+  style = textButton,
+) =>
   h.button
     .key('submit')
     .class(`${style} self-end`)
@@ -670,39 +676,39 @@ const linkView = (
     ]
   }
   return [
-  ...(canInChat(model, panel.chatId, 'manyLinks')
-    ? [
-        text(panel, 'name', 'Name (only admins see it)', h),
-        select(
-          panel,
-          'span',
-          'Ends after',
-          [
-            ...(Number(field(panel, 'expires')) > 0
-              ? [
-                  [
-                    'kept',
-                    `As it is: ${day(Number(field(panel, 'expires')))}`,
-                  ] as const,
-                ]
-              : []),
-            ...SPANS.map(([value, words]) =>
-              value === '0'
-                ? ([value, 'Never'] as const)
-                : ([value, words] as const),
-            ),
-          ],
-          h,
-        ),
-      ]
-    : []),
-  ticks(panel, 'Coming in', [['asks', 'An admin lets each one in']], h),
-  panel.picks.includes('asks') || !canInChat(model, panel.chatId, 'manyLinks')
-    ? null
-    : text(panel, 'limit', 'How many may come (0: any number)', h, {
-        type: 'number',
-      }),
-  submit(panel, panel.link === undefined ? 'Make link' : 'Save', h),
+    ...(canInChat(model, panel.chatId, 'manyLinks')
+      ? [
+          text(panel, 'name', 'Name (only admins see it)', h),
+          select(
+            panel,
+            'span',
+            'Ends after',
+            [
+              ...(Number(field(panel, 'expires')) > 0
+                ? [
+                    [
+                      'kept',
+                      `As it is: ${day(Number(field(panel, 'expires')))}`,
+                    ] as const,
+                  ]
+                : []),
+              ...SPANS.map(([value, words]) =>
+                value === '0'
+                  ? ([value, 'Never'] as const)
+                  : ([value, words] as const),
+              ),
+            ],
+            h,
+          ),
+        ]
+      : []),
+    ticks(panel, 'Coming in', [['asks', 'An admin lets each one in']], h),
+    panel.picks.includes('asks') || !canInChat(model, panel.chatId, 'manyLinks')
+      ? null
+      : text(panel, 'limit', 'How many may come (0: any number)', h, {
+          type: 'number',
+        }),
+    submit(panel, panel.link === undefined ? 'Make link' : 'Save', h),
   ]
 }
 
