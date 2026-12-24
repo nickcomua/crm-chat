@@ -746,7 +746,8 @@ export const uiOnly = [
         const button = w.page.getByRole('button', { name, exact: true })
         if ((await button.count()) > 0) await button.first().click()
       }
-      return { seen: await w.pageText() }
+      // The clicks can use up the time, the app's first frames being slow.
+      return (await field.count()) > 0 || { seen: await w.pageText() }
     }, 'the phone number field shows')
   }],
   [/^A presses Enter with no number$/u, async w => (await firstField(w, 'Phone number'), w.page.press('Enter'))],

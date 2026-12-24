@@ -1033,7 +1033,7 @@ export const shared = [
         await chooseTelegram(w.page)
         const link = w.page.getByRole('button', { name: /^Log in by phone number$/ })
         if ((await link.count()) > 0) await link.first().click()
-        return { seen: 'no phone field' }
+        return (await field.count()) > 0 || { seen: 'no phone field' }
       }, 'the phone number field shows')
       await field.fill('5550100')
       await w.page.getByRole('button', { name: 'Next', exact: true }).click()
