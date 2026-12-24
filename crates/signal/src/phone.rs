@@ -521,6 +521,11 @@ impl Worker {
         new.version = Some(manifest.read.version);
         let old = known(&self.hub);
         new.keep_made(&old);
+        // As Signal has it, before what still waits here is put over it.
+        let shared = new.chats.len();
+        let muted = new.chats.values().filter(|chat| chat.muted > 0).count();
+        let waits = old.waiting.len();
+        tracing::info!("the devices share {shared} chats, {muted} muted; {waits} changes wait");
         new.keep_waiting(&old);
         let named = old.nicknames != new.nicknames || old.systems != new.systems;
         keep(&self.hub, &new)?;
@@ -578,6 +583,15 @@ impl Worker {
             keep(&self.hub, &known)?;
         }
         self.note(chat, change)
+    }
+
+    /// The live tests read the whole list again at each start: what a chat shows
+    /// then is what Signal has, not what this device remembers of its writing.
+    #[cfg(feature = "testing")]
+    pub(crate) fn read_all_again(&self) -> Result<()> {
+        let mut known = known(&self.hub);
+        known.version = None;
+        keep(&self.hub, &known)
     }
 
     /// Writes the changes that waited for their chat's record.
