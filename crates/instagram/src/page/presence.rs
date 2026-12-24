@@ -2,6 +2,7 @@
 //! account shows as it.
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -22,6 +23,19 @@ const LONGEST: Duration = Duration::from_secs(15 * 60);
 const AGAIN: Duration = Duration::from_secs(150);
 /// How long the gateway may take to hear that this account goes.
 const GOODBYE: Duration = Duration::from_secs(1);
+
+/// The number the log knows the accounts kept under `root` by, in the order
+/// they were first opened here: a test run holds two sides at once, and no
+/// id or name goes into the log.
+pub(super) fn number(root: &Path) -> usize {
+    static ROOTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    let mut roots = lock(&ROOTS);
+    if let Some(at) = roots.iter().position(|known| known == root) {
+        return at + 1;
+    }
+    roots.push(root.to_owned());
+    roots.len()
+}
 
 #[derive(Default)]
 pub(super) struct Activity {
@@ -168,9 +182,12 @@ async fn wanted(live: &Weak<Live>) -> bool {
 /// One stream, from its opening to its end: an error when it ended without
 /// a word. None is opened while the account's activity status is off.
 async fn stream(live: &Weak<Live>, client: &Client) -> Result<(), Error> {
-    let Some(activity) = live.upgrade().map(|account| account.activity.clone()) else {
+    let Some(account) = live.upgrade() else {
         return Ok(());
     };
+    let activity = account.activity.clone();
+    let of = number(account.dir.parent().unwrap_or(&account.dir));
+    drop(account);
     // Whether it is off is asked once; the settings say when it changes.
     let known = lock(&activity.state).setting;
     if known.is_none() {
@@ -207,7 +224,7 @@ async fn stream(live: &Weak<Live>, client: &Client) -> Result<(), Error> {
         if leaving {
             if said {
                 let taken = stream.leave(GOODBYE).await?;
-                diag!("said to be gone, and the gateway took it: {taken}");
+                diag!("side {of}: said to be gone, and the gateway took it: {taken}");
             }
             return Ok(());
         }
@@ -219,18 +236,18 @@ async fn stream(live: &Weak<Live>, client: &Client) -> Result<(), Error> {
             if !opened {
                 opened = true;
                 diag!(
-                    "the activity stream opened, telling of this account: {}",
+                    "side {of}: the activity stream opened, telling of this account: {}",
                     stream.tells()
                 );
             }
             if online != said {
                 stream.say_active(online).await?;
-                diag!("said to be active: {online}");
+                diag!("side {of}: said to be active: {online}");
                 lock(&activity.state).shown = online;
             }
             if !watched.is_empty() && (watched != watching || named.elapsed() > AGAIN) {
                 stream.watch(&watched).await?;
-                diag!("{} people are asked for", watched.len());
+                diag!("side {of}: {} people are asked for", watched.len());
                 watching = watched;
                 named = Instant::now();
             }
@@ -253,7 +270,7 @@ async fn stream(live: &Weak<Live>, client: &Client) -> Result<(), Error> {
                     let active = told.seen.iter().filter(|seen| seen.active).count();
                     let (named, there) = lock(&activity.state).asked_for(&told);
                     diag!(
-                        "told of {} people, {active} active, the whole list: {}; \
+                        "side {of}: told of {} people, {active} active, the whole list: {}; \
                          of those asked for {named}, {there} active",
                         told.seen.len(),
                         told.all
