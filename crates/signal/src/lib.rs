@@ -92,6 +92,8 @@ mod stories;
 #[cfg(feature = "agpl-signal")]
 mod timer;
 #[cfg(feature = "agpl-signal")]
+mod told;
+#[cfg(feature = "agpl-signal")]
 mod usernames;
 #[cfg(feature = "agpl-signal")]
 mod vault;

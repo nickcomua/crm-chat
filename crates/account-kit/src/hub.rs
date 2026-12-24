@@ -102,6 +102,12 @@ impl Hub {
         Self::open(account, dir, Identity { title, me })
     }
 
+    /// Where ghost mode is on, for a test to change.
+    #[cfg(feature = "testing")]
+    pub fn ghosts_for_test(&self) -> Arc<Ghosts> {
+        self.ghosts()
+    }
+
     /// How many messages of a chat are kept.
     #[cfg(feature = "testing")]
     pub fn count_for_test(&self, chat: &str) -> usize {

@@ -26,6 +26,13 @@ Feature: Cards, grey lines and stickers between two of our own apps
     When A sets auto-delete in the group "Told group" to 1 day
     Then the group "Told group" tells A and B that A "set messages to disappear after 1 day"
 
+  @only:signal @needs:serviceLines @needs:groupAdmin @needs:moderation @needs:groupModeration @needs:groupRules
+  Scenario: That only admins write is told to a plain member
+    Given A is a plain member of B's group "Quiet group"
+    And 10 seconds pass
+    When B lets only admins write in the group "Quiet group"
+    Then the group "Quiet group" tells that B "let only admins write" within 30 seconds
+
   @only:signal @needs:groupAdmin @needs:deleteForAll
   Scenario: An admin deletes what another wrote in the group
     Given A has the group "Own group" of its own with B in it
