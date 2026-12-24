@@ -213,21 +213,6 @@ pub async fn removes(w: &mut World, a: Args) -> Result<()> {
     set_role(w, &group(&a, 0), Role::Left).await
 }
 
-/// A group of A's that B was never in, taken down at the run's end.
-pub async fn without_b(w: &mut World, a: Args) -> Result<()> {
-    let alias = a.text(0);
-    let title = crate::groups::title_for(alias, &w.run.nonce);
-    let joining = has(w.a.joining(), "join")?;
-    let made = joining.create_chat(&w.aid, &title, "", false).await?;
-    let made = crate::groups::Made {
-        title,
-        a_chat: made.id,
-        of_b: false,
-    };
-    w.run.groups.note(alias, made);
-    Ok(())
-}
-
 /// B's setting, whichever group: it is noted first, to be put back.
 pub async fn b_is_shy(w: &mut World, _: Args) -> Result<()> {
     let b = &w.b_other;
@@ -251,10 +236,6 @@ pub async fn b_is_shy(w: &mut World, _: Args) -> Result<()> {
         "asked again, the network says {:?} may add B",
         now.map(|one| one.audience)
     );
-    // Set a second before, WhatsApp still let A add B (2026-12-23).
-    if w.run.network == "whatsapp" {
-        tokio::time::sleep(Duration::from_secs(60)).await;
-    }
     Ok(())
 }
 
