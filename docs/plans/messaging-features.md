@@ -495,6 +495,14 @@ Settings (the menu's Settings, kept in `localStorage` on the device):
   The page also gives the shell the rules (`ghost_rules`, kept in
   `.ghost.json` next to the accounts), so that Reply and Mark as read in a
   notification follow them while no page is open.
+- **What waited for a connection** goes by ghost mode as it is when it could
+  go, not as it was when the chat was read (`Network::ghosts`,
+  `scenarios/ghost-late.feature`): a read or played mark, typing, on every
+  network. On Telegram they are handed to TDLib only over a standing
+  connection, for TDLib keeps them in its file and tells them later by
+  itself. **Marks an older version left in TDLib's file** (chats read
+  offline before the update) still go out once, at the first connect after
+  the update, ghost mode or not.
 - **Online with one person**: only Telegram lets it differ
   (`hideOnline`: `OnlineStatus::hide_online` edits its "Last seen &
   online" exceptions). Telegram then hides theirs as well. Only whom the app
@@ -510,9 +518,9 @@ Settings (the menu's Settings, kept in `localStorage` on the device):
   | Network | Hidden | Not hidden, or not told by this app at all |
   |---|---|---|
   | Telegram | read, played, opened (view-once, timers), typing and recording; online, also from one person (then theirs is hidden too) | sending shows the account online for a moment, to whom it is not hidden from |
-  | WhatsApp | read, typing and recording; online | the delivery receipt goes out; played is never told; last seen from one person: WhatsApp keeps such a list, the app does not edit it |
+  | WhatsApp | read, played, typing and recording; online | the delivery receipt goes out; last seen from one person: WhatsApp keeps such a list, the app does not edit it |
   | Messenger | read, typing | the delivery receipt of encrypted chats goes out; played and online are never told by the app |
-  | Instagram | read | typing, played and online are never told by the app |
+  | Instagram | read, typing; online | played is never told by the app |
   | Discord | typing; online ("invisible") | what is read shows to nobody but this account's other devices, and is not marked there either |
   | TikTok | read | typing, played and online are never told by the app |
   | Signal | read, typing | the delivery receipt goes out; Signal has no online status |
