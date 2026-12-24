@@ -76,8 +76,28 @@ async fn told(test: &str, everywhere: bool, on: &[&str], off: &[&str]) -> usize 
         let file = hub.ghost().expect("a place");
         std::fs::create_dir_all(file.join("in the way")).expect("made");
     }
-    let set = run(&hub, "ghost_rules", rules, 0).await;
-    assert_eq!(set.is_err(), test == "unkept", "{set:?}");
+    // Another writer has the file until `release` goes, as a slow disk would.
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    if test == "slow" {
+        let file = hub.ghost().expect("a place");
+        let (has, holds) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            crm_chat_network::whole::write_newest(&file, || {
+                let _ = has.send(());
+                let _ = held.recv();
+                None
+            })
+        });
+        holds.recv().expect("held");
+    }
+    let mut set = std::pin::pin!(run(&hub, "ghost_rules", rules, 0));
+    if test == "slow" {
+        let waits = tokio::time::timeout(Duration::from_millis(200), &mut set).await;
+        assert!(waits.is_err(), "it was kept without the file");
+    } else {
+        let set = set.as_mut().await;
+        assert_eq!(set.is_err(), test == "unkept", "{set:?}");
+    }
     hub.network.lose_network("a", false).await.expect("back");
     until(hub.network.as_ref(), "a", Connection::Ready).await;
     for _ in 0..60 {
@@ -87,6 +107,10 @@ async fn told(test: &str, everywhere: bool, on: &[&str], off: &[&str]) -> usize 
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     let told = server.read_marks();
+    if test == "slow" {
+        release.send(()).expect("held");
+        set.await.expect("kept");
+    }
     hub.network.close().await;
     let _ = std::fs::remove_dir_all(&hub.folder);
     told
@@ -104,4 +128,9 @@ async fn a_read_mark_that_waits_goes_by_ghost_mode_as_it_is_then() {
 #[tokio::test]
 async fn ghost_mode_that_cannot_be_kept_still_holds_while_the_app_runs() {
     assert_eq!(told("unkept", true, &[], &[]).await, 0);
+}
+
+#[tokio::test]
+async fn ghost_mode_holds_before_a_slow_disk_has_kept_it() {
+    assert_eq!(told("slow", true, &[], &[]).await, 0);
 }

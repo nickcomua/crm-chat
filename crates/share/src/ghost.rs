@@ -72,8 +72,8 @@ pub struct Told {
     pub accounts: Vec<At>,
 }
 
-/// Keeps the rules, tells every account of them (a read mark may still wait
-/// there to be sent), and has it stay hidden, or show again, as the general
+/// Tells every account of the rules (a read mark may still wait there to be
+/// sent), keeps them, and has it stay hidden, or show again, as the general
 /// switch says: what a client says by itself (that the account
 /// is online or active) is said to everybody at once.
 pub async fn set(hub: &dyn Hub, told: Told) -> Result<()> {
@@ -81,10 +81,8 @@ pub async fn set(hub: &dyn Hub, told: Told) -> Result<()> {
     // by, is the last one.
     static SETTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let setting = SETTING.lock().await;
-    let path = hub.ghost()?;
-    let rules = told.rules.clone();
-    // Not kept is no reason to go on telling: the switch is on in the page.
-    let kept = aside(move || keep(&path, &rules)).await;
+    // Before they are kept: a slow disk would let a read mark out meanwhile,
+    // and the switch is on in the page, kept or not.
     let rules = told.rules.clone().shared();
     // One that is not open now is told when the page starts with it.
     for At {
@@ -95,6 +93,11 @@ pub async fn set(hub: &dyn Hub, told: Told) -> Result<()> {
             network.ghost_rules(account, Arc::clone(&rules));
         }
     }
+    let rules = told.rules.clone();
+    let kept = match hub.ghost() {
+        Ok(path) => aside(move || keep(&path, &rules)).await,
+        Err(error) => Err(error),
+    };
     // A network that takes long to answer keeps no other change waiting.
     drop(setting);
     for At {
