@@ -423,7 +423,7 @@ the reaction. Where it has not run, a "yes" below is what the client can send, n
 |---|---|---|---|
 | Telegram | no | TDLib says for each message which reactions it takes (`getMessageAvailableReactions`), and the menu lists them all | proven |
 | Slack | yes | a reaction is a name from Slack's own list (`crates/slack/src/emoji.tsv`), which has all 1903 emoji of the page's panel (compared 2026-12-23) | from Slack's list, not tried live |
-| WhatsApp | yes | the message carries the emoji as text; 🦔 went from A to B live in a chat on 2026-12-23, not tried under a post of a channel | proven there |
+| WhatsApp | yes | the message carries the emoji as text; 🦔 went from A to B live in a chat on 2026-12-23, under a post of a channel A was told it went and B did not see it (2026-12-23), why is not known; not tried again since the mend | proven there |
 | Discord | yes | the emoji is in the request's address, as Discord's API has it; 🦔 went from A to B live in a direct chat on 2026-12-24, not tried in a server | proven there |
 | Messenger | yes | the encrypted message carries the emoji as text; 🦔 went from A to B live in an encrypted chat on 2026-12-23 | proven there |
 | Signal | yes | the message carries the emoji as text; 🦔 went from A to B live on 2026-12-23 | proven |
