@@ -570,11 +570,11 @@ impl Worker {
         let old = known(&self.hub);
         new.keep_made(&old);
         // As Signal has it, before what still waits here is put over it.
-        let shared = new.chats.len();
+        let count = new.chats.len();
         let now = chrono::Utc::now().timestamp_millis();
         let muted = new.chats.values().filter(|chat| chat.muted > now).count();
         let waits = old.waiting.len();
-        tracing::info!("the devices share {shared} chats, {muted} muted; {waits} changes wait");
+        tracing::info!("the devices share {count} chats, {muted} muted; {waits} changes wait");
         new.keep_waiting(&old);
         new.offered.clone_from(&old.offered);
         new.key_read = true;
