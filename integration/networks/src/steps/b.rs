@@ -84,26 +84,28 @@ fn conversation_of(w: &World, message: &MsgRef) -> Result<Conversation> {
     w.b_conversation(&w.chat_of(message))
 }
 
+/// Whether A's second session has what B sent into the chat.
+pub(super) async fn b_sent_is_elsewhere(w: &World, chat: &ChatRef) -> Result<()> {
+    let sent = w.sent_in.iter();
+    let sent = sent.filter(|(text, to)| *to == chat && w.b_sent_in.contains_key(*text));
+    let messages = elsewhere(w)?
+        .received(&elsewhere_conversation(w, chat)?)
+        .await?;
+    let missing = sent
+        .filter(|(text, _)| !messages.iter().any(|m| !m.outgoing && w.is(&m.text, text)))
+        .count();
+    anyhow::ensure!(missing == 0, "{missing} of B's messages have not come yet");
+    Ok(())
+}
+
 pub async fn elsewhere_reads(w: &mut World, a: Args) -> Result<()> {
     let peer = elsewhere(w)?;
     let chat = a.chat(0)?;
     let conversation = elsewhere_conversation(w, &chat)?;
     // What B just sent there may still be on its way to the second session:
     // give it that long, then read what came.
-    let sent: Vec<String> = w
-        .sent_in
-        .iter()
-        .filter(|(text, to)| **to == chat && w.b_sent_in.contains_key(*text))
-        .map(|(text, _)| text.clone())
-        .collect();
     let _ = crate::eventually!(crate::world::ARRIVAL, {
-        let messages = peer.received(&conversation).await?;
-        let missing = sent
-            .iter()
-            .filter(|text| !messages.iter().any(|m| !m.outgoing && w.is(&m.text, text)))
-            .count();
-        anyhow::ensure!(missing == 0, "{missing} of B's messages have not come yet");
-        Ok(())
+        b_sent_is_elsewhere(w, &chat).await
     });
     peer.read(&conversation).await?;
     Ok(())

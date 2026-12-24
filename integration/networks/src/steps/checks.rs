@@ -3,12 +3,13 @@
 
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, ensure, Result};
+use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use crm_chat_core::{
     Activity, ChatPreview, EntityKind, LiveEvent, Message, Presence, Receipt, Sending, SharedKind,
 };
 
-use super::{b::elsewhere_chat, Args};
+use super::b::{b_sent_is_elsewhere, elsewhere_chat};
+use super::Args;
 use crate::sentence::{connection, ChatRef, Kind, MsgRef, Named, Side, State};
 use crate::text::{plain, utf16_slice};
 use crate::world::{named_topic, World, CONNECT};
@@ -82,6 +83,11 @@ pub async fn is_state(w: &mut World, a: Args, elsewhere: bool) -> Result<()> {
     check!(state.negative(), a.bound(), {
         let row = if elsewhere {
             let (network, id, chat_id) = elsewhere_chat(w, &chat).await?;
+            // Nothing unread says nothing while B's messages are still on
+            // their way there.
+            if matches!(state, State::Read) {
+                b_sent_is_elsewhere(w, &chat).await?;
+            }
             network
                 .chat_previews(&id)
                 .await?
@@ -263,6 +269,12 @@ pub async fn preview_read(w: &mut World, a: Args) -> Result<()> {
     let chat = a.chat(0)?;
     eventually!(a.bound(), {
         let row = w.row(&chat).await?;
+        let history = w.history(&row.id).await?;
+        let newest = history.last().context("the chat has no messages")?;
+        ensure!(
+            row_is_about(&row, newest),
+            "the preview is of an older message"
+        );
         ensure!(
             row.receipt == Receipt::Read,
             "the preview is {:?}",
@@ -1047,6 +1059,17 @@ pub(crate) fn read_up_to(message: &crm_chat_core::Message, mark: &str) -> bool {
     crm_chat_core::ReadMark::parse(mark).covers(&message.id, i64::from(message.date))
 }
 
+/// Whether a chat's row is about `message`, so that the row's receipt is that
+/// message's. The row is read a moment before the history and may still be
+/// about the message before, which the other side read long ago.
+pub(crate) fn row_is_about(row: &ChatPreview, message: &Message) -> bool {
+    let (shown, text) = (row.text.trim(), message.text.trim());
+    if text.is_empty() {
+        return row.date >= message.date;
+    }
+    !shown.is_empty() && (shown.contains(text) || text.contains(shown))
+}
+
 pub async fn mark(w: &mut World, a: Args, mark: Mark, positive: bool) -> Result<()> {
     let message = a.msg(0)?;
     check!(!positive, a.bound(), {
@@ -1078,11 +1101,13 @@ pub async fn mark(w: &mut World, a: Args, mark: Mark, positive: bool) -> Result<
                     .map(|m| m.id.clone());
                 let read = (!row.read_outbox.is_empty() && read_up_to(&found, &row.read_outbox))
                     || (newest_own.as_deref() == Some(found.id.as_str())
+                        && row_is_about(&row, &found)
                         && row.receipt == Receipt::Read);
                 match mark {
                     Mark::Read => read,
                     _ => {
                         read || (newest_own.as_deref() == Some(found.id.as_str())
+                            && row_is_about(&row, &found)
                             && row.receipt == Receipt::Delivered)
                     }
                 }
@@ -1419,5 +1444,33 @@ mod page_tests {
         let (only_mine, only_theirs) = unmatched(&mine, &theirs);
         assert!(only_mine.is_empty());
         assert_eq!(only_theirs, [seen(40, "c", false)]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::row_is_about;
+    use crm_chat_core::Message;
+    use crm_chat_network::testing::preview;
+
+    #[test]
+    fn a_row_of_the_message_before_says_nothing_of_the_new_one() {
+        let message = |text: &str, date| Message {
+            text: text.into(),
+            date,
+            ..Message::default()
+        };
+        let mut row = preview("chat", 0, false);
+        row.text = "You: tick 1 (crm-chat ab3cd)".into();
+        assert!(row_is_about(&row, &message("tick 1 (crm-chat ab3cd)", 100)));
+        assert!(!row_is_about(
+            &row,
+            &message("tick 2 (crm-chat ab3cd)", 100)
+        ));
+        // A photo without words is known by its time.
+        assert!(row_is_about(&row, &message("", 100)));
+        assert!(!row_is_about(&row, &message("", 101)));
+        row.text.clear();
+        assert!(!row_is_about(&row, &message("tick 1", 100)));
     }
 }

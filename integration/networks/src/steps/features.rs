@@ -366,8 +366,25 @@ pub enum BMark {
     Pinned,
 }
 
+/// B's side hears the network: only then does a mark it has not got say that
+/// none was sent.
+async fn b_hears(w: &World) -> Result<()> {
+    let b = &w.b_other;
+    eventually!(CONNECT, {
+        let state = b.network.connection(&b.id).await?;
+        ensure!(
+            state == crm_chat_core::Connection::Ready,
+            "B's connection is {state:?}"
+        );
+        Ok(())
+    })
+}
+
 pub async fn b_sees_mark(w: &mut World, a: Args, mark: BMark, positive: bool) -> Result<()> {
     let message = a.msg(0)?;
+    if !positive {
+        b_hears(w).await?;
+    }
     check!(!positive, a.bound(), {
         let holds = match mark {
             BMark::Read => {
@@ -378,6 +395,7 @@ pub async fn b_sees_mark(w: &mut World, a: Args, mark: BMark, positive: bool) ->
                 (!view.preview.read_outbox.is_empty()
                     && super::checks::read_up_to(&found, &view.preview.read_outbox))
                     || (newest_own.is_some_and(|m| m.id == found.id)
+                        && super::checks::row_is_about(&view.preview, &found)
                         && view.preview.receipt == Receipt::Read)
             }
             BMark::Played => w.b_find(&message).await?.media.is_some_and(|m| m.listened),
@@ -408,7 +426,11 @@ pub async fn b_sees_mark(w: &mut World, a: Args, mark: BMark, positive: bool) ->
             if holds { "" } else { "not " }
         );
         Ok(())
-    })
+    })?;
+    if positive {
+        return Ok(());
+    }
+    b_hears(w).await
 }
 
 pub async fn b_sees_vote(w: &mut World, a: Args) -> Result<()> {
