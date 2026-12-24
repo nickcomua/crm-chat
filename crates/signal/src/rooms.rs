@@ -361,7 +361,7 @@ impl Worker {
             return Err(Error::new("A group needs a name"));
         }
         let me = Aci::from(self.me);
-        let own = self.credential(me, self.own_key().await?).await?;
+        let own = self.own_credential().await?;
         let mut people = Vec::new();
         for member in members {
             let who = person(member)?;
@@ -715,8 +715,7 @@ impl Worker {
             AccessRequired::Administrator => true,
             _ => return Err(Error::new("This invite link does not work any more")),
         };
-        let me = Aci::from(self.me);
-        let own = self.credential(me, self.own_key().await?).await?;
+        let own = self.own_credential().await?;
         let config = ServiceConfiguration::from(SignalServers::Production);
         let server = config.zkgroup_server_public_params;
         let operations = operations(&key);
