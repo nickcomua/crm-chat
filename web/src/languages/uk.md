@@ -104,7 +104,6 @@ says when something fails: that is in `fromRust.uk.json`.
 | The recovery address {to} waits for its code. | Адреса для відновлення {to} чекає на код. |
 | Drop the address | Прибрати адресу |
 | Login e-mail | Пошта для входу |
-| None | Немає |
 | Change login e-mail | Змінити пошту для входу |
 | This account has no passkeys. They are added in the network’s own app. | У цього облікового запису немає ключів доступу. Їх додають у власній програмі мережі. |
 | Each opens the account without a code. New ones are added in the network’s own app. | Кожен відкриває обліковий запис без коду. Нові додають у власній програмі мережі. |
@@ -668,9 +667,12 @@ says when something fails: that is in `fromRust.uk.json`.
 | Leave out read chats | Без прочитаних чатів |
 | Leave out archived chats | Без архівованих чатів |
 | {online} online | {online} онлайн |
-| For good | Назавжди |
+| 30 minutes | 30 хвилин |
+| 6 hours | 6 годин |
+| 12 hours | 12 годин |
 | 1 day | 1 день |
 | 1 week | 1 тиждень |
+| For good | Назавжди |
 | 30 days | 30 днів |
 | Change the name, photo and description | Змінювати назву, фото й опис |
 | Post messages | Публікувати повідомлення |
@@ -713,6 +715,7 @@ says when something fails: that is in `fromRust.uk.json`.
 | Folders | Папки |
 | Folder | Папка |
 | New channel | Новий канал |
+| New server | Новий сервер |
 | Quick replies | Швидкі відповіді |
 | Quick reply | Швидка відповідь |
 
@@ -755,15 +758,18 @@ says when something fails: that is in `fromRust.uk.json`.
 | {used} came | прийшло: {used} |
 | an admin lets each in | кожного впускає адміністратор |
 | everyone with it comes in | вступити може кожен, хто його має |
+| No links yet | Посилань ще немає |
 | New link | Нове посилання |
 | End *(link)* | Скасувати посилання |
 | Make another | Створити інше |
+| How many may come | Скільки людей може прийти |
+| Any number | Скільки завгодно |
+| Make link | Створити посилання |
 | Name (only admins see it) | Назва (її бачать лише адміністратори) |
 | As it is: {day} | Як зараз: {day} |
 | Coming in | Вступ |
 | An admin lets each one in | Кожного впускає адміністратор |
 | How many may come (0: any number) | Скільки людей може вступити (0: без обмежень) |
-| Make link | Створити посилання |
 | Nobody asks to join | Запитів на вступ немає |
 | Let in | Впустити |
 | Turn down | Відхилити |
@@ -831,7 +837,6 @@ says when something fails: that is in `fromRust.uk.json`.
 | Message requests | Запити на листування |
 | Back to chats | Назад до чатів |
 | Accept | Прийняти |
-| Delete | Видалити |
 | No message requests | Запитів на листування немає |
 | {count} subscribers | {count} підписник / {count} підписники / {count} підписників / {count} підписника |
 | Invite link | Посилання-запрошення |
@@ -1815,7 +1820,6 @@ says when something fails: that is in `fromRust.uk.json`.
 | English | Ukrainian |
 | --- | --- |
 | Chats | Чати |
-| Messages | Повідомлення |
 | Media | Медіа |
 | No saved messages from other chats | Немає збережених повідомлень з інших чатів |
 | No messages saved from here | Звідси нічого не збережено |
@@ -2179,7 +2183,6 @@ says when something fails: that is in `fromRust.uk.json`.
 | Background | Тло |
 | Plain | Без малюнка |
 | My picture | Моє зображення |
-| Choose a picture | Вибрати зображення |
 | Background picture | Зображення тла |
 | Only on this device; nobody else sees it. | Лише на цьому пристрої; більше ніхто цього не бачить. |
 | Chat theme | Тема чату |
@@ -2472,6 +2475,7 @@ says when something fails: that is in `fromRust.uk.json`.
 | --- | --- |
 | Draft | Чернетка |
 | Topic {topic} | Тема: {topic} |
+| Voice *(topic)* | Голосова |
 | Closed *(topic)* | Закрито |
 | Change topic {topic} | Змінити тему: {topic} |
 | Could not load topics | Не вдалося завантажити теми |
@@ -2712,6 +2716,31 @@ says when something fails: that is in `fromRust.uk.json`.
 | Symbols | Символи |
 | Flags | Прапори |
 
+## forumView
+
+| English | Ukrainian |
+| --- | --- |
+| Server name | Назва сервера |
+| The server’s picture | Зображення сервера |
+| Choose a picture | Вибрати зображення |
+| No picture | Без зображення |
+| What it is for | Для чого вона |
+| Messages | Повідомлення |
+| Posts, each with its own messages | Дописи, кожен зі своїми повідомленнями |
+| Voice (here only its messages) | Голосова (тут лише її повідомлення) |
+| Group of topics | Група тем |
+| None | Немає |
+| Groups of topics | Групи тем |
+| What may be written in it | Що в ній можна писати |
+| Delete topic | Видалити тему |
+| No groups yet | Груп ще немає |
+| Delete | Видалити |
+| The topics of a deleted group stay. | Теми видаленої групи залишаються. |
+| New group’s name | Назва нової групи |
+| Delete {name} with all that is written in it? It goes for everyone, and cannot be brought back. | Видалити {name} з усім, що там написано? Тема зникне для всіх, і повернути її не можна. |
+| Delete {name} with all its topics and messages? It goes for everyone in it, and cannot be brought back. | Видалити {name} з усіма темами й повідомленнями? Сервер зникне для всіх, і повернути його не можна. |
+| Delete server | Видалити сервер |
+
 ## outgoing
 
 | English | Ukrainian |
@@ -2836,7 +2865,6 @@ says when something fails: that is in `fromRust.uk.json`.
 | This invite is to add a friend, not a chat | Це запрошення — додати друга, а не чат |
 | This server asks questions before it lets anyone in. Join it in Discord itself. | Перед вступом цей сервер ставить запитання. Приєднайтеся до нього в самому Discord. |
 | Joined, but Discord has not listed the server yet. It will come by itself. | Ви приєдналися, але Discord ще не показав сервер у списку. Він з’явиться сам. |
-| This server is your own: give it to someone else, or delete it, in Discord itself. | Це ваш власний сервер: передайте його комусь або видаліть у самому Discord. |
 | This account may invite nobody here | Цей обліковий запис не може нікого сюди запрошувати |
 | This account may not see who is banned | Цей обліковий запис не може бачити, кого заблоковано |
 | Discord is still listing the members: try again in a moment | Discord ще складає список учасників: спробуйте за мить |
@@ -2897,7 +2925,6 @@ says when something fails: that is in `fromRust.uk.json`.
 | You may not use this here | Ви не можете користуватися цим тут |
 | The bot did not answer | Бот не відповів |
 | The bot asks to fill in a form, which works only in Discord's own app | Бот просить заповнити форму, що працює лише в самому Discord |
-| Discord servers and their channels are made in Discord's own app | Сервери Discord і їхні канали створюють у самому Discord |
 | Discord keeps only the current picture | Discord зберігає лише поточне зображення |
 | Discord logged this account out. Log in again under Accounts. | Discord завершив вхід цього облікового запису. Увійдіть знову в розділі «Облікові записи». |
 | Discord is not connected yet. | Discord ще не під’єднано. |
@@ -2912,6 +2939,9 @@ says when something fails: that is in `fromRust.uk.json`.
 | Discord has trouble at the moment. Try again later. | У Discord зараз неполадки. Спробуйте пізніше. |
 | Discord did not give these messages. | Discord не надав цих повідомлень. |
 | Discord cannot be reached. Check the connection. | Discord недоступний. Перевірте з’єднання. |
+| This server is your own: delete it, or give it to someone else in Discord itself. | Цей сервер ваш: видаліть його або передайте комусь іншому в самому Discord. |
+| The server is made, but Discord has not listed it yet. It will come by itself. | Сервер створено, але Discord ще не показав його у списку. Він з’явиться сам. |
+| Only its owner can delete a server | Видалити сервер може лише його власник |
 
 ## Said by the core: Google Chat
 
