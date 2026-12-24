@@ -84,6 +84,11 @@
 //     comment", which opens its comments with the post on top; A's comment
 //     is under the post in Telegram; Back returns to the post, which counts
 //     it.
+//   - read without a network (`offline`, desktop only: the app goes through
+//     a proxy of the run's own, which is stopped; web/src/readHere.ts): the
+//     chat's number goes at once; back online B sees it read, in ghost mode
+//     not, and the number stays away; a new message counts as one; a chat
+//     marked unread meanwhile stays so.
 // Screenshots go to CRM_CHAT_SHOTS. Never prints secrets or names.
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -92,6 +97,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { attachFiles, chooseTelegram, holdAndLock, shellFromEnv } from './driver.mjs'
+import { socksProxy } from './socks.mjs'
 
 const shots = process.env.CRM_CHAT_SHOTS ?? join(tmpdir(), 'crm-chat-features')
 const helper = process.env.CRM_CHAT_QR_APPROVER ?? ''
@@ -1457,6 +1463,155 @@ try {
       voice.key !== '' && (await voiceRow().getByRole('img', { name: 'Not played yet' }).count()) === 0,
     )
     await closePlayer()
+  }
+
+  if (runs('offline') && (process.env.CRM_CHAT_SHELL ?? 'web') === 'desktop') {
+    const proxy = await socksProxy()
+    let cut = false
+    const goOffline = async () => {
+      cut = true
+      await proxy.cut()
+      return waitFor(async () => (await connection.count()) > 0, 60_000)
+    }
+    const goOnline = async () => {
+      await proxy.mend()
+      cut = false
+      // TDLib waits longer between its tries the longer it is cut off.
+      return waitFor(async () => (await connection.count()) === 0, 120_000)
+    }
+    const receipt = async () =>
+      ((await helperRun('peer-do', 'receipt')).match(/peer-do: receipt (\w+)/) ?? [])[1] ?? '?'
+    // The number the row shows (0 without one), or -1 when it is not there.
+    const badge = () =>
+      peerRow().evaluate(row => {
+        const found = [...row.querySelectorAll('div')].find(el => el.className.includes('min-w-5') && /^\d+\+?$/.test(el.textContent))
+        return found === undefined ? 0 : Number.parseInt(found.textContent, 10)
+      })
+    const badgeIs = (count, timeout) => waitFor(async () => (await badge()) === count, timeout)
+    const marked = async () => (await peerRow().getByRole('img', { name: 'Marked unread' }).count()) > 0
+    // Closed, the chat reads nothing more. A wide window hides its Back.
+    const closeChat = async () => {
+      await page.evaluate(() => document.querySelector('.tg-open-chat header button[aria-label="Back"]')?.click())
+      return waitFor(async () => !(await composer.isVisible()), 5_000)
+    }
+    const fromB = async (text, count) => {
+      await helperRun('peer-send', 'text', `b-${text}-${nonce}`)
+      return badgeIs(count, 30_000)
+    }
+    // Opens the chat, as a person reads it, and closes it; how soon its
+    // number went, in ms, or undefined.
+    const readIt = async () => {
+      const started = Date.now()
+      await peerRow().click()
+      const gone = await badgeIs(0, 5_000)
+      const after = Date.now() - started
+      await composer.waitFor({ timeout: 10_000 })
+      await delay(2_000)
+      await closeChat()
+      return gone && (await badge()) === 0 ? after : undefined
+    }
+    const rowMenu = async name => {
+      await peerRow().rightClick()
+      await page.getByRole('menu', { name: 'Chat actions' }).waitFor({ timeout: 10_000 })
+      await menuItem(name).click()
+    }
+    try {
+      const menu = await listMenu()
+      await menu.getByRole('button', { name: 'Accounts', exact: true }).click()
+      const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+      await settings.waitFor({ timeout: 5_000 })
+      await settings.getByRole('button', { name: 'Proxy for Telegram', exact: true }).click()
+      const proxies = page.locator('.tg-proxies')
+      const answered = () => waitFor(async () => (await proxies.getAttribute('aria-busy')) === 'false', 30_000)
+      await proxies.waitFor({ timeout: 10_000 })
+      await answered()
+      await proxies.getByRole('button', { name: 'Add a proxy', exact: true }).click()
+      await proxies.getByLabel('Address', { exact: true }).fill('127.0.0.1')
+      await proxies.getByLabel('Port', { exact: true }).fill(String(proxy.port))
+      await proxies.getByLabel('Kind', { exact: true }).selectOption('socks5')
+      await proxies.getByRole('button', { name: 'Save and use', exact: true }).click()
+      await answered()
+      await proxies.getByRole('button', { name: 'Close proxies', exact: true }).click()
+      if ((await settings.count()) > 0) {
+        await settings.getByRole('button', { name: 'Close settings', exact: true }).click()
+      }
+      const through =
+        (await waitFor(async () => proxy.served() > 0 && proxy.open() > 0, 30_000)) &&
+        (await waitFor(async () => (await connection.count()) === 0, 60_000))
+      check('the app goes through the proxy of this run', through, `${proxy.served()} connections`)
+      if (!through) throw fail('without it nothing can be cut')
+      await closeChat()
+
+      // Read without a network, then told.
+      check('offline: a new message counts as one', await fromB('offline', 1))
+      check('offline: the app says it is not connected', await goOffline())
+      const first = await readIt()
+      check('offline: a chat read has no number at once', first !== undefined, `${first} ms`)
+      const waited = await receipt()
+      check('offline: B is not told yet', waited === 'sent', waited)
+      check('offline: connected again', await goOnline())
+      check('offline: B sees it read then', await waitFor(async () => (await receipt()) === 'read', 60_000))
+      check('offline: it still has no number', (await badge()) === 0)
+      await shot('52-offline-read.png')
+
+      // The same with ghost mode on.
+      check('offline, ghost: ghost mode is on', await setGhost(true))
+      check('offline, ghost: a new message counts as one', await fromB('offline-ghost', 1))
+      check('offline, ghost: the app says it is not connected', await goOffline())
+      const second = await readIt()
+      check('offline, ghost: a chat read has no number at once', second !== undefined, `${second} ms`)
+      check('offline, ghost: connected again', await goOnline())
+      await delay(20_000)
+      const ghostly = await receipt()
+      check('offline, ghost: 20 s later B still sees it unread', ghostly === 'sent', ghostly)
+      check('offline, ghost: it still has no number', (await badge()) === 0, `${await badge()}`)
+      check('offline, ghost: a message that comes since counts as one', await fromB('offline-new', 1), `${await badge()}`)
+      await shot('53-offline-ghost.png')
+      check('offline: ghost mode is off', await setGhost(false))
+      await readIt()
+      check('offline: read without ghost mode, B sees it', await waitFor(async () => (await receipt()) === 'read', 60_000))
+
+      // Marked unread while the read mark waits.
+      check('offline, unread: a new message counts as one', await fromB('offline-mark', 1))
+      check('offline, unread: the app says it is not connected', await goOffline())
+      await readIt()
+      await rowMenu('Mark as unread')
+      check('offline, unread: the row shows the mark', await waitFor(marked, 5_000))
+      check('offline, unread: connected again', await goOnline())
+      check('offline, unread: B sees it read', await waitFor(async () => (await receipt()) === 'read', 60_000))
+      await delay(15_000)
+      const elsewhere = await helperRun('peer-do', 'a-chat')
+      check('offline, unread: the row keeps the mark', await marked())
+      check('offline, unread: another device of A sees the mark', / marked=true/.test(elsewhere))
+      await shot('54-offline-marked.png')
+      await rowMenu('Mark as read')
+      check('offline, unread: marked read again', await waitFor(async () => !(await marked()), 15_000))
+    } catch (error) {
+      check('offline ran to its end', false, redact(error instanceof Error ? error.message : String(error)))
+      await shot('55-offline-failed.png')
+    } finally {
+      if (cut) await goOnline().catch(() => false)
+      // Without the run's proxy: it ends with this step.
+      const panel = page.locator('.tg-proxies')
+      try {
+        await setGhost(false)
+        const menu = await listMenu()
+        await menu.getByRole('button', { name: 'Accounts', exact: true }).click()
+        await page.getByRole('button', { name: 'Proxy for Telegram', exact: true }).click()
+        await panel.getByRole('radio', { name: 'No proxy', exact: true }).click()
+        await panel.getByRole('alertdialog').getByRole('button', { name: 'Go without', exact: true }).click()
+        await waitFor(async () => (await panel.getAttribute('aria-busy')) === 'false', 30_000)
+        await panel.getByRole('button', { name: 'Close proxies', exact: true }).click()
+        const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+        if ((await settings.count()) > 0) {
+          await settings.getByRole('button', { name: 'Close settings', exact: true }).click()
+        }
+        await openPeer()
+      } catch (error) {
+        note(`offline: back to no proxy: ${redact(error.message)}`)
+      }
+      await proxy.cut()
+    }
   }
 
   if (runs('roundghost')) {

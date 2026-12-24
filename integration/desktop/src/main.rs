@@ -1194,14 +1194,16 @@ async fn peer_do(action: &str, first: &str, second: &str) -> Result<(), String> 
             println!("peer-do: a-forward id={} origin={origin}", copy.id);
         }
         "a-chat" => {
-            // How A's chat with B stands in Telegram: pinned, archived.
+            // How A's chat with B stands in Telegram, as another device of
+            // A's sees it: pinned, archived, marked unread by hand.
             let (a_chat, _) = pair_chats(&pair).await?;
             let previews = pair.client.chat_previews(&pair.a).await?;
             let row = previews.iter().find(|preview| preview.id == a_chat);
             println!(
-                "peer-do: a-chat pinned={} archived={}",
+                "peer-do: a-chat pinned={} archived={} marked={}",
                 row.is_some_and(|row| row.pinned),
-                row.is_some_and(|row| row.archived)
+                row.is_some_and(|row| row.archived),
+                row.is_some_and(|row| row.marked_unread)
             );
         }
         "a-restore" => {
