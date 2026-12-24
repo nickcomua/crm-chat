@@ -348,7 +348,7 @@ const membersView = (
     ? null
     : h.div
         .key('filters')
-        .class('flex gap-1')
+        .class('flex flex-wrap gap-1')
         .attrs({ role: 'tablist', 'aria-label': t('Which members') })
         .children(
           ...FILTERS.filter(

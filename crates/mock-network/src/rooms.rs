@@ -689,7 +689,7 @@ impl InviteLinks for MockNetwork {
         if !lasting && (rules.asks || !rules.name.is_empty()) {
             return Err(Error::unsupported("changeLinks"));
         }
-        let text = "made an invite link".to_owned();
+        let text = "made an invite".to_owned();
         self.keeping(id, chat_id, AdminRight::Invite, text, |state, key| {
             let pose = state.pose;
             let chat = state.chat_mut(key)?;
