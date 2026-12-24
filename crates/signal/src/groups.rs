@@ -27,6 +27,7 @@ use crate::client::Worker;
 use crate::convert::chat_id;
 use crate::lines;
 use crate::rules::Own;
+use crate::sending;
 
 pub(crate) type Groups = GroupsManager<InMemoryCredentialsCache>;
 
@@ -183,6 +184,8 @@ impl Worker {
         key: [u8; 32],
         make: &impl Fn(&Group, &GroupOperations) -> Result<Actions>,
     ) -> Result<(Group, GroupChange)> {
+        // The members are told by a message.
+        sending::allowed()?;
         let mut groups = self.kept_groups().await?;
         let operations = operations(&key);
         let mut tries = 0;

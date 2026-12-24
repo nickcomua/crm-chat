@@ -473,6 +473,7 @@
     "This device does not have the group yet": "На цьому пристрої ще немає цієї групи",
     "The group has no link now": "Група зараз не має посилання",
     "They do not ask to come in any more": "Ця людина більше не просить її впустити",
+    "Sending on Signal is off for now: a fault in its library would add wrong contacts on your phone": "Надсилання в Signal поки вимкнено: через помилку в бібліотеці Signal на телефоні з’являлися б зайві контакти",
     "Signal wants to know you are a person. Send a message from your phone first": "Signal хоче переконатися, що ви людина. Спершу надішліть повідомлення з телефона",
     "This person is not on Signal any more": "Цієї людини вже немає в Signal",
     "You are not in this group any more": "Ви більше не в цій групі",

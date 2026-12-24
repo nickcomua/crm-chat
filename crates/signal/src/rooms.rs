@@ -38,6 +38,7 @@ use crate::client::Worker;
 use crate::convert::chat_id;
 use crate::groups::{operations, refused};
 use crate::lines;
+use crate::sending;
 
 /// Signal's own limits, in characters.
 pub(crate) const TITLE: usize = 32;
@@ -356,6 +357,7 @@ impl Worker {
     }
 
     pub(crate) async fn new_group(&self, title: &str, members: &[String]) -> Result<String> {
+        sending::allowed()?;
         let title = fitting(title, TITLE, "A group's name")?;
         if title.is_empty() {
             return Err(Error::new("A group needs a name"));
@@ -708,6 +710,7 @@ impl Worker {
         if let Some(chat) = self.within(key).await? {
             return Ok(Some(chat.id));
         }
+        sending::allowed()?;
         let info = self.join_info(&link).await?;
         let asks = match info.add_from_invite_link {
             AccessRequired::Any => false,

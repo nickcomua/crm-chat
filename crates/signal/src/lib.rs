@@ -28,6 +28,7 @@
 //! - `polls`: polls.
 //! - `profile`: the account's own name, "about" and picture; its devices.
 //! - `rights`: what this account may do in a group.
+//! - `sending`: whether this build may send at all.
 //! - `rooms`: groups made and looked after, and their links.
 //! - `rules`: what Signal's apps ask of what the devices share.
 //! - `stickers`: packs, and stickers of them.
@@ -83,6 +84,8 @@ mod rights;
 mod rooms;
 #[cfg(feature = "agpl-signal")]
 mod rules;
+#[cfg(feature = "agpl-signal")]
+mod sending;
 #[cfg(feature = "agpl-signal")]
 mod stickers;
 #[cfg(feature = "agpl-signal")]

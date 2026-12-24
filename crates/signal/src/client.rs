@@ -68,6 +68,7 @@ use crate::phone::{self, Change};
 use crate::pins;
 use crate::polls;
 use crate::profile::Change as ProfileChange;
+use crate::sending;
 use crate::stickers;
 use crate::store::{Error as StoreError, SignalStore};
 use crate::timer;
@@ -2036,8 +2037,9 @@ impl Worker {
         body: impl Into<ContentBody>,
         time: u64,
     ) -> Result<Content> {
-        let mut manager = self.manager().await.map_err(|e| say(&e))?;
         let body: ContentBody = body.into();
+        sending::allowed_for(&body)?;
+        let mut manager = self.manager().await.map_err(|e| say(&e))?;
         // Typing told late would be untrue, and for a read mark the kit asks
         // first whether it may still go.
         let waits: &[Duration] = match &body {
@@ -2103,6 +2105,8 @@ impl Worker {
         if message.once && !message.text.is_empty() {
             return Err(Error::new("What is seen once has no caption on Signal"));
         }
+        // Before its files go up.
+        sending::allowed()?;
         let source = message.file.as_ref().map(|file| file.source.clone());
         self.may_write(&self.thread(&message.chat)?).await?;
         let mut attachments = Vec::new();

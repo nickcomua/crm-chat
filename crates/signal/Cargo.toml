@@ -35,6 +35,9 @@ agpl-signal = [
     "dep:url",
 ]
 testing = ["crm-chat-account-kit?/testing"]
+# The build has a libsignal-service whose copies of what was sent are right.
+# Without it nothing is sent (src/sending.rs).
+library-mended = []
 
 [dependencies]
 aes-gcm = { version = "0.11", optional = true }
