@@ -135,19 +135,22 @@ impl ServiceEvent {
                 video,
                 seconds,
             } => {
+                // Each sentence whole: the page finds its words by it.
                 let call = if *video { "video call" } else { "call" };
-                match (missed, outgoing) {
-                    (true, false) => format!("Missed {call}"),
-                    (true, true) => format!("Your {call} was not answered"),
-                    (false, _) => {
-                        let way = if outgoing { "Outgoing" } else { "Incoming" };
-                        let long = match seconds {
-                            0 => String::new(),
-                            1..=59 => format!(", {}", span(*seconds)),
-                            _ => format!(", {}", span(seconds / 60 * 60)),
-                        };
-                        format!("{way} {call}{long}")
-                    }
+                let long = match seconds {
+                    0 => String::new(),
+                    1..=59 => span(*seconds),
+                    _ => span(seconds / 60 * 60),
+                };
+                match (missed, outgoing, video, long.is_empty()) {
+                    (true, false, false, _) => "Missed call".into(),
+                    (true, false, true, _) => "Missed video call".into(),
+                    (true, true, false, _) => "Your call was not answered".into(),
+                    (true, true, true, _) => "Your video call was not answered".into(),
+                    (false, true, _, true) => format!("Outgoing {call}"),
+                    (false, true, _, false) => format!("Outgoing {call}, {long}"),
+                    (false, false, _, true) => format!("Incoming {call}"),
+                    (false, false, _, false) => format!("Incoming {call}, {long}"),
                 }
             }
             Self::Timer { seconds: 0 } => format!("{actor} turned off disappearing messages"),

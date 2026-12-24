@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { shownText } from './chatFace'
 import { Language } from './languageSchema'
-import { fromRust, words as ukrainian } from './languages/uk'
+import { fromRust, patterns, words as ukrainian } from './languages/uk'
 // main.ts first: the page's modules import each other.
 import { App, Message, type Model, initialModel } from './main'
 import { decodeFace } from './telegram'
@@ -543,14 +543,15 @@ const SCREENS: Readonly<Record<string, string>> = {
   writing: 'Why nothing can be written',
 }
 
+/** A text as a cell of a Markdown table. */
+const cell = (text: string) => text.replaceAll('|', '\\|').replaceAll('\n', ' ')
+
 /** Every text and its words, by the screen that first says it. */
 const readersList = (
   uses: ReadonlyArray<Use>,
   words: Readonly<Record<string, string | object>>,
   rust: Readonly<Record<string, Readonly<Record<string, string>>>>,
 ): string => {
-  const cell = (text: string) =>
-    text.replaceAll('|', '\\|').replaceAll('\n', ' ')
   const seen = new Set<string>()
   const screens = new Map<string, Array<string>>()
   for (const { at, text } of uses) {
@@ -578,7 +579,8 @@ const readersList = (
     '(`npx vitest run src/words.test.ts -u`): correct `uk.ts`, not this file.',
     'A word in brackets says where a text is used. Forms for one, few, many and',
     'part of a thing are divided by a slash. Last, by network, what the core',
-    'says when something fails: that is in `fromRust.uk.json`.',
+    'says when something fails: that is in `fromRust.uk.json`, and in',
+    '`patterns.uk.json` where it has values.',
     ...[...screens]
       .sort(([a], [b]) => (a < b ? -1 : 1))
       .flatMap(([screen, rows]) => [
@@ -599,8 +601,52 @@ const readersList = (
         ([english, said]) => `| ${cell(english)} | ${cell(said)} |`,
       ),
     ]),
+    ...withValues(),
     '',
   ].join('\n')
+}
+
+/** The sentences with values, for the same reader. */
+const withValues = (): ReadonlyArray<string> => {
+  const rows = (
+    title: string,
+    said: ReadonlyArray<readonly [string, string]>,
+  ) => [
+    '',
+    `## ${title}`,
+    '',
+    '| English | Ukrainian |',
+    '| --- | --- |',
+    ...said.map(([english, words]) => `| ${cell(english)} | ${cell(words)} |`),
+  ]
+  return [
+    '',
+    'Below, `{…}` stands for a value. What follows a stroke in it says how the',
+    'value is written: `time` as "2 год", `people` as "вас" for "you".',
+    ...Object.entries(patterns.sentences).flatMap(([who, said]) =>
+      rows(`With values: ${who}`, Object.entries(said)),
+    ),
+    ...Object.entries(patterns.lines).flatMap(([who, said]) =>
+      rows(
+        `Grey lines, after "Ви" / after a name: ${who}`,
+        Object.entries(said).map(([english, { you, they }]) => [
+          english,
+          `${you} / ${they}`,
+        ]),
+      ),
+    ),
+    ...Object.entries(patterns.log).flatMap(([who, said]) =>
+      rows(`What admins did: ${who}`, Object.entries(said)),
+    ),
+    ...rows('Parts of those sentences', [
+      ...Object.entries(patterns.parts),
+      ...Object.entries(patterns.counts).map(
+        ([one, forms]) =>
+          [one, [...new Set(Object.values(forms))].join(' / ')] as const,
+      ),
+      ...Object.entries(patterns.names),
+    ]),
+  ]
 }
 
 const holes = (text: string): string =>
@@ -615,9 +661,10 @@ describe('the texts in the code', () => {
   })
 
   it('are all said through t in the files moved over', () => {
-    // CSS, what the shell calls things, keys, a name, and the log.
+    // CSS, what the shell calls things, keys, a name, the log, and the core's
+    // own English that a text is compared with.
     const kept =
-      /gradient|safe-area|rgba|\b[a-z]+-(?:\d|\[|full|none|tg-)|: (?:All|Alt|Page (?:Up|Down)|Google Chat|voice: .*|send : .*|: mark read .*)$/u
+      /gradient|safe-area|rgba|\b[a-z]+-(?:\d|\[|full|none|tg-)|: (?:All|Alt|Page (?:Up|Down)|Choose…|Somebody who stays unnamed|Can't go|Google Chat|voice: .*|send : .*|: mark read .*)$/u
     expect(MOVED.flatMap(bare).filter(line => !kept.test(line))).toEqual([])
   })
 

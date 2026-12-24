@@ -188,19 +188,19 @@ them in Ukrainian.
 
 ## What is left
 
-1. One text, "The file did not open.", in `mediaOpening.ts` and `mediaFacts.ts`, which another branch
-   has open. `main.ts` is done but is not in the test's `MOVED`: it also holds
-   lines for the diagnostics, which stay English.
-2. The sentences from Rust with values in them, and the last message in the
-   chat list ("Photo"): below.
-3. Notifications: Android's texts to `strings.xml`, with the app's language
-   set through Android's own per-app setting (13 and later; before it the
-   device's language). The words from Rust: the page tells the core the
-   language, as it tells it of the lock.
-4. The hint in Settings goes, and the choice "as the device" comes.
+1. A speaker reads the words (`uk.md`).
+2. What a network's own server writes in English: some errors, and
+   Instagram's and Messenger's grey lines ("Bob named the group Trip.").
+3. Errors for developers that Rust makes with values in them (`http: …`).
+4. Notifications of a grey line with a time in it ("messages to disappear
+   after 1 day") stay English; the page has words for them.
+5. The hint in Settings goes, and the choice "as the device" comes.
+   `main.ts` is done but is not in the test's `MOVED`: it also holds lines for
+   the diagnostics, which stay English.
 
-Workers (`telegramWorker`, `mediaWorker`, `pushWorker`) do not know the
-language: what they say is treated as a text from Rust.
+Workers (`telegramWorker`, `mediaWorker`) do not know the language: what they
+say is treated as a text from Rust. The push worker has it from a cache
+(`languageKept.ts`).
 
 How a file is done: the texts are put through `t`, the counts with one and many
 and the texts put together by hand, then the words, then the guard test, then a
@@ -229,45 +229,62 @@ flake check `rust-sentences`; the website is built from `web/` alone, so a page
 test could not see them). With `--new` it lists the sentences of errors that
 have no words. Those it lists now are for developers and stay English.
 
-### Values: the sentence with holes is the code (a proposal, not built)
+### Values: the string that made the sentence is the key
 
-```rust
-Err(say!("Telegram asks to wait {time}.", time = Seconds(wait)))
-```
-
-`Error` then holds the sentence with its holes and the values beside the
-finished English text, and is sent as
+`patterns.uk.json`, beside `fromRust.uk.json`, has the Rust string with its
+holes as it stands in the code, and the words with the same holes:
 
 ```json
-{ "message": "Telegram asks to wait 40 seconds.",
-  "say": "Telegram asks to wait {time}.", "values": { "time": { "seconds": 40 } } }
+"Slack could not be reached: {error}": "Немає зв’язку зі Slack: {error|told}"
+"A name has at most {NAME_LIMIT} characters.": "Ім’я має щонайбільше {NAME_LIMIT|characters}."
 ```
 
-- An error without values stays the bare string it is now.
-- `desktopFailure` reads `message` of an object already, so a page that knows
-  nothing of `say` shows English. Logs and the Rust tests read `message`.
-- A value is a text (a name, a file, what a server said), a number, or a time
-  in seconds, which the page writes with `timerLabel`. A number that changes
-  the words around it says so (`count`), and the page takes `tCount`.
-- Not chosen: codes of their own (`WAIT_SECONDS`). Each would need a name, an
-  English sentence somewhere else, and a table that keeps the two together;
-  the sentence is all three. The price is the same as in the page: a changed
-  sentence is a new key. Where the page must *act* on an error and not only
-  show it, a code of its own is right, and is not a matter of languages.
-- The first to move are those a person meets: waiting, limits of length and
-  size, the proxy. An error only a developer sees can stay.
+`told` (`patterns.ts`) looks for the whole sentence first and then for the one
+string that fits it from its first to its last letter. So nothing changes in
+Rust or in the trait, and the check `rust-sentences` holds these keys too.
+
+- **A value is handed on as it came**: it may be a name. Only a mark in the
+  words says that it is our own: `told` (another of our sentences), `time`,
+  `date`, `size`, `people`, or a word that is counted (`characters`), whose
+  forms stand once under `counts`. A hole without a name goes by its number,
+  `{1}`.
+- **In doubt it stays English.** A text that fits two strings, or one in two
+  ways, is not translated: "Ann added Bob left" may be about "Bob left", or
+  about "Ann added Bob". Of two strings the one that says more is taken, where
+  every text of it fits the other as well ("removed {}'s tag", "removed {}").
+- Only errors, notes and what the core marks as its own words are looked up,
+  never what somebody wrote.
+- **Not chosen**: a `say!` macro that sends the string and its values apart. It
+  could not be mistaken at all, but it changes the error type of every network.
+
+**Grey lines** are `lines` in the same file: what stands after the name, once for
+"Ви" and once for a name. The past tense tells a man from a woman in Ukrainian
+and we do not know which, so others are told in the present: "Ви приєдналися",
+"Ann приєднується". Two names, "Tom and Jerry", are told from one person of that
+name by the names the core sends with the message; in the chat list, which has
+only the text, it says "кількох людей". **What admins did** is `log`.
 
 ### What is not an error
 
 - **Notes of settings** (`note`, `also`): fixed words, looked up in the same way.
-- **"Photo", "Voice message" in the chat list**: these stand in the field for
-  what a person wrote. They must not be looked up: somebody may have written
-  "Photo". The core has to say which it is (the kind of the last message, with
-  an empty text), which is a change of the chat's data and a step of its own.
-- **Notifications** are made while the page may be closed: step 3.
+- **"Photo", "Voice message" in the chat list** stand in the field for what a
+  person wrote, and somebody may have written "Photo". So the core says of a
+  message, a quote and a chat's row whether the text is its own (`label`), and
+  only then the page translates it (`shownText`).
 
-### Order
+## Notifications
 
-Decided by the coordinator on 2026-12-23: the sentences with values (`say!`)
-are a later step with a commit of its own, as they touch `crates/network`,
-which every network uses. The chat list's labels come after that.
+They are made while nobody sees the page, on Android even without the app
+running. The page says the language to the shell (`desktop_language`), which
+keeps it in the file `language` beside the app's data
+(`desktop/src/language.rs`); the Kotlin side reads the same file
+(`Words.kt`). The names of Android's notification channels change when they are
+next made. The site's push worker reads it from a cache.
+
+- The core marks a notice's text as its own (`Notice::label`), as it does a
+  message's. The shell translates those: labels and grey lines, from a small
+  table (`desktop/src/language/uk.rs`) that `rust-sentences` holds to the page's
+  words, as the shell cannot read the page's files.
+- The tray and reminders of the desktop go the same way.
+- Not Android's own per-app language setting: it is there from Android 13 on
+  only, and would be a second choice beside the one in Settings.

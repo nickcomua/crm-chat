@@ -4,11 +4,13 @@
  * (desktop/src/app_lock.rs) and the site's push worker (pushWorker.ts).
  * While the app is locked a notification says only that something came,
  * unless the person chose to see names and text. The worker loads this file,
- * so it imports nothing of the page (that part is lockTold.ts). Without the page the app
- * counts as locked: it opens shut.
+ * so it imports nothing of the page (that part is lockTold.ts). Without the
+ * page the app counts as locked: it opens shut.
  */
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
+
+import { newMessage } from './languageKept'
 
 export const LockState = Schema.Struct({
   // A lock is set, and names and text are not to show while it is shut.
@@ -21,7 +23,6 @@ export const LockState = Schema.Struct({
 export type LockState = typeof LockState.Type
 
 export const BARE_TITLE = 'CRM Chat'
-export const BARE_BODY = 'New message'
 
 // The worker reads no localStorage: the state is kept in a cache of its own.
 const CACHE = 'crm-chat-lock'
@@ -57,11 +58,12 @@ export const keepLockState = async (state: LockState): Promise<void> => {
 
 /** Takes the words out of the site's notifications that are up. */
 export const hideShownWords = async (): Promise<void> => {
+  const body = await newMessage()
   for (const worker of await navigator.serviceWorker.getRegistrations()) {
     for (const shown of await worker.getNotifications()) {
-      if (shown.body !== BARE_BODY) {
+      if (shown.body !== body) {
         await worker.showNotification(BARE_TITLE, {
-          body: BARE_BODY,
+          body,
           tag: shown.tag,
           silent: true,
           data: shown.data,

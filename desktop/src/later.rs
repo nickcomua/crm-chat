@@ -95,6 +95,7 @@ pub(crate) fn due(data: &Path) -> Result<(Vec<Reminder>, Option<i64>), String> {
 /// [`due`] for `Reminders.kt`, in the words its notifications show.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn due_json(data: &Path) -> String {
+    crate::language::start(data);
     match due(data) {
         Ok((due, next)) => {
             let due = due
@@ -219,11 +220,14 @@ fn sleep_for(next: Option<i64>, now: i64) -> std::time::Duration {
 #[cfg_attr(not(any(target_os = "linux", target_os = "android")), allow(dead_code))]
 fn words(reminder: &Reminder) -> (String, String) {
     let line = if reminder.text.trim().is_empty() {
-        "You asked to be reminded of this chat".to_owned()
+        crate::language::say("You asked to be reminded of this chat")
     } else {
         reminder.text.clone()
     };
-    (format!("Reminder: {}", reminder.title), line)
+    (
+        format!("{}: {}", crate::language::say("Reminder"), reminder.title),
+        line,
+    )
 }
 
 #[cfg(desktop)]

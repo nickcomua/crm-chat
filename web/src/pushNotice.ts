@@ -59,6 +59,7 @@ export type PushAction =
       readonly _tag: 'Show'
       readonly tag: string
       readonly title: string
+      /** '': only that there is a message. */
       readonly body: string
       readonly silent: boolean
       /** The page's chat id, or '' when the push did not say. */
@@ -112,7 +113,7 @@ const generic = (account: string): PushAction => ({
   _tag: 'Show',
   tag: tagFor(account, ''),
   title: 'Telegram',
-  body: 'New message',
+  body: '',
   silent: false,
   chatId: '',
 })
@@ -156,7 +157,7 @@ export const pushAction = (account: string, text: string): PushAction => {
     _tag: 'Show',
     tag: tagFor(account, chatId),
     title: title === '' ? 'Telegram' : title,
-    body: body === '' ? 'New message' : body,
+    body,
     silent: String(push.custom?.silent ?? '') === '1',
     chatId,
   }

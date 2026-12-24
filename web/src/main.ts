@@ -113,7 +113,7 @@ import { moonIcon, sunIcon } from './icons'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
 import { KeptLanguage } from './languageSchema'
-import { languageUpdates } from './languages'
+import { languageSubscriptions, languageUpdates } from './languages'
 import * as Later from './later'
 import { readSnoozes } from './laterClient'
 import { LaterState, initialLater } from './laterState'
@@ -6178,8 +6178,9 @@ export const update = AppDef.update({
   // Telegram's Delete chat (Leave for a group or channel) asks first.
   ClickedDeleteChat: $ =>
     $.evolve({
+      // A topic is not left: the group it is in is.
       deletingChat: Option.map($.model.maybeOpenChatId, chatId => ({
-        chatId,
+        chatId: Topics.baseChatId(chatId),
         revoke: false,
       })),
       headerMenuOpen: false,
@@ -8907,6 +8908,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...lookSubscriptions(model),
     ...Export.exportSubscriptions(model),
     ...Lock.appLockSubscriptions(model),
+    ...languageSubscriptions(model),
     ...backgroundDownloads(model),
     ...firstLoadPopup(model),
     ...Later.laterSubscriptions(model),

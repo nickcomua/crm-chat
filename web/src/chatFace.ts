@@ -9,7 +9,7 @@ import { Contact, Location } from './places'
 import { Poll } from './poll'
 import { Schedule } from './sendOptions'
 import { SimCard } from './simsSchema'
-import { english, locale, t, tCount, told } from './words'
+import { english, locale, t, tCount, toldLine } from './words'
 
 // `extrasSchema.ts` imports this module: whichever comes first, these are made
 // when they are used.
@@ -182,11 +182,14 @@ export const ForwardInfo = Schema.Struct({
 })
 export type ForwardInfo = typeof ForwardInfo.Type
 
-/** What a service line tells; the page only needs the pinned message's id. */
+/** What a service line tells; the page only needs the pinned message's id,
+ *  and the names in it. */
 export const ServiceEvent = Schema.Struct({
   _tag: Schema.String,
   messageId: Schema.optional(Schema.String),
+  who: Schema.optional(Schema.Array(Schema.Struct({ name: Schema.String }))),
 })
+export type ServiceEvent = typeof ServiceEvent.Type
 
 export const ChatLine = Schema.Struct({
   // Telegram message id; absent in fixtures. Keys the thread's virtual list.
@@ -560,7 +563,14 @@ export type ChatFace = {
 export const shownText = (said: {
   readonly text: string
   readonly label?: boolean | undefined
-}): string => (said.label === true ? told(said.text) : said.text)
+  readonly service?: ServiceEvent | undefined
+}): string =>
+  said.label === true
+    ? toldLine(
+        said.text,
+        said.service?.who?.map(({ name }) => name),
+      )
+    : said.text
 
 /** Whether older messages may exist before the loaded ones. */
 export const hasOlder = (face: ChatFace): boolean =>

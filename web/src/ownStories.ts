@@ -23,7 +23,7 @@ import { emojiText } from './richText'
 import { LoadStoryAuthors } from './stories'
 import { StoryAudience, type StoryDraft } from './storySchema'
 import { accountCall, desktopFailure, storyUpload } from './telegram'
-import { t } from './words'
+import { t, told } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -343,7 +343,7 @@ export const storyDraftDialog = (model: Model, h: Html.H<Message>) => {
                           'change',
                           Message.ChoseStoryAudience({ id: choice.id }),
                         ),
-                      choice.label,
+                      told(choice.label),
                     ),
                 ),
               ),

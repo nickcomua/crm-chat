@@ -700,6 +700,8 @@ pub struct PushNotice {
     pub date: i32,
     pub sender: String,
     pub text: String,
+    #[serde(default)]
+    pub label: bool,
     pub silent: bool,
 }
 
@@ -719,6 +721,7 @@ impl From<NoticeGroup> for PushGroup {
                     date: n.date,
                     sender: n.sender,
                     text: n.text,
+                    label: n.label,
                     silent: n.silent,
                 })
                 .collect(),
@@ -742,6 +745,7 @@ impl From<PushGroup> for NoticeGroup {
                     date: n.date,
                     sender: n.sender,
                     text: n.text,
+                    label: n.label,
                     silent: n.silent,
                 })
                 .collect(),

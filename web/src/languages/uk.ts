@@ -2,14 +2,20 @@
  * Ukrainian. Written by a machine: a speaker has to read it before it is
  * called good (docs/plans/languages.md).
  */
+import type { Patterns } from '../patterns'
 import type { Words } from '../words'
 import fromRust from './fromRust.uk.json'
+import table from './patterns.uk.json'
 
 /** What the core and the desktop app say, by who says it. */
 export { fromRust }
 
+/** Those of its sentences that have values in them. */
+export const patterns: Patterns = table
+
 export const words: Words = {
   // What many places say.
+  '{names} and {count} more': '{names} та ще {count}',
   Cancel: 'Скасувати',
   Close: 'Закрити',
   Stop: 'Зупинити',
@@ -21,8 +27,8 @@ export const words: Words = {
 
   // The language itself.
   Language: 'Мова',
-  'Only a part of the app is in this language yet; the rest is in English.':
-    'Цією мовою поки що лише частина програми, решта — англійською.',
+  'A machine made this translation; nobody who speaks the language has read it yet.':
+    'Цей переклад зробила машина; ніхто, хто володіє мовою, його ще не читав.',
   'This language could not be loaded.': 'Не вдалося завантажити цю мову.',
 
   // The app lock.

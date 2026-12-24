@@ -23,6 +23,7 @@ mod google_check;
 mod instagram;
 mod instagram_login;
 mod kit_networks;
+mod language;
 mod later;
 mod linkmedia;
 #[cfg(desktop)]
@@ -1553,6 +1554,9 @@ pub fn run() {
         // The networks on the trait may be called from the window
         // (dispatch.rs).
         .setup(|app| {
+            if let Ok(data) = app.path().app_data_dir() {
+                language::start(&data);
+            }
             google_check::start(app.handle());
             dispatch::allow(app.handle())?;
             #[cfg(target_os = "linux")]
@@ -1628,6 +1632,7 @@ pub fn run() {
             background::desktop_window,
             #[cfg(desktop)]
             app_lock::desktop_lock_state,
+            language::desktop_language,
             linkmedia::link_media_sites,
             linkmedia::telegram_link_media,
             songs::song_link_details,

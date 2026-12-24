@@ -74,7 +74,7 @@ describe('a Telegram push shows', () => {
     ).toMatchObject({ silent: true })
   })
 
-  test('"New message" when Telegram leaves the text out', () => {
+  test('no text when Telegram leaves it out: the worker has words for it', () => {
     expect(
       pushAction(
         'a',
@@ -84,7 +84,7 @@ describe('a Telegram push shows', () => {
           custom: { from_id: 1 },
         }),
       ),
-    ).toMatchObject({ title: 'Ann', body: 'New message' })
+    ).toMatchObject({ title: 'Ann', body: '' })
   })
 
   test('the fields wrapped in data, as Telegram documents them', () => {
@@ -103,13 +103,13 @@ describe('a Telegram push shows', () => {
     ).toMatchObject({ body: 'wrapped', chatId: 'a:5' })
   })
 
-  test('a push it cannot read: "New message" for the account', () => {
+  test('a push it cannot read: a message for the account', () => {
     for (const text of ['', 'not json', push({ loc_key: '' }), '[1]']) {
       expect(pushAction('acc', text)).toEqual({
         _tag: 'Show',
         tag: 'acc:',
         title: 'Telegram',
-        body: 'New message',
+        body: '',
         silent: false,
         chatId: '',
       })

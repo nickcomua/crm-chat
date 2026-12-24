@@ -23,7 +23,24 @@ import { accountIdOf, canInChat } from './networks'
 import { emojiText } from './richText'
 import { openGallery } from './stories'
 import { accountCall, desktopFailure } from './telegram'
-import { english, t } from './words'
+import { english, t, told } from './words'
+
+/** The facts and titles that are the core's words, not somebody's. */
+const OWN_VALUES = new Set(['Costs', 'For', 'Now', 'Note', 'Prize'])
+const UNNAMED = 'Somebody who stays unnamed'
+/** Who comes to an event: names, and how many more there are. */
+const ANSWERS = new Set(['Going', 'Maybe', "Can't go"])
+const valueOf = (label: string, value: string): string => {
+  const [, names, count] = ANSWERS.has(label)
+    ? (/^(.*) and (\d+) more$/su.exec(value) ?? [])
+    : []
+  return names !== undefined && count !== undefined
+    ? t('{names} and {count} more', { names, count })
+    : OWN_VALUES.has(label) || value === UNNAMED
+      ? told(value)
+      : value
+}
+const OWN_TITLES = new Set<Card['kind']>(['Gift', 'Giveaway', 'PaidMedia'])
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -289,11 +306,12 @@ const cardView = (
             }),
           }
         : undefined
+  const title = OWN_TITLES.has(card.kind) ? told(card.title) : card.title
   return h.div
     .class('tg-card flex w-[17rem] max-w-full flex-col gap-1.5')
     .attrs({
       role: 'group',
-      'aria-label': `${t(KINDS[card.kind])}: ${card.title}`,
+      'aria-label': `${t(KINDS[card.kind])}: ${title}`,
     })
     .children(
       KINDS[card.kind] === ''
@@ -321,7 +339,7 @@ const cardView = (
       ),
       h.span
         .class('text-[15px] font-semibold [overflow-wrap:anywhere]')
-        .children(...emojiText(card.title, h)),
+        .children(...emojiText(title, h)),
       card.text === undefined
         ? null
         : h.span
@@ -332,12 +350,14 @@ const cardView = (
           .key(`fact${index}`)
           .class('flex gap-2 text-[14px]')
           .children(
-            h.span.class('shrink-0 opacity-70').children(fact.label),
+            h.span.class('shrink-0 opacity-70').children(told(fact.label)),
             h.span
               .class('min-w-0 flex-1 text-right [overflow-wrap:anywhere]')
               .children(
                 ...emojiText(
-                  fact.date === true ? moment(fact.value) : fact.value,
+                  fact.date === true
+                    ? moment(fact.value)
+                    : valueOf(fact.label, fact.value),
                   h,
                 ),
               ),
@@ -347,7 +367,7 @@ const cardView = (
         ? null
         : h.span
             .class('tg-card-locked text-[14px] opacity-80')
-            .children(card.locked),
+            .children(told(card.locked)),
       go === undefined
         ? null
         : h.button

@@ -68,26 +68,26 @@ pub(crate) async fn desktop_lock_state(
     not(any(target_os = "linux", feature = "mock-network")),
     allow(dead_code)
 )]
-pub(crate) fn words<'a>(opens: &str, title: &'a str, line: &'a str) -> (&'a str, &'a str) {
+pub(crate) fn words(opens: &str, title: &str, line: &str) -> (String, String) {
     said(state(|state| *state), opens, title, line)
 }
 
-fn said<'a>(state: State, opens: &str, title: &'a str, line: &'a str) -> (&'a str, &'a str) {
+fn said(state: State, opens: &str, title: &str, line: &str) -> (String, String) {
     if state.hides && state.locked {
         bare(opens)
     } else {
-        (title, line)
+        (title.to_owned(), line.to_owned())
     }
 }
 
 /// That something came, and not from whom.
-pub(crate) fn bare(opens: &str) -> (&'static str, &'static str) {
+pub(crate) fn bare(opens: &str) -> (String, String) {
     let line = if opens.starts_with("reminder:") {
         "Reminder"
     } else {
         "New message"
     };
-    ("CRM Chat", line)
+    ("CRM Chat".to_owned(), crate::language::say(line))
 }
 
 #[cfg(test)]
@@ -96,11 +96,12 @@ mod tests {
 
     #[test]
     fn a_locked_app_names_nobody() {
+        let told = |title: &str, line: &str| (title.to_owned(), line.to_owned());
         let say = |hides, locked, opens| said(State { hides, locked }, opens, "Ann", "Hello");
-        assert_eq!(say(true, true, "a:1"), ("CRM Chat", "New message"));
-        assert_eq!(say(true, true, "reminder:3"), ("CRM Chat", "Reminder"));
+        assert_eq!(say(true, true, "a:1"), told("CRM Chat", "New message"));
+        assert_eq!(say(true, true, "reminder:3"), told("CRM Chat", "Reminder"));
         // Open, or the person chose to see them.
-        assert_eq!(say(true, false, "a:1"), ("Ann", "Hello"));
-        assert_eq!(say(false, true, "a:1"), ("Ann", "Hello"));
+        assert_eq!(say(true, false, "a:1"), told("Ann", "Hello"));
+        assert_eq!(say(false, true, "a:1"), told("Ann", "Hello"));
     }
 }

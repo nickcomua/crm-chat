@@ -414,6 +414,8 @@ fn notice_of(account: &str, me: &str, chats: &[Chat], payload: &str) -> Option<N
             date,
             sender,
             text: push.message,
+            // Instagram's words, or the sender's: the push does not say which.
+            label: false,
             silent: false,
         }],
     })

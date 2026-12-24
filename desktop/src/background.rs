@@ -401,7 +401,7 @@ mod tray {
         fn title(&self) -> String {
             match self.waiting {
                 0 => "CRM Chat".into(),
-                count => format!("CRM Chat ({count} unread)"),
+                count => format!("CRM Chat ({count} {})", crate::language::say("unread")),
             }
         }
 
@@ -416,13 +416,13 @@ mod tray {
         fn menu(&self) -> Vec<MenuItem<Self>> {
             vec![
                 StandardItem {
-                    label: "Open".into(),
+                    label: crate::language::say("Open"),
                     activate: Box::new(|tray: &mut Self| super::open(&tray.app)),
                     ..Default::default()
                 }
                 .into(),
                 StandardItem {
-                    label: "Quit".into(),
+                    label: crate::language::say("Quit"),
                     activate: Box::new(|tray: &mut Self| super::quit(&tray.app)),
                     ..Default::default()
                 }

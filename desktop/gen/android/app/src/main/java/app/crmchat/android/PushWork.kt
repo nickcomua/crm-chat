@@ -46,7 +46,7 @@ class PushWork : Service() {
     Notices.channels(this)
     val notification: Notification = NotificationCompat.Builder(this, Notices.WORK_CHANNEL)
       .setSmallIcon(R.drawable.ic_notification)
-      .setContentTitle("Checking for messages")
+      .setContentTitle(Words.say(this, "Checking for messages"))
       .setPriority(NotificationCompat.PRIORITY_MIN)
       .setSilent(true)
       .build()
@@ -234,7 +234,7 @@ class PushWork : Service() {
               Notices.cancel(app, instance, group)
             } else {
               Log.e(Pushes.LOG_TAG, "crm-chat: the $network reply was not sent: $error")
-              Notices.failed(app, instance, group, "Could not send your reply")
+              Notices.failed(app, instance, group, Words.say(app, "Could not send your reply"))
             }
             if (telegram) {
               Notices.show(app, TelegramPush.notices(), network)

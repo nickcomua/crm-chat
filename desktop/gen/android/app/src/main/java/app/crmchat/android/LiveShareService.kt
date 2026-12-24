@@ -94,13 +94,13 @@ class LiveShareService : Service(), LocationListener {
     )
     val notification = NotificationCompat.Builder(this, CHANNEL)
       .setSmallIcon(R.drawable.ic_notification)
-      .setContentTitle("Sharing your live location")
-      .setContentText("Until its time ends, or you stop it")
+      .setContentTitle(Words.say(this, "Sharing your live location"))
+      .setContentText(Words.say(this, "Until its time ends, or you stop it"))
       .setContentIntent(open)
       .setOngoing(true)
       .setSilent(true)
       .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-      .addAction(0, "Stop sharing", stop)
+      .addAction(0, Words.say(this, "Stop sharing"), stop)
       .build()
     val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
@@ -311,7 +311,7 @@ class LiveShareService : Service(), LocationListener {
     private fun channel(context: Context) {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(
-          NotificationChannel(CHANNEL, "Live location", NotificationManager.IMPORTANCE_LOW),
+          NotificationChannel(CHANNEL, Words.say(context, "Live location"), NotificationManager.IMPORTANCE_LOW),
         )
       }
     }

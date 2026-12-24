@@ -753,12 +753,13 @@ async fn notice_group(
     };
     let mut notices = Vec::new();
     for notification in notifications {
-        let (sender, text) = notice_text(client_id, notification.r#type).await;
+        let (sender, (text, label)) = notice_text(client_id, notification.r#type).await;
         notices.push(Notice {
             id: notification.id,
             date: notification.date,
             sender,
             text,
+            label,
             silent: notification.is_silent,
         });
     }
@@ -772,8 +773,11 @@ async fn notice_group(
     }
 }
 
+/// A text, and whether it is this app's own words.
+type Said = (String, bool);
+
 /// Who a notification is from and what it says.
-async fn notice_text(client_id: i32, kind: NotificationType) -> (String, String) {
+async fn notice_text(client_id: i32, kind: NotificationType) -> (String, Said) {
     match kind {
         NotificationType::NewMessage(new) => {
             let sender = sender_name(client_id, &new.message.sender_id).await;
@@ -781,28 +785,29 @@ async fn notice_text(client_id: i32, kind: NotificationType) -> (String, String)
             if new.show_preview && told[0].service.is_some() {
                 crate::enrich::enrich(&mut told, new.message.chat_id, client_id).await;
                 let [line] = told;
-                return (String::new(), line.text);
+                return (String::new(), (line.text, true));
             }
             let text = if new.show_preview {
-                crate::rich::preview_text(new.message.content)
+                let label = crate::is_label(&new.message.content);
+                (crate::rich::preview_text(new.message.content), label)
             } else {
-                String::new()
+                Said::default()
             };
             (sender, or_new_message(text))
         }
         NotificationType::NewPushMessage(push) => {
             (push.sender_name, or_new_message(push_text(push.content)))
         }
-        NotificationType::NewSecretChat => (String::new(), "Secret chat".into()),
-        NotificationType::NewCall(_) => (String::new(), "Call".into()),
+        NotificationType::NewSecretChat => (String::new(), ("Secret chat".into(), true)),
+        NotificationType::NewCall(_) => (String::new(), ("Call".into(), true)),
     }
 }
 
-fn or_new_message(text: String) -> String {
-    if text.trim().is_empty() {
-        "New message".into()
+fn or_new_message(said: Said) -> Said {
+    if said.0.trim().is_empty() {
+        ("New message".into(), true)
     } else {
-        text
+        said
     }
 }
 
@@ -823,29 +828,30 @@ async fn sender_name(client_id: i32, sender: &MessageSender) -> String {
 
 /// A push's text before TDLib has the message itself: the words the chat
 /// list uses for each kind.
-fn push_text(content: PushMessageContent) -> String {
+fn push_text(content: PushMessageContent) -> Said {
     let labelled = |caption: String, label: &str| {
         if caption.trim().is_empty() {
-            label.to_owned()
+            (label.to_owned(), true)
         } else {
-            caption
+            (caption, false)
         }
     };
+    let own = |label: &str| (label.to_owned(), true);
     match content {
-        PushMessageContent::Text(text) => text.text,
+        PushMessageContent::Text(text) => (text.text, false),
         PushMessageContent::Photo(photo) => labelled(photo.caption, "Photo"),
         PushMessageContent::Video(video) => labelled(video.caption, "Video"),
         PushMessageContent::Animation(gif) => labelled(gif.caption, "GIF"),
-        PushMessageContent::Document(_) => "File".into(),
+        PushMessageContent::Document(_) => own("File"),
         PushMessageContent::Sticker(sticker) => labelled(sticker.emoji, "Sticker"),
-        PushMessageContent::VoiceNote(_) => "Voice message".into(),
-        PushMessageContent::VideoNote(_) => "Video message".into(),
-        PushMessageContent::Audio(_) => "Audio file".into(),
-        PushMessageContent::Contact(_) => "Contact".into(),
-        PushMessageContent::Location(_) => "Location".into(),
+        PushMessageContent::VoiceNote(_) => own("Voice message"),
+        PushMessageContent::VideoNote(_) => own("Video message"),
+        PushMessageContent::Audio(_) => own("Audio file"),
+        PushMessageContent::Contact(_) => own("Contact"),
+        PushMessageContent::Location(_) => own("Location"),
         PushMessageContent::Poll(poll) => labelled(poll.question, "Poll"),
-        PushMessageContent::MediaAlbum(_) => "Album".into(),
-        _ => String::new(),
+        PushMessageContent::MediaAlbum(_) => own("Album"),
+        _ => Said::default(),
     }
 }
 

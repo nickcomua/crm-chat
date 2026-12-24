@@ -120,6 +120,10 @@ pub struct Notice {
     pub date: i32,
     pub sender: String,
     pub text: String,
+    /// `text` is this app's own words in English ("Photo"), as
+    /// `Message::label`: the shell says it in the person's language.
+    #[serde(skip)]
+    pub label: bool,
     /// Sound and vibration are off for it.
     pub silent: bool,
 }

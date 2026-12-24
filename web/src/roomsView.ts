@@ -65,7 +65,7 @@ import type {
   RoomView,
 } from './roomsSchema'
 import { opensTopics } from './topics'
-import { english, t, tCount } from './words'
+import { english, t, tCount, told, toldDeed } from './words'
 
 type H = Html.H<Message>
 type Child = View.Input<Message>
@@ -793,7 +793,7 @@ const logView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
               .class('font-medium')
               .children(...emojiText(action.who.name, h)),
             ' ',
-            ...emojiText(action.text, h),
+            ...emojiText(toldDeed(action.text), h),
             h.span
               .class('block text-[13px] text-tg-muted')
               .children(day(action.date)),
@@ -1455,6 +1455,14 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
         )
 }
 
+/** "Monday: all day", as the core writes it. */
+const openHours = (line: string): string => {
+  const [, day, open] = /^(\w+): (.*)$/u.exec(line) ?? []
+  return day === undefined || open === undefined
+    ? told(line)
+    : `${told(day)}: ${told(open)}`
+}
+
 /** What a business says of itself, under its about. */
 export const shopFacts = (
   shop: Shop | undefined,
@@ -1465,7 +1473,7 @@ export const shopFacts = (
     : [
         [t('About the business'), shop.about === bio.trim() ? '' : shop.about],
         [t('Address'), shop.address],
-        [t('Opening hours'), shop.hours.join('\n')],
+        [t('Opening hours'), shop.hours.map(openHours).join('\n')],
         [t('Email'), shop.email],
         [t('Website'), shop.websites.join('\n')],
         [t('Catalogue'), shop.catalogue],

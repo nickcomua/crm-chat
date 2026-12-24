@@ -1,9 +1,11 @@
 /** Choosing the app's own language, in Settings. The words are words.ts's. */
 import * as Effect from 'effect/Effect'
-import { Command, type Component } from 'effect/ui'
+import * as Stream from 'effect/Stream'
+import { Command, type Component, Subscription } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { Language } from './languageSchema'
+import { tellLanguage } from './languageTold'
 import type { Model, Settings } from './main'
 import { Message } from './message'
 import { panelHint, panelSelect } from './panelParts'
@@ -38,6 +40,24 @@ export const languageUpdates = (steps: {
     $.evolve({ notice: t('This language could not be loaded.') }),
 })
 
+/** Notifications, and the tray, speak it too. */
+export const languageSubscriptions = (model: Model) => {
+  const language = model.settings.language ?? 'en'
+  return model.fixturePreview
+    ? []
+    : [
+        Subscription.make('language-told', language, () =>
+          Stream.fromEffect(
+            Effect.promise(() =>
+              tellLanguage(language).catch((error: unknown) => {
+                console.error('notifications: language not told', error)
+              }),
+            ).pipe(Effect.as(Message.CompletedQuietly())),
+          ),
+        ),
+      ]
+}
+
 /** Each in its own words: who cannot read the app finds theirs. */
 const names: Readonly<Record<Language, string>> = {
   en: 'English',
@@ -69,7 +89,7 @@ export const languageSettings = (model: Model, h: Html.H<Message>) => {
         ? null
         : panelHint(
             t(
-              'Only a part of the app is in this language yet; the rest is in English.',
+              'A machine made this translation; nobody who speaks the language has read it yet.',
             ),
             h,
           ),
