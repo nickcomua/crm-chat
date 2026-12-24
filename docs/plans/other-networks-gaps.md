@@ -227,25 +227,25 @@ Our own client with a normal user's login. See the section on risk below.
 | D2 | Link cards and bots' cards | Shown | Done [N]: both; a video plays on the site it is from (not checked live) | in the message already | existing preview; cards from [T2] | M | none | A |
 | D3 | Lines such as "Ann joined", "pinned a message", "missed call" | Grey lines | Done [N] (someone leaving a group checked live; the other lines not) | in the message already | new: service lines, [L] | S | none | A |
 | D4 | Who is online, own status | Dots, "playing…", custom text | Done [N]: dots and own status, custom text and what someone plays included (checked live, but for what someone plays) | the connection sends it | `OnlineStatus` | M | low if only for what is on screen | A |
-| D5 | Search | In a chat or server, by person, kind, date | Done [G2] by words and by person, on Enter: a chat, a server from inside it, every DM at once. Checked live in the chat, in a group and across the DMs; not in a server. Discord indexes a new message late, by half a minute or more. By kind and date: no | site: `messages/search` | `Search`, [T2] | M | one search per press of Enter, not per letter | A |
+| D5 | Search | In a chat or server, by person, kind, date | Done [G2] by words and by person, on Enter: a chat, a server from inside it, every DM at once. Checked live in the chat, in a group and across the DMs, and in a server of our own. Discord indexes a new message late, by half a minute or more. By kind and date: no | site: `messages/search` | `Search`, [T2] | M | one search per press of Enter, not per letter | A |
 | D6 | Jump to an old message | Yes | Done [G2] with D5 (not checked live) | documented: messages around an id | `Jump` | S | low | A |
-| D7 | Mute a server or a channel, for a time | Yes, and "only mentions" | Done [N]: servers, channels and chats, for a time, only mentions (checked live for a chat and a group DM; not for a server) | site | `Mute`, extended | M | low | A |
+| D7 | Mute a server or a channel, for a time | Yes, and "only mentions" | Done [N]: servers, channels and chats, for a time, only mentions (checked live for a chat and a group DM, and for a server of our own set to mentions only with one channel set to everything; not muting it) | site | `Mute`, extended | M | low | A |
 | D8 | All server emoji, who reacted | Full picker, names | Done [N]: both; emoji of other servers only as Nitro allows (who reacted checked live; server emoji not: no shared server) | site: reactions list | `CustomEmojis`, [T1] | M | low | B |
 | D9 | "@" suggestions | Yes | Done [N]: those already seen (checked live in a group DM) | those already seen: ours; others: a search on the connection | [T1] | M | reading many members raises risk: seen ones only | B |
 | D10 | Bots: buttons and slash commands | Yes | Done [N]: buttons, menus with one choice, commands typed after `/`. Not: forms a bot opens, files or channels in a command, menus for several choices or for people (mock only, see below) | site: `interactions` | bot buttons from [T2]; commands new | M buttons, L commands | middle: exact form is checked | B |
 | D11 | Voice channels and calls | The heart of Discord | None | protocol, encrypted end to end; no library checked | new: calls | L | middle to high: one more thing that must match | A |
 | D12 | Notifications while the app is closed | Phone push | Not possible as far as found: the site's scripts name device endpoints only and no web push, and the phone's push needs Discord's own sender | site registers devices; the rest unknown | `pushes` | M | middle | A |
-| D13 | Pins in servers, moderators' delete | By right | Done [N], shown by right (not checked live: no shared server) | same calls as now, with a check of rights | `MessagePins`, `Deletes` | S | low | C |
+| D13 | Pins in servers, moderators' delete | By right | Done [N], shown by right (checked live in a server of our own, 2026-12-24) | same calls as now, with a check of rights | `MessagePins`, `Deletes` | S | low | C |
 | D14 | Silent message | `@silent` | Done [N] (checked live) | documented flag | `silent` | S | low | C |
 | D15 | GIF panel | Search, favourites | Done [N]: search, trending and favourites (search and sending checked live) | site: `gifs/search`, `gifs/trending` | [T1] | M | low | B |
-| D16 | Start a thread or a forum post | Yes | Done [N] (not checked live: no shared server) | documented | `Forums` | S | low | B |
-| D17 | Server members, roles, own nickname | A side list | Done [N]: own nickname; members with their highest role, silence, remove, ban, the audit log; slow mode and what a channel refuses, from the channel's row. The whole list only for who may manage the server, others see those this app has seen write. Giving roles: no (not checked live: no shared server) | site and connection | [L] | M | middle: member lists are what scrapers read | C |
-| D18 | Join, leave, make and run a server | By invite | Done [N]: joining and leaving; making a server with a picture, its text, forum and voice channels (voice without calls) and categories, renaming and deleting a channel, invites (make, list, end), deleting an own server. Not: servers with questions or rules to accept first, friends' invites. A server, a group DM and a category are renamed too (tests only) | site: `invites` | `Joining` | S | **high to join** (often asks for a captcha), low to leave | C |
+| D16 | Start a thread or a forum post | Yes | Done [N] (checked live in a server of our own, 2026-12-24) | documented | `Forums` | S | low | B |
+| D17 | Server members, roles, own nickname | A side list | Done [N]: own nickname; members with their highest role, silence, remove, ban, the audit log; slow mode and what a channel refuses, from the channel's row. The whole list only for who may manage the server, others see those this app has seen write. Giving roles: no (own nickname, slow mode, a closed channel and the audit log checked live in a server of our own, 2026-12-24; silence, remove and ban not) | site and connection | [L] | M | middle: member lists are what scrapers read | C |
+| D18 | Join, leave, make and run a server | By invite | Done [N]: joining and leaving; making a server with a picture, its text, forum and voice channels (voice without calls) and categories, renaming and deleting a channel, invites (make, list, end), deleting an own server (checked live 2026-12-24, but not leaving, the picture and voice channels). Not: servers with questions or rules to accept first, friends' invites. A server, a group DM and a category are renamed too (tests only) | site: `invites` | `Joining` | S | **high to join** (often asks for a captcha), low to leave | C |
 | D19 | Message requests | A separate folder | Done [N] (mock only, see below) | site: message requests | `Requests` | S | low | C |
 | D20 | Inbox of mentions, saved messages | Both | Done [N]: both (both checked live, mentions in a group DM) | site: `mentions`, `saved-messages` | `SavedMessages`, new | S | low | C |
 | D21 | Own name and picture, devices, blocked people | Yes | Done [N]. Changing the username: no. A login can be ended only where Discord said which one is this one (devices, name, pictures and the list of the blocked checked live; ending a login not) | site: `auth/sessions` and others | `OwnPhotos`, [T3] | M | middle: changes to an account may ask for the password | C |
 | D22 | Scheduled messages | In the site's scripts, listed as a Nitro extra | The app's own Send later [N], which needs the app running. Discord's own: no, its form is unknown and it is a Nitro extra (not checked live) | site: `scheduled-messages` | `Scheduling` | S | low | C |
-| D23 | Notes on people, server events | Yes | Done [N]: both; events are listed, marked and planned, at a place outside Discord only (not checked live) | site | new | S each | low | D |
+| D23 | Notes on people, server events | Yes | Done [N]: both; events are listed, marked and planned, at a place outside Discord only (planning an event and coming to it checked live in a server of our own, 2026-12-24; notes not) | site | new | S each | low | D |
 
 ### Discord: what could not be built
 
@@ -261,7 +261,7 @@ Our own client with a normal user's login. See the section on risk below.
 - **D18, joining:** a server that asks questions, or has rules to accept
   after joining, is joined in Discord's own app.
 - **D18, making a server:** the form is the site's "Create My Own" template,
-  read from its public scripts and not tried live yet. Renaming a channel, a
+  read from its public scripts; it worked live on 2026-12-24. Renaming a channel, a
   category or a server sends its new name only, where the site's settings send every field again.
 
 ### Discord: what raises the risk
@@ -336,8 +336,10 @@ the mentions with a number. So here:
   DM of more than 100 unread messages an older mention is not found.
 
 A channel opens at its first unread message, as a DM does. This is proven
-against the pretended server and on the mock; no server is shared for a live
-check.
+against the pretended server, on the mock and live, 2026-12-24. A channel whose
+newest unread message was deleted is read to its end: seen live in a server only,
+not in a DM or a group DM. One with only this account's own messages left stays
+unread.
 
 ### Discord: on the mock only
 
