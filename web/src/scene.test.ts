@@ -20,6 +20,7 @@ import {
 import { RecordButton } from './recordButton'
 import { settleStartLoads } from './startLoads'
 import { AuthResult } from './telegram'
+import { WatchThread } from './threadWatch'
 
 const nth = (locator: Locator.Locator, index: number): Locator.Locator =>
   Locator.make(`${locator.description}[${index}]`, root => {
@@ -129,6 +130,7 @@ test('opening a chat loads its message history', () => {
           ],
         }),
       )
+      .expectMount(WatchThread({ first: '#0' }))
       .expect(HtmlLocator.role('region', { name: 'Open chat' }))
       .toHaveText(/See you at the station\./)
     expect(

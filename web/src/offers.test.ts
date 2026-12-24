@@ -17,6 +17,7 @@ import type { Network } from './networks'
 import { LoadGroupMembers } from './people'
 import { profileTabs } from './profileView'
 import { RecordButton } from './recordButton'
+import { WatchThread } from './threadWatch'
 
 const bob = { id: 'user:9', name: 'Bob' }
 const team = { id: 'a:2', title: 'Team', kind: 'Group' } as const
@@ -65,6 +66,7 @@ const shown = (model: Model) =>
     return scene
       .given(model)
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
   })

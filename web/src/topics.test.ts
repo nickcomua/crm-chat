@@ -20,6 +20,7 @@ import {
 } from './main'
 import { RecordButton } from './recordButton'
 import { shownAfter } from './rowsOnScreen'
+import { WatchThread } from './threadWatch'
 import type { ForumTopic } from './topicSchema'
 import {
   LoadTopic,
@@ -582,6 +583,7 @@ test('a topic shows its name over the forum, and a post its comments bar', () =>
     const s = yield* HtmlScene.make(App, {})
     s.given(channelOpen)
       .expectMount(SwipeGestures({ back: true, reply: false }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expect(HtmlLocator.role('button', { name: '2 comments' }))
       .toExist()
       .expect(HtmlLocator.role('button', { name: 'Leave a comment' }))
@@ -612,6 +614,7 @@ test('a post counts the comments its opened thread knows of, before Telegram res
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: false }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expect(HtmlLocator.role('button', { name: '1 comment' }))
       .toExist()
       .expect(HtmlLocator.role('button', { name: 'Leave a comment' }))
@@ -646,6 +649,7 @@ test('a post counts the comments its opened thread shows, the post at its top as
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: false }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expect(HtmlLocator.role('button', { name: '2 comments' }))
       .toHaveCount(2)
   }).pipe(Effect.scoped, Effect.runSync)
@@ -667,6 +671,7 @@ test("a topic's header names it under its forum, with Back to the topics", () =>
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '4194304' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('button', { name: 'Chat info' }))
@@ -752,7 +757,7 @@ test('a topic as the network half sends it keeps how far it is read, and that it
     readOutbox: '0',
     muted: false,
   }
-  const read = Schema.decodeUnknownSync(TdTopic)(sent)
+  const read = Schema.decodeSync(TdTopic)(sent)
   expect(topicFrom(read)).toMatchObject({
     unread: 100,
     unreadAtLeast: true,

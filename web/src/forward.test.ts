@@ -14,6 +14,7 @@ import { ForwardAcross, WatchForward } from './forward'
 import { SwipeGestures } from './gestures'
 import { App, Message, type Model, initialModel } from './main'
 import { RecordButton } from './recordButton'
+import { WatchThread } from './threadWatch'
 
 const line = (id: string, text: string): ChatLine => ({
   id,
@@ -280,6 +281,7 @@ test('a forward that does not say whose it was is marked so, with nowhere to go'
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '5' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(Locator.text('Forwarded', { exact: true }))

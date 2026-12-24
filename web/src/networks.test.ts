@@ -41,6 +41,7 @@ import { RecordButton } from './recordButton'
 import { SLACK_APP_PAGE } from './slackLogin'
 import type { Account, AuthResult } from './telegram'
 import { isRead } from './threadView'
+import { WatchThread } from './threadWatch'
 
 const nth = (locator: Locator.Locator, index: number): Locator.Locator =>
   Locator.make(`${locator.description}[${index}]`, root => {
@@ -221,6 +222,7 @@ describe('a message its network refused', () => {
       const s = yield* HtmlScene.make(App, {})
       s.given(refused('TikTok wants you to verify this account', true))
         .expectMount(SwipeGestures({ back: true, reply: true }))
+        .expectMount(WatchThread({ first: '1700000000001000' }))
         .expectMount(EmojiField({ text: '' }))
         .expect(HtmlLocator.role('alert'))
         .toHaveText(/Not sent: TikTok wants you to verify this account\./)
@@ -234,6 +236,7 @@ describe('a message its network refused', () => {
       const s = yield* HtmlScene.make(App, {})
       s.given(refused('TikTok has blocked this account', false))
         .expectMount(SwipeGestures({ back: true, reply: true }))
+        .expectMount(WatchThread({ first: '1700000000001000' }))
         .expectMount(EmojiField({ text: '' }))
         .expect(HtmlLocator.role('alert'))
         .toHaveText(/Not sent: TikTok has blocked this account\./)
@@ -349,6 +352,7 @@ describe('one chat list for every network', () => {
       s.given(both)
         .click(nth(rows, 2))
         .expectMount(SwipeGestures({ back: true, reply: true }))
+        .expectMount(WatchThread({ first: 'wa:2/1' }))
         .expectMount(EmojiField({ text: '' }))
         // WhatsApp has voice messages: the record button is there.
         .expectMount(RecordButton({}))
@@ -389,6 +393,7 @@ describe('one chat list for every network', () => {
             }),
           )
           .expectMount(SwipeGestures({ back: true, reply: true }))
+          .expectMount(WatchThread({ first: 'wa:1/1' }))
           .expectMount(EmojiField({ text: '' }))
           .expect(HtmlLocator.role('button', { name: 'Chat menu' }))
         if (there) {
@@ -406,6 +411,7 @@ describe('one chat list for every network', () => {
       s.given(both)
         .click(nth(rows, 1))
         .expectMount(SwipeGestures({ back: true, reply: true }))
+        .expectMount(WatchThread({ first: 'tg:1/1' }))
         .expectMount(EmojiField({ text: '' }))
         .expectMount(RecordButton({}))
         .resolve(LoadPresence, Message.CompletedQuietly())
@@ -812,6 +818,7 @@ describe('Add account', () => {
         .expect(HtmlLocator.role('button', { name: /view once/ }))
         .toBeAbsent()
         .expectMount(SwipeGestures({ back: true, reply: true }))
+        .expectMount(WatchThread({ first: 'm' }))
         .expectMount(EmojiField({ text: '' }))
         .expectMount(RecordButton({}))
     }).pipe(Effect.scoped, Effect.runSync)

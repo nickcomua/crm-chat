@@ -37,6 +37,7 @@ import {
   sendOptionsArg,
 } from './sendOptions'
 import { lineFrom, showable } from './telegram'
+import { WatchThread } from './threadWatch'
 
 const quiet = Message.CompletedQuietly()
 
@@ -489,6 +490,7 @@ test('a right click on Send opens its menu; the header shows Scheduled messages'
     const s = yield* HtmlScene.make(App, {})
     s.given(openAnn('hello', { scheduled: true }))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: 'hello' }))
       .fire(HtmlLocator.role('button', { name: 'Send' }), 'contextmenu', {
         x: 300,
@@ -568,6 +570,7 @@ test('with nothing typed the record button shows, and no Send menu', () => {
     const s = yield* HtmlScene.make(App, {})
     s.given(openAnn(''))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('button', { name: 'Send' }))

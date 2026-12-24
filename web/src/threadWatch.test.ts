@@ -18,8 +18,7 @@ const thread = (count: number) => {
   let heard = 0
   let missing = 0
   const asked: Array<number> = []
-  const at = (y: number, height: number) =>
-    ({ top: y, bottom: y + height, height }) as DOMRect
+  const at = (y: number, height: number) => new DOMRect(0, y, 100, height)
   const draw = () => {
     const from = Math.max(0, Math.floor(heard / ROW) - AHEAD)
     const to = Math.min(rows, Math.ceil((heard + HEIGHT) / ROW) + AHEAD)

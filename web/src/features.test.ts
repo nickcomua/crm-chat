@@ -81,6 +81,7 @@ import { PlayRoundVideo } from './roundVideo'
 import { LoadShelf } from './stickerShelf'
 import { ForwardTarget } from './telegram'
 import { albumLayout, heldRows, rowsOf } from './threadView'
+import { WatchThread } from './threadWatch'
 import { RecordVideo } from './videoRecorder'
 import { LoadVideoSizes, StreamFile } from './videoSizes'
 import { ViewerVideo } from './viewerVideo'
@@ -240,6 +241,7 @@ test('the message field keeps its node while bars come and go', () => {
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
     // The reply bar comes with a swipe, and goes with the send.
@@ -359,6 +361,7 @@ test('scrolled up, buttons go to the first message and back to the newest', () =
     const s = yield* HtmlScene.make(App, {})
     s.given(openAnn)
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       // At the newest message nothing floats over the thread.
@@ -574,6 +577,7 @@ test('the delete dialog names the other files that go', () => {
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('dialog', { name: 'Delete message' }))
@@ -903,6 +907,7 @@ test('"Forwarded from" asks the client where it goes; a hidden account says so',
     const s = yield* HtmlScene.make(App, {})
     s.given(withForwards)
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(goToOriginal('News'))
@@ -1278,6 +1283,7 @@ test('an expired message says so quietly, and can be deleted here', () => {
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('region', { name: 'Open chat' }))
@@ -1519,6 +1525,7 @@ test('the desktop app saves a document of any size to Downloads, with its progre
       })
       s.given(bigDocument)
         .expectMount(SwipeGestures({ back: true, reply: true }))
+        .expectMount(WatchThread({ first: '1048576' }))
         .expectMount(EmojiField({ text: '' }))
         .expectMount(RecordButton({}))
         .expect(HtmlLocator.role('progressbar'))
@@ -1532,6 +1539,7 @@ test('the desktop app saves a document of any size to Downloads, with its progre
           }),
         )
         .expectMount(SwipeGestures({ back: true, reply: true }))
+        .expectMount(WatchThread({ first: '1048576' }))
         .expectMount(EmojiField({ text: '' }))
         .expectMount(RecordButton({}))
         .expect(HtmlLocator.role('progressbar', { name: 'Downloading' }))
@@ -1741,6 +1749,7 @@ test('a message shows its reply, author, reactions and menu', () => {
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('region', { name: 'Open chat' }))
@@ -1805,6 +1814,7 @@ test('formatting, links, spoilers and emoji show as Telegram shows them', () => 
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(Locator.tag('strong'))
@@ -1838,6 +1848,7 @@ test("the emoji panel has all of Apple's emoji by section, and the ones used las
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('tab', { name: 'Smileys & People' }))
@@ -2112,6 +2123,7 @@ test('the viewer plays a video in its own player, and stops the voice playing', 
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '11534336' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expectMount(
@@ -2167,6 +2179,7 @@ test('the viewer says a video that could not be loaded does not play, and its Sa
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '11534336' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(Locator.inside(viewer, HtmlLocator.role('alert')))
@@ -2319,6 +2332,7 @@ test('a round video full screen goes on from its circle, its controls under it',
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '22020096' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       // The thread's circle shows its still while the viewer has it: one
@@ -2414,6 +2428,7 @@ test("Esc closes a message's menu, and never the open chat itself", () => {
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('button', { name: 'Close menu' }))
@@ -2445,6 +2460,7 @@ test('Esc closes an open profile', () => {
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('complementary', { name: 'Profile' }))
@@ -2475,6 +2491,7 @@ test('messages this account sent show a spinner, a check, then two', () => {
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '2097152' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('img', { name: 'Read' }))
@@ -2510,6 +2527,7 @@ test("the player bar shows what plays, as Telegram's", () => {
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '11534336' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expectMount(
@@ -2626,6 +2644,7 @@ test('a GIF in the profile shows its still, or its first frame where it has none
     const s = yield* HtmlScene.make(App, {})
     s.given(story.model)
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(Locator.attr('src', 'blob:42'))
@@ -2642,6 +2661,7 @@ test("a chat's avatar opens its profile, with its shared media by tab", () => {
     const s = yield* HtmlScene.make(App, {})
     s.given(openAnn)
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .click(HtmlLocator.role('button', { name: 'Chat info' }))
@@ -2901,6 +2921,7 @@ test('the media viewer opens over a chat, and Escape closes it', () => {
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       // A photo zooms in the viewer, not the page.
@@ -3474,6 +3495,7 @@ test("the chat's menu has Go to first message", () => {
     const s = yield* HtmlScene.make(App, {})
     s.given(annLater)
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '5242880' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .click(HtmlLocator.role('button', { name: 'Chat menu' }))
@@ -3509,6 +3531,7 @@ test('the popup shows how many messages loaded, of about how many, and cancels',
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '5242880' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(popup)
@@ -3780,6 +3803,7 @@ test('the record button shows its mode, and a round video records in a circle', 
     const s = yield* HtmlScene.make(App, {})
     s.given(UiStruct.evolve(openAnn, { recordMode: 'Video' }))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('button', { name: 'Record video message' }))
@@ -3803,6 +3827,7 @@ test('the record button shows its mode, and a round video records in a circle', 
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(RecordVideo({ send: false, front: true }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('img', { name: 'Camera' }))
