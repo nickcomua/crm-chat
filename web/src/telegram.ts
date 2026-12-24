@@ -349,6 +349,7 @@ export const desktopFailure = (error: unknown): string => {
 export const TdMessage = Schema.Struct({
   id: Schema.String,
   text: Schema.String,
+  label: Schema.optional(Schema.Boolean),
   typed: Schema.optional(Schema.String),
   entities: Schema.optional(Schema.Array(Entity)),
   bigEmoji: Schema.optional(BigEmoji),
@@ -401,6 +402,9 @@ export const lineFrom = (message: TdMessage): ChatLine => ({
   id: message.id,
   date: message.date,
   text: message.media === undefined ? message.text : message.media.caption,
+  ...(message.label === true && message.media === undefined
+    ? { label: true }
+    : {}),
   ...(message.typed === undefined ? {} : { typed: message.typed }),
   ...(message.entities === undefined || message.entities.length === 0
     ? {}
@@ -2296,6 +2300,8 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
       id: value['id'],
       time: clockTime(value['date']),
       preview: value['text'],
+      // Said also when it is not, over what an older row said.
+      label: value['label'] === true ? true : undefined,
       unread: value['unread'],
       ...(value['unreadAtLeast'] === true ? { unreadAtLeast: true } : {}),
       receipt:

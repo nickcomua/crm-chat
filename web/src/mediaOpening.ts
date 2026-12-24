@@ -1,5 +1,6 @@
 import { onWebKitGtk } from './webKitGtk'
 import { fileOfStream } from './webStream'
+import { t } from './words'
 
 /*
  * Opening, playing and closing media files in the Linux app. WebKitGTK
@@ -121,7 +122,7 @@ export const opened = (
     }
     const onOpen = () => settle(resolve)
     const onError = () =>
-      settle(() => reject(new Error('The file did not open.')))
+      settle(() => reject(new Error(t('The file did not open.'))))
     media.addEventListener(until, onOpen)
     media.addEventListener('error', onError)
   })

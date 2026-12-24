@@ -2297,6 +2297,10 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
         .as_ref()
         .and_then(|last| threads::thread_name(last.topic_id.as_ref()))
         .filter(|_| forum);
+    let label = chat
+        .last_message
+        .as_ref()
+        .is_some_and(|last| is_label(&last.content));
     let (text, date, receipt) = match chat.last_message {
         Some(last) => {
             let receipt = receipt(last.is_outgoing, last.id, chat.last_read_outbox_message_id);
@@ -2313,6 +2317,7 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
     ChatPreview {
         id: format!("{account_id}:{}", chat.id),
         text,
+        label,
         by: None,
         date,
         unread: chat.unread_count.max(0),
@@ -2431,6 +2436,7 @@ fn message_from_td(message: types::Message) -> Message {
                     .or_else(|| reply.content.clone().map(rich::preview_text))
                     .unwrap_or_default(),
                 // Telegram itself quotes the whole of a message from elsewhere.
+                label: reply.quote.is_none() && reply.content.as_ref().is_some_and(is_label),
                 quoted: reply
                     .quote
                     .as_ref()
@@ -2447,6 +2453,7 @@ fn message_from_td(message: types::Message) -> Message {
                 chat_id: String::new(),
                 sender: String::new(),
                 text: DELETED_REPLY.to_owned(),
+                label: true,
                 quoted: false,
             })
         }
@@ -2456,6 +2463,7 @@ fn message_from_td(message: types::Message) -> Message {
             chat_id: String::new(),
             sender: String::new(),
             text: STORY_REPLY.to_owned(),
+            label: true,
             quoted: false,
         }),
         _ => None,
@@ -2509,6 +2517,7 @@ fn message_from_td(message: types::Message) -> Message {
         entities: rich::content_entities(&message.content),
         typed: None,
         big_emoji: rich::big_emoji(&message.content),
+        label: is_label(&message.content),
         text: content_text(message.content),
         outgoing: message.is_outgoing,
         date: message.date,
@@ -2646,6 +2655,27 @@ fn content_text(content: MessageContent) -> String {
                 .to_owned(),
             label => label,
         },
+    }
+}
+
+/// Whether [`content_text`] says what a message is, as nobody wrote anything
+/// in it.
+fn is_label(content: &MessageContent) -> bool {
+    let empty = |text: &str| text.trim().is_empty();
+    match content {
+        MessageContent::MessageText(_) | MessageContent::MessageAnimatedEmoji(_) => false,
+        MessageContent::MessagePhoto(photo) => empty(&photo.caption.text),
+        MessageContent::MessageVideo(video) => empty(&video.caption.text),
+        MessageContent::MessageAnimation(gif) => empty(&gif.caption.text),
+        MessageContent::MessageDocument(document) => empty(&document.caption.text),
+        MessageContent::MessageAudio(audio) => empty(&audio.audio.title),
+        MessageContent::MessageVenue(venue) => empty(&venue.venue.title),
+        MessageContent::MessagePoll(poll) => empty(&poll.poll.question.text),
+        MessageContent::MessageGame(game) => empty(&game.game.title),
+        MessageContent::MessageRichMessage(_) => {
+            matches!(extras::label(content).as_str(), "" | "Post")
+        }
+        _ => true,
     }
 }
 
@@ -3067,6 +3097,14 @@ mod tests {
         assert_eq!(content_text(expired), "Photo has expired");
         let service = content(r#"{"@type":"messageChatDeletePhoto"}"#);
         assert_eq!(content_text(service), "");
+        // What somebody wrote is never the app's own words, whatever it says.
+        let text = content(
+            r#"{"@type":"messageText","text":{"@type":"formattedText","text":"Photo","entities":[]}}"#,
+        );
+        assert!(!super::is_label(&text));
+        assert!(super::is_label(&content(
+            r#"{"@type":"messageExpiredPhoto"}"#
+        )));
     }
 
     #[test]
@@ -3081,6 +3119,7 @@ mod tests {
         let preview = ChatPreview {
             id: "acct:7".into(),
             text: "see you".into(),
+            label: false,
             by: None,
             date: 1_700_000_000,
             unread: 2,

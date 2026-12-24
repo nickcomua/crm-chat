@@ -2430,6 +2430,9 @@ fn convert_message(
     } else {
         card_of(&msg.embeds, inner)
     };
+    // Media's name, a kind of message by name, or an app still at work.
+    let mut label =
+        words.is_empty() && msg.poll.is_none() || !msg.outgoing && words == crate::bots::THINKING;
     let text = if !words.is_empty() {
         words
     } else if let Some(m) = first_media {
@@ -2484,6 +2487,7 @@ fn convert_message(
         chat_id: String::new(),
         sender: r.sender.clone(),
         text: inner.words(&r.text).0,
+        label: false,
         quoted: false,
     });
 
@@ -2501,10 +2505,12 @@ fn convert_message(
         Some(kind) if text.is_empty() => kind.clone(),
         _ => text,
     };
+    label &= !text.is_empty();
 
     let mut first = Message {
         id: msg.id.clone(),
         text,
+        label,
         entities,
         typed,
         big_emoji: None,
@@ -2556,6 +2562,7 @@ fn convert_message(
         parts.push(Message {
             id: part_id(&msg.id, at),
             text: media_preview_label(file),
+            label: true,
             media: Some(convert_media(file, "", inner)),
             reply: None,
             entities: Vec::new(),
@@ -2585,6 +2592,7 @@ fn convert_preview(
         .as_ref()
         .and_then(|last| Some((last.outgoing, last.sender.clone()?)))
         .and_then(|(outgoing, name)| ChatPreview::by(&kind, outgoing, || name));
+    let label = last.as_ref().is_some_and(|last| last.label);
     let (text, receipt) = match last {
         Some(last) => (
             last.text,
@@ -2606,6 +2614,7 @@ fn convert_preview(
     ChatPreview {
         id: format!("{account_id}:{}", chat.id),
         text,
+        label,
         by,
         date: i32::try_from(chat.date).unwrap_or(0),
         unread: unread.number(),

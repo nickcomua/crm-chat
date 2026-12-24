@@ -336,6 +336,7 @@ pub(crate) fn row(
     ChatPreview {
         closed,
         badge,
+        label: words.is_some() || row.label,
         text: words.unwrap_or(row.text),
         by,
         ..row

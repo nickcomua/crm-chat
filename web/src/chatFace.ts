@@ -9,7 +9,7 @@ import { Contact, Location } from './places'
 import { Poll } from './poll'
 import { Schedule } from './sendOptions'
 import { SimCard } from './simsSchema'
-import { english, locale, t, tCount } from './words'
+import { english, locale, t, tCount, told } from './words'
 
 // `extrasSchema.ts` imports this module: whichever comes first, these are made
 // when they are used.
@@ -157,6 +157,7 @@ export const Reply = Schema.Struct({
   chatId: Schema.optional(Schema.String),
   sender: Schema.String,
   text: Schema.String,
+  label: Schema.optional(Schema.Boolean),
   // The text is the part answered, not the whole message's.
   quoted: Schema.optional(Schema.Boolean),
 })
@@ -191,6 +192,9 @@ export const ChatLine = Schema.Struct({
   // Telegram message id; absent in fixtures. Keys the thread's virtual list.
   id: Schema.optional(Schema.String),
   text: Schema.String,
+  // `text` is the core's own words ("Photo", a grey line), not somebody's:
+  // only then `shownText` says it in the app's language.
+  label: Schema.optional(Schema.Boolean),
   // One's own, as it was typed, where `text` does not give that back.
   typed: Schema.optional(Schema.String),
   // Telegram's formatting and custom emoji in `text`.
@@ -429,6 +433,8 @@ export const StoredFace = Schema.Struct({
   id: Schema.String,
   time: Schema.String,
   preview: Schema.String,
+  // As a line's `label`, of `preview`.
+  label: Schema.optional(Schema.Boolean),
   // Who wrote what the preview says, in a group: "You" for this account.
   // Absent where the row names nobody.
   by: Schema.optional(Schema.String),
@@ -509,6 +515,7 @@ export type StoredFace = typeof StoredFace.Type
 export type ChatFace = {
   readonly time: string
   readonly preview: string
+  readonly label?: boolean | undefined
   readonly by?: string | undefined
   readonly unread: number
   readonly unreadAtLeast?: boolean | undefined
@@ -547,6 +554,13 @@ export type ChatFace = {
   readonly sim?: SimCard | undefined
   readonly encrypted?: boolean | undefined
 }
+
+/** A message's text: the core's own words in the app's language, and what
+ *  somebody wrote as it is. */
+export const shownText = (said: {
+  readonly text: string
+  readonly label?: boolean | undefined
+}): string => (said.label === true ? told(said.text) : said.text)
 
 /** Whether older messages may exist before the loaded ones. */
 export const hasOlder = (face: ChatFace): boolean =>

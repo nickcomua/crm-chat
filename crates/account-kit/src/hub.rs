@@ -976,6 +976,9 @@ impl Hub {
                 Some(last) if last.service.is_some() => self.shown(state, last)?.text,
                 last => last.map(Message::summary).unwrap_or_default(),
             },
+            label: last
+                .as_ref()
+                .is_some_and(|last| last.service.is_some() || last.is_label()),
             by: match last.as_ref() {
                 Some(last) if last.service.is_none() => {
                     let name = state.store.name(&last.sender)?.unwrap_or_default();
@@ -1094,11 +1097,13 @@ impl Hub {
         if let (true, Some(kind)) = (shown.text.is_empty(), &shown.unshown) {
             shown.text = kind.clone();
         }
+        shown.label = shown.unshown.as_ref() == Some(&shown.text);
         // Its line, for lists and notifications.
         if shown.text.is_empty() {
             let contact = shown.contacts.first().map(core::Contact::line);
             let place = || shown.location.as_ref().map(core::Location::line);
             shown.text = contact.or_else(place).unwrap_or_default();
+            shown.label = !shown.text.is_empty();
         }
         shown.tell(&format!("user:{}", self.me()));
         Ok(shown)
@@ -1119,6 +1124,7 @@ impl Hub {
                 state.store.name(sender)?.unwrap_or_default()
             },
             text,
+            label: original.as_ref().is_some_and(Message::is_label),
             quoted: false,
         })
     }

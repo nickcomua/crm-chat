@@ -65,6 +65,7 @@ impl Outbox {
                 chat_id: String::new(),
                 sender: String::new(),
                 text: String::new(),
+                label: false,
                 quoted: false,
             }),
             ..Message::default()

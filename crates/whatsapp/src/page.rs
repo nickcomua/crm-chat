@@ -267,6 +267,7 @@ pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
     core::ChatPreview {
         id: namespaced(account, &chat.id),
         text: chat.text.clone(),
+        label: chat.label,
         by: core::ChatPreview::by(&kind(chat.kind), chat.last_outgoing, || {
             chat.last_by.clone()
         }),
@@ -488,9 +489,12 @@ impl Live {
             (Some(kind), true, None) => format!("{}: not supported here yet", label(kind)),
             _ => message.text.clone(),
         };
+        // What it says of itself is the app's own words.
+        let label = message.service.is_some() || (message.text.is_empty() && !text.is_empty());
         Ok(core::Message {
             id: message.id.clone(),
             text,
+            label,
             entities: message.entities.clone(),
             service: message.service.clone(),
             pinned: message.pinned,
@@ -507,6 +511,7 @@ impl Live {
                 chat_id: String::new(),
                 sender: reply.sender.clone(),
                 text: reply.text.clone(),
+                label: reply.label,
                 quoted: false,
             }),
             // WhatsApp says that it was forwarded, and not whose it was.
@@ -2186,6 +2191,7 @@ mod tests {
     #[test]
     fn a_chat_row() {
         let chat = model::Chat {
+            label: false,
             photo: Some(7),
             closed: None,
             folders: Vec::new(),

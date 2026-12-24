@@ -475,7 +475,7 @@ export const rowPreview = (
   const text =
     face.by === undefined ||
     face.preview === '' ||
-    preview.startsWith(`${face.by}: `)
+    face.preview.startsWith(`${face.by}: `)
       ? said
       : [
           h.span

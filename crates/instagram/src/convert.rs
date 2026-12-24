@@ -125,6 +125,8 @@ pub fn chat_from(thread: &api::Thread, people: &mut People) -> Chat {
                 .unwrap_or_default()
         })
         .unwrap_or_default();
+    let empty = |text: &Option<String>| text.as_deref().unwrap_or_default().is_empty();
+    let label = last.is_some_and(|m| empty(&m.text_body) && empty(&m.igd_snippet));
     let date = thread
         .last_activity_timestamp_ms
         .as_deref()
@@ -178,6 +180,7 @@ pub fn chat_from(thread: &api::Thread, people: &mut People) -> Chat {
         picture: filled(&thread.thread_image_url),
         members,
         text,
+        label,
         date,
         unread: thread.marked_as_unread.unwrap_or(false) || unread_by_receipt,
         muted: thread.is_muted.unwrap_or(false),

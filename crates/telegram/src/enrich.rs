@@ -84,7 +84,7 @@ pub async fn enrich_with(
     client_id: i32,
     names: &mut Names,
 ) {
-    let known: HashMap<String, (String, String)> = messages
+    let known: HashMap<String, (String, String, bool)> = messages
         .iter()
         .map(|message| {
             (
@@ -96,6 +96,7 @@ pub async fn enrich_with(
                         .map(|sender| sender.id.clone())
                         .unwrap_or_default(),
                     message.text.clone(),
+                    message.label,
                 ),
             )
         })
@@ -121,7 +122,7 @@ async fn enrich_one(
     td_chat_id: i64,
     client_id: i32,
     names: &mut Names,
-    known: &HashMap<String, (String, String)>,
+    known: &HashMap<String, (String, String, bool)>,
 ) {
     if let Some(sender) = message.sender.as_mut() {
         if sender.name.is_empty() {
@@ -164,12 +165,13 @@ async fn enrich_one(
         return;
     }
     if reply.chat_id.is_empty() {
-        if let Some((sender, text)) = known.get(&reply.message_id) {
+        if let Some((sender, text, label)) = known.get(&reply.message_id) {
             if reply.sender.is_empty() {
                 reply.sender = names.of(sender, client_id).await;
             }
             if reply.text.is_empty() {
                 reply.text = quote_text(text);
+                reply.label = *label;
             }
             return;
         }
@@ -192,12 +194,14 @@ async fn enrich_one(
                 reply.sender = names.of(&sender_ref(&original.sender_id), client_id).await;
             }
             if reply.text.is_empty() {
+                reply.label = crate::is_label(&original.content);
                 reply.text = quote_text(&crate::rich::preview_text(original.content));
             }
         }
         Err(_) => {
             if reply.text.is_empty() {
                 reply.text = crate::DELETED_REPLY.to_owned();
+                reply.label = true;
             }
         }
     }

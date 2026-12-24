@@ -401,6 +401,7 @@ fn social_message(
     Message {
         id: id.to_owned(),
         text: text.to_owned(),
+        label: false,
         typed: None,
         entities: Vec::new(),
         big_emoji: None,

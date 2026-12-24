@@ -299,6 +299,7 @@ impl Overview {
         };
         let mut chat = self.chats.remove(at);
         chat.text = text;
+        chat.label = message.service.is_some() || message.text.is_empty();
         chat.date = chat.date.max(message.date);
         let count = self.unread.entry(chat.id.clone()).or_default();
         chat.last_outgoing = message.outgoing;
@@ -757,6 +758,7 @@ fn preview(account: &str, chat: &Chat, unread: i32, photo: Option<i32>) -> core:
     core::ChatPreview {
         id: namespaced(account, &chat.id),
         text: chat.text.clone(),
+        label: chat.label,
         by: core::ChatPreview::by(&chat_kind(chat.kind), false, || chat.last_by.clone()),
         date: clamp(chat.date),
         unread: if chat.unread { unread.max(1) } else { 0 },
@@ -1229,6 +1231,7 @@ impl Live {
                 chat_id: String::new(),
                 sender: overview.name_of(&reply.sender),
                 text: reply.text.clone(),
+                label: false,
                 quoted: false,
             });
             (sender, reply)
@@ -1238,8 +1241,10 @@ impl Live {
             _ => message.text.clone(),
         };
         let album = (count > 1).then(|| message.id.clone());
+        let label = message.service.is_some() || (message.text.is_empty() && !text.is_empty());
         let base = core::Message {
             text,
+            label,
             outgoing: message.outgoing,
             date: clamp(message.date),
             sender: Some(sender),
@@ -2940,6 +2945,7 @@ impl Live {
                 chat_id: String::new(),
                 sender: String::new(),
                 text: String::new(),
+                label: false,
                 quoted: false,
             }),
             ..core::Message::default()
@@ -3015,6 +3021,7 @@ mod tests {
                 ..User::default()
             }],
             text: "hi".into(),
+            label: false,
             date,
             unread,
             muted: false,

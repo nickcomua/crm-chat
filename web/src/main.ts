@@ -2012,25 +2012,26 @@ const startRecording = (
 /** The composer text for a chat: its saved draft, or empty. */
 const draftFor = (model: Model, chatId: string): string =>
   model.faces.find(item => item.id === chatId)?.draft ?? ''
-/** The chat-list words for a media message without a caption. */
+/** The chat-list words for a media message without a caption, in English as
+ *  the core says them (`shownText`). */
 export const mediaLabel = (line: ChatLine): string => {
   switch (line.media?.kind) {
     case 'photo':
-      return 'Photo'
+      return english('Photo')
     case 'video':
-      return 'Video'
+      return english('Video')
     case 'animation':
       return 'GIF'
     case 'sticker':
-      return line.media.name === '' ? 'Sticker' : `${line.media.name} Sticker`
+      return line.media.name === '' ? english('Sticker') : line.media.name
     case 'voice':
-      return 'Voice message'
+      return english('Voice message')
     case 'videoNote':
-      return 'Video message'
+      return english('Video message')
     case 'audio':
-      return line.media.name === '' ? 'Audio file' : line.media.name
+      return line.media.name === '' ? english('Audio file') : line.media.name
     case 'document':
-      return line.media.name === '' ? 'File' : line.media.name
+      return line.media.name === '' ? english('File') : line.media.name
     case undefined:
       return ''
   }
@@ -3293,6 +3294,7 @@ const applyLive = (
                   id: chatId,
                   time: line.time,
                   preview: line.text,
+                  label: line.label,
                   unread: 0,
                   receipt: 'none' as const,
                   lines: [line],
@@ -4637,6 +4639,7 @@ const addSentLine = (
         time: line.time,
         date: line.date,
         preview: line.text === '' ? mediaLabel(line) : line.text,
+        label: line.text === '',
         unread: 0,
         receipt: 'sent' as const,
         by: inGroup ? 'You' : undefined,

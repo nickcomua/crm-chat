@@ -6,6 +6,7 @@
  */
 import { apartFromPage, letGo, opened } from './mediaOpening'
 import { onWebKitGtk, setSilent } from './webKitGtk'
+import { t } from './words'
 
 export type Size = {
   readonly width: number
@@ -164,7 +165,7 @@ export const firstOf = <A>(
       } else if (beside) {
         timer = setTimeout(() => {
           done = true
-          reject(new Error('The file did not open.'))
+          reject(new Error(t('The file did not open.')))
         }, GIVE_UP_MS)
       }
     }

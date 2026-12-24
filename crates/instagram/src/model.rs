@@ -60,6 +60,9 @@ pub struct Chat {
     pub members: Vec<User>,
     /// The last message's text as the inbox shows it ("" when none).
     pub text: String,
+    /// `text` is the app's own words, not what somebody wrote.
+    #[serde(default)]
+    pub label: bool,
     /// Unix seconds of the last activity.
     pub date: i64,
     /// Unread, as Instagram marks it (it has no count on the web).

@@ -50,6 +50,7 @@ pub fn preview(id: &str, unread: i32, muted: bool) -> ChatPreview {
     ChatPreview {
         id: id.into(),
         text: "last line".into(),
+        label: false,
         by: None,
         date: 100,
         unread,
@@ -265,6 +266,7 @@ impl Network for Bare {
                 chat_id: String::new(),
                 sender: String::new(),
                 text: String::new(),
+                label: false,
                 quoted: false,
             });
             thread.messages.push(sent.clone());

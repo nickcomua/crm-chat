@@ -6,6 +6,7 @@ fn sample_message() -> crate::Message {
     crate::Message {
         id: "1048576".to_owned(),
         text: "Hi **there**".to_owned(),
+        label: false,
         entities: vec![
             crate::Entity {
                 offset: 0,
@@ -77,6 +78,7 @@ fn sample_message() -> crate::Message {
             chat_id: "-1001".to_owned(),
             sender: "Bob".to_owned(),
             text: "earlier".to_owned(),
+            label: false,
             quoted: false,
         }),
         forward: Some(crate::Forward {
@@ -219,6 +221,7 @@ fn sample_preview() -> crate::ChatPreview {
     crate::ChatPreview {
         id: "-1001".to_owned(),
         text: "hello".to_owned(),
+        label: false,
         by: Some("Ann".to_owned()),
         date: 1_700_000_001,
         unread: 2,
@@ -367,6 +370,7 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
             json(&crate::Message {
                 id: "5".to_owned(),
                 text: "Ann added Bob".to_owned(),
+                label: true,
                 service: Some(crate::ServiceEvent::Added {
                     who: vec![crate::Sender {
                         id: "user:43".to_owned(),

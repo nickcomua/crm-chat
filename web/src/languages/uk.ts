@@ -3026,4 +3026,10 @@ export const words: Words = {
 
   // topicsView
   'Voice##topic': 'Голосова',
+
+  // main
+  'Audio file': 'Аудіофайл',
+
+  // mediaFacts
+  'The file did not open.': 'Файл не відкрився.',
 }

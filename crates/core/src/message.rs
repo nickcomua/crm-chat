@@ -11,6 +11,10 @@ use crate::{
 pub struct Message {
     pub id: String,
     pub text: String,
+    /// `text` is this app's own words in English ("Photo", a grey line), not
+    /// what somebody wrote: only such a text may the page translate.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub label: bool,
     /// The text as its writer typed it, for changing it, when `text` and
     /// `entities` do not give it back. The account's own messages only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -142,6 +146,9 @@ pub struct Reply {
     pub chat_id: String,
     pub sender: String,
     pub text: String,
+    /// `text` is this app's own words, as [`Message::label`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub label: bool,
     /// `text` is only the part of the message that was answered.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub quoted: bool,
