@@ -16,9 +16,9 @@ use std::time::Duration;
 use crm_chat_account_kit::model::{Chat, Message};
 use crm_chat_account_kit::polls::Vote;
 use crm_chat_account_kit::rooms::Invite;
-use crm_chat_account_kit::{Far,
-    async_trait, Accounts, Client, DeleteScope, End, Features, Hub, Identity, LoginDesk, OutFile,
-    Outgoing, Protocol, Sent,
+use crm_chat_account_kit::{
+    async_trait, Accounts, Client, DeleteScope, End, Far, Features, Hub, Identity, LoginDesk,
+    OutFile, Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{
     Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, EditRule,
@@ -1311,8 +1311,12 @@ impl Worker {
     async fn keep_looking(&self) -> std::convert::Infallible {
         loop {
             self.look.notified().await;
-            if let Err(error) = self.look().await {
-                tracing::warn!("what the phone shares was not read: {error}");
+            let mut done = self.look().await;
+            if done.is_ok() {
+                done = self.write_waiting().await;
+            }
+            if let Err(error) = done {
+                tracing::warn!("what the phone shares was not read or written: {error}");
                 // Asked again, unless it is asked for sooner.
                 let _ = tokio::time::timeout(LOOK_AGAIN, self.look.notified()).await;
                 self.look.notify_one();
