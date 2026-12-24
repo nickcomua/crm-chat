@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use crm_chat_core::{
-    Activity, ChatPreview, EntityKind, LiveEvent, Message, Presence, Receipt, Sending, SharedKind,
+    Activity, ChatPreview, EntityKind, LiveEvent, Message, Presence, ReadMark, Receipt, Sending,
+    SharedKind,
 };
 
 use super::b::{b_sent_is_elsewhere, elsewhere_chat};
@@ -1070,6 +1071,24 @@ pub(crate) fn row_is_about(row: &ChatPreview, message: &Message) -> bool {
     !shown.is_empty() && (shown.contains(text) || text.contains(shown))
 }
 
+/// Whether the other side has read `message`, one of this side's, as the
+/// chat's row and its history say. A mark by time counts whole seconds: of
+/// the newest message, sent in the second of the one before it, it says
+/// nothing, and only the row's own receipt does.
+pub(crate) fn is_read(message: &Message, row: &ChatPreview, history: &[Message]) -> bool {
+    let mut own = history.iter().rev().filter(|m| m.outgoing);
+    let newest = own.next().is_some_and(|m| m.id == message.id);
+    if newest && row_is_about(row, message) && row.receipt == Receipt::Read {
+        return true;
+    }
+    let that_second = match ReadMark::parse(&row.read_outbox) {
+        ReadMark::Until(at) | ReadMark::UpToId(at) => at == i64::from(message.date),
+        ReadMark::Unknown => return false,
+    };
+    let unsure = newest && that_second && own.next().is_some_and(|m| m.date == message.date);
+    !unsure && read_up_to(message, &row.read_outbox)
+}
+
 pub async fn mark(w: &mut World, a: Args, mark: Mark, positive: bool) -> Result<()> {
     let message = a.msg(0)?;
     check!(!positive, a.bound(), {
@@ -1099,10 +1118,7 @@ pub async fn mark(w: &mut World, a: Args, mark: Mark, positive: bool) -> Result<
                     .rev()
                     .find(|m| m.outgoing)
                     .map(|m| m.id.clone());
-                let read = (!row.read_outbox.is_empty() && read_up_to(&found, &row.read_outbox))
-                    || (newest_own.as_deref() == Some(found.id.as_str())
-                        && row_is_about(&row, &found)
-                        && row.receipt == Receipt::Read);
+                let read = is_read(&found, &row, &history);
                 match mark {
                     Mark::Read => read,
                     _ => {
@@ -1449,8 +1465,8 @@ mod page_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::row_is_about;
-    use crm_chat_core::Message;
+    use super::{is_read, row_is_about};
+    use crm_chat_core::{Message, Receipt};
     use crm_chat_network::testing::preview;
 
     #[test]
@@ -1472,5 +1488,29 @@ mod tests {
         assert!(!row_is_about(&row, &message("", 101)));
         row.text.clear();
         assert!(!row_is_about(&row, &message("tick 1", 100)));
+    }
+
+    #[test]
+    fn a_time_says_nothing_of_the_second_message_of_that_second() {
+        let own = |id: &str, date| Message {
+            id: id.into(),
+            text: id.into(),
+            date,
+            outgoing: true,
+            ..Message::default()
+        };
+        let mut row = preview("chat", 0, false);
+        row.text = "two".into();
+        for mark in ["100", "@100"] {
+            row.read_outbox = mark.into();
+            row.receipt = Receipt::Delivered;
+            let both = [own("one", 100), own("two", 100)];
+            assert!(is_read(&both[0], &row, &both));
+            assert!(!is_read(&both[1], &row, &both));
+            // Alone in its second, the time is its own.
+            assert!(is_read(&both[1], &row, &[own("one", 99), own("two", 100)]));
+            row.receipt = Receipt::Read;
+            assert!(is_read(&both[1], &row, &both));
+        }
     }
 }
