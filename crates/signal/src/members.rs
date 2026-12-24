@@ -65,6 +65,30 @@ impl Worker {
         Ok(data.ok().flatten().ok_or_else(not_read)?.profile_key())
     }
 
+    /// This account's own credential. Where Signal has none for the key that is
+    /// here, the phone may just have made a new one.
+    pub(crate) async fn own_credential(&self) -> Result<ExpiringProfileKeyCredential> {
+        let me = Aci::from(self.me);
+        let key = self.own_key().await?;
+        let error = match self.credential(me, key).await {
+            Ok(credential) => return Ok(credential),
+            Err(error) => error,
+        };
+        let new = self.newest_key().await?;
+        if new.get_bytes() == key.get_bytes() {
+            return Err(error);
+        }
+        self.credential(me, new).await
+    }
+
+    /// The account's profile key, after a look at what the phone shares.
+    pub(crate) async fn newest_key(&self) -> Result<ProfileKey> {
+        if let Err(error) = self.look().await {
+            tracing::info!("whether the profile key is new is not known: {error}");
+        }
+        self.own_key().await
+    }
+
     /// Asked for over HTTP: a second socket of this device would close the
     /// one its messages come over.
     pub(crate) async fn credential(
@@ -75,6 +99,7 @@ impl Worker {
         #[derive(serde::Deserialize)]
         struct Profile {
             credential: Option<String>,
+            name: Option<String>,
         }
         let config = ServiceConfiguration::from(SignalServers::Production);
         let server = &config.zkgroup_server_public_params;
@@ -83,6 +108,7 @@ impl Worker {
         let request = hex(&zkgroup::serialize(&context.get_request()));
         let version = zkgroup::serialize(&key.get_profile_key_version(who));
         let version = String::from_utf8(version).map_err(failed)?;
+        let own = Uuid::from(who) == self.me;
         let who = who.service_id_string();
         let path =
             format!("/v1/profile/{who}/{version}/{request}?credentialType=expiringProfileKey");
@@ -96,6 +122,11 @@ impl Worker {
         let answer = answer.error_for_status().map_err(failed)?;
         let bytes = answer.bytes().await.map_err(failed)?;
         let profile: Profile = serde_json::from_slice(&bytes).map_err(failed)?;
+        if profile.credential.is_none() {
+            // An empty profile: Signal has it under another key.
+            let empty = profile.name.is_none_or(|name| name.is_empty());
+            tracing::warn!("no credential came with a profile: own {own}, empty {empty}");
+        }
         let credential = profile
             .credential
             .and_then(|text| BASE64.decode(text).ok())
@@ -119,9 +150,8 @@ impl Worker {
 
     /// Accepts an invitation to a group.
     pub(crate) async fn join(&self, key: [u8; 32]) -> Result<()> {
-        let me = Aci::from(self.me);
         let pni = self.pni().await?;
-        let credential = self.credential(me, self.own_key().await?).await?;
+        let credential = self.own_credential().await?;
         let config = ServiceConfiguration::from(SignalServers::Production);
         let server = config.zkgroup_server_public_params;
         self.change_group(key, |group, operations| {

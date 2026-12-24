@@ -1198,6 +1198,11 @@ pub(crate) struct Worker {
     pub(crate) sharing: tokio::sync::Mutex<()>,
     /// Another device changed something of it.
     look: tokio::sync::Notify,
+    /// The account has a new profile key, and `manager` still the old one:
+    /// presage reads it only when it is made.
+    new_key: Cell<bool>,
+    /// Time for a connection with the new key.
+    renew: tokio::sync::Notify,
     /// Groups may have a new version: who writes in them is looked at.
     pub(crate) regrouped: tokio::sync::Notify,
     /// For changes to groups; opened with the first.
@@ -1218,6 +1223,8 @@ impl Worker {
             manager: RefCell::new(None),
             sharing: tokio::sync::Mutex::new(()),
             look: tokio::sync::Notify::new(),
+            new_key: Cell::new(false),
+            renew: tokio::sync::Notify::new(),
             regrouped: tokio::sync::Notify::new(),
             groups: tokio::sync::Mutex::new(None),
             clock: Cell::new(0),
@@ -1233,6 +1240,23 @@ impl Worker {
         }
         let manager = Manager::load_registered(self.store.clone()).await?;
         Ok(self.manager.borrow_mut().get_or_insert(manager).clone())
+    }
+
+    /// Notes that the account has a new profile key.
+    pub(crate) fn rekeyed(&self) {
+        self.new_key.set(true);
+        self.look.notify_one();
+    }
+
+    pub(crate) fn new_key(&self) -> bool {
+        self.new_key.get()
+    }
+
+    /// The next [`Self::manager`] is one with the new profile key.
+    pub(crate) fn take_up_key(&self) {
+        if self.new_key.take() {
+            self.manager.take();
+        }
     }
 
     pub(crate) fn now(&self) -> u64 {
@@ -1252,6 +1276,17 @@ impl Worker {
     // Receiving.
 
     async fn receive(&self) -> End {
+        loop {
+            self.take_up_key();
+            if let Some(end) = self.receive_until_rekeyed().await {
+                return end;
+            }
+        }
+    }
+
+    /// `None`: the account has a new profile key, and needs a connection made
+    /// with it.
+    async fn receive_until_rekeyed(&self) -> Option<End> {
         let failed = |error: SignalError| {
             if unlinked(&error) {
                 End::LoggedOut
@@ -1263,15 +1298,15 @@ impl Worker {
         };
         let mut manager = match self.manager().await {
             Ok(manager) => manager,
-            Err(error) => return failed(error),
+            Err(error) => return Some(failed(error)),
         };
         // What the store has shows before Signal answers.
         if let Err(error) = self.people().await {
-            return End::Lost(error.to_string());
+            return Some(End::Lost(error.to_string()));
         }
         let messages = match Box::pin(manager.receive_messages()).await {
             Ok(messages) => messages,
-            Err(error) => return failed(error),
+            Err(error) => return Some(failed(error)),
         };
         self.hub.updating();
         let mut messages = std::pin::pin!(messages);
@@ -1285,7 +1320,7 @@ impl Worker {
         loop {
             let done = tokio::select! {
                 next = messages.next() => match next {
-                    None => return End::Lost("the connection closed".to_owned()),
+                    None => return Some(End::Lost("the connection closed".to_owned())),
                     Some(Received::Content(content)) => self.take(&content).await,
                     Some(Received::QueueEmpty) => {
                         let done = self.people().await;
@@ -1295,6 +1330,13 @@ impl Worker {
                     Some(Received::DecryptionError(who)) => self.unreadable(who),
                 },
                 _ = sweep.tick() => self.sweep(),
+                // Between two messages: none is cut off.
+                () = self.renew.notified() => {
+                    if self.new_key() {
+                        return None;
+                    }
+                    Ok(())
+                }
                 never = &mut fetching => match never {},
                 never = &mut looking => match never {},
                 never = &mut older => match never {},
@@ -1318,6 +1360,9 @@ impl Worker {
             let mut done = self.look().await;
             if done.is_ok() {
                 done = self.write_waiting().await;
+            }
+            if self.new_key() {
+                self.renew.notify_one();
             }
             if let Err(error) = done {
                 tracing::warn!("what the phone shares was not read or written: {error}");
