@@ -41,7 +41,7 @@ mod android {
 
     /// Where ghost mode is on, as the page last said.
     fn ghost(data_dir: &str) -> Rules {
-        Rules::read(&PathBuf::from(data_dir).join(crm_chat_share::ghost::FILE))
+        Rules::now(&PathBuf::from(data_dir).join(crm_chat_share::ghost::FILE))
     }
 
     /// `{"error": …}` or `{"groups": [NoticeGroup…]}`, as JSON.

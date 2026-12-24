@@ -28,6 +28,8 @@ struct State {
     kept: Option<GhostRules>,
     /// By account, and how often it was told.
     told: HashMap<String, (GhostRules, u64)>,
+    /// How often all were told at once.
+    renewed: u64,
     /// Who tells something now, to be woken when the rules change.
     telling: HashMap<u64, Waker>,
     next: u64,
@@ -37,7 +39,7 @@ struct State {
 #[derive(Debug, Clone, Copy)]
 pub struct Asked {
     at: Instant,
-    told: u64,
+    told: (u64, u64),
 }
 
 impl Ghosts {
@@ -51,6 +53,18 @@ impl Ghosts {
             let mut state = self.state();
             let times = state.told.get(id).map_or(0, |(_, times)| *times);
             state.told.insert(id.to_owned(), (rules, times + 1));
+            std::mem::take(&mut state.telling)
+        };
+        telling.into_values().for_each(Waker::wake);
+    }
+
+    /// The rules of every account from now on, one that is opened later too.
+    pub fn renew(&self, rules: GhostRules) {
+        let telling = {
+            let mut state = self.state();
+            state.told.clear();
+            state.kept = Some(rules);
+            state.renewed += 1;
             std::mem::take(&mut state.telling)
         };
         telling.into_values().for_each(Waker::wake);
@@ -82,9 +96,13 @@ impl Ghosts {
 
     /// Something is to be told now in account `id`.
     pub fn asked(&self, id: &str) -> Asked {
+        let state = self.state();
         Asked {
             at: Instant::now(),
-            told: self.state().told.get(id).map_or(0, |(_, times)| *times),
+            told: (
+                state.renewed,
+                state.told.get(id).map_or(0, |(_, times)| *times),
+            ),
         }
     }
 
@@ -182,6 +200,27 @@ mod tests {
             assert_eq!(told.load(Ordering::SeqCst), goes);
         }
         assert!(ghosts.state().telling.is_empty());
+    }
+
+    #[tokio::test]
+    async fn what_is_said_of_all_accounts_holds_for_each_and_for_what_waits() {
+        let ghosts = Ghosts::default();
+        ghosts.keep(Arc::new(|_| false));
+        ghosts.set("a", one("a:9"));
+        let (open, connected) = tokio::sync::oneshot::channel::<()>();
+        for id in ["a", "never told"] {
+            assert!(!ghosts.on(id, "a:1"));
+        }
+        let waits = ghosts.during("never told", "a:1", connected);
+        let changes = async {
+            tokio::task::yield_now().await;
+            ghosts.renew(one("a:1"));
+        };
+        assert!(tokio::join!(waits, changes).0.is_none());
+        drop(open);
+        for id in ["a", "never told", "new"] {
+            assert!(ghosts.on(id, "a:1") && !ghosts.on(id, "a:9"));
+        }
     }
 
     #[tokio::test]

@@ -291,6 +291,9 @@ export const withHidden = <S extends GhostSettings>(
   }
 }
 
+/** How many changes this page told the shell. */
+let ghostTold = 0
+
 /**
  * Tells the shell the rules, as they are and each time they change: it
  * keeps them, and a network whose connection itself shows the account
@@ -320,7 +323,15 @@ export const ghostSubscriptions = (
     Subscription.make('ghost-rules', JSON.stringify(args), () =>
       Stream.fromEffect(
         Effect.tryPromise(() =>
-          invoke('across', { command: 'ghost_rules', args }),
+          invoke('across', {
+            command: 'ghost_rules',
+            args: {
+              ...args,
+              // Two changes on their way to the shell may overtake each other.
+              page: String(performance.timeOrigin),
+              nth: ++ghostTold,
+            },
+          }),
         ).pipe(
           Effect.match({
             onSuccess: () => Message.CompletedQuietly(),

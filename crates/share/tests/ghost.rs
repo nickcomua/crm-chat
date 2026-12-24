@@ -135,6 +135,64 @@ async fn a_read_mark_that_waits_goes_by_ghost_mode_as_it_is_then() {
     assert_eq!(told("never", true, &[], &["a:b"]).await, 1);
 }
 
+fn hub(test: &str, server: &Server) -> One {
+    let name = format!("crm-chat-ghost-{test}-{}", std::process::id());
+    let folder = std::env::temp_dir().join(name);
+    let _ = std::fs::remove_dir_all(&folder);
+    Server::save(&folder, "a");
+    let network = Arc::new(server.accounts(&folder));
+    One { network, folder }
+}
+
+#[tokio::test]
+async fn a_change_that_was_overtaken_on_its_way_changes_nothing() {
+    let hub = hub("overtaken", &Server::default());
+    let file = hub.ghost().expect("a place");
+    let tell = |everywhere: bool, page: &str, nth: u64| {
+        let args = json!({ "everywhere": everywhere, "page": page, "nth": nth });
+        run(&hub, "ghost_rules", args, 0)
+    };
+    let hidden = || hub.network.ghosts().expect("ghosts").everywhere("a");
+    tell(true, "one", 2).await.expect("kept");
+    tell(false, "one", 1).await.expect("kept");
+    assert_eq!(hidden(), Some(true));
+    assert!(Rules::read(&file).everywhere && Rules::now(&file).everywhere);
+    tell(false, "one", 3).await.expect("kept");
+    assert_eq!(hidden(), Some(false));
+    // A page that started anew counts from the beginning.
+    tell(true, "two", 1).await.expect("kept");
+    assert_eq!(hidden(), Some(true));
+    let _ = std::fs::remove_dir_all(&hub.folder);
+}
+
+#[tokio::test]
+async fn an_account_opened_after_the_switch_is_hidden_from_the_start() {
+    let hub = hub("opened", &Server::default());
+    let ghosts = hub.network.ghosts().expect("ghosts");
+    // As the app started; the account had been here before.
+    ghosts.keep(Rules::default().shared());
+    ghosts.set("a", Rules::default().shared());
+    let args = json!({ "everywhere": true, "accounts": [] });
+    run(&hub, "ghost_rules", args, 0).await.expect("kept");
+    assert_eq!(ghosts.everywhere("a"), Some(true));
+    assert_eq!(ghosts.everywhere("new"), Some(true));
+    let _ = std::fs::remove_dir_all(&hub.folder);
+}
+
+#[tokio::test]
+async fn a_notification_goes_by_rules_that_could_not_be_kept() {
+    let hub = hub("unkept-notice", &Server::default());
+    let file = hub.ghost().expect("a place");
+    std::fs::write(&file, r#"{"everywhere":false}"#).expect("kept before");
+    assert!(!Rules::now(&file).hold("a:1"));
+    std::fs::remove_file(&file).expect("gone");
+    std::fs::create_dir_all(file.join("in the way")).expect("made");
+    let args = json!({ "everywhere": true, "accounts": [] });
+    assert!(run(&hub, "ghost_rules", args, 0).await.is_err());
+    assert!(Rules::now(&file).hold("a:1"));
+    let _ = std::fs::remove_dir_all(&hub.folder);
+}
+
 #[tokio::test]
 async fn ghost_mode_that_cannot_be_kept_still_holds_while_the_app_runs() {
     assert_eq!(told("unkept", true, &[], &[]).await, 0);

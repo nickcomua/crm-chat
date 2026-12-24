@@ -897,9 +897,9 @@ impl Hub {
     }
 
     pub(crate) fn hide(&self, hidden: bool) -> Result<()> {
-        self.keep(HIDDEN, if hidden { "1" } else { "" })?;
+        // Kept or not: a full disk is no reason to show the account.
         self.0.hidden.send_replace(hidden);
-        Ok(())
+        self.keep(HIDDEN, if hidden { "1" } else { "" })
     }
 
     // What the account asks.

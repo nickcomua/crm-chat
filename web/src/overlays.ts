@@ -937,7 +937,12 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
       : item(moonIcon(h), t('Snooze'), Message.ClickedSnooze({ chatId }), h),
     item(timerIcon(h), t('Remind me'), Message.ClickedRemind({ chatId }), h),
     canBeChosen(model, chatId)
-      ? item(checkIcon(h), t('Choose'), Message.ClickedChooseChats({ chatId }), h)
+      ? item(
+          checkIcon(h),
+          t('Choose'),
+          Message.ClickedChooseChats({ chatId }),
+          h,
+        )
       : null,
   ]
   return h.div.children(

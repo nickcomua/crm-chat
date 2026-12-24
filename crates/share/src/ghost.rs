@@ -44,6 +44,13 @@ impl Rules {
         }
     }
 
+    /// The rules as they are now: those asked for last in this process, kept
+    /// yet or not, else the kept ones.
+    pub fn now(path: &Path) -> Self {
+        let asked = newest().get(path).map(|newest| newest.rules.clone());
+        asked.unwrap_or_else(|| Self::read(path))
+    }
+
     fn hidden() -> Self {
         Self {
             everywhere: true,
@@ -71,11 +78,24 @@ pub struct Told {
     pub rules: Rules,
     #[serde(default)]
     pub accounts: Vec<At>,
+    /// The start of the page that tells it, and which of its changes this is:
+    /// two sent one after the other may come in the other order.
+    #[serde(default)]
+    pub page: String,
+    #[serde(default)]
+    pub nth: u64,
+}
+
+/// The rules asked for last, and by which change.
+struct Newest {
+    rules: Rules,
+    page: String,
+    nth: u64,
 }
 
 /// The last rules asked for, by the file they are kept in.
-fn newest() -> MutexGuard<'static, BTreeMap<PathBuf, Rules>> {
-    static NEWEST: Mutex<BTreeMap<PathBuf, Rules>> = Mutex::new(BTreeMap::new());
+fn newest() -> MutexGuard<'static, BTreeMap<PathBuf, Newest>> {
+    static NEWEST: Mutex<BTreeMap<PathBuf, Newest>> = Mutex::new(BTreeMap::new());
     NEWEST.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -92,42 +112,60 @@ pub async fn set(hub: &dyn Hub, told: Told) -> Result<()> {
         // In the order they were asked for: what is kept, and what the
         // accounts go by, is the last one.
         let mut newest = newest();
-        if let Some(file) = &file {
-            newest.insert(file.clone(), told.rules.clone());
-        }
-        let rules = told.rules.clone().shared();
-        // One that is not open now is told when the page starts with it.
-        for At {
-            network, account, ..
-        } in &told.accounts
-        {
-            if let Ok(network) = hub.network(network) {
-                network.ghost_rules(account, Arc::clone(&rules));
+        let last = file.as_ref().and_then(|file| newest.get(file));
+        // One that was overtaken on its way here changes nothing.
+        if !last.is_some_and(|last| last.page == told.page && last.nth > told.nth) {
+            let rules = told.rules.clone().shared();
+            // Every network, for an account that is opened later goes by them
+            // from its first connection.
+            for network in crm_chat_core::Network::ALL {
+                if let Ok(network) = hub.network(network.as_str()) {
+                    if let Some(ghosts) = network.ghosts() {
+                        ghosts.renew(Arc::clone(&rules));
+                    }
+                }
+            }
+            if let Some(file) = &file {
+                let (rules, page, nth) = (told.rules.clone(), told.page.clone(), told.nth);
+                newest.insert(file.clone(), Newest { rules, page, nth });
             }
         }
     }
     let given = told.rules;
     // A change made meanwhile goes before this one.
     let now = move || {
-        let newer = file.as_ref().and_then(|file| newest().get(file).cloned());
-        newer.unwrap_or_else(|| given.clone())
+        let newest = newest();
+        let newer = file.as_ref().and_then(|file| newest.get(file));
+        newer.map_or_else(|| given.clone(), |newer| newer.rules.clone())
     };
-    let kept = match path {
-        Ok(path) => {
-            let now = now.clone();
-            aside(move || keep(&path, now)).await
+    let keeps = async {
+        let now = now.clone();
+        match path {
+            Ok(path) => aside(move || keep(&path, now)).await,
+            Err(error) => Err(error),
         }
-        Err(error) => Err(error),
     };
-    for At {
-        network, account, ..
-    } in &told.accounts
-    {
-        if let Ok(network) = hub.network(network) {
-            let _ = network.stay_hidden(account, now().everywhere).await;
+    // Nor does staying hidden wait for the disk, or the disk for a network.
+    let hides = async {
+        for At {
+            network, account, ..
+        } in &told.accounts
+        {
+            let Ok(network) = hub.network(network) else {
+                continue;
+            };
+            // Two changes may be under way in one network, and end in either
+            // order: whoever ends last looks again.
+            loop {
+                let everywhere = now().everywhere;
+                let _ = network.stay_hidden(account, everywhere).await;
+                if now().everywhere == everywhere {
+                    break;
+                }
+            }
         }
-    }
-    kept
+    };
+    tokio::join!(keeps, hides).0
 }
 
 /// Written whole or not at all: a half-written file would hide everything.
