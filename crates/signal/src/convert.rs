@@ -817,7 +817,7 @@ pub fn quote(message: &Message) -> Option<data_message::Quote> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use presage::libsignal_service::content::Metadata;
     use presage::libsignal_service::proto::{ReceiptMessage, TypingMessage};
     use presage::libsignal_service::protocol::Aci;
@@ -829,7 +829,7 @@ mod tests {
     const ANN: Uuid = Uuid::from_u128(2);
     const GROUP: [u8; 32] = [7; 32];
 
-    fn content(from: Uuid, body: impl Into<ContentBody>) -> Content {
+    pub(crate) fn content(from: Uuid, body: impl Into<ContentBody>) -> Content {
         let time = chrono::DateTime::from_timestamp_millis(1_700_000_000_123).expect("a time");
         Content {
             metadata: Metadata {
