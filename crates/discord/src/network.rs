@@ -32,6 +32,7 @@ use crm_chat_core::{
     Person, PersonAction, PhotoPage, PushAddress, SendOptions, Sender, TopicInfo, TopicPage,
     Upload,
 };
+use crm_chat_network::RunForums;
 use crm_chat_network::{
     chats_named, Albums, DeleteChats, Deletes, Edits, Error, Forums, GroupAdmin, GroupMembers,
     Joining, Jump, LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread, MessagePins, Mute,

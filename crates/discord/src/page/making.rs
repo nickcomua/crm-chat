@@ -26,8 +26,8 @@ fn link_of(invite: &ServerInvite, now: i64) -> InviteLink {
 }
 
 impl AccountRuntime {
-    /// The server a chat id names, and the channel of it, if one.
-    pub(super) async fn server_of(&self, chat_id: &str) -> Result<(String, Option<String>)> {
+    /// The server a chat id names, if this account is in it, and the channel.
+    pub(super) async fn known_server(&self, chat_id: &str) -> Result<(String, Option<String>)> {
         let target = self.resolve_target(chat_id)?;
         let (server, channel) = match target.forum_topic {
             Some((server, channel)) => (server, Some(channel)),
@@ -57,7 +57,7 @@ impl AccountRuntime {
 impl Accounts {
     async fn server_at(&self, id: &str, chat_id: &str) -> Result<(Arc<AccountRuntime>, String)> {
         let rt = self.active(id).await?;
-        let (server, _) = rt.server_of(chat_id).await?;
+        let (server, _) = rt.known_server(chat_id).await?;
         Ok((rt, server))
     }
 
@@ -177,7 +177,7 @@ impl InviteLinks for Accounts {
             return Err(Error::unsupported("changeLinks"));
         }
         let rt = self.active(id).await?;
-        let (server, channel) = rt.server_of(chat_id).await?;
+        let (server, channel) = rt.known_server(chat_id).await?;
         let now = (self.clock)();
         let seconds = match rules.expires {
             0 => 0,
