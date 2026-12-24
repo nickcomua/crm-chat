@@ -18,6 +18,8 @@ Feature: The app's own lock, look and files
     When A reloads the locked page
     Then the app is locked, and no chat can be seen or read
 
+  # On a phone Settings, where the app is locked by hand, takes the chat's place.
+  @needs:wideScreen
   Scenario: What comes while the app is locked is not read until it opens
     Given A has the chat with B open
     And A locks the app with the PIN "2468"
@@ -42,6 +44,7 @@ Feature: The app's own lock, look and files
     When B sends "after the lock"
     Then the desktop shows "after the lock" from the chat with B
 
+  @needs:wideScreen
   Scenario: A locked app tells of the chat that is open behind the lock
     Given A has the chat with B open
     And A locks the app with the PIN "2468"
@@ -74,6 +77,8 @@ Feature: The app's own lock, look and files
     When A sets "Text size" to "Largest"
     And A sets "Colours" to "Forest"
     And A sets "Background" to "Sand"
+    # On a phone Settings took its place.
+    And A has the chat with B open
     Then the text of B's last message is 26 pixels large
     When A reloads the page
     And A has the chat with B open

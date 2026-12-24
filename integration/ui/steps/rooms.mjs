@@ -490,9 +490,11 @@ export const roomUiSteps = [
     },
   ],
   ['the badge {text} stands after the name of {chat}', async (w, a) => {
-    for (const place of ['.tg-open-chat header', '.chat-row']) {
-      await w.page.locator(place).getByRole('img', { name: a.text(0), exact: true }).first().waitFor({ timeout: DEFAULT })
-    }
+    const after = place => w.page.locator(place).getByRole('img', { name: a.text(0), exact: true }).first().waitFor({ timeout: DEFAULT })
+    await after('.tg-open-chat header')
+    // A phone shows the list or the chat.
+    await w.back()
+    await after('.chat-row')
   }],
   [
     'B is a business at {text}, open {text}',
