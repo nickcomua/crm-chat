@@ -784,6 +784,45 @@ fn in_ghost_mode_nothing_is_told() {
     });
 }
 
+/// Discord is told also when the file cannot be written, and the account's
+/// next connections go by it.
+#[cfg(unix)]
+#[test]
+fn hidden_holds_in_the_running_app_where_it_cannot_be_kept() {
+    block_on(async {
+        let root = saved_account("ghost-not-kept").await;
+        // Leads nowhere: not there, and cannot be written.
+        let marker = root.join("dc-1").join("hidden");
+        std::os::unix::fs::symlink(root.join("none").join("hidden"), &marker).expect("a link");
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        let shows = async |wanted: &[&str]| {
+            for _ in 0..1_000 {
+                if gateway.statuses.lock().unwrap().len() >= wanted.len() {
+                    break;
+                }
+                tokio::time::sleep(SOON).await;
+            }
+            assert_eq!(*gateway.statuses.lock().unwrap(), wanted);
+        };
+        shows(&["unknown"]).await;
+        let not_kept = accounts.stay_hidden("dc-1", true).await;
+        assert!(not_kept.is_err(), "it says that it was not kept");
+        shows(&["unknown", "invisible"]).await;
+        accounts.close().await;
+
+        // Opened again in the same app: invisible from its first moment.
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        shows(&["unknown", "invisible", "invisible"]).await;
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
 /// A chat opens where it was read to, also where that message is no more.
 #[test]
 fn refused_at_the_edge_nothing_more_is_asked_until_it_connects_again() {

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -171,6 +172,13 @@ impl Session {
     }
 }
 
+/// Whether the accounts stay hidden, by their directory, where the file does
+/// not say it (yet): ghost mode holds also where the disk is full.
+fn not_kept() -> MutexGuard<'static, BTreeMap<PathBuf, bool>> {
+    static NOT_KEPT: Mutex<BTreeMap<PathBuf, bool>> = Mutex::new(BTreeMap::new());
+    NOT_KEPT.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Manages session persistence on disk inside a caller-chosen directory.
 #[derive(Debug, Clone)]
 pub struct SessionStore {
@@ -193,22 +201,51 @@ impl SessionStore {
     /// Whether the account stays hidden: it is then on the Gateway as
     /// invisible. Kept beside the session, for the next start.
     pub fn hidden(&self) -> bool {
-        self.dir.join(HIDDEN_FILE).exists()
+        let not_kept = not_kept().get(&self.dir).copied();
+        not_kept.unwrap_or_else(|| self.dir.join(HIDDEN_FILE).exists())
     }
 
-    /// Keeps that; answers whether it changed.
-    pub async fn hide(&self, hidden: bool) -> Result<bool> {
-        if self.hidden() == hidden {
-            return Ok(false);
-        }
+    /// Whether the account stays hidden from now on, in the running app:
+    /// [`keep_hidden`](Self::keep_hidden) keeps it. Answers whether that
+    /// changed.
+    pub fn hide(&self, hidden: bool) -> bool {
+        let mut not_kept = not_kept();
+        let kept = self.dir.join(HIDDEN_FILE).exists();
+        let before = not_kept.insert(self.dir.clone(), hidden);
+        before.unwrap_or(kept) != hidden
+    }
+
+    /// Keeps it for the next start. Where that fails it holds until the app
+    /// is closed, and the next call tries again.
+    pub async fn keep_hidden(&self) -> Result<()> {
+        static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        // Two at once could end in either order.
+        let _one = ONE.lock().await;
         let path = self.dir.join(HIDDEN_FILE);
-        let kept = if hidden {
-            tokio::fs::write(&path, b"").await
-        } else {
-            tokio::fs::remove_file(&path).await
-        };
-        kept.map_err(|err| Error::Storage(format!("write {}: {err}", path.display())))?;
-        Ok(true)
+        loop {
+            let Some(hidden) = not_kept().get(&self.dir).copied() else {
+                return Ok(());
+            };
+            if path.exists() != hidden {
+                let kept = if hidden {
+                    tokio::fs::write(&path, b"").await
+                } else {
+                    tokio::fs::remove_file(&path).await
+                };
+                kept.map_err(|err| Error::Storage(format!("write {}: {err}", path.display())))?;
+            }
+            // Changed again meanwhile: that is to be kept.
+            let mut not_kept = not_kept();
+            if not_kept.get(&self.dir) == Some(&hidden) {
+                not_kept.remove(&self.dir);
+                return Ok(());
+            }
+        }
+    }
+
+    /// The account is removed: one that comes back starts anew.
+    pub(crate) fn forget_hidden(&self) {
+        not_kept().remove(&self.dir);
     }
 
     /// Loads an existing session from disk. Returns `Ok(None)` if not logged in yet.
@@ -324,6 +361,37 @@ mod tests {
         store.clear().await.unwrap();
         assert!(store.load().await.unwrap().is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn hidden_holds_where_it_cannot_be_kept() {
+        let dir =
+            std::env::temp_dir().join(format!("crm-chat-discord-hidden-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // No folder: nothing can be written there.
+        let store = SessionStore::new(&dir);
+        assert!(!store.hidden());
+        assert!(store.hide(true));
+        assert!(store.keep_hidden().await.is_err());
+        assert!(SessionStore::new(&dir).hidden(), "for the whole app");
+        assert!(!store.hide(true), "as before");
+
+        // Kept once that works.
+        std::fs::create_dir_all(&dir).unwrap();
+        store.keep_hidden().await.unwrap();
+        assert!(dir.join(HIDDEN_FILE).exists() && not_kept().get(&dir).is_none());
+        assert!(store.hidden());
+
+        // Shown again, though the file cannot be removed: it is a folder.
+        std::fs::remove_file(dir.join(HIDDEN_FILE)).unwrap();
+        std::fs::create_dir(dir.join(HIDDEN_FILE)).unwrap();
+        assert!(store.hide(false));
+        assert!(store.keep_hidden().await.is_err());
+        assert!(!store.hidden());
+        std::fs::remove_dir(dir.join(HIDDEN_FILE)).unwrap();
+        store.keep_hidden().await.unwrap();
+        assert!(!store.hidden());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Marking chats read and the Gateway renewing the token save at once.

@@ -3328,6 +3328,7 @@ impl Accounts {
             rt.shutdown();
         }
         let dir = self.root.join(id);
+        SessionStore::new(&dir).forget_hidden();
         match tokio::fs::remove_dir_all(&dir).await {
             Ok(()) => Ok(()),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -3363,34 +3364,33 @@ impl Accounts {
     /// everywhere, from its first connection: a new one too.
     async fn hide_as_told(&self, id: &str, dir: &Path) {
         if let Some(hidden) = self.ghosts.everywhere(id) {
-            if let Err(error) = SessionStore::new(dir).hide(hidden).await {
+            let store = SessionStore::new(dir);
+            store.hide(hidden);
+            if let Err(error) = store.keep_hidden().await {
                 eprintln!("discord: ghost mode was not kept: {error}");
             }
         }
     }
 
     /// Whether the account shows as online (`Network::stay_hidden`), now and
-    /// after a restart.
+    /// after a restart. Discord is told first: it holds in the running app
+    /// also when it cannot be kept, which is then the error.
     pub async fn stay_hidden(&self, id: &str, hidden: bool) -> Result<(), String> {
         let rt = self.active(id).await?;
-        let changed = SessionStore::new(&rt.dir)
-            .hide(hidden)
-            .await
-            .map_err(|err| err.to_string())?;
-        if !changed {
-            return Ok(());
-        }
-        if let Some(client) = rt.client.get() {
-            client.presence_changed();
-            return Ok(());
-        }
-        // One that is connecting may have read it before it changed.
-        tokio::spawn(async move {
-            if let Ok(client) = rt.connected().await {
+        let store = SessionStore::new(&rt.dir);
+        if store.hide(hidden) {
+            if let Some(client) = rt.client.get() {
                 client.presence_changed();
+            } else {
+                // One that is connecting may have read it before it changed.
+                tokio::spawn(async move {
+                    if let Ok(client) = rt.connected().await {
+                        client.presence_changed();
+                    }
+                });
             }
-        });
-        Ok(())
+        }
+        store.keep_hidden().await.map_err(|err| err.to_string())
     }
 
     /// The device's network may have changed (a VPN taken off, Wi-Fi to mobile
