@@ -2538,7 +2538,7 @@ const readSkipped = (
 /**
  * An account connected again: its mark-reads that failed are tried once
  * more. Their chats were opened, so they count as read even if closed
- * since.
+ * since. Not where ghost mode was turned on meanwhile.
  */
 const retryReads = (
   $: Component.Step<Model, Message, never>,
@@ -2550,7 +2550,11 @@ const retryReads = (
     : $.evolve({
         unsentReads: unsent =>
           unsent.filter(read => read.accountId !== accountId),
-      }).run(...reads.map(read => MarkRead.make({ ...read, retry: true })))
+      }).run(
+        ...reads
+          .filter(read => !isGhost($.model, read.chatId))
+          .map(read => MarkRead.make({ ...read, retry: true })),
+      )
 }
 /** News of this account's message may be of one on its way (outgoing.ts). */
 const ownCameIn = (
@@ -4859,7 +4863,19 @@ export const update = AppDef.update({
   ...Scheduling.scheduleUpdates,
   ...Later.laterUpdates,
   // Contacts and people joined across networks (addressBookView.ts).
-  ...AddressBook.addressBookUpdates({ openFace: openForwardTarget }),
+  ...AddressBook.addressBookUpdates({
+    openFace: openForwardTarget,
+    readOpen: $ =>
+      Option.match($.model.maybeOpenChatId, {
+        onNone: () => $,
+        onSome: id =>
+          markOpenRead(
+            $,
+            id,
+            $.model.faces.find(face => face.id === id)?.lines ?? [],
+          ),
+      }),
+  }),
   // Forum topics and channel posts' comments (topics.ts).
   ...Topics.topicUpdates(threadSteps),
   // Details, "Messages from" and Deleted messages (details.ts,

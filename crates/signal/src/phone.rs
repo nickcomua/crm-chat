@@ -13,8 +13,9 @@ use crm_chat_account_kit::folders::Folder;
 use crm_chat_account_kit::model::Chat;
 use crm_chat_account_kit::Hub;
 use crm_chat_network::{Error, Result};
+use presage::libsignal_service::content::{Content, ContentBody};
 use presage::libsignal_service::master_key::StorageServiceKey;
-use presage::libsignal_service::prelude::{ProtobufMessage, Uuid};
+use presage::libsignal_service::prelude::{ProfileKey, ProtobufMessage, Uuid};
 use presage::libsignal_service::proto::account_record::{
     pinned_conversation::{Contact as PinnedContact, Identifier as PinnedId},
     PinnedConversation,
@@ -31,6 +32,7 @@ use serde_json::json;
 use crate::client::Worker;
 use crate::convert::{chat_id, hex};
 use crate::folders;
+use crate::rules;
 use crate::vault::{Manifest, Vault, Write};
 use crate::wire;
 
@@ -47,6 +49,8 @@ pub const ACCOUNT: &str = "account";
 const PINNED: usize = 4;
 /// How often a change is made anew when another device's came first.
 const TRIES: usize = 3;
+/// How many profile keys that may be the new one are kept.
+const OFFERED: usize = 3;
 
 /// A chat as the devices share it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +93,12 @@ pub struct Known {
     /// What was changed in chats the phone does not share yet: here already,
     /// and written once their record is there.
     waiting: Vec<(String, Change)>,
+    /// The account's profile key was looked at with the rest. Older builds
+    /// did not, and what they read is read once more.
+    key_read: bool,
+    /// Other profile keys the account's devices named, in hexadecimal: one
+    /// is taken over once Signal has the profile under it.
+    offered: Vec<String>,
 }
 
 impl Known {
@@ -109,6 +119,17 @@ impl Known {
     /// Whether the phone shares its list, and this chat is not in it yet.
     fn lacks(&self, chat: &str) -> bool {
         self.version.is_some() && !self.ids.contains_key(chat)
+    }
+
+    /// Notes a key as one to try; whether it was not noted yet.
+    fn offer(&mut self, key: &str) -> bool {
+        if self.offered.iter().any(|one| one == key) {
+            return false;
+        }
+        self.offered.push(key.to_owned());
+        let old = self.offered.len().saturating_sub(OFFERED);
+        self.offered.drain(..old);
+        true
     }
 
     /// Lets in the groups made on this device, as `old` had them.
@@ -437,6 +458,29 @@ fn understood(me: Uuid, records: &[(Vec<u8>, Vec<u8>)]) -> Known {
     known
 }
 
+/// The account's own profile key, as the records have it.
+pub fn profile_key(records: &[(Vec<u8>, Vec<u8>)]) -> Option<[u8; 32]> {
+    records.iter().find_map(
+        |(_, bytes)| match StorageRecord::decode(&**bytes).ok()?.record? {
+            Record::Account(one) => one.profile_key.as_slice().try_into().ok(),
+            _ => None,
+        },
+    )
+}
+
+/// The profile key in a message another device of this account sent.
+fn sent_key(content: &Content) -> Option<[u8; 32]> {
+    let ContentBody::SynchronizeMessage(sync) = &content.body else {
+        return None;
+    };
+    let Some(sync_message::Content::Sent(sent)) = &sync.content else {
+        return None;
+    };
+    let edited = || sent.edit_message.as_ref()?.data_message.as_ref();
+    let data = sent.message.as_ref().or_else(edited)?;
+    data.profile_key.as_deref()?.try_into().ok()
+}
+
 /// The people and groups the records have as blocked.
 fn blocked(records: &[(Vec<u8>, Vec<u8>)]) -> Vec<Thread> {
     let read = records.iter().filter_map(|(_, bytes)| {
@@ -484,7 +528,7 @@ pub fn sweep(hub: &Hub, now: i64) -> Result<()> {
 }
 
 impl Worker {
-    async fn vault(&self) -> Result<Vault> {
+    pub(crate) async fn vault(&self) -> Result<Vault> {
         let key = self.store.fetch_master_key().await;
         let key = key.map_err(|error| Error::new(error.to_string()))?;
         let key = key.ok_or_else(|| Error::new("Your phone has not shared its settings yet"))?;
@@ -496,7 +540,9 @@ impl Worker {
     pub(crate) async fn look(&self) -> Result<()> {
         let _one = self.sharing.lock().await;
         let vault = self.vault().await?;
-        match vault.manifest(known(&self.hub).version).await? {
+        let known = known(&self.hub);
+        let version = known.version.filter(|_| known.key_read);
+        match vault.manifest(version).await? {
             Some(manifest) => self.take_shared(&vault, &manifest).await.map(drop),
             None => Ok(()),
         }
@@ -519,9 +565,29 @@ impl Worker {
         let records = vault.records(manifest, &ids).await?;
         let mut new = understood(self.me, &records);
         new.version = Some(manifest.read.version);
+        let shared = profile_key(&records);
+        let own = self.own_key().await?.get_bytes();
         let old = known(&self.hub);
         new.keep_made(&old);
+        // As Signal has it, before what still waits here is put over it.
+        let shared = new.chats.len();
+        let now = chrono::Utc::now().timestamp_millis();
+        let muted = new.chats.values().filter(|chat| chat.muted > now).count();
+        let waits = old.waiting.len();
+        tracing::info!("the devices share {shared} chats, {muted} muted; {waits} changes wait");
         new.keep_waiting(&old);
+        new.offered.clone_from(&old.offered);
+        new.key_read = true;
+        match shared {
+            None => tracing::info!("the phone shares no profile key"),
+            Some(key) if key == own => tracing::info!("the shared profile key is the same"),
+            Some(key) => {
+                tracing::info!("the shared profile key is another one");
+                if new.offer(&hex(&key)) {
+                    self.look_again();
+                }
+            }
+        }
         let named = old.nicknames != new.nicknames || old.systems != new.systems;
         keep(&self.hub, &new)?;
         // A person is known by their chat's id.
@@ -534,7 +600,6 @@ impl Worker {
             self.people().await?;
         }
         self.block_shared(&records).await?;
-        let now = chrono::Utc::now().timestamp_millis();
         let ends: Vec<(&String, i64)> = new
             .chats
             .iter()
@@ -553,6 +618,58 @@ impl Worker {
             }
         }
         Ok(new)
+    }
+
+    /// Notes the profile key in a message another device of this account sent,
+    /// where it is not the one here: the phone shares its list seldom while
+    /// nobody opens it.
+    pub(crate) async fn hear_key(&self, content: &Content) -> Result<()> {
+        let Some(key) = sent_key(content) else {
+            return Ok(());
+        };
+        if self.own_key().await?.get_bytes() == key {
+            return Ok(());
+        }
+        let mut known = known(&self.hub);
+        if known.offer(&hex(&key)) {
+            tracing::info!("another device sends another profile key");
+            keep(&self.hub, &known)?;
+            self.look_again();
+        }
+        Ok(())
+    }
+
+    /// Takes over a profile key that was named, where Signal has the profile
+    /// under it now: another device, or the list, may also be behind.
+    pub(crate) async fn try_offered(&self) -> Result<()> {
+        let me = Aci::from(self.me);
+        for offered in known(&self.hub).offered.iter().rev() {
+            let Ok(key) = <[u8; 32]>::try_from(unhex(offered)) else {
+                continue;
+            };
+            let current = self.credential(me, ProfileKey::create(key)).await?;
+            if current.is_some() {
+                return self.adopt_key(key).await;
+            }
+            tracing::info!("a profile key that was named is not the current one");
+        }
+        Ok(())
+    }
+
+    /// Makes this the account's profile key. With an old one nobody is given
+    /// the profile, and no group takes the account in.
+    async fn adopt_key(&self, key: [u8; 32]) -> Result<()> {
+        let failed = |error: crate::store::Error| Error::new(error.to_string());
+        if self.store.take_own_key(key).map_err(failed)? {
+            tracing::info!("the account has a new profile key");
+            self.rekeyed();
+            let mut store = self.store.clone();
+            let kept = store.upsert_profile_key(&self.me, ProfileKey::create(key));
+            kept.await.map_err(failed)?;
+        }
+        let mut known = known(&self.hub);
+        known.offered.clear();
+        keep(&self.hub, &known)
     }
 
     /// Changes what the devices share of a chat, on all of them.
@@ -580,11 +697,33 @@ impl Worker {
         self.note(chat, change)
     }
 
-    /// Writes the changes that waited for their chat's record.
+    /// The live tests read the whole list again at each start: what a chat shows
+    /// then is what Signal has, not what this device remembers of its writing.
+    #[cfg(feature = "testing")]
+    pub(crate) fn read_all_again(&self) -> Result<()> {
+        let mut known = known(&self.hub);
+        known.version = None;
+        keep(&self.hub, &known)
+    }
+
+    /// Writes the changes that waited for their chat's record. One for a group
+    /// that was left, or a chat deleted here, is given up: its record may
+    /// never come, and would be of no use.
     pub(crate) async fn write_waiting(&self) -> Result<()> {
-        let now = known(&self.hub);
+        let mut now = known(&self.hub);
+        let all = now.waiting.len();
+        let mut here = Vec::new();
+        for (chat, change) in std::mem::take(&mut now.waiting) {
+            if self.hub.find_chat(&chat)?.is_some_and(|row| !row.left) {
+                here.push((chat, change));
+            }
+        }
+        now.waiting = here;
+        if now.waiting.len() < all {
+            keep(&self.hub, &now)?;
+        }
         for (chat, change) in now.waiting.iter().filter(|(chat, _)| !now.lacks(chat)) {
-            // A chat deleted here meanwhile stays as it is on the phone.
+            // Deleted during an earlier write: given up the next time.
             let Ok(thread) = self.thread(chat) else {
                 continue;
             };
@@ -630,8 +769,8 @@ impl Worker {
     pub(crate) async fn rewrite_all(&self, of: &[String], make: &Make<'_>) -> Result<()> {
         let _one = self.sharing.lock().await;
         let vault = self.vault().await?;
-        let device = self.store.load_registration_data().await;
-        let device = device.ok().flatten().and_then(|data| data.device_id);
+        let device = self.device().await;
+        let own = self.own_ids().await?;
         for _ in 0..TRIES {
             let manifest = vault.manifest(None).await?.ok_or_else(not_shared)?;
             let mut known = known(&self.hub);
@@ -655,6 +794,16 @@ impl Worker {
                 };
                 let new = make(at, old.map(|(_, bytes)| bytes.as_slice()))?;
                 if old.is_none_or(|(_, bytes)| *bytes != new) {
+                    let entries = &manifest.read.identifiers;
+                    let entry = old.and_then(|(id, _)| entries.iter().find(|one| one.raw == *id));
+                    let kind = entry.map_or(folders::KIND.cast_signed(), |one| one.r#type);
+                    let before = old.map(|(_, bytes)| rules::of_record(kind, bytes, &own));
+                    let after = rules::of_record(kind, &new, &own);
+                    let broken = rules::newly(&before.unwrap_or_default(), &after);
+                    if !broken.is_empty() {
+                        tracing::warn!("a shared record was not written: {broken:?}");
+                        return Err(Error::new("Signal would not take this change"));
+                    }
                     changes.push((of, Write::new(old.map(|(id, _)| id.clone()), new)));
                 }
             }
@@ -662,7 +811,6 @@ impl Worker {
                 return Ok(());
             }
             let (names, changes): (Vec<_>, Vec<_>) = changes.into_iter().unzip();
-            let device = device.unwrap_or(1);
             let Some(version) = vault.write(&manifest, &changes, device).await? else {
                 continue;
             };
@@ -789,7 +937,7 @@ impl Worker {
 mod tests {
     use super::*;
     use presage::libsignal_service::proto::{
-        contact_record, AccountRecord, ContactRecord, GroupV2Record,
+        contact_record, AccountRecord, ContactRecord, DataMessage, GroupV2Record,
     };
 
     const ME: Uuid = Uuid::from_u128(1);
@@ -972,6 +1120,149 @@ mod tests {
         known.forget_waiting(&mine, Change::Muted(0));
         assert!(known.waiting.is_empty());
         assert!(!Change::Blocked(true).waits() && !Known::default().lacks(&mine));
+    }
+
+    #[tokio::test]
+    async fn a_change_waits_no_longer_for_a_group_that_was_left() {
+        let dir = std::env::temp_dir().join(format!("crm-signal-waits-{}", std::process::id()));
+        let hub = Hub::for_test("signal", &dir, &ME.to_string()).expect("a hub");
+        let store = crate::store::SignalStore::in_memory();
+        let worker = Worker::new(&dir, store, hub, ME);
+        let groups = [7, 8, 9].map(|key| Thread::Group([key; 32]));
+        let [stays, left, deleted] = groups.each_ref().map(chat_id);
+        for thread in &groups[..2] {
+            worker.open_chat(thread).expect("a row");
+        }
+        worker.hub.chat(&left, |row| row.left = true).expect("left");
+        let mute = |chat: &String| (chat.clone(), Change::Muted(i64::MAX));
+        let shares = Known {
+            version: Some(1),
+            waiting: [&stays, &left, &deleted].map(mute).to_vec(),
+            ..Known::default()
+        };
+        keep(&worker.hub, &shares).expect("kept");
+        // None has a record: nothing is asked of Signal.
+        worker.write_waiting().await.expect("looked at");
+        assert_eq!(known(&worker.hub).waiting, [mute(&stays)]);
+        std::fs::remove_dir_all(&dir).expect("removed");
+    }
+
+    #[tokio::test]
+    async fn a_new_profile_key_of_the_phone_is_taken_over() {
+        let dir = std::env::temp_dir().join(format!("crm-signal-key-{}", std::process::id()));
+        let hub = Hub::for_test("signal", &dir, &ME.to_string()).expect("a hub");
+        let store = crate::store::SignalStore::registered(ME);
+        let worker = Worker::new(&dir, store, hub, ME);
+        let shares = |key: Vec<u8>| {
+            let account = AccountRecord {
+                profile_key: key,
+                ..Default::default()
+            };
+            profile_key(&[(vec![3; 16], bytes(Record::Account(account)))])
+        };
+        assert_eq!(shares(vec![]), None);
+        assert_eq!(shares(vec![2; 32]), Some([2; 32]));
+        let sends = async || {
+            let manager = worker.manager().await.expect("a login");
+            manager.registration_data().profile_key().get_bytes()
+        };
+        assert_eq!(sends().await, [1; 32]);
+        // Another device's message names one; the same or none is nothing.
+        let sent = |key: Option<Vec<u8>>| {
+            let message = SyncMessage {
+                content: Some(sync_message::Content::Sent(sync_message::Sent {
+                    message: Some(DataMessage {
+                        profile_key: key,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            };
+            crate::convert::tests::content(ME, message)
+        };
+        for key in [
+            None,
+            Some(vec![1; 32]),
+            Some(vec![2; 32]),
+            Some(vec![2; 32]),
+        ] {
+            worker.hear_key(&sent(key)).await.expect("heard");
+        }
+        assert_eq!(known(&worker.hub).offered, [hex(&[2; 32])]);
+        assert!(!worker.new_key(), "not before Signal has it so");
+        worker.adopt_key([2; 32]).await.expect("taken");
+        assert!(known(&worker.hub).offered.is_empty());
+        let now = worker.own_key().await.expect("a key").get_bytes();
+        assert_eq!(now, [2; 32]);
+        assert!(worker.new_key(), "a new connection for it");
+        assert_eq!(sends().await, [1; 32], "not in the middle of anything");
+        worker.take_up_key();
+        assert_eq!(sends().await, [2; 32]);
+        assert!(!worker.new_key());
+        // The newest few are tried.
+        let mut few = Known::default();
+        for key in ["a", "b", "b", "c", "d"] {
+            few.offer(key);
+        }
+        assert_eq!(few.offered, ["b", "c", "d"]);
+        std::fs::remove_dir_all(&dir).expect("removed");
+    }
+
+    #[test]
+    fn no_change_breaks_a_rule_of_signals_apps() {
+        let own = rules::tests::own();
+        let group = Thread::Group([7; 32]);
+        let records = [
+            (
+                1,
+                person(ANN),
+                Record::Contact(ContactRecord {
+                    aci_binary: ANN.as_bytes().to_vec(),
+                    ..Default::default()
+                }),
+            ),
+            (
+                3,
+                group.clone(),
+                Record::GroupV2(GroupV2Record {
+                    master_key: vec![7; 32],
+                    ..Default::default()
+                }),
+            ),
+            (
+                4,
+                group,
+                Record::Account(AccountRecord {
+                    profile_key: vec![1; 32],
+                    ..Default::default()
+                }),
+            ),
+        ];
+        for (kind, thread, record) in records {
+            let mut record = bytes(record);
+            let mut made = 0;
+            for change in [
+                Change::Archived(true),
+                Change::Unread(true),
+                Change::Muted(i64::MAX),
+                Change::Muted(-1),
+                Change::Blocked(true),
+                Change::Accepted,
+                Change::Pinned(true),
+                Change::Pinned(true),
+                Change::Archived(false),
+            ] {
+                // The account's own record has the pins, the others not.
+                if matches!(change, Change::Pinned(_)) != (kind == 4) {
+                    continue;
+                }
+                record = changed(&record, &thread, change).expect("changed");
+                assert!(rules::of_record(kind, &record, &own).is_empty());
+                made += 1;
+            }
+            assert_eq!(made, if kind == 4 { 2 } else { 7 });
+        }
     }
 
     #[test]

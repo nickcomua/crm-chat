@@ -26,7 +26,7 @@ use crm_chat_core::{
     MemberRole, Named, OwnDetails, Person, PersonAction, PhotoPage, Role, Sender, ServiceEvent,
     StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
 };
-use crm_chat_network::{Error, LoginKind, LoginMethod, Markup, Result};
+use crm_chat_network::{Asked, Error, LoginKind, LoginMethod, Markup, Result};
 use futures::future::{ready, Either, LocalBoxFuture};
 use futures::stream::FuturesUnordered;
 use futures::StreamExt;
@@ -461,20 +461,21 @@ impl Protocol for Signal {
             .parse()
             .map_err(|_| Error::new("The saved account cannot be read"))?;
         let (jobs, mut waiting) = mpsc::unbounded_channel::<Job>();
-        let dir = dir.to_owned();
+        let (dir, asked) = (dir.to_owned(), hub.clone());
         thread(move || async move {
             let worker = Rc::new(Worker::new(&dir, store, hub, me));
             while let Some(job) = waiting.recv().await {
                 tokio::task::spawn_local(job(worker.clone()));
             }
         })?;
-        Ok(Arc::new(SignalClient { jobs }))
+        Ok(Arc::new(SignalClient { hub: asked, jobs }))
     }
 }
 
 type Job = Box<dyn FnOnce(Rc<Worker>) -> LocalBoxFuture<'static, ()> + Send>;
 
 struct SignalClient {
+    hub: Hub,
     jobs: mpsc::UnboundedSender<Job>,
 }
 
@@ -531,9 +532,9 @@ impl Client for SignalClient {
             .await
     }
 
-    async fn read(&self, _chat: &str, _newest: &Message, read: &[Message]) -> Result<()> {
-        let read = read.to_vec();
-        self.on(move |worker| async move { worker.mark_read(&read).await })
+    async fn read(&self, chat: &str, _newest: &Message, read: &[Message]) -> Result<()> {
+        let (chat, read, asked) = (chat.to_owned(), read.to_vec(), self.hub.asked());
+        self.on(move |worker| async move { worker.mark_read(&chat, &read, asked).await })
             .await
     }
 
@@ -664,8 +665,8 @@ impl Client for SignalClient {
     }
 
     async fn typing(&self, chat: &str, activity: Activity) -> Result<()> {
-        let chat = chat.to_owned();
-        self.on(move |worker| async move { worker.typing(&chat, activity).await })
+        let (chat, asked) = (chat.to_owned(), self.hub.asked());
+        self.on(move |worker| async move { worker.typing(&chat, activity, asked).await })
             .await
     }
 
@@ -1198,6 +1199,11 @@ pub(crate) struct Worker {
     pub(crate) sharing: tokio::sync::Mutex<()>,
     /// Another device changed something of it.
     look: tokio::sync::Notify,
+    /// The account has a new profile key, and `manager` still the old one:
+    /// presage reads it only when it is made.
+    new_key: Cell<bool>,
+    /// Time for a connection with the new key.
+    renew: tokio::sync::Notify,
     /// Groups may have a new version: who writes in them is looked at.
     pub(crate) regrouped: tokio::sync::Notify,
     /// For changes to groups; opened with the first.
@@ -1218,6 +1224,8 @@ impl Worker {
             manager: RefCell::new(None),
             sharing: tokio::sync::Mutex::new(()),
             look: tokio::sync::Notify::new(),
+            new_key: Cell::new(false),
+            renew: tokio::sync::Notify::new(),
             regrouped: tokio::sync::Notify::new(),
             groups: tokio::sync::Mutex::new(None),
             clock: Cell::new(0),
@@ -1233,6 +1241,28 @@ impl Worker {
         }
         let manager = Manager::load_registered(self.store.clone()).await?;
         Ok(self.manager.borrow_mut().get_or_insert(manager).clone())
+    }
+
+    /// What the devices share, and the profile's key, are looked at soon.
+    pub(crate) fn look_again(&self) {
+        self.look.notify_one();
+    }
+
+    /// Notes that the account has a new profile key.
+    pub(crate) fn rekeyed(&self) {
+        self.new_key.set(true);
+        self.look.notify_one();
+    }
+
+    pub(crate) fn new_key(&self) -> bool {
+        self.new_key.get()
+    }
+
+    /// The next [`Self::manager`] is one with the new profile key.
+    pub(crate) fn take_up_key(&self) {
+        if self.new_key.take() {
+            self.manager.take();
+        }
     }
 
     pub(crate) fn now(&self) -> u64 {
@@ -1252,6 +1282,17 @@ impl Worker {
     // Receiving.
 
     async fn receive(&self) -> End {
+        loop {
+            self.take_up_key();
+            if let Some(end) = self.receive_until_rekeyed().await {
+                return end;
+            }
+        }
+    }
+
+    /// `None`: the account has a new profile key, and needs a connection made
+    /// with it.
+    async fn receive_until_rekeyed(&self) -> Option<End> {
         let failed = |error: SignalError| {
             if unlinked(&error) {
                 End::LoggedOut
@@ -1263,15 +1304,15 @@ impl Worker {
         };
         let mut manager = match self.manager().await {
             Ok(manager) => manager,
-            Err(error) => return failed(error),
+            Err(error) => return Some(failed(error)),
         };
         // What the store has shows before Signal answers.
         if let Err(error) = self.people().await {
-            return End::Lost(error.to_string());
+            return Some(End::Lost(error.to_string()));
         }
         let messages = match Box::pin(manager.receive_messages()).await {
             Ok(messages) => messages,
-            Err(error) => return failed(error),
+            Err(error) => return Some(failed(error)),
         };
         self.hub.updating();
         let mut messages = std::pin::pin!(messages);
@@ -1285,7 +1326,7 @@ impl Worker {
         loop {
             let done = tokio::select! {
                 next = messages.next() => match next {
-                    None => return End::Lost("the connection closed".to_owned()),
+                    None => return Some(End::Lost("the connection closed".to_owned())),
                     Some(Received::Content(content)) => self.take(&content).await,
                     Some(Received::QueueEmpty) => {
                         let done = self.people().await;
@@ -1295,6 +1336,13 @@ impl Worker {
                     Some(Received::DecryptionError(who)) => self.unreadable(who),
                 },
                 _ = sweep.tick() => self.sweep(),
+                // Between two messages: none is cut off.
+                () = self.renew.notified() => {
+                    if self.new_key() {
+                        return None;
+                    }
+                    Ok(())
+                }
                 never = &mut fetching => match never {},
                 never = &mut looking => match never {},
                 never = &mut older => match never {},
@@ -1309,11 +1357,20 @@ impl Worker {
 
     /// Reads what the account's devices share whenever it may have changed.
     async fn keep_looking(&self) -> std::convert::Infallible {
+        #[cfg(feature = "testing")]
+        if let Err(error) = self.read_all_again() {
+            tracing::warn!("the shared list is not read whole: {error}");
+        }
         loop {
             self.look.notified().await;
             let mut done = self.look().await;
             if done.is_ok() {
                 done = self.write_waiting().await;
+            }
+            // Also where the list could not be read.
+            done = done.and(self.try_offered().await);
+            if self.new_key() {
+                self.renew.notify_one();
             }
             if let Err(error) = done {
                 tracing::warn!("what the phone shares was not read or written: {error}");
@@ -1369,6 +1426,9 @@ impl Worker {
     async fn take(&self, content: &Content) -> Result<()> {
         self.heard(content);
         self.put_out(content).await?;
+        if let Err(error) = self.hear_key(content).await {
+            tracing::warn!("the profile key in a message was not looked at: {error}");
+        }
         for fact in read(self.me, content, &|who| self.name(who)) {
             self.apply(fact).await?;
         }
@@ -1541,15 +1601,26 @@ impl Worker {
                     Thread::Contact(_) => Ok(()),
                 }
             }
-            Fact::Regrouped { thread, who, time } => {
+            Fact::Regrouped {
+                thread,
+                who,
+                time,
+                version,
+            } => {
                 self.open_chat(&thread)?;
                 let chat = chat_id(&thread);
-                if let (Thread::Group(key), Some(before)) = (&thread, lines::seen(hub, &chat)) {
+                if let Thread::Group(key) = &thread {
                     let group = self.store.group(*key).await;
                     let group = group.map_err(|error| Error::new(error.to_string()))?;
                     // presage has the new version by now.
-                    let events = group.map(|group| before.until(&(&group).into(), who));
-                    lines::tell_all(hub, &chat, time, who, events.unwrap_or_default())?;
+                    if let Some(group) = &group {
+                        let events = match lines::let_in(group, version, who, self.me) {
+                            // What the group was before is not this account's to know.
+                            Some(event) => vec![event],
+                            None => self.new_in(*key, &chat, group, who).await,
+                        };
+                        lines::tell_all(hub, &chat, time, who, events)?;
+                    }
                 }
                 self.people().await
             }
@@ -2237,7 +2308,9 @@ impl Worker {
         messages.iter().try_for_each(|message| self.forget(message))
     }
 
-    async fn mark_read(&self, read: &[Message]) -> Result<()> {
+    /// Sending may wait for a connection, and goes on when nobody waits for
+    /// it any more: ghost mode is asked again before each part.
+    async fn mark_read(&self, chat: &str, read: &[Message], asked: Asked) -> Result<()> {
         let now = chrono::Utc::now().timestamp_millis();
         let mut senders: BTreeMap<Uuid, Vec<u64>> = BTreeMap::new();
         // A grey line is no message: nobody waits for its receipt.
@@ -2250,6 +2323,10 @@ impl Worker {
             }
         }
         if senders.is_empty() {
+            return Ok(());
+        }
+        let manager = self.manager().await.map_err(|e| say(&e))?;
+        if self.hub.untold(asked, chat) {
             return Ok(());
         }
         let sync = senders
@@ -2268,11 +2345,13 @@ impl Worker {
         })
         .await?;
         // The person's own choice, made on their phone.
-        let manager = self.manager().await.map_err(|e| say(&e))?;
         if !manager.settings().read_receipts {
             return Ok(());
         }
         for (author, times) in senders {
+            if self.hub.untold(asked, chat) {
+                return Ok(());
+            }
             let receipt = ReceiptMessage {
                 r#type: Some(receipt_message::Type::Read.into()),
                 timestamp: times,
@@ -2283,9 +2362,12 @@ impl Worker {
         Ok(())
     }
 
-    async fn typing(&self, chat: &str, activity: Activity) -> Result<()> {
+    async fn typing(&self, chat: &str, activity: Activity, asked: Asked) -> Result<()> {
         let manager = self.manager().await.map_err(|e| say(&e))?;
         let thread = self.thread(chat)?;
+        if self.hub.untold(asked, chat) {
+            return Ok(());
+        }
         if !manager.settings().typing_indicators || chat == self.me.to_string() {
             return Ok(());
         }

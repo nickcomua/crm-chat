@@ -10,7 +10,7 @@ use crm_chat_core::{AuthStep, Connection, LiveEvent, Sending, Upload};
 use crm_chat_network::pace::{self, Pacer};
 use crm_chat_network::renewal;
 use crm_chat_network::typed::{mention_names, typed};
-use crm_chat_network::{paste, Error, GhostRules, LoginMethod, Markup, Result, WindowLogin};
+use crm_chat_network::{paste, Error, Ghosts, LoginMethod, Markup, Result, WindowLogin};
 use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
 
@@ -97,8 +97,8 @@ pub struct Accounts<P> {
     beside: Mutex<HashSet<String>>,
     /// The logins that renewed an account here, by the id each had.
     renewed: Mutex<HashMap<String, String>>,
-    /// Where ghost mode is on, by account; also of those not open yet.
-    ghost: Mutex<HashMap<String, GhostRules>>,
+    /// Where ghost mode is on, also in accounts not open yet.
+    pub(crate) ghosts: Arc<Ghosts>,
     /// Opening, logging in and out happen one at a time.
     gate: tokio::sync::Mutex<()>,
 }
@@ -230,7 +230,7 @@ impl<P: Protocol> Accounts<P> {
             again: Mutex::default(),
             beside: Mutex::default(),
             renewed: Mutex::default(),
-            ghost: Mutex::default(),
+            ghosts: Arc::default(),
             gate: tokio::sync::Mutex::default(),
         }
     }
@@ -272,6 +272,7 @@ impl<P: Protocol> Accounts<P> {
         let identity: Identity = files::read_json(&dir, ACCOUNT_FILE)?
             .ok_or_else(|| Error::new("The account is not logged in"))?;
         let hub = Hub::open(id, &dir, identity)?;
+        hub.go_by(&self.ghosts)?;
         let _ = std::fs::remove_dir_all(dir.join("parts"));
         let client = self.protocol.open(&dir, hub.clone()).await?;
         let kick = Arc::new(Notify::new());
@@ -306,10 +307,6 @@ impl<P: Protocol> Accounts<P> {
             files: Mutex::default(),
         });
         lock(&self.live).insert(id.to_owned(), live.clone());
-        // After that: rules that come now are told to it either way.
-        if let Some(rules) = lock(&self.ghost).get(id).cloned() {
-            live.hub.ghost_rules(rules);
-        }
         Ok(live)
     }
 
@@ -705,13 +702,6 @@ impl<P: Protocol> Accounts<P> {
     pub async fn network_changed(&self, id: &str) -> Result<()> {
         self.live(id)?.kick.notify_one();
         Ok(())
-    }
-
-    pub(crate) fn ghost_rules(&self, id: &str, rules: GhostRules) {
-        lock(&self.ghost).insert(id.to_owned(), rules.clone());
-        if let Ok(live) = self.live(id) {
-            live.hub.ghost_rules(rules);
-        }
     }
 
     /// Takes the network from the account, or gives it back, without telling
@@ -1569,5 +1559,72 @@ mod tests {
         let packed = BASE64.encode([0b1110_0001, 0b0000_0011]);
         assert_eq!(unpack_waveform(&packed), [1, 31, 0]);
         assert!(unpack_waveform("").is_empty());
+    }
+
+    /// Account `a`, connected, taken out of its accounts with `task` as what
+    /// it runs.
+    async fn running(root: &Path, task: JoinHandle<()>) -> Arc<Live> {
+        crate::fake::Server::save(root, "a");
+        let accounts = crate::fake::Server::default().accounts(root);
+        accounts.restore().await.unwrap();
+        let mut live = lock(&accounts.live).remove("a").unwrap();
+        let place = Arc::get_mut(&mut live).expect("no one else has it");
+        std::mem::replace(&mut place.task, task).abort();
+        live
+    }
+
+    fn root() -> PathBuf {
+        std::env::temp_dir().join(format!("crm-chat-stop-{}", files::random_hex(8)))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stopping_waits_for_what_the_account_was_doing() {
+        /// Says that the task is over.
+        struct Over(Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for Over {
+            fn drop(&mut self) {
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let root = root();
+        let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let end = Over(over.clone());
+        let task = tokio::spawn(async move {
+            let _end = end;
+            std::future::pending::<()>().await;
+        });
+        let live = running(&root, task).await;
+        assert!(!over.load(std::sync::atomic::Ordering::SeqCst));
+        let began = tokio::time::Instant::now();
+        Accounts::<crate::fake::Fake>::stop(&live).await;
+        assert!(over.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(began.elapsed() < CLOSE_WAIT, "no longer than it takes");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stopping_gives_up_on_what_does_not_end() {
+        let root = root();
+        // On a thread of its own, in the middle of something that no abort
+        // reaches.
+        let busy = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .build()
+            .unwrap();
+        let (began, wait_began) = std::sync::mpsc::channel();
+        let (end, wait_end) = std::sync::mpsc::channel::<()>();
+        let task = busy.spawn(async move {
+            began.send(()).unwrap();
+            let _ = wait_end.recv();
+        });
+        wait_began.recv().unwrap();
+        let live = running(&root, task).await;
+        let asked = tokio::time::Instant::now();
+        Accounts::<crate::fake::Fake>::stop(&live).await;
+        assert!(!live.task.is_finished());
+        assert!((CLOSE_WAIT..CLOSE_WAIT * 2).contains(&asked.elapsed()));
+        end.send(()).unwrap();
+        busy.shutdown_background();
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

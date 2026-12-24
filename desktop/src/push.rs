@@ -198,12 +198,11 @@ mod android {
         let account = text(&mut env, &account);
         let message = text(&mut env, &message);
         let outcome = crate::telegram_at(root(&data_dir)).and_then(|client| {
-            let ghost = ghost(&data_dir);
             tauri::async_runtime::block_on(client.reply_from_notice(
                 &account,
                 group,
                 &message,
-                &|chat| ghost.hold(chat),
+                &|chat| ghost(&data_dir).hold(chat),
             ))
         });
         let out = done(outcome);
@@ -222,9 +221,8 @@ mod android {
         let data_dir = text(&mut env, &data_dir);
         let account = text(&mut env, &account);
         let outcome = crate::telegram_at(root(&data_dir)).and_then(|client| {
-            let ghost = ghost(&data_dir);
             tauri::async_runtime::block_on(
-                client.read_notice(&account, group, &|chat| ghost.hold(chat)),
+                client.read_notice(&account, group, &|chat| ghost(&data_dir).hold(chat)),
             )
         });
         let out = done(outcome);
@@ -499,14 +497,13 @@ mod android {
         let account = text(&mut env, &account);
         let chat_id = text(&mut env, &chat_id);
         let message = text(&mut env, &message);
-        let ghost = ghost(&data_dir);
         if let Some(on) = on_trait(&data_dir, &network) {
             let outcome = tauri::async_runtime::block_on(crate::notifier::replied(
                 on.as_ref(),
                 &account,
                 &chat_id,
                 &message,
-                &ghost,
+                &|chat| ghost(&data_dir).hold(chat),
             ));
             let out = done(text_of(outcome));
             return answer(&mut env, out);
@@ -529,13 +526,12 @@ mod android {
         let network = text(&mut env, &network);
         let account = text(&mut env, &account);
         let chat_id = text(&mut env, &chat_id);
-        let ghost = ghost(&data_dir);
         if let Some(on) = on_trait(&data_dir, &network) {
             let outcome = tauri::async_runtime::block_on(crate::notifier::read(
                 on.as_ref(),
                 &account,
                 &chat_id,
-                &ghost,
+                &|chat| ghost(&data_dir).hold(chat),
             ));
             let out = done(text_of(outcome));
             return answer(&mut env, out);

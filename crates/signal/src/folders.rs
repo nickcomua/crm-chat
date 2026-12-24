@@ -321,6 +321,7 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules;
     use presage::libsignal_service::prelude::Uuid;
     use presage::libsignal_service::proto::{storage_record::Record, ContactRecord, StorageRecord};
 
@@ -342,7 +343,10 @@ mod tests {
             no_archived: true,
             ..FolderRules::default()
         };
+        let broken = |record: &[u8]| rules::of_record(8, record, &rules::tests::own());
         let new = fresh(&key, 3).expect("made");
+        // Held back by the write, should it ever come to one.
+        assert_eq!(broken(&new), ["a folder without a name"]);
         let new = ruled(&new, &rules, &[ann.clone(), team.clone()], &[]).expect("ruled");
         let read_now = read(&folder(&new)).expect("a folder");
         assert_eq!(read_now.0, 3);
@@ -357,6 +361,7 @@ mod tests {
             })),
         });
         let old = wrapped(&there.encode_to_vec()).expect("a record");
+        assert!(broken(&new).is_empty());
         let rules = FolderRules {
             chats: Vec::new(),
             without: vec![chat_id(&team)],
@@ -371,7 +376,12 @@ mod tests {
 
         let moved = placed(&changed, 1).expect("moved");
         assert_eq!(folder(&moved).position, 1);
-        let gone = folder(&deleted(&moved, 9).expect("deleted"));
+        let gone = deleted(&moved, 9).expect("deleted");
+        for record in [&moved, &gone] {
+            // The one by number alone was there before.
+            assert!(rules::newly(&broken(&old), &broken(record)).is_empty());
+        }
+        let gone = folder(&gone);
         assert_eq!((gone.deleted_at_timestamp_ms, gone.position), (9, u32::MAX));
         assert!(gone.included_recipients.is_empty() && read(&gone).is_none());
     }

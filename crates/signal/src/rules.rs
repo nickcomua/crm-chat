@@ -1,0 +1,460 @@
+//! What Signal's apps ask of the list the account's devices share, and of the
+//! records in it (`vault`). One that breaks a rule is at best left out by the
+//! phone. At worst the phone writes everything anew, so nothing written here
+//! may break one that held before.
+//!
+//! Rules are named in words, without anything of the account in them: they go
+//! to the log.
+
+use std::collections::BTreeSet;
+
+use presage::libsignal_service::prelude::{ProtobufMessage, Uuid};
+use presage::libsignal_service::proto::account_record::pinned_conversation::Identifier as Pinned;
+use presage::libsignal_service::proto::chat_folder_record::FolderType;
+use presage::libsignal_service::proto::recipient::Identifier as Chosen;
+use presage::libsignal_service::proto::{
+    storage_record::Record, AccountRecord, ChatFolderRecord, ContactRecord, ManifestRecord,
+    StorageRecord,
+};
+use presage::libsignal_service::protocol::ServiceId;
+
+use crate::wire;
+
+/// The kinds a record can have, by their numbers: in the list, and as the
+/// field of the record. 2, an old group, is left alone by all.
+const KINDS: [u32; 8] = [1, 2, 3, 4, 5, 7, 8, 9];
+const ACCOUNT: i32 = 4;
+
+type Rule = &'static str;
+
+/// Who the account is: never a contact of its own.
+pub struct Own {
+    pub aci: Uuid,
+    pub pni: Uuid,
+    pub number: String,
+}
+
+/// The rules `after` breaks and `before` did not.
+pub fn newly(before: &[Rule], after: &[Rule]) -> Vec<Rule> {
+    let new = after.iter().filter(|rule| !before.contains(rule));
+    new.copied().collect()
+}
+
+/// The rules the list itself breaks, one for each time.
+pub fn of_list(list: &ManifestRecord) -> Vec<Rule> {
+    let mut broken = Vec::new();
+    let mut ids = BTreeSet::new();
+    for one in &list.identifiers {
+        if one.raw.is_empty() {
+            broken.push("an entry without an id");
+        }
+        if one.r#type == 0 {
+            broken.push("an entry without a kind");
+        }
+        if !ids.insert(&one.raw) {
+            broken.push("two entries with one id");
+        }
+    }
+    let accounts = list.identifiers.iter();
+    match accounts.filter(|one| one.r#type == ACCOUNT).count() {
+        0 => broken.push("no account record"),
+        1 => {}
+        _ => broken.push("more than one account record"),
+    }
+    broken
+}
+
+/// The rules a record breaks that the list has as one of `kind`.
+pub fn of_record(kind: i32, bytes: &[u8], own: &Own) -> Vec<Rule> {
+    let there = |kind: u32| wire::values(bytes, kind).map_or(0, |all| all.len());
+    let kinds: Vec<u32> = KINDS.into_iter().filter(|kind| there(*kind) > 0).collect();
+    let Ok(record) = StorageRecord::decode(bytes) else {
+        return vec!["a record that cannot be read"];
+    };
+    let Ok(kind) = u32::try_from(kind) else {
+        return vec!["an entry without a kind"];
+    };
+    if !KINDS.contains(&kind) {
+        // Of a later version of Signal: left alone.
+        return Vec::new();
+    }
+    if kinds != [kind] || there(kind) != 1 {
+        return vec!["a record of another kind than its entry"];
+    }
+    match record.record {
+        Some(Record::Contact(one)) => of_contact(&one, own),
+        Some(Record::GroupV2(one)) if one.master_key.len() != 32 => {
+            vec!["a group without its key"]
+        }
+        Some(Record::Account(one)) => of_account(&one),
+        Some(Record::ChatFolder(one)) => of_folder(&one),
+        _ => Vec::new(),
+    }
+}
+
+fn id_of(binary: &[u8], text: &str) -> Option<Uuid> {
+    let id = Uuid::from_slice(binary).ok();
+    let id = id.or_else(|| text.trim_start_matches("PNI:").parse().ok());
+    id.filter(|id| !id.is_nil())
+}
+
+/// A plus, then 7 to 19 digits, the first of them not 0.
+fn is_number(text: &str) -> bool {
+    text.strip_prefix('+').is_some_and(|digits| {
+        (7..=19).contains(&digits.len())
+            && !digits.starts_with('0')
+            && digits.bytes().all(|digit| digit.is_ascii_digit())
+    })
+}
+
+fn of_contact(one: &ContactRecord, own: &Own) -> Vec<Rule> {
+    let mut broken = Vec::new();
+    let aci = id_of(&one.aci_binary, &one.aci);
+    let pni = id_of(&one.pni_binary, &one.pni);
+    if aci.is_none() && pni.is_none() {
+        broken.push("a contact without an id");
+    }
+    let number = !one.e164.is_empty() && one.e164 == own.number;
+    if aci == Some(own.aci) || pni == Some(own.pni) || number {
+        broken.push("the account as a contact of its own");
+    }
+    if !one.e164.trim().is_empty() && !is_number(&one.e164) {
+        broken.push("a contact with a number that is none");
+    }
+    broken
+}
+
+fn is_service(binary: &[u8], text: &str) -> bool {
+    ServiceId::parse_from_service_id_binary(binary).is_some()
+        || ServiceId::parse_from_service_id_string(text).is_some()
+}
+
+fn of_account(one: &AccountRecord) -> Vec<Rule> {
+    let mut broken = Vec::new();
+    if one.profile_key.len() != 32 {
+        broken.push("an account record without a profile key");
+    }
+    let mut pins = BTreeSet::new();
+    for pin in &one.pinned_conversations {
+        let valid = match &pin.identifier {
+            Some(Pinned::Contact(who)) => is_service(&who.service_id_binary, &who.service_id),
+            Some(Pinned::GroupMasterKey(key)) => key.len() == 32,
+            Some(_) => true,
+            // One of a later version comes out as none as well.
+            None => false,
+        };
+        if !valid {
+            broken.push("a pin of no known chat");
+        }
+        if !pins.insert(pin.encode_to_vec()) {
+            broken.push("a chat pinned twice");
+        }
+    }
+    broken
+}
+
+fn of_folder(one: &ChatFolderRecord) -> Vec<Rule> {
+    let mut broken = Vec::new();
+    if one.identifier.len() != 16 {
+        broken.push("a folder without an id");
+    }
+    match one.folder_type() {
+        FolderType::Unknown => broken.push("a folder without a type"),
+        FolderType::Custom if one.name.is_empty() => broken.push("a folder without a name"),
+        _ => {}
+    }
+    // The place is a signed number to the phone.
+    let place = one.position.cast_signed();
+    if one.deleted_at_timestamp_ms > 0 && place != -1 {
+        broken.push("a deleted folder with a place");
+    }
+    if one.deleted_at_timestamp_ms == 0 && place < 0 {
+        broken.push("a folder without a place");
+    }
+    let chosen = one
+        .included_recipients
+        .iter()
+        .chain(&one.excluded_recipients);
+    for one in chosen {
+        if let Some(Chosen::Contact(who)) = &one.identifier {
+            if !is_service(&who.service_id_binary, &who.service_id) {
+                broken.push("a folder with a chat of nobody");
+            }
+        }
+    }
+    broken
+}
+
+/// The rules the records break together: one person, group or folder has one.
+#[cfg(test)]
+pub fn of_all<'a>(records: impl Iterator<Item = &'a [u8]>) -> Vec<Rule> {
+    let mut seen = BTreeSet::new();
+    let mut broken = Vec::new();
+    for bytes in records {
+        let (rule, name) = match StorageRecord::decode(bytes).ok().and_then(|one| one.record) {
+            Some(Record::Contact(one)) => {
+                let who = id_of(&one.aci_binary, &one.aci).or(id_of(&one.pni_binary, &one.pni));
+                let Some(who) = who else { continue };
+                ("two records of one person", who.as_bytes().to_vec())
+            }
+            Some(Record::GroupV2(one)) => ("two records of one group", one.master_key),
+            Some(Record::ChatFolder(one)) => ("two records of one folder", one.identifier),
+            _ => continue,
+        };
+        if !seen.insert((rule, name)) {
+            broken.push(rule);
+        }
+    }
+    broken
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::client::Worker;
+    use crate::phone;
+    use crm_chat_account_kit::Hub;
+    use presage::libsignal_service::prelude::ProfileKey;
+    use presage::libsignal_service::proto::account_record::PinnedConversation;
+    use presage::libsignal_service::proto::manifest_record::Identifier;
+    use presage::libsignal_service::proto::GroupV2Record;
+    use presage::store::StateStore;
+    use std::collections::BTreeMap;
+
+    pub(crate) fn own() -> Own {
+        Own {
+            aci: Uuid::from_u128(1),
+            pni: Uuid::from_u128(11),
+            number: "+15550100".into(),
+        }
+    }
+
+    fn bytes(record: Record) -> Vec<u8> {
+        let record = Some(record);
+        StorageRecord { record }.encode_to_vec()
+    }
+
+    fn entry(raw: u8, r#type: i32) -> Identifier {
+        let raw = if raw == 0 { vec![] } else { vec![raw; 16] };
+        Identifier { raw, r#type }
+    }
+
+    #[test]
+    fn a_list_has_one_account_and_each_id_once() {
+        let of = |identifiers: Vec<Identifier>| {
+            of_list(&ManifestRecord {
+                identifiers,
+                ..Default::default()
+            })
+        };
+        assert!(of(vec![entry(1, 4), entry(2, 1), entry(3, 99)]).is_empty());
+        assert_eq!(of(vec![entry(1, 1)]), ["no account record"]);
+        assert_eq!(
+            of(vec![entry(1, 4), entry(2, 4)]),
+            ["more than one account record"]
+        );
+        assert_eq!(
+            of(vec![entry(1, 4), entry(2, 1), entry(2, 3)]),
+            ["two entries with one id"]
+        );
+        assert_eq!(
+            of(vec![entry(1, 4), entry(0, 0)]),
+            ["an entry without an id", "an entry without a kind"]
+        );
+    }
+
+    #[test]
+    fn a_record_is_what_its_entry_says() {
+        let group = bytes(Record::GroupV2(GroupV2Record {
+            master_key: vec![7; 32],
+            ..Default::default()
+        }));
+        assert!(of_record(3, &group, &own()).is_empty());
+        let other = ["a record of another kind than its entry"];
+        assert_eq!(of_record(1, &group, &own()), other);
+        let twice = [&group[..], &group[..]].concat();
+        assert_eq!(of_record(3, &twice, &own()), other);
+        assert_eq!(of_record(3, &[], &own()), other);
+        assert_eq!(
+            of_record(3, b"\xff", &own()),
+            ["a record that cannot be read"]
+        );
+        // What a later version of Signal brings is nobody's fault.
+        assert!(of_record(12, &group, &own()).is_empty());
+        let keyless = bytes(Record::GroupV2(GroupV2Record::default()));
+        assert_eq!(of_record(3, &keyless, &own()), ["a group without its key"]);
+    }
+
+    #[test]
+    fn a_contact_is_somebody_else() {
+        let of = |aci: u128, pni: u128, e164: &str| {
+            let id = |id: u128| match id {
+                0 => vec![],
+                id => Uuid::from_u128(id).as_bytes().to_vec(),
+            };
+            let contact = ContactRecord {
+                aci_binary: id(aci),
+                pni_binary: id(pni),
+                e164: e164.into(),
+                ..Default::default()
+            };
+            of_record(1, &bytes(Record::Contact(contact)), &own())
+        };
+        assert!(of(2, 0, "").is_empty() && of(0, 12, "+15550199").is_empty());
+        assert_eq!(of(0, 0, "+15550199"), ["a contact without an id"]);
+        let itself = ["the account as a contact of its own"];
+        assert_eq!(of(1, 0, ""), itself);
+        assert_eq!(of(0, 11, ""), itself);
+        assert_eq!(of(2, 0, "+15550100"), itself);
+        for number in ["15550199", "+0555019", "+1555", "+1555o199"] {
+            assert_eq!(of(2, 0, number), ["a contact with a number that is none"]);
+        }
+    }
+
+    #[test]
+    fn an_account_record_has_a_key_and_each_pin_once() {
+        let pin = |key: usize| PinnedConversation {
+            identifier: Some(Pinned::GroupMasterKey(vec![7; key])),
+        };
+        let of = |key: usize, pins: Vec<PinnedConversation>| {
+            let account = AccountRecord {
+                profile_key: vec![1; key],
+                pinned_conversations: pins,
+                ..Default::default()
+            };
+            of_record(4, &bytes(Record::Account(account)), &own())
+        };
+        assert!(of(32, vec![pin(32)]).is_empty());
+        assert_eq!(of(0, vec![]), ["an account record without a profile key"]);
+        assert_eq!(of(32, vec![pin(32), pin(32)]), ["a chat pinned twice"]);
+        let none = PinnedConversation { identifier: None };
+        assert_eq!(
+            of(32, vec![pin(3), none]),
+            ["a pin of no known chat", "a pin of no known chat"]
+        );
+    }
+
+    #[test]
+    fn a_folder_has_a_name_and_a_place_or_is_deleted() {
+        let good = ChatFolderRecord {
+            identifier: vec![5; 16],
+            name: "Work".into(),
+            folder_type: FolderType::Custom.into(),
+            ..Default::default()
+        };
+        let of = |change: &dyn Fn(&mut ChatFolderRecord)| {
+            let mut folder = good.clone();
+            change(&mut folder);
+            of_record(8, &bytes(Record::ChatFolder(folder)), &own())
+        };
+        assert!(of(&|_| {}).is_empty());
+        assert_eq!(
+            of(&|one| one.identifier.clear()),
+            ["a folder without an id"]
+        );
+        assert_eq!(of(&|one| one.folder_type = 0), ["a folder without a type"]);
+        assert_eq!(of(&|one| one.name.clear()), ["a folder without a name"]);
+        assert_eq!(
+            of(&|one| one.position = u32::MAX),
+            ["a folder without a place"]
+        );
+        let gone = ["a deleted folder with a place"];
+        assert_eq!(of(&|one| one.deleted_at_timestamp_ms = 1), gone);
+        let nobody = presage::libsignal_service::proto::Recipient {
+            identifier: Some(Chosen::Contact(Default::default())),
+        };
+        assert_eq!(
+            of(&|one| one.included_recipients = vec![nobody.clone()]),
+            ["a folder with a chat of nobody"]
+        );
+    }
+
+    #[test]
+    fn everybody_has_one_record() {
+        let group = |key: u8| {
+            bytes(Record::GroupV2(GroupV2Record {
+                master_key: vec![key; 32],
+                ..Default::default()
+            }))
+        };
+        let of = |all: &[Vec<u8>]| of_all(all.iter().map(Vec::as_slice));
+        assert!(of(&[group(1), group(2)]).is_empty());
+        assert_eq!(of(&[group(1), group(1)]), ["two records of one group"]);
+        assert_eq!(newly(&["a", "b"], &["b", "c", "c"]), ["c", "c"]);
+    }
+
+    /// Looks at a real account's list and changes nothing of it: only what
+    /// the device's login may read is asked for, and no connection for
+    /// messages is made. Says numbers and rules, nothing of the account.
+    /// `CRM_SIGNAL_CHECK_DIR` is the account's directory.
+    #[tokio::test]
+    #[ignore = "asks Signal, with a real account"]
+    async fn the_list_of_a_real_account() {
+        let dir = std::env::var("CRM_SIGNAL_CHECK_DIR").expect("CRM_SIGNAL_CHECK_DIR");
+        let path = std::path::Path::new(&dir).join("signal.db");
+        assert!(path.is_file(), "no Signal account there");
+        let store = crate::store::SignalStore::open(&path).expect("opened");
+        let data = store.load_registration_data().await.expect("read");
+        let me = data.expect("a login").service_ids.aci;
+        let temp = std::env::temp_dir().join(format!("crm-signal-check-{}", std::process::id()));
+        let hub = Hub::for_test("signal", &temp, &me.to_string()).expect("a hub");
+        let worker = Worker::new(&temp, store, hub, me);
+        let _ = std::fs::remove_dir_all(&temp);
+
+        let vault = worker.vault().await.expect("reached");
+        let list = vault.manifest(None).await.expect("read").expect("a list");
+        let read = &list.read;
+        let device = worker.device().await;
+        println!("version {}", read.version);
+        println!(
+            "written last by device {} (1 is the phone, this is {device})",
+            read.source_device
+        );
+        println!("the records have a secret: {}", !read.record_ikm.is_empty());
+        let mut kinds: BTreeMap<i32, usize> = BTreeMap::new();
+        for one in &read.identifiers {
+            *kinds.entry(one.r#type).or_default() += 1;
+        }
+        println!("entries by kind: {kinds:?}");
+        let own = worker.own_ids().await.expect("a login");
+        let ids: Vec<_> = read.identifiers.iter().map(|one| one.raw.clone()).collect();
+        let records = vault.all_records(&list, &ids).await.expect("read");
+        let mut broken = of_list(read);
+        let (mut open, mut locked) = (Vec::new(), 0);
+        for (id, record) in &records {
+            let Some(record) = record else {
+                locked += 1;
+                continue;
+            };
+            let entry = read.identifiers.iter().find(|one| one.raw == *id);
+            let kind = entry.map_or(0, |one| one.r#type);
+            broken.extend(of_record(kind, record, &own));
+            open.push((id.clone(), record.clone()));
+        }
+        broken.extend(of_all(open.iter().map(|(_, record)| record.as_slice())));
+        println!(
+            "records: {} asked, {} missing, {locked} that do not open",
+            ids.len(),
+            ids.len().saturating_sub(records.len())
+        );
+        let mut rules: BTreeMap<Rule, usize> = BTreeMap::new();
+        for rule in &broken {
+            *rules.entry(rule).or_default() += 1;
+        }
+        println!("rules broken: {rules:?}");
+
+        let here = worker.own_key().await.expect("a key").get_bytes();
+        let shared = phone::profile_key(&open);
+        println!("the list has this device's key: {}", shared == Some(here));
+        let keys = [("this device's", Some(here)), ("the list's", shared)];
+        for (whose, key) in keys {
+            if let Some(key) = key {
+                let key = ProfileKey::create(key);
+                let given = worker.credential(me.into(), key).await;
+                // The error may name the account in an address.
+                let given = given.map(|one| one.is_some()).map_err(|_| "no answer");
+                println!("{whose} key is the current one: {given:?}");
+            }
+        }
+    }
+}

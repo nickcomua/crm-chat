@@ -34,7 +34,7 @@ use crm_chat_core::{
 };
 use crm_chat_network::outbox::{Attempt, Outbox};
 use crm_chat_network::pace::{self, wall_clock, Clock, Pacer};
-use crm_chat_network::{renewal, whole};
+use crm_chat_network::{renewal, whole, Ghosts};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, RwLock};
 use twilight_model::channel::message::Embed;
@@ -2936,6 +2936,8 @@ pub struct Accounts {
     logins: RwLock<HashMap<String, (PendingQrLogin, tokio::time::Instant)>>,
     /// Logins are taken in one at a time ([`Accounts::adopt`]).
     adopting: tokio::sync::Mutex<()>,
+    /// Where ghost mode is on (`Network::ghosts`).
+    pub(crate) ghosts: Ghosts,
 }
 
 /// Whether `id` can be an account id: it names the account's directory.
@@ -2993,6 +2995,7 @@ impl Accounts {
             accounts: RwLock::new(HashMap::new()),
             logins: RwLock::new(HashMap::new()),
             adopting: tokio::sync::Mutex::new(()),
+            ghosts: Ghosts::default(),
         }
     }
 
@@ -3064,6 +3067,7 @@ impl Accounts {
                 }
                 continue;
             }
+            self.hide_as_told(&id, &self.root.join(&id)).await;
             let rt = match AccountRuntime::open(id.clone(), self.root.join(&id), self.clock.clone())
                 .await
             {
@@ -3159,6 +3163,7 @@ impl Accounts {
             .map_err(|err| err.to_string())?;
         // A login anew takes an earlier refusal back.
         let _ = tokio::fs::remove_file(dir.join(LOGGED_OUT_FILE)).await;
+        self.hide_as_told(id, &dir).await;
         let rt = AccountRuntime::open(id.to_owned(), dir, self.clock.clone()).await?;
         rt.pacer.reset();
         if !rt.try_connect(&self.connect).await {
@@ -3204,6 +3209,7 @@ impl Accounts {
                     .await
                     .map_err(|err| err.to_string())?;
                 let _ = tokio::fs::remove_file(dir.join(LOGGED_OUT_FILE)).await;
+                self.hide_as_told(id, &dir).await;
                 let rt =
                     AccountRuntime::open(id.to_owned(), dir.clone(), self.clock.clone()).await?;
                 // What Discord wanted of the old login is not this one's.
@@ -3335,6 +3341,16 @@ impl Accounts {
         rt.opened()?
             .lose_network(lost)
             .map_err(|err| err.to_string())
+    }
+
+    /// An account about to be opened stays hidden where ghost mode is on
+    /// everywhere, from its first connection: a new one too.
+    async fn hide_as_told(&self, id: &str, dir: &Path) {
+        if let Some(hidden) = self.ghosts.everywhere(id) {
+            if let Err(error) = SessionStore::new(dir).hide(hidden).await {
+                eprintln!("discord: ghost mode was not kept: {error}");
+            }
+        }
     }
 
     /// Whether the account shows as online (`Network::stay_hidden`), now and
@@ -4035,6 +4051,19 @@ impl Accounts {
         chat_id: &str,
         message_ids: &[String],
     ) -> Result<(), String> {
+        let telling = self.read_now(id, chat_id, message_ids);
+        self.ghosts
+            .during(id, chat_id, telling)
+            .await
+            .unwrap_or(Ok(()))
+    }
+
+    async fn read_now(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+    ) -> Result<(), String> {
         let rt = self.active(id).await?;
         let target = rt.resolve_target(chat_id)?;
         let newest = message_ids
@@ -4084,6 +4113,14 @@ impl Accounts {
         chat_id: &str,
         action: Activity,
     ) -> Result<(), String> {
+        let telling = self.type_now(id, chat_id, action);
+        self.ghosts
+            .during(id, chat_id, telling)
+            .await
+            .unwrap_or(Ok(()))
+    }
+
+    async fn type_now(&self, id: &str, chat_id: &str, action: Activity) -> Result<(), String> {
         let rt = self.active(id).await?;
         let target = rt.resolve_target(chat_id)?;
         if matches!(
@@ -4774,6 +4811,50 @@ mod tests {
             let after = attempts.load(Ordering::SeqCst);
             tokio::time::sleep(Duration::from_millis(100)).await;
             assert_eq!(attempts.load(Ordering::SeqCst), after, "not tried again");
+            let _ = tokio::fs::remove_dir_all(&root).await;
+        });
+    }
+
+    #[test]
+    fn a_read_that_waits_for_the_connection_goes_by_ghost_mode() {
+        block_on(async {
+            let root = saved_account("ghost-read").await;
+            let connect: Connector = Arc::new(|_dir| Box::pin(std::future::pending()));
+            let st = Accounts::with_connector(root.clone(), None, connect, SOON);
+            st.restore().await.expect("listed");
+            let read = ["4194304000".to_owned()];
+            let turned_on = async {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                st.ghosts.set("dc-1", Arc::new(|chat| chat == "dc-1:100"));
+            };
+            let both = async { tokio::join!(st.mark_read("dc-1", "dc-1:100", &read), turned_on) };
+            // Not waiting any more, let alone sent once connected.
+            let both = tokio::time::timeout(Duration::from_secs(5), both).await;
+            assert_eq!(both.expect("over at once").0, Ok(()));
+            let _ = tokio::fs::remove_dir_all(&root).await;
+        });
+    }
+
+    #[test]
+    fn a_new_login_is_hidden_before_it_connects_where_ghost_mode_is_on() {
+        block_on(async {
+            let root = saved_account("ghost-login").await;
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let connect: Connector = {
+                let seen = Arc::clone(&seen);
+                Arc::new(move |dir| {
+                    let hidden = SessionStore::new(&dir).hidden();
+                    seen.lock().expect("seen").push(hidden);
+                    Box::pin(async { Err(crate::Error::Gateway("unreachable".into())) })
+                })
+            };
+            let hour = Duration::from_secs(3600);
+            let st = Accounts::with_connector(root.clone(), None, connect, hour);
+            st.ghosts.keep(Arc::new(|_| true));
+            let login = st.adopt("dc-2", session_of("2", "new"));
+            login.await.expect("taken in");
+            assert_eq!(seen.lock().expect("seen").first(), Some(&true));
+            st.close().await;
             let _ = tokio::fs::remove_dir_all(&root).await;
         });
     }

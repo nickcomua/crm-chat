@@ -30,6 +30,7 @@ use crate::client::{say, Worker, PROFILE_WAIT};
 use crate::convert::BASE64;
 use crate::groups::not_read;
 use crate::phone;
+use crate::vault;
 use crate::wire;
 
 /// Signal's apps take a first and a last name of this many bytes.
@@ -177,6 +178,10 @@ fn nameless() -> ProfileName<String> {
 impl Worker {
     pub(crate) async fn change_profile(&self, change: Change) -> Result<()> {
         let me = Aci::from(self.me);
+        vault::may_write()?;
+        // Signal still gives the profile for an old key. Written with it, that
+        // one would be the current one again, against the phone.
+        self.own_credential().await?;
         let key = self.own_key().await?;
         let mut service = self.service().await?;
         let path = format!(
@@ -186,6 +191,9 @@ impl Worker {
         );
         let kept = ask(&service, Method::GET, &path, None).await?;
         let kept: Kept = serde_json::from_slice(&kept).map_err(failed)?;
+        if kept.name.as_deref().is_none_or(str::is_empty) {
+            return Err(failed("the present one could not be read. Try again later"));
+        }
         let picture = match &change {
             Change::Picture(Some(picture)) => Some(lock(&key, picture)?),
             _ => None,
