@@ -580,11 +580,24 @@ impl Worker {
         self.note(chat, change)
     }
 
-    /// Writes the changes that waited for their chat's record.
+    /// Writes the changes that waited for their chat's record. One for a group
+    /// that was left, or a chat deleted here, is given up: its record may
+    /// never come, and would be of no use.
     pub(crate) async fn write_waiting(&self) -> Result<()> {
-        let now = known(&self.hub);
+        let mut now = known(&self.hub);
+        let all = now.waiting.len();
+        let mut here = Vec::new();
+        for (chat, change) in std::mem::take(&mut now.waiting) {
+            if self.hub.find_chat(&chat)?.is_some_and(|row| !row.left) {
+                here.push((chat, change));
+            }
+        }
+        now.waiting = here;
+        if now.waiting.len() < all {
+            keep(&self.hub, &now)?;
+        }
         for (chat, change) in now.waiting.iter().filter(|(chat, _)| !now.lacks(chat)) {
-            // A chat deleted here meanwhile stays as it is on the phone.
+            // Deleted during an earlier write: given up the next time.
             let Ok(thread) = self.thread(chat) else {
                 continue;
             };
@@ -972,6 +985,31 @@ mod tests {
         known.forget_waiting(&mine, Change::Muted(0));
         assert!(known.waiting.is_empty());
         assert!(!Change::Blocked(true).waits() && !Known::default().lacks(&mine));
+    }
+
+    #[tokio::test]
+    async fn a_change_waits_no_longer_for_a_group_that_was_left() {
+        let dir = std::env::temp_dir().join(format!("crm-signal-waits-{}", std::process::id()));
+        let hub = Hub::for_test("signal", &dir, &ME.to_string()).expect("a hub");
+        let store = crate::store::SignalStore::in_memory();
+        let worker = Worker::new(&dir, store, hub, ME);
+        let groups = [7, 8, 9].map(|key| Thread::Group([key; 32]));
+        let [stays, left, deleted] = groups.each_ref().map(chat_id);
+        for thread in &groups[..2] {
+            worker.open_chat(thread).expect("a row");
+        }
+        worker.hub.chat(&left, |row| row.left = true).expect("left");
+        let mute = |chat: &String| (chat.clone(), Change::Muted(i64::MAX));
+        let shares = Known {
+            version: Some(1),
+            waiting: [&stays, &left, &deleted].map(mute).to_vec(),
+            ..Known::default()
+        };
+        keep(&worker.hub, &shares).expect("kept");
+        // None has a record: nothing is asked of Signal.
+        worker.write_waiting().await.expect("looked at");
+        assert_eq!(known(&worker.hub).waiting, [mute(&stays)]);
+        std::fs::remove_dir_all(&dir).expect("removed");
     }
 
     #[test]
