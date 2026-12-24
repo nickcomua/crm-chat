@@ -1097,6 +1097,7 @@ impl Network for MockNetwork {
                 .map(String::from)
                 .collect(),
                 can_replace: self.has(v::REPLACE_MEDIA) && Self::replaceable(m),
+                only_listed_reactions: false,
                 can_see_readers: self.has(v::READ_BY)
                     && mine
                     && matches!(chat.kind, ChatKind::Dialog | ChatKind::Group),

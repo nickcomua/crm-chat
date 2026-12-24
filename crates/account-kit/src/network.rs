@@ -197,6 +197,7 @@ impl<P: Protocol> Network for Accounts<P> {
                 Vec::new()
             },
             can_replace: false,
+            only_listed_reactions: false,
             can_see_readers: features.readers
                 && sent
                 && message.outgoing

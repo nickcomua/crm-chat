@@ -24,7 +24,13 @@ pub struct MessageActions {
     /// The network says who has read it (`Readers`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub can_see_readers: bool,
+    /// The emoji reactions the message takes, or the ones offered first where
+    /// the network takes any (`Network::any_reaction`).
     pub reactions: Vec<String>,
+    /// `reactions` is all this message takes, also on a network that takes any
+    /// emoji elsewhere.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub only_listed_reactions: bool,
 }
 
 /// A message's text in another language.

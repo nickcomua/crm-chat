@@ -359,6 +359,7 @@ pub trait Network: MaybeSendSync {
             can_pin: self.message_pins().is_some(),
             goes_with: Vec::new(),
             can_replace: false,
+            only_listed_reactions: false,
             can_see_readers: false,
             reactions: usual_reactions(),
         })
@@ -659,8 +660,9 @@ pub trait Network: MaybeSendSync {
     }
 
     /// Any emoji is a reaction (`anyReaction`), and
-    /// `MessageActions::reactions` only the ones offered first. Otherwise
-    /// that list is all of them.
+    /// `MessageActions::reactions` only the ones offered first, unless
+    /// `MessageActions::only_listed_reactions` is set. Otherwise that list is
+    /// all of them.
     fn any_reaction(&self) -> bool {
         false
     }

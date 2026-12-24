@@ -831,10 +831,12 @@ impl WhatsApp {
         chat_id: &str,
         message_id: &str,
     ) -> Result<crm_chat_core::MessageActions, Error> {
-        Ok(actions_on(
-            &self.message_row(chat_id, message_id)?,
-            view::now(),
-        ))
+        let mut actions = actions_on(&self.message_row(chat_id, message_id)?, view::now());
+        // A channel may take fewer, as its admins chose.
+        let takes = self.inner.channel_takes.of(chat_id);
+        actions.reactions.retain(|emoji| takes.allows(emoji));
+        actions.only_listed_reactions = takes != channels::Takes::Any;
+        Ok(actions)
     }
 
     /// The grey lines among messages (`service.rs`), and the others.
@@ -1738,6 +1740,7 @@ fn actions_on(row: &MessageRow, now: i64) -> crm_chat_core::MessageActions {
             can_pin: false,
             reactions: Vec::new(),
             can_replace: false,
+            only_listed_reactions: false,
             can_see_readers: false,
         };
     }
@@ -1760,6 +1763,7 @@ fn actions_on(row: &MessageRow, now: i64) -> crm_chat_core::MessageActions {
         can_pin: !channel,
         reactions: crm_chat_network::usual_reactions(),
         can_replace: false,
+        only_listed_reactions: false,
         can_see_readers: row.from_me && !channel,
     }
 }

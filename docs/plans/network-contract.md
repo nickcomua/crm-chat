@@ -435,6 +435,19 @@ below is what the client can send, not what the network was seen to take.
 A wrong "no" hides emoji a person could send; a wrong "yes" ends in an error
 as the reaction is given.
 
+A message can take fewer than its network: then its `MessageActions` has
+`only_listed_reactions`, and the menu offers its `reactions` and no others. A
+missing value means the old rule. WhatsApp's channels use it. Their facts say
+`all`, `basic` (the usual six), `none` or `blocklist`. We know these four from
+public libraries, not from a live answer. For `blocklist` and for a value not
+known the menu offers every emoji, and the server's answer decides.
+
+A reaction under a channel's post is shown as given only after the server
+took it. When no answer comes, the server's list of the account's own
+reactions is read. This is here because on 2026-12-24 a 🦔 was sent live
+without an error and the channel's maker did not see it. The change has not
+run live.
+
 ### Late writes and a removed account
 
 What ends after its account was removed, or after a new login moved in,

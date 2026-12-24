@@ -582,6 +582,7 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                 can_pin: false,
                 goes_with: Vec::new(),
                 can_replace: false,
+                only_listed_reactions: false,
                 can_see_readers: true,
                 reactions: vec!["👍".to_owned()],
             }),

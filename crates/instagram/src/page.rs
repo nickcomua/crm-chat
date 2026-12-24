@@ -2864,6 +2864,7 @@ impl Live {
             goes_with: Vec::new(),
             reactions: crm_chat_network::usual_reactions(),
             can_replace: false,
+            only_listed_reactions: false,
             can_see_readers: false,
         }
     }
