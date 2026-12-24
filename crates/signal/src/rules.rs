@@ -185,21 +185,28 @@ fn of_folder(one: &ChatFolderRecord) -> Vec<Rule> {
     broken
 }
 
+/// Whom or what a record is about, where each has one record, and the rule two
+/// of them break.
+pub fn whose(bytes: &[u8]) -> Option<(Rule, Vec<u8>)> {
+    Some(match StorageRecord::decode(bytes).ok()?.record? {
+        Record::Contact(one) => {
+            let who = id_of(&one.aci_binary, &one.aci).or(id_of(&one.pni_binary, &one.pni));
+            ("two records of one person", who?.as_bytes().to_vec())
+        }
+        Record::GroupV2(one) => ("two records of one group", one.master_key),
+        Record::ChatFolder(one) => ("two records of one folder", one.identifier),
+        _ => return None,
+    })
+}
+
 /// The rules the records break together: one person, group or folder has one.
 #[cfg(test)]
 pub fn of_all<'a>(records: impl Iterator<Item = &'a [u8]>) -> Vec<Rule> {
     let mut seen = BTreeSet::new();
     let mut broken = Vec::new();
     for bytes in records {
-        let (rule, name) = match StorageRecord::decode(bytes).ok().and_then(|one| one.record) {
-            Some(Record::Contact(one)) => {
-                let who = id_of(&one.aci_binary, &one.aci).or(id_of(&one.pni_binary, &one.pni));
-                let Some(who) = who else { continue };
-                ("two records of one person", who.as_bytes().to_vec())
-            }
-            Some(Record::GroupV2(one)) => ("two records of one group", one.master_key),
-            Some(Record::ChatFolder(one)) => ("two records of one folder", one.identifier),
-            _ => continue,
+        let Some((rule, name)) = whose(bytes) else {
+            continue;
         };
         if !seen.insert((rule, name)) {
             broken.push(rule);
@@ -383,13 +390,164 @@ pub(crate) mod tests {
         assert_eq!(newly(&["a", "b"], &["b", "c", "c"]), ["c", "c"]);
     }
 
+    /// How two records of one person differ: which ids each has, and the names
+    /// of the fields that are not the same.
+    fn apart(one: &[u8], two: &[u8]) -> Option<String> {
+        let read = |bytes| match StorageRecord::decode(bytes).ok()?.record? {
+            Record::Contact(one) => Some(one),
+            _ => None,
+        };
+        let both = [read(one)?, read(two)?];
+        let ids = both.each_ref().map(|one| {
+            let mut has = Vec::new();
+            let ids = [
+                ("aci", id_of(&one.aci_binary, &one.aci).is_some()),
+                ("aci as text", !one.aci.is_empty()),
+                ("pni", id_of(&one.pni_binary, &one.pni).is_some()),
+                ("number", !one.e164.is_empty()),
+                ("unregistered", one.unregistered_at_timestamp > 0),
+            ];
+            has.extend(ids.iter().filter(|(_, there)| *there).map(|(id, _)| *id));
+            has
+        });
+        let [a, b] = &both;
+        let same = [
+            (
+                "pni",
+                id_of(&a.pni_binary, &a.pni) == id_of(&b.pni_binary, &b.pni),
+            ),
+            ("number", a.e164 == b.e164),
+            ("profile key", a.profile_key == b.profile_key),
+            ("identity key", a.identity_key == b.identity_key),
+            ("identity state", a.identity_state == b.identity_state),
+            (
+                "name",
+                (&a.given_name, &a.family_name) == (&b.given_name, &b.family_name),
+            ),
+            ("username", a.username == b.username),
+            ("blocked", a.blocked == b.blocked),
+            ("accepted", a.whitelisted == b.whitelisted),
+            ("archived", a.archived == b.archived),
+            ("unread", a.marked_unread == b.marked_unread),
+            ("mute", a.muted_until_timestamp == b.muted_until_timestamp),
+            ("hidden", a.hidden == b.hidden),
+            ("nickname", a.nickname == b.nickname),
+            ("note", a.note == b.note),
+            (
+                "unregistered",
+                a.unregistered_at_timestamp == b.unregistered_at_timestamp,
+            ),
+        ];
+        let other: Vec<&str> = same
+            .iter()
+            .filter(|(_, same)| !same)
+            .map(|(of, _)| *of)
+            .collect();
+        Some(format!("ids {ids:?}, not the same: {other:?}"))
+    }
+
+    #[test]
+    fn two_records_of_one_person_are_told_apart_without_telling_who() {
+        let one = |number: &str, note: &str| {
+            bytes(Record::Contact(ContactRecord {
+                aci_binary: vec![7; 16],
+                e164: number.into(),
+                note: note.into(),
+                ..Default::default()
+            }))
+        };
+        let said = apart(&one("+15550199", ""), &one("", "secret"));
+        let ids = r#"ids [["aci", "number"], ["aci"]], not the same: ["number", "note"]"#;
+        assert_eq!(said.as_deref(), Some(ids));
+    }
+
+    /// What the live tests call the folders they make (`scenarios/`).
+    const FOLDERS: [&str; 4] = ["Own folder", "Folder one", "Folder two", "Shared one"];
+
+    /// How many records say what, and nothing of whom.
+    fn counted<'a>(records: impl Iterator<Item = &'a [u8]>) -> String {
+        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut count = |what: &'static str, is: bool| {
+            *counts.entry(what).or_default() += usize::from(is);
+        };
+        for bytes in records {
+            match StorageRecord::decode(bytes).ok().and_then(|one| one.record) {
+                Some(Record::Contact(one)) => {
+                    count("people muted", one.muted_until_timestamp > 0);
+                    count("people blocked", one.blocked);
+                    count("people archived", one.archived);
+                }
+                Some(Record::GroupV2(one)) => {
+                    count("groups muted", one.muted_until_timestamp > 0);
+                    count("groups blocked", one.blocked);
+                    count("groups archived", one.archived);
+                }
+                Some(Record::ChatFolder(one)) => {
+                    let gone = one.deleted_at_timestamp_ms > 0;
+                    let ours = FOLDERS.contains(&one.name.as_str());
+                    count("folders", true);
+                    count("folders: all chats", one.folder_type() == FolderType::All);
+                    count("folders: deleted", gone);
+                    count("folders: named by the tests", ours);
+                    count("folders: named by the tests, not deleted", ours && !gone);
+                }
+                _ => {}
+            }
+        }
+        format!("{counts:?}")
+    }
+
+    #[test]
+    fn folders_and_settings_are_counted_and_not_named() {
+        let folder = |name: &str, kind: FolderType, gone: u64| {
+            bytes(Record::ChatFolder(ChatFolderRecord {
+                name: name.into(),
+                folder_type: kind.into(),
+                deleted_at_timestamp_ms: gone,
+                ..Default::default()
+            }))
+        };
+        let ann = bytes(Record::Contact(ContactRecord {
+            muted_until_timestamp: 5,
+            note: "secret".into(),
+            ..Default::default()
+        }));
+        let all = [
+            folder("", FolderType::All, 0),
+            folder("Own folder", FolderType::Custom, 9),
+            folder("Mine", FolderType::Custom, 0),
+            ann,
+        ];
+        let said = counted(all.iter().map(Vec::as_slice));
+        for part in [
+            r#""folders": 3"#,
+            r#""folders: all chats": 1"#,
+            r#""folders: deleted": 1"#,
+            r#""folders: named by the tests": 1"#,
+            r#""folders: named by the tests, not deleted": 0"#,
+            r#""people muted": 1"#,
+            r#""people blocked": 0"#,
+        ] {
+            assert!(said.contains(part), "{said}");
+        }
+        assert!(!said.contains("Mine") && !said.contains("secret"));
+    }
+
     /// Looks at a real account's list and changes nothing of it: only what
     /// the device's login may read is asked for, and no connection for
     /// messages is made. Says numbers and rules, nothing of the account.
-    /// `CRM_SIGNAL_CHECK_DIR` is the account's directory.
+    /// `CRM_SIGNAL_CHECK_DIR` is the account's directory;
+    /// `CRM_SIGNAL_CHECK_OTHER` that of another test account, to say whether
+    /// that is who has two records.
     #[tokio::test]
     #[ignore = "asks Signal, with a real account"]
     async fn the_list_of_a_real_account() {
+        // Four requests, none of which writes: the login for the list, the
+        // list, its records, and the own profile under a key.
+        assert!(
+            crate::vault::may_write().is_err(),
+            "CRM_SIGNAL_READ_ONLY is not set"
+        );
         let dir = std::env::var("CRM_SIGNAL_CHECK_DIR").expect("CRM_SIGNAL_CHECK_DIR");
         let path = std::path::Path::new(&dir).join("signal.db");
         assert!(path.is_file(), "no Signal account there");
@@ -442,6 +600,43 @@ pub(crate) mod tests {
             *rules.entry(rule).or_default() += 1;
         }
         println!("rules broken: {rules:?}");
+
+        let other = match std::env::var("CRM_SIGNAL_CHECK_OTHER") {
+            Ok(dir) => {
+                let path = std::path::Path::new(&dir).join("signal.db");
+                assert!(path.is_file(), "no Signal account there");
+                let store = crate::store::SignalStore::open(&path).expect("opened");
+                let data = store.load_registration_data().await.expect("read");
+                Some(data.expect("a login").service_ids.aci)
+            }
+            Err(_) => None,
+        };
+        let mut people: BTreeMap<Vec<u8>, Vec<(usize, &[u8])>> = BTreeMap::new();
+        for (id, record) in &open {
+            let place = ids.iter().position(|one| one == id).unwrap_or(ids.len());
+            if let Some(("two records of one person", who)) = whose(record) {
+                people.entry(who).or_default().push((place, record));
+            }
+        }
+        for (who, mut two) in people.into_iter().filter(|(_, all)| all.len() > 1) {
+            two.sort_unstable();
+            // What this app writes goes to the end of the list.
+            let places: Vec<usize> = two.iter().map(|(place, _)| place + 1).collect();
+            println!("one person at {places:?} of {}", ids.len());
+            println!("  {}", apart(two[0].1, two[1].1).unwrap_or_default());
+            let is = other.map(|other| who == other.as_bytes());
+            println!("  it is the other test account: {is:?}");
+        }
+        let all = open.iter().map(|(_, record)| record.as_slice());
+        println!("{}", counted(all));
+        let account = read
+            .identifiers
+            .iter()
+            .position(|one| one.r#type == ACCOUNT);
+        println!(
+            "the account's own record is at {:?}",
+            account.map(|at| at + 1)
+        );
 
         let here = worker.own_key().await.expect("a key").get_bytes();
         let shared = phone::profile_key(&open);

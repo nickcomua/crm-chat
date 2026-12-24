@@ -361,6 +361,23 @@ fn changed(record: &[u8], thread: &Thread, change: Change) -> Result<Vec<u8>> {
     wire::set_value(record, numbers.kind, &new).ok_or_else(unreadable)
 }
 
+/// The records in the order of the list, with one for each person, group and
+/// folder. A list may hold two of one: the phone keeps one of them the next
+/// time it writes. The later one counts, as what is written here goes to the
+/// end, and is so read again and not the other.
+fn one_of_each(ids: &[Vec<u8>], mut records: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let all = records.len();
+    let mut seen = BTreeSet::new();
+    records.sort_by_key(|(id, _)| std::cmp::Reverse(ids.iter().position(|one| one == id)));
+    records.retain(|(_, bytes)| rules::whose(bytes).is_none_or(|whose| seen.insert(whose)));
+    records.reverse();
+    if records.len() < all {
+        let more = all - records.len();
+        tracing::info!("the shared list has {more} records of what has one already");
+    }
+    records
+}
+
 /// What the records say, by chat, for the account `me`.
 fn understood(me: Uuid, records: &[(Vec<u8>, Vec<u8>)]) -> Known {
     let mut known = Known::default();
@@ -562,7 +579,7 @@ impl Worker {
             .filter(|id| wanted.contains(&id.r#type()))
             .map(|id| id.raw.clone())
             .collect();
-        let records = vault.records(manifest, &ids).await?;
+        let records = one_of_each(&ids, vault.records(manifest, &ids).await?);
         let mut new = understood(self.me, &records);
         new.version = Some(manifest.read.version);
         let shared = profile_key(&records);
@@ -1039,6 +1056,37 @@ mod tests {
         // Who is let in is blocked no more.
         records[0].1 = change(&records[0].1, &person(ANN), Change::Accepted);
         assert!(!understood(ME, &records).chats[&chat_id(&person(ANN))].blocked);
+    }
+
+    #[test]
+    fn of_two_records_of_one_person_the_later_counts() {
+        let ann = |archived: bool, blocked: bool| {
+            bytes(Record::Contact(ContactRecord {
+                aci_binary: vec![5; 16],
+                archived,
+                blocked,
+                ..Default::default()
+            }))
+        };
+        let id = |raw: u8| vec![raw; 16];
+        let ids = [id(1), id(2), id(3)];
+        let chat = chat_id(&person(Uuid::from_bytes([5; 16])));
+        // The server answers in any order.
+        let mut read = vec![
+            (id(3), ann(true, false)),
+            (id(2), bytes(Record::Account(AccountRecord::default()))),
+            (id(1), ann(false, true)),
+        ];
+        for _ in 0..2 {
+            let records = one_of_each(&ids, read.clone());
+            let left: Vec<_> = records.iter().map(|(id, _)| id.clone()).collect();
+            assert_eq!(left, [id(2), id(3)]);
+            let known = understood(ME, &records);
+            assert_eq!(known.ids[&chat], hex(&id(3)));
+            assert!(known.chats[&chat].archived && !known.chats[&chat].blocked);
+            assert!(blocked(&records).is_empty());
+            read.reverse();
+        }
     }
 
     #[tokio::test]

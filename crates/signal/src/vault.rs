@@ -96,6 +96,9 @@ impl Vault {
 
     /// Answers the status and the body.
     async fn ask(&self, method: Method, path: String, body: Vec<u8>) -> Result<(u16, Vec<u8>)> {
+        if !reads(&method, &path) {
+            may_write()?;
+        }
         let asked = self.service.request(
             method,
             Endpoint::storage(path),
@@ -183,7 +186,6 @@ impl Vault {
         records: &[Write],
         device: u32,
     ) -> Result<Option<u64>> {
-        may_write()?;
         let write = operation(&self.key, manifest, records, device);
         let write = write.ok_or_else(unreadable)?;
         let version = write.manifest.as_ref().map_or(0, |list| list.version);
@@ -195,6 +197,12 @@ impl Vault {
             _ => Ok(Some(version)),
         }
     }
+}
+
+/// Whether a request changes nothing on Signal's server. The records are asked
+/// for with a `PUT`, as the ids do not fit in an address.
+pub fn reads(method: &Method, path: &str) -> bool {
+    method == Method::GET || (method == Method::PUT && path == "/v1/storage/read")
 }
 
 /// A test build is told so to only read what the devices share, and to leave
@@ -298,6 +306,18 @@ mod tests {
     use presage::libsignal_service::proto::manifest_record::Identifier;
     use presage::libsignal_service::proto::{storage_record::Record, ContactRecord, StorageRecord};
     use presage::libsignal_service::StorageService;
+
+    #[test]
+    fn only_what_changes_nothing_passes_as_reading() {
+        for path in ["/v1/storage/manifest", "/v1/storage/manifest/version/5"] {
+            assert!(reads(&Method::GET, path));
+        }
+        assert!(reads(&Method::PUT, "/v1/storage/read"));
+        for path in ["/v1/storage", "/v1/profile", "/v1/devices/capabilities"] {
+            assert!(!reads(&Method::PUT, path));
+        }
+        assert!(!reads(&Method::DELETE, "/v1/storage/read"));
+    }
 
     #[test]
     fn a_changed_record_is_read_by_the_library() {
