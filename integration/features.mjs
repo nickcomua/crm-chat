@@ -1499,13 +1499,30 @@ try {
       await helperRun('peer-send', 'text', `b-${text}-${nonce}`)
       return (await badgeIs(count, 30_000)) && (await receipt()) === 'sent'
     }
-    // Opens the chat, as a person reads it, and closes it; how soon its
-    // number went, in ms, or undefined.
+    // Opens the chat, as a person reads it, and closes it; how soon after
+    // the press its number went, in ms by the page's own clock (the driver
+    // may take seconds to click on a busy machine), or undefined.
     const readIt = async () => {
-      const started = Date.now()
+      await peerRow().evaluate(row => {
+        const numbered = () => [...row.querySelectorAll('div')].some(el => el.className.includes('min-w-5') && /^\d+\+?$/.test(el.textContent))
+        globalThis.__numberGone = undefined
+        row.addEventListener(
+          'pointerdown',
+          () => {
+            const clicked = performance.now()
+            globalThis.__numberWas = numbered()
+            const look = () => {
+              if (numbered()) requestAnimationFrame(look)
+              else globalThis.__numberGone = Math.round(performance.now() - clicked)
+            }
+            look()
+          },
+          { capture: true, once: true },
+        )
+      })
       await peerRow().click()
       const gone = await badgeIs(0, 5_000)
-      const after = Date.now() - started
+      const after = await page.evaluate(() => (globalThis.__numberWas ? globalThis.__numberGone : undefined))
       await composer.waitFor({ timeout: 10_000 })
       await delay(2_000)
       await closeChat()
@@ -1547,7 +1564,7 @@ try {
       check('offline: a new message counts as one', await fromB('offline', 1))
       check('offline: the app says it is not connected', await goOffline())
       const first = await readIt()
-      check('offline: a chat read has no number at once', first !== undefined, `${first} ms`)
+      check('offline: a chat read has no number at once', first !== undefined && first < 1_000, `${first} ms`)
       const waited = await receipt()
       check('offline: B is not told yet', waited === 'sent', waited)
       check('offline: connected again', await goOnline())
@@ -1560,7 +1577,7 @@ try {
       check('offline, ghost: a new message counts as one', await fromB('offline-ghost', 1))
       check('offline, ghost: the app says it is not connected', await goOffline())
       const second = await readIt()
-      check('offline, ghost: a chat read has no number at once', second !== undefined, `${second} ms`)
+      check('offline, ghost: a chat read has no number at once', second !== undefined && second < 1_000, `${second} ms`)
       check('offline, ghost: connected again', await goOnline())
       await delay(20_000)
       const ghostly = await receipt()
