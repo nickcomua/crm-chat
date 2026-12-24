@@ -1331,7 +1331,7 @@ impl State {
     /// message id, as its ids are in order too.
     pub(crate) fn inbox_mark(&self, chat: &ChatData, read: u64) -> String {
         if read != 0 && self.pose == crm_chat_core::Network::Discord {
-            read.to_string()
+            manners::shown_id(self.pose, read)
         } else {
             self.mark_of(chat, read)
         }

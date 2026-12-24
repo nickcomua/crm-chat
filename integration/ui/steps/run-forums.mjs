@@ -166,9 +166,9 @@ export const runForumUiSteps = [
       await press(w.page, 'New post')
       const dialog = w.page.getByRole('dialog', { name: 'New post', exact: true })
       await dialog.waitFor({ timeout: DEFAULT })
-      await fill(dialog, 'Name of the thread', a.text(0))
+      await fill(dialog, 'Title', a.text(0))
       await fill(dialog, 'Text', a.text(1))
-      await press(dialog, 'Start')
+      await press(dialog, 'Post')
       await dialog.waitFor({ state: 'detached', timeout: DEFAULT })
     },
   ],

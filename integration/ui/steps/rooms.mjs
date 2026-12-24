@@ -535,6 +535,8 @@ export const roomUiSteps = [
       const change = w.page.getByRole('button', { name: `Change topic ${a.text(1)}`, exact: true })
       await w.open(group(a.text(2)))
       await change.click()
+      // Where topics can be changed too, the rules are one of the ways on.
+      if (await has(w, 'runForums')) await press(await settled(w, 'Topic'), 'What may be written in it')
       const dialog = await settled(w, RULES)
       await dialog.getByText(a.text(1), { exact: true }).waitFor({ timeout: DEFAULT })
       await dialog.getByRole('combobox', { name: 'Slow mode: between two messages of one', exact: true }).selectOption({ label: a.text(0) })
