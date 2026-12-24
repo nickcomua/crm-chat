@@ -1305,6 +1305,21 @@
               statix check $src
               touch $out
             '';
+          # The page looks up what Rust says by its English text: a sentence
+          # changed in Rust would show in English again without a word.
+          rust-sentences = pkgs.runCommand "crm-chat-rust-sentences" {} ''
+            cd ${pkgs.lib.fileset.toSource {
+              root = ./.;
+              fileset = pkgs.lib.fileset.unions [
+                (pkgs.lib.fileset.fileFilter (file: file.hasExt "rs") ./crates)
+                (pkgs.lib.fileset.fileFilter (file: file.hasExt "rs") ./desktop)
+                ./scripts/rust-sentences.mjs
+                ./web/src/languages/fromRust.uk.json
+              ];
+            }}
+            ${pkgs.nodejs}/bin/node scripts/rust-sentences.mjs
+            touch $out
+          '';
           # The UI half's coverage alone: every step of every feature bound
           # once with its UI meaning, the shared set the network half's.
           integration-ui-coverage = pkgs.runCommand "crm-chat-integration-ui-coverage" {} ''
