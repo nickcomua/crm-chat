@@ -1327,6 +1327,16 @@ impl State {
         }
     }
 
+    /// How far this account has read, for `read_inbox`: Discord says it by a
+    /// message id, as its ids are in order too.
+    pub(crate) fn inbox_mark(&self, chat: &ChatData, read: u64) -> String {
+        if read != 0 && self.pose == crm_chat_core::Network::Discord {
+            read.to_string()
+        } else {
+            self.mark_of(chat, read)
+        }
+    }
+
     /// The chat's row as `who` sees it.
     pub fn preview(&self, chat: &ChatData, who: Who) -> ChatPreview {
         let last = chat
@@ -1409,7 +1419,7 @@ impl State {
             } else {
                 0
             },
-            read_inbox: self.mark_of(chat, self.read_mark(chat, who)),
+            read_inbox: self.inbox_mark(chat, self.read_mark(chat, who)),
             reactions: self.unseen_reactions(chat, who),
             badge: chat.room.badge,
         }

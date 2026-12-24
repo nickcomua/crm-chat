@@ -676,7 +676,7 @@ impl MockNetwork {
             mentions: 0,
             order: messages.last().map_or(0, |m| m.date).to_string(),
             last: messages.last().cloned(),
-            read_inbox: state.mark_of(chat, mark),
+            read_inbox: state.inbox_mark(chat, mark),
             read_outbox: String::new(),
             draft: String::new(),
             muted: kept.muted,
