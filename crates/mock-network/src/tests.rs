@@ -521,6 +521,43 @@ async fn ghost_mode_reads_here_only() {
 }
 
 #[tokio::test]
+async fn a_read_mark_that_waits_for_the_network_goes_by_ghost_mode() {
+    let network = online("ghost-late").await;
+    let b = network.peer_b();
+    for (on, told) in [(true, false), (false, true)] {
+        network.ghost_rules(A, std::sync::Arc::new(|_| false));
+        b.send(&Conversation::Direct, "read while lost")
+            .await
+            .expect("sent");
+        network.lose_network(Some(A));
+        let turned = async {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            assert_ne!(
+                b.receipt(&Conversation::Direct).await.expect("seen"),
+                Receipt::Read
+            );
+            network.ghost_rules(A, std::sync::Arc::new(move |chat| on && chat == DIRECT));
+            tokio::task::yield_now().await;
+            network.network_back(Some(A));
+        };
+        tokio::join!(read_chat(&network, DIRECT), turned);
+        let receipt = b.receipt(&Conversation::Direct).await.expect("seen");
+        assert_eq!(receipt == Receipt::Read, told, "ghost mode {on}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_mark_fails_when_the_network_stays_away() {
+    let network = online("read-fails").await;
+    let b = network.peer_b();
+    b.send(&Conversation::Direct, "hi").await.expect("sent");
+    let rows = network.messages(A, DIRECT, None).await.expect("history");
+    let id = rows.last().expect("a message").id.clone();
+    network.lose_network(Some(A));
+    assert!(network.mark_read(A, DIRECT, &[id]).await.is_err());
+}
+
+#[tokio::test]
 async fn updates_bring_connection_and_messages_live() {
     let network = online("live").await;
     let first = network.updates(A, true).await.expect("first");

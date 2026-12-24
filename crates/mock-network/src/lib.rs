@@ -84,6 +84,8 @@
 //!   goes on with that emoji to pick on the phone (`""`: the phone has not
 //!   answered yet), which `/world/tap_emoji` (`right`, true unless given)
 //!   does.
+//! - A lost network: a read mark waits 15 s for it, then fails; ghost mode
+//!   that comes on meanwhile holds for it (`Network::ghosts`).
 //! - Ghost mode: no read marks, played or opened marks, typing or online
 //!   status leave A's device; reads count here only.
 //! - Media: see [`samples`]. Files over 1 MiB report `Progress` events
