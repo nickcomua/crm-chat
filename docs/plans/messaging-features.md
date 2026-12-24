@@ -769,6 +769,10 @@ other.
   A player kept aside costs about 13 MB of memory, 2 threads and 2 or 3 open
   files. This was measured with 42 of them and a video of 15.6 MB (2026-12-24).
   Eight cost about 105 MB.
+  With this, 42 forced runs with a 70 MB video had no freeze (2026-12-24). 40 of
+  them got to Send, the other two ended early in the test's own probe. In two of
+  the 40 the file was still being prepared after 60 s, on a machine with much
+  other work.
   Cameras are not part of this: they stop at once (`stopTracks`).
   Giving an element another `src` closes its old file the same way, where
   `letGo` never sees it. So a view that shows a video is keyed by its
