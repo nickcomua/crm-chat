@@ -595,16 +595,21 @@ A round video message records in a circle over the thread
   turned down there too (`silent`), never muted.
 - **Switching voice messages in the Linux app.** The next one asked for while
   the last is still opening waits until it is open (`changesOf` in
-  `mediaOpening.ts`). Switched at once, up to 110 ms after a start, the page
+  `mediaOpening.ts`). After 10 s it plays in a new player instead, and the
+  old one is kept aside. Switched at once, up to 110 ms after a start, the page
   froze or its process crashed (PulseAudio's
   `pa_threaded_mainloop_lock` assertion) in most runs of 200 switches.
 - **Big files in the Linux app.** WebKitGTK now and then does not open a
   `blob:` video past 2 MiB: its player reads it through a 2 MiB ring, whose
   start is written over while the player still counts on it. Files from the
   network do not come that way (see "Saving files"); one being sent does, so
-  `mediaOpening.ts` tries up to three times: for the preview, the bubble and
-  the still sent along. A file that only opens slowly is given 10 s first:
-  opening it again closes it, and that can freeze the page.
+  `mediaOpening.ts` tries more than once: for the preview, the bubble, the
+  viewer and the still sent along. Each further try is another player beside
+  the first, and the first of them to open is used. In the page a second try
+  begins after 10 s and a third after 20 s. For the still there are up to
+  five, 3 s apart. If none opens for two minutes, the file is sent without
+  its still. The slow one is never opened again in its own player: that
+  closes it, and can freeze the page.
 - **A video that stops while it plays in the Linux app.** WebKit pauses its
   player to buffer whenever the queue is not full, and drops the order to
   play on when the data is back before that pause is done. `keepMoving`
@@ -740,8 +745,18 @@ other.
   with a stop of about 0.2 s between (measured on a busy machine).
 - **A freeze closing a video** while it opens or seeks: the player's thread
   tells the page of the file's tracks (`handleStreamCollectionMessage`) and
-  waits, holding a pad the closing needs. `letGo` (`mediaOpening.ts`) waits
-  for the first data, or the seek, for up to 30 s.
+  waits, holding a pad the closing needs. `letGo` (`mediaOpening.ts`) keeps
+  such a video aside, without sound, and closes it when its first data, the
+  end of the seek or an error comes. No clock closes it. Clocks of 10 s and
+  30 s did before; two of nine forced runs with a 70 MB video froze then
+  (stacks of both, 2026-12-23). Which call closed the video in those two is
+  not known. A log of later runs showed two risky ones: the clock of 10 s,
+  and a file closed before its loading had begun. Both are gone. When more than 12
+  wait aside, those that have waited for a minute are closed, the oldest
+  first: showing nothing for so long, they are stuck. Closing one of those
+  could still freeze the page. Younger ones are never closed, so for a short
+  time there can be more than 12.
+  Cameras are not part of this: they stop at once (`stopTracks`).
   Giving an element another `src` closes its old file the same way, where
   `letGo` never sees it. So a view that shows a video is keyed by its
   address: another file is another element. A file keeps the address it has

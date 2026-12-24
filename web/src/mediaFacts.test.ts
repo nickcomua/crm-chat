@@ -45,6 +45,18 @@ test('a file that cannot be read is not tried again', async () => {
   expect(tries).toBe(1)
 })
 
+test('a file none of whose tries opens or fails is given up', async () => {
+  let tries = 0
+  const opened = firstOf(() => {
+    tries += 1
+    return never()
+  }, true)
+  const given = expect(opened).rejects.toThrow('did not open')
+  await vi.advanceTimersByTimeAsync(140_000)
+  await given
+  expect(tries).toBe(5)
+})
+
 test('elsewhere one try is all', async () => {
   let tries = 0
   void firstOf(() => {

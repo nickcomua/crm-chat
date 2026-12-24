@@ -1,4 +1,4 @@
-import { letGo } from './mediaOpening'
+import { endBeside, letGo } from './mediaOpening'
 
 /**
  * Stops each video that leaves the page at once, letting go of its file so
@@ -19,7 +19,11 @@ export const stopRemovedVideos = (records: ReadonlyArray<MutationRecord>) => {
             ? [...node.querySelectorAll('video')]
             : []
       for (const video of videos) {
-        if (video.isConnected || !video.hasAttribute('src')) {
+        if (video.isConnected) {
+          continue
+        }
+        endBeside(video)
+        if (!video.hasAttribute('src')) {
           continue
         }
         letGo(video)
