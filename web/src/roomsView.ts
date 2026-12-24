@@ -1463,7 +1463,7 @@ export const chosenBar = (model: Model, h: H) => {
   const faces = model.faces.filter(face => chosen.includes(face.id))
   const every = (is: (face: Model['faces'][number]) => boolean) =>
     faces.length > 0 && faces.every(is)
-  const changes: ReadonlyArray<readonly [ChosenChange, string]> = [
+  const all: ReadonlyArray<readonly [ChosenChange, string]> = [
     ['Read', 'Mark as read'],
     every(face => face.muted === true)
       ? ['Unmute', 'Unmute']
@@ -1473,6 +1473,11 @@ export const chosenBar = (model: Model, h: H) => {
       ? ['Unarchive', 'Unarchive']
       : ['Archive', 'Archive'],
   ]
+  // What no chat in the list can take is not there, as in a chat's own menu;
+  // what only the chosen ones cannot is dimmed until another is chosen.
+  const changes = all.filter(([change]) =>
+    model.faces.some(face => canInChat(model, face.id, CHOSEN_NEEDS[change])),
+  )
   return h.div
     .key('chosen')
     .class(
