@@ -64,7 +64,10 @@ pub async fn has_chat_with_b(w: &mut World, _: Args) -> Result<()> {
 /// would be.
 async fn fresh(w: &World, row: &crm_chat_core::ChatPreview) -> Result<()> {
     let id = &row.id;
-    let pins = w.a.message_pins().is_some();
+    // A server (`RunForums`) holds no messages itself: its topics do
+    // (`fresh_topics`).
+    let holds = !(row.forum && w.a.run_forums().is_some());
+    let pins = holds && w.a.message_pins().is_some();
     if !(row.marked_unread || row.unread > 0 || row.muted || pins) {
         return Ok(());
     }
@@ -84,7 +87,7 @@ async fn fresh(w: &World, row: &crm_chat_core::ChatPreview) -> Result<()> {
             marks.set_chat_read(&w.aid, id, true).await?;
         }
     }
-    if row.unread > 0 {
+    if holds && row.unread > 0 {
         // Until the row says 0: the network may count the read only once
         // its server has it, and a message from the scenario before may come
         // in after the history was read. A count left over would be added
@@ -112,7 +115,7 @@ async fn fresh(w: &World, row: &crm_chat_core::ChatPreview) -> Result<()> {
             mute.set_muted(&w.aid, id, false).await?;
         }
     }
-    if let Some(pins) = w.a.message_pins() {
+    if let Some(pins) = w.a.message_pins().filter(|_| holds) {
         for _ in 0..5 {
             let Some(pinned) = pins.pinned_message(&w.aid, id).await? else {
                 break;
