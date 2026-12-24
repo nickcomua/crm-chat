@@ -1309,6 +1309,10 @@ impl Worker {
 
     /// Reads what the account's devices share whenever it may have changed.
     async fn keep_looking(&self) -> std::convert::Infallible {
+        #[cfg(feature = "testing")]
+        if let Err(error) = self.read_all_again() {
+            tracing::warn!("the shared list is not read whole: {error}");
+        }
         loop {
             self.look.notified().await;
             let mut done = self.look().await;

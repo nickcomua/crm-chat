@@ -131,3 +131,17 @@ Feature: Looking after groups, channels and folders, on the network itself
     When A sends B an invite to the group "New to B"
     And B takes the invite to the group "New to B"
     Then B is a member of the group "New to B"
+
+  # At a restart the test build reads the account's shared list anew, so the
+  # last look shows what Signal has.
+  @only:signal @needs:groupAdmin @needs:mute
+  Scenario: A group made just now is muted for the whole account
+    Given A has the group "Just made" of its own with B in it
+    When A mutes the group "Just made"
+    Then the group "Just made" is muted
+    When 60 seconds pass
+    And A restarts the app
+    And 10 seconds pass
+    Then the group "Just made" is muted
+    When A unmutes the group "Just made"
+    Then the group "Just made" is not muted
