@@ -7,6 +7,7 @@
 //! `names.a`. Every change a scenario makes it also undoes.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use crm_chat_core::{ChatKind, Person, PersonAction, Relation, Role, SendOptions};
@@ -14,8 +15,11 @@ use crm_chat_network::{Network, People};
 
 use super::Args;
 use crate::sentence::ChatRef;
-use crate::world::{peer, World};
+use crate::world::{peer, World, QUIET};
 use crate::{check, eventually};
+
+/// How long [`b_is`] waits before it looks again.
+const BETWEEN_LOOKS: Duration = Duration::from_secs(3);
 
 fn people(network: &dyn Network) -> Result<&dyn People> {
     network
@@ -274,16 +278,26 @@ pub async fn b_relates(w: &mut World, _: Args, action: PersonAction) -> Result<(
 }
 
 /// B is (or is not) in this relation to A, as A's account shows B.
+/// Every look may be a request to the network, so they are few: every
+/// [`BETWEEN_LOOKS`] until it is so, and for a negative one once more after
+/// [`QUIET`].
 pub async fn b_is(w: &mut World, a: Args, relation: Relation, present: bool) -> Result<()> {
-    check!(!present, a.bound(), {
-        let now = b_now(w).await?;
-        ensure!(
-            (now.relation == relation) == present,
-            "B is {:?} to A",
-            now.relation
-        );
-        Ok(())
-    })
+    let deadline = Instant::now() + a.bound();
+    loop {
+        let now = b_now(w).await.map(|b| b.relation);
+        match now {
+            Ok(now) if (now == relation) == present => break,
+            Ok(now) if Instant::now() >= deadline => bail!("B is {now:?} to A"),
+            Err(error) if Instant::now() >= deadline => return Err(error),
+            _ => tokio::time::sleep(BETWEEN_LOOKS).await,
+        }
+    }
+    if !present {
+        tokio::time::sleep(QUIET).await;
+        let now = b_now(w).await?.relation;
+        ensure!(now != relation, "it held, then B is {now:?} to A");
+    }
+    Ok(())
 }
 
 pub async fn b_asking(w: &mut World, a: Args, present: bool) -> Result<()> {

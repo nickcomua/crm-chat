@@ -16,9 +16,9 @@ pub const SET_THEME: Operation = Operation {
     doc_id: "40992701023654377",
 };
 
-/// "Default Blue", the theme of a chat nobody gave one, as Meta's page code
-/// names it.
-pub const USUAL: &str = "196241301102133";
+/// The themes of a chat nobody gave one: "Default", then "Default Blue",
+/// which came before it. Instagram's page code takes either for no theme.
+pub const USUAL: [&str; 2] = ["3259963564026002", "196241301102133"];
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
