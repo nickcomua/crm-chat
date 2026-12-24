@@ -2,7 +2,7 @@
 //! search, polls, scheduling, stickers, auto-delete, links.
 
 use anyhow::{anyhow, bail, ensure, Result};
-use crm_chat_core::{Activity, LinkTarget, LiveEvent, Message, Presence, Receipt, Schedule};
+use crm_chat_core::{Activity, LinkTarget, LiveEvent, Message, Presence, Schedule};
 use crm_chat_network::peer::{Conversation, Peer};
 
 use super::checks::{has_entity, Style};
@@ -400,11 +400,7 @@ pub async fn b_sees_mark(w: &mut World, a: Args, mark: BMark, positive: bool) ->
                     view.preview.receipt,
                     not(newest_own.is_some_and(|m| m.id == found.id)),
                 );
-                (!view.preview.read_outbox.is_empty()
-                    && super::checks::read_up_to(&found, &view.preview.read_outbox))
-                    || (newest_own.is_some_and(|m| m.id == found.id)
-                        && super::checks::row_is_about(&view.preview, &found)
-                        && view.preview.receipt == Receipt::Read)
+                super::checks::is_read(&found, &view.preview, &view.messages)
             }
             BMark::Played => w.b_find(&message).await?.media.is_some_and(|m| m.listened),
             BMark::Opened => match w.b_find(&message).await {
