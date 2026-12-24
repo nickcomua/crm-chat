@@ -1,3 +1,4 @@
+@needs:besideGoogleMessages
 Feature: The contacts of the phone an account is on
   Google Messages runs on the phone and hands over its contacts. They come
   into this device's own once A turns that on for the account, change as they
