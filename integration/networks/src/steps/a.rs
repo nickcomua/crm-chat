@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use base64::Engine;
 use crm_chat_core::{
-    Activity, ChatKind, LinkTarget, LiveEvent, NewPoll, Schedule, SendOptions, Sending, Upload,
+    Activity, ChatKind, Connection, LinkTarget, LiveEvent, NewPoll, Schedule, SendOptions, Sending,
+    Upload,
 };
 use crm_chat_network::Network;
 
@@ -340,7 +341,47 @@ pub async fn network_back(w: &mut World, _: Args) -> Result<()> {
     // The client is not told: it reconnects by itself.
     w.a.lose_network(&w.aid, false).await?;
     w.network_lost = false;
+    let reading = std::mem::take(&mut w.reading);
+    if reading.is_empty() {
+        return Ok(());
+    }
+    eventually!(Duration::from_secs(60), {
+        let state = w.a.connection(&w.aid).await?;
+        ensure!(state == Connection::Ready, "A is {state:?}");
+        Ok(())
+    })?;
+    // As the page does (`retryReads` in web/src/main.ts).
+    for read in reading {
+        if read.told.await?.is_err() && !w.ghost_in(&read.chat).await {
+            w.a.mark_read(&w.aid, &read.chat, &read.ids).await?;
+        }
+    }
     Ok(())
+}
+
+/// A read mark waits, and ghost mode is to come on before it can go: where
+/// A's client is connected again by itself, the scenario proves nothing.
+async fn still_waits(w: &World) -> Result<()> {
+    if !w.reading.is_empty() {
+        let state = w.a.connection(&w.aid).await?;
+        ensure!(
+            state != Connection::Ready,
+            "A's network was back before ghost mode came on: run it again"
+        );
+    }
+    Ok(())
+}
+
+/// Hands A's client the rules the page would (`ghostRules` in
+/// web/src/ghost.ts), for what it tells late.
+async fn tell_rules(w: &World) {
+    let direct = w.a_chat(&ChatRef::Direct).await.ok();
+    let (all, with_b, here) = (w.ghost, w.ghost_with_b, w.ghost_here.clone());
+    let rules = move |chat: &str| {
+        let of_b = with_b.filter(|_| direct.as_deref() == Some(chat));
+        here.contains(chat) || of_b.unwrap_or(all)
+    };
+    w.a.ghost_rules(&w.aid, std::sync::Arc::new(rules));
 }
 
 pub async fn network_changes(w: &mut World, _: Args) -> Result<()> {
@@ -437,7 +478,23 @@ pub async fn reads(w: &mut World, a: Args) -> Result<()> {
         w.read_here.insert(chat);
         return Ok(());
     }
-    w.a.mark_read(&w.aid, &chat, &incoming(&history)).await?;
+    let ids = incoming(&history);
+    if w.network_lost {
+        // Not before the client knows its connection is gone.
+        let _ = eventually!(Duration::from_secs(3), {
+            let state = w.a.connection(&w.aid).await?;
+            ensure!(state != Connection::Ready, "A is still connected");
+            Ok(())
+        });
+        let (network, id) = (w.a.clone(), w.aid.clone());
+        let told = tokio::spawn({
+            let (chat, ids) = (chat.clone(), ids.clone());
+            async move { network.mark_read(&id, &chat, &ids).await }
+        });
+        w.reading.push(crate::world::Reading { chat, ids, told });
+        return Ok(());
+    }
+    w.a.mark_read(&w.aid, &chat, &ids).await?;
     Ok(())
 }
 
@@ -1235,8 +1292,17 @@ pub async fn sticker_pack(w: &mut World, a: Args, install: bool) -> Result<()> {
 }
 
 pub async fn ghost(w: &mut World, _: Args, on: bool) -> Result<()> {
-    w.a.set_ghost(&w.aid, on).await?;
+    if on {
+        still_waits(w).await?;
+    }
     w.ghost = on;
+    if on && (w.ghost_with_b.is_some() || !w.ghost_here.is_empty()) {
+        // Marks and typing are held back by chat, as in [`only_hidden`].
+        w.a.stay_hidden(&w.aid, true).await?;
+    } else {
+        w.a.set_ghost(&w.aid, on).await?;
+    }
+    tell_rules(w).await;
     if on && w.a.online_status().is_some() {
         // A was online a moment ago (`A is online`): a real network tells B
         // A went offline a second or two later. The checks after start once
@@ -1259,8 +1325,12 @@ pub async fn ghost(w: &mut World, _: Args, on: bool) -> Result<()> {
 /// B's own switch, which the app keeps: the network only stays hidden as
 /// Settings say, and is asked for what the chat allows.
 pub async fn ghost_with_b(w: &mut World, _: Args, on: bool) -> Result<()> {
+    if on {
+        still_waits(w).await?;
+    }
     only_hidden(w).await?;
     w.ghost_with_b = Some(on);
+    tell_rules(w).await;
     if let Some(online) = w.a.online_status().filter(|o| o.hides_online()) {
         let chat = w.a_chat(&ChatRef::Direct).await?;
         if on {
@@ -1276,6 +1346,9 @@ pub async fn ghost_with_b(w: &mut World, _: Args, on: bool) -> Result<()> {
 
 /// A chat's own switch, which the app keeps too.
 pub async fn ghost_here(w: &mut World, a: Args, on: bool) -> Result<()> {
+    if on {
+        still_waits(w).await?;
+    }
     only_hidden(w).await?;
     let chat = w.a_chat(&a.chat(0)?).await?;
     if on {
@@ -1283,6 +1356,7 @@ pub async fn ghost_here(w: &mut World, a: Args, on: bool) -> Result<()> {
     } else {
         w.ghost_here.remove(&chat);
     }
+    tell_rules(w).await;
     Ok(())
 }
 
