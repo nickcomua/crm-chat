@@ -602,9 +602,7 @@ impl WhatsApp {
                 .map(|jpeg| jpeg.to_vec())
                 .ok_or(Error::NoMedia)?,
         };
-        tokio::fs::create_dir_all(dir)
-            .await
-            .map_err(|error| io_error(dir, error))?;
+        crate::make_folder(dir)?;
         let partial = path.with_extension("part");
         tokio::fs::write(&partial, bytes)
             .await

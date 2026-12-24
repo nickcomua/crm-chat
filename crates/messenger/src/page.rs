@@ -439,6 +439,7 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
         }),
         date: seconds(chat.last_activity_ms),
         unread: i32::try_from(chat.unread.max(0)).unwrap_or(i32::MAX),
+        unread_at_least: false,
         receipt: receipt(chat, read_outbox),
         draft: String::new(),
         photo: None,
@@ -1483,6 +1484,7 @@ impl Accounts {
             return Ok(live.clone());
         }
         let dir = self.dir(id);
+        crate::store::clear_leftovers(&dir);
         let text = |error: Error| error.to_string();
         let session = Session::load(&dir).map_err(text)?.ok_or("no saved login")?;
         let kept = Source::Kept(Box::new(Kept::open(&dir, &session.user_id).map_err(text)?));
@@ -2266,8 +2268,7 @@ impl Accounts {
                 .download(&media, &report)
                 .await
                 .map_err(|error| error.to_string())?;
-            tokio::fs::create_dir_all(&dir)
-                .await
+            crm_chat_network::whole::make_inside(&self.dir(id), &dir)
                 .map_err(|error| error.to_string())?;
             // Whole or not at all: what is at `path` is served as it is.
             let partial = dir.join(fresh_part_name());
@@ -2314,11 +2315,13 @@ impl Accounts {
             Some(name) => name.to_owned(),
             None => fresh_part_name(),
         };
-        let path = part_path(&self.dir(id), &name)?;
+        let account = self.dir(id);
+        let path = part_path(&account, &name)?;
         tokio::task::spawn_blocking(move || -> Result<(), String> {
             use std::io::Write;
             if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+                crm_chat_network::whole::make_inside(&account, parent)
+                    .map_err(|error| error.to_string())?;
             }
             let length = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
             if length != offset {

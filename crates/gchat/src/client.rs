@@ -791,6 +791,7 @@ impl Online {
             at: made.at / 1000,
             pending: false,
             link: None,
+            expires: None,
             extra: convert::extra(&topic, made.at),
         })
     }
@@ -1085,7 +1086,7 @@ impl Client for Online {
     }
 
     async fn close(&self) {
-        if let Err(error) = self.web.save() {
+        if let Err(error) = self.web.close() {
             tracing::warn!("Google's cookies were not saved: {error}");
         }
     }

@@ -30,6 +30,8 @@ struct World {
     tokens: u8,
     /// How long a token is given for, in microseconds.
     life: i64,
+    /// Renewals give short tokens too, so every request asks for one.
+    brief: bool,
     renewal: Option<VerifyingKey>,
     keys: Option<Keys>,
     paired: bool,
@@ -120,6 +122,8 @@ pub const OLD_PHONE: &str = "7c1d2b1e-3f60-4a55-9d0a-6a0a5a1f0002";
 #[derive(Clone)]
 pub struct Fake {
     world: Arc<Mutex<World>>,
+    /// Whether answers to renewals wait, and how many did.
+    late: Arc<tokio::sync::watch::Sender<(bool, usize)>>,
     pub address: String,
 }
 
@@ -277,6 +281,7 @@ impl Fake {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let fake = Self {
             address: format!("http://{}", listener.local_addr().unwrap()),
+            late: Arc::new(tokio::sync::watch::Sender::new((false, 0))),
             world: Arc::new(Mutex::new(World {
                 life: 86_400_000_000,
                 account: Account {
@@ -342,6 +347,22 @@ impl Fake {
 
     pub fn short_tokens(&self) {
         self.world().life = 1_000_000;
+    }
+
+    /// Every token is due for a renewal at once, a renewed one too.
+    pub fn brief_tokens(&self) {
+        self.short_tokens();
+        self.world().brief = true;
+    }
+
+    /// Whether the answers to renewals wait.
+    pub fn hold_renewals(&self, hold: bool) {
+        self.late.send_modify(|late| late.0 = hold);
+    }
+
+    /// How many renewals were held back so far.
+    pub fn renewals_held(&self) -> usize {
+        self.late.borrow().1
     }
 
     /// Where the relay sends the login's pushes.
@@ -639,6 +660,10 @@ impl Fake {
             "SignInGaia" => (200, self.sign_in(&ask.body)),
             _ => self.json(method, &ask.body),
         };
+        if method == "RegisterRefresh" && self.late.borrow().0 {
+            self.late.send_modify(|late| late.1 += 1);
+            let _ = self.late.subscribe().wait_for(|late| !late.0).await;
+        }
         // Google turns its cookies over now and then.
         let cookie = if ask.headers.contains_key("cookie") {
             let mut world = self.world();
@@ -784,7 +809,9 @@ impl Fake {
                 world.tokens += 1;
                 let next = vec![world.tokens; 8];
                 world.before = std::mem::replace(&mut world.token, next);
-                world.life = 86_400_000_000;
+                if !world.brief {
+                    world.life = 86_400_000_000;
+                }
                 let token = json!([pblite::bytes(&world.token), world.life.to_string()]);
                 let answer = message([(2, token)]);
                 (200, answer.to_string().into_bytes())

@@ -21,6 +21,9 @@ use tokio::sync::watch;
 use crate::hub::Hub;
 use crate::model::Message;
 
+/// Told how far a transfer is: so many bytes, of so many.
+pub type Far = Arc<dyn Fn(i64, i64) + Send + Sync>;
+
 /// Whom a message can be deleted for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeleteScope {
@@ -407,14 +410,21 @@ pub struct Sent {
     pub pending: bool,
     /// The card the message got for a link in it.
     pub link: Option<LinkPreview>,
+    /// When its disappearing timer ends ([`Message::expires`]).
+    pub expires: Option<i64>,
     pub extra: serde_json::Value,
 }
 
 /// How a connection ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum End {
-    /// It broke: tried again, later each time.
+    /// It broke, or the network answered with an error: tried again, later
+    /// each time.
     Lost(String),
+    /// Nothing answered at all, as where there is no network: tried again
+    /// too, but never much later, for nobody is asked too often. Not for a
+    /// refusal or a rate limit.
+    Unreached(String),
     /// The network ended this login.
     LoggedOut,
     /// The network will not have this client; not tried again.
@@ -989,6 +999,12 @@ pub trait Client: Send + Sync {
 
     /// Fetches the file a [`Hub::file`] was given `source` for.
     async fn download(&self, source: &serde_json::Value) -> Result<Vec<u8>>;
+
+    /// The same, telling how far it is where the client can.
+    async fn download_told(&self, source: &serde_json::Value, far: Far) -> Result<Vec<u8>> {
+        let _ = far;
+        self.download(source).await
+    }
 
     /// Ends the login at the network, as far as this client may.
     async fn logout(&self) -> Result<()>;

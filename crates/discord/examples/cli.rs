@@ -574,6 +574,8 @@ fn event_chat(event: &LiveEvent) -> Option<&str> {
         | LiveEvent::ReactionRemoved { chat_id, .. }
         | LiveEvent::Read { chat_id, .. }
         | LiveEvent::Row { chat_id }
+        | LiveEvent::Topic { chat_id, .. }
+        | LiveEvent::TopicGone { chat_id, .. }
         | LiveEvent::There { chat_id }
         | LiveEvent::Rules { chat_id }
         | LiveEvent::Typing { chat_id, .. } => Some(chat_id),
@@ -590,6 +592,7 @@ fn print_live_event(event: &LiveEvent) {
             chat_id,
             topic_id,
             message,
+            ..
         } => println!(
             "[message] chat={chat_id} topic={topic_id:?} id={} from={}: {} (media={})",
             message.id,
@@ -607,6 +610,12 @@ fn print_live_event(event: &LiveEvent) {
             "[edited] chat={chat_id} topic={topic_id:?} id={message_id} text={text:?}"
         ),
         LiveEvent::Row { chat_id } => println!("[row] chat={chat_id}"),
+        LiveEvent::Topic { chat_id, topic_id } => {
+            println!("[topic] chat={chat_id} topic={topic_id}");
+        }
+        LiveEvent::TopicGone { chat_id, topic_id } => {
+            println!("[topic gone] chat={chat_id} topic={topic_id}");
+        }
         LiveEvent::Rules { chat_id } => println!("[rules] chat={chat_id}"),
         // Not its words: they are private.
         LiveEvent::Note { user_id, .. } => println!("[note] on={user_id}"),

@@ -95,6 +95,8 @@ pub enum LiveEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         state: Option<crate::threads::TopicState>,
     },
+    /// A forum topic is there no more: deleted, or not this account's to see.
+    TopicGone { chat_id: String, topic_id: i32 },
     /// The client's connection to Telegram.
     Connection { state: Connection },
     /// The account's Telegram folders, in its order.

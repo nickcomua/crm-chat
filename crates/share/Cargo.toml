@@ -22,5 +22,7 @@ crm-chat-telegram = { path = "../telegram" }
 tokio = { version = "1", features = ["rt"] }
 
 [dev-dependencies]
+crm-chat-account-kit = { path = "../account-kit", features = ["testing"] }
 crm-chat-mock-network = { path = "../mock-network" }
+crm-chat-network = { path = "../network", features = ["testing"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

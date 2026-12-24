@@ -11,6 +11,7 @@ pub mod config;
 mod files;
 pub mod groups;
 pub mod hands;
+pub mod logs;
 pub mod provision;
 pub mod registry;
 pub mod run;

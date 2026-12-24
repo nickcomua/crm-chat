@@ -14,7 +14,7 @@ use crm_chat_network::pace::{paused_text, Pacer};
 use crm_chat_network::{Error, Result};
 
 use crate::model::Message;
-use crate::protocol::{async_trait, Client, End, OutFile, Outgoing, Sent};
+use crate::protocol::{async_trait, Client, End, Far, OutFile, Outgoing, Sent};
 
 pub(crate) struct Guard {
     pub client: Arc<dyn Client>,
@@ -431,6 +431,10 @@ impl Client for Guard {
 
     async fn download(&self, source: &serde_json::Value) -> Result<Vec<u8>> {
         self.client()?.download(source).await
+    }
+
+    async fn download_told(&self, source: &serde_json::Value, far: Far) -> Result<Vec<u8>> {
+        self.client()?.download_told(source, far).await
     }
 
     /// The person's own wish; asked even then.

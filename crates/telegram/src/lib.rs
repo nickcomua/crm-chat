@@ -1793,6 +1793,11 @@ impl Client {
             if !folder.exists() {
                 clone::recover(&root);
             }
+            for folder in [&root, &folder] {
+                let _ = crm_chat_network::whole::clear_leftovers(folder);
+            }
+            // The name earlier versions wrote the proxies under.
+            let _ = std::fs::remove_file(root.join(".proxies.json.part"));
         })
         .await;
         self.open_folder(id, api_id, api_hash).await
@@ -2255,6 +2260,7 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
         by: None,
         date,
         unread: chat.unread_count.max(0),
+        unread_at_least: false,
         receipt,
         draft,
         photo,
@@ -3010,6 +3016,7 @@ mod tests {
             by: None,
             date: 1_700_000_000,
             unread: 2,
+            unread_at_least: false,
             receipt: Receipt::Read,
             draft: "call me".into(),
             photo: None,

@@ -4,6 +4,7 @@
 //! Signal's server and locked with the group's key. The group itself is
 //! presage's to follow; only the lines are made here.
 
+use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use crm_chat_account_kit::model::{part_id, Message};
@@ -18,6 +19,8 @@ use presage::libsignal_service::prelude::{
     GroupMasterKey, GroupSecretParams, ProtobufMessage, Uuid,
 };
 use presage::libsignal_service::proto::{self, data_message, DataMessage};
+use presage::model::groups::Group;
+use serde::{Deserialize, Serialize};
 
 use crate::convert::message_id;
 
@@ -98,6 +101,90 @@ pub fn of(
     let changes = changes(key, change)?;
     // The change says who made it; whoever sent it only passes it on.
     Some((changes.editor.into(), events(&changes, name)))
+}
+
+/// A group as it was last seen here. presage sends the new version of a group
+/// without the change that made it, so what someone with this app did shows
+/// only by what is another now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Seen {
+    pub version: u32,
+    title: String,
+    members: BTreeSet<Uuid>,
+}
+
+impl From<&Group> for Seen {
+    fn from(group: &Group) -> Self {
+        Self {
+            version: group.revision,
+            title: group.title.clone(),
+            members: group.members.iter().map(|one| one.aci.into()).collect(),
+        }
+    }
+}
+
+impl Seen {
+    /// What `who` did to make `now` of this. Nothing when more than one
+    /// change lies between: others may have made the rest.
+    pub fn until(&self, now: &Seen, who: Uuid) -> Vec<ServiceEvent> {
+        if now.version != self.version + 1 {
+            return Vec::new();
+        }
+        let of = |some: &BTreeSet<Uuid>, others: &BTreeSet<Uuid>| {
+            let ids = some.difference(others).filter(|one| **one != who);
+            ids.map(|one| Sender {
+                id: one.to_string(),
+                name: String::new(),
+            })
+            .collect::<Vec<_>>()
+        };
+        let mut events = Vec::new();
+        match (self.members.contains(&who), now.members.contains(&who)) {
+            (true, false) => events.push(ServiceEvent::Left),
+            (false, true) => events.push(ServiceEvent::Joined),
+            _ => {}
+        }
+        let (added, removed) = (
+            of(&now.members, &self.members),
+            of(&self.members, &now.members),
+        );
+        if !added.is_empty() {
+            events.push(ServiceEvent::Added { who: added });
+        }
+        if !removed.is_empty() {
+            events.push(ServiceEvent::Removed { who: removed });
+        }
+        if self.title != now.title {
+            events.push(ServiceEvent::Renamed {
+                title: now.title.clone(),
+            });
+        }
+        events
+    }
+}
+
+/// What a group's [`Seen`] is kept under.
+pub fn seen_key(chat: &str) -> String {
+    format!("seen/{chat}")
+}
+
+pub fn seen(hub: &Hub, chat: &str) -> Option<Seen> {
+    serde_json::from_str(&hub.kept(&seen_key(chat))?).ok()
+}
+
+/// The group whose change in this message takes `me` out of it, and the version
+/// the group has with that change.
+pub fn put_out(data: &DataMessage, me: Uuid) -> Option<([u8; 32], u32)> {
+    let group = data.group_v2.as_ref()?;
+    let key = group.master_key.as_deref()?.try_into().ok()?;
+    let change = proto::GroupChange::decode(group.group_change()).ok()?;
+    let changes = changes(&key, change)?;
+    takes_out(&changes, me).then_some((key, changes.version))
+}
+
+fn takes_out(changes: &GroupChanges, me: Uuid) -> bool {
+    let out = |change: &GroupChange| matches!(change, GroupChange::DeleteMember(who) if Uuid::from(*who) == me);
+    changes.changes.iter().any(out)
 }
 
 /// Whether a message only says which version of the group is the newest; a
@@ -294,6 +381,56 @@ mod tests {
             .iter()
             .map(|event| event.words(Some(&ann), false, ""));
         words.collect()
+    }
+
+    #[test]
+    fn a_new_version_without_its_change_still_tells_who_left() {
+        let seen = |version, title: &str, members: &[Uuid]| Seen {
+            version,
+            title: title.into(),
+            members: members.iter().copied().collect(),
+        };
+        let both = seen(3, "Team", &[ANN, BOB]);
+        let alone = seen(4, "Team", &[ANN]);
+        let bob = || {
+            vec![Sender {
+                id: BOB.to_string(),
+                name: String::new(),
+            }]
+        };
+        assert_eq!(both.until(&alone, BOB), [ServiceEvent::Left]);
+        assert_eq!(
+            both.until(&alone, ANN),
+            [ServiceEvent::Removed { who: bob() }]
+        );
+        let again = seen(5, "Crew", &[ANN, BOB]);
+        let title = "Crew".to_owned();
+        assert_eq!(
+            alone.until(&again, ANN),
+            [
+                ServiceEvent::Added { who: bob() },
+                ServiceEvent::Renamed { title }
+            ]
+        );
+        assert_eq!(alone.until(&again, BOB)[0], ServiceEvent::Joined);
+        assert!(both.until(&again, ANN).is_empty(), "two changes");
+        assert!(again.until(&again, ANN).is_empty());
+    }
+
+    #[test]
+    fn only_whom_a_change_names_is_out() {
+        let changes = |changes| GroupChanges {
+            group_id: [0; 32],
+            editor: Aci::from(ANN),
+            version: 4,
+            changes,
+            change_epoch: 0,
+        };
+        let out = changes(vec![GroupChange::DeleteMember(Aci::from(BOB))]);
+        assert!(takes_out(&out, BOB));
+        assert!(!takes_out(&out, ANN));
+        assert!(!takes_out(&changes(vec![GroupChange::TerminateGroup]), BOB));
+        assert_eq!(put_out(&DataMessage::default(), BOB), None);
     }
 
     #[test]

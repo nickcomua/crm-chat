@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
-use crm_chat_account_kit::files;
+use crm_chat_account_kit::{files, Far};
 use crm_chat_account_kit::model::{Message, Reaction};
 use crm_chat_account_kit::polls::Vote;
 use crm_chat_account_kit::Hub;
@@ -710,7 +710,7 @@ fn keep(hub: &Hub, olds: Vec<Old>) -> Result<()> {
         Ok(())
     })?;
     for (message, started) in timed {
-        timer::want_file(hub, &message)?;
+        timer::want_file(hub, &message, false)?;
         if let Some(started) = started {
             timer::start(hub, &message, started)?;
         }
@@ -751,6 +751,23 @@ fn settle(hub: &Hub, id: &str, tally: Tally) -> Result<()> {
         hub.set_pinned(id, &message, true)?;
     }
     Ok(())
+}
+
+/// Reads to the end, telling after each piece how much there is.
+async fn read_on(
+    from: &mut (impl futures::AsyncRead + Unpin),
+    mut far: impl FnMut(usize),
+) -> std::io::Result<Vec<u8>> {
+    let mut all = Vec::new();
+    let mut piece = vec![0; 64 * 1024];
+    loop {
+        let more = from.read(&mut piece).await?;
+        if more == 0 {
+            return Ok(all);
+        }
+        all.extend_from_slice(&piece[..more]);
+        far(all.len());
+    }
 }
 
 impl Worker {
@@ -803,7 +820,7 @@ impl Worker {
         };
         let mut tries = 0;
         let sealed = loop {
-            match self.fetch(&place).await {
+            match self.fetch(&place, None).await {
                 Ok(sealed) => break sealed,
                 Err(error) if tries + 1 == TRIES => return Err(error),
                 Err(_) => tries += 1,
@@ -842,17 +859,45 @@ impl Worker {
     }
 
     /// A locked file from Signal's server.
-    async fn fetch(&self, pointer: &AttachmentPointer) -> Result<Vec<u8>> {
+    async fn fetch(&self, pointer: &AttachmentPointer, far: Option<&Far>) -> Result<Vec<u8>> {
         let mut service = self.service().await?;
         let mut file = Box::pin(service.get_attachment(pointer))
             .await
             .map_err(|error| Error::new(format!("Signal: {error}")))?;
-        let mut sealed = Vec::new();
-        file.stream
-            .read_to_end(&mut sealed)
-            .await
-            .map_err(|error| Error::new(format!("Signal: {error}")))?;
-        Ok(sealed)
+        let total = i64::from(pointer.size());
+        read_on(&mut file.stream, |done| {
+            if let Some(far) = far.filter(|_| total > 0) {
+                far(i64::try_from(done).unwrap_or(total).min(total), total);
+            }
+        })
+        .await
+        .map_err(|error| Error::new(format!("Signal: {error}")))
+    }
+
+    /// A message's file, as presage fetches it but told on the way.
+    pub(crate) async fn new_file(
+        &self,
+        pointer: &AttachmentPointer,
+        far: Option<&Far>,
+    ) -> Result<Vec<u8>> {
+        let broken = || Error::new("The file did not arrive whole");
+        let key: [u8; 64] = pointer.key().try_into().map_err(|_| broken())?;
+        let digest = pointer.digest.clone().ok_or_else(broken)?;
+        let mut file = self.fetch(pointer, far).await?;
+        let size = pointer.size.and_then(|size| usize::try_from(size).ok());
+        tokio::task::spawn_blocking(move || {
+            if Sha256::digest(&file)[..] != digest[..] {
+                return None;
+            }
+            decrypt_in_place(key, &mut file).ok()?;
+            // Without what it was filled up with.
+            file.truncate(size.unwrap_or(usize::MAX));
+            Some(file)
+        })
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(broken)
     }
 
     /// A file of an older message, known by the hash of the open file.
@@ -860,10 +905,11 @@ impl Worker {
         &self,
         pointer: &AttachmentPointer,
         hash: &str,
+        far: Option<&Far>,
     ) -> Result<Vec<u8>> {
         let broken = || Error::new("The file did not arrive whole");
         let key: [u8; 64] = pointer.key().try_into().map_err(|_| broken())?;
-        let mut file = self.fetch(pointer).await?;
+        let mut file = self.fetch(pointer, far).await?;
         let size = usize::try_from(pointer.size()).unwrap_or(usize::MAX);
         let hash = hash.to_owned();
         tokio::task::spawn_blocking(move || {
@@ -945,6 +991,15 @@ mod tests {
     use crate::archive::{Frame, Nothing};
     use crate::convert::message_id;
     use crm_chat_core::MediaKind;
+
+    #[tokio::test]
+    async fn a_file_is_read_whole_and_told_on_the_way() {
+        let file: Vec<u8> = (0..150_000u32).map(|n| n.to_le_bytes()[0]).collect();
+        let mut told = Vec::new();
+        let read = read_on(&mut file.as_slice(), |done| told.push(done)).await;
+        assert_eq!(read.expect("read"), file);
+        assert_eq!(told, [65_536, 131_072, 150_000]);
+    }
 
     const ME: Uuid = Uuid::from_u128(1);
     const ANN: Uuid = Uuid::from_u128(2);

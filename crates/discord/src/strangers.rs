@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use crate::files::write_whole;
 use crate::model::{ChatKind, ClientStateCache};
 
 const STRANGERS_FILE: &str = "strangers.json";
@@ -44,13 +45,9 @@ pub async fn ask_once(dir: &Path, stranger: &Stranger) -> Result<(), String> {
         return Ok(());
     }
     let data = serde_json::to_vec(&asked).map_err(|err| format!("encode strangers: {err}"))?;
-    let tmp = dir.join(format!("{STRANGERS_FILE}.tmp"));
-    tokio::fs::write(&tmp, data)
+    write_whole(&path, async { Some(data) })
         .await
         .map_err(|err| format!("write strangers: {err}"))?;
-    tokio::fs::rename(&tmp, &path)
-        .await
-        .map_err(|err| format!("rename strangers: {err}"))?;
     Err(format!(
         "Not sent yet: {} is not your friend on Discord and you have never written to each other. \
          Discord limits accounts that message strangers. Send it again to go ahead.",

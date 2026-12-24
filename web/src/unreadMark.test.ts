@@ -216,3 +216,14 @@ test('the last message read places the line, whatever was counted', () => {
     markAround({ ...opened(1), seeking: id(10) }, page, () => false),
   ).toMatchObject(Option.some({ messageId: id(12) }))
 })
+
+test('a count that may be too low places no line by itself', () => {
+  expect(Option.isNone(markOf('a:b', 1, undefined, true))).toBe(true)
+  expect(Option.isNone(markOf('a:b', 100, '', true))).toBe(true)
+  // The last message read does, on the page or around it.
+  const page = [line('11'), line('12')]
+  const opened = Option.getOrThrow(markOf('a:b', 2, '10', true))
+  expect(markPage(opened, page).messageId).toBeUndefined()
+  expect(readBefore(markPage(opened, page), '10')).toBe('10')
+  expect(markPage(opened, [line('10'), ...page]).messageId).toBe('11')
+})

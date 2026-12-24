@@ -93,6 +93,10 @@ impl<P: Protocol> Network for Accounts<P> {
         Accounts::try_again(self, id).await
     }
 
+    fn ghost_rules(&self, id: &str, rules: crm_chat_network::GhostRules) {
+        Accounts::ghost_rules(self, id, rules);
+    }
+
     async fn stay_hidden(&self, id: &str, hidden: bool) -> Result<()> {
         self.live(id)?.hub.hide(hidden)
     }
@@ -169,6 +173,15 @@ impl<P: Protocol> Network for Accounts<P> {
         let can_pin = features.pin_messages && sent && live.client.may_pin(&message.chat).await?;
         let own_only = features.delete == Some(DeleteScope::Own);
         let for_all = features.delete.is_some_and(DeleteScope::for_all) && sent;
+        // Its other files: one message there, which only goes whole.
+        let goes_with = match &message.album {
+            Some(album) if sent => {
+                let rows = live.hub.state().store.album(&message.chat, album)?;
+                let ids = rows.into_iter().map(|row| row.id);
+                ids.filter(|id| *id != message.id).collect()
+            }
+            _ => Vec::new(),
+        };
         Ok(MessageActions {
             can_edit: features.edit && sent && message.outgoing && words,
             can_delete_for_all: for_all
@@ -177,7 +190,7 @@ impl<P: Protocol> Network for Accounts<P> {
             can_reply: sent,
             can_translate: false,
             can_pin,
-            goes_with: Vec::new(),
+            goes_with,
             reactions: if sent {
                 REACTIONS.map(str::to_owned).to_vec()
             } else {
@@ -275,6 +288,11 @@ impl<P: Protocol> Network for Accounts<P> {
     #[cfg(any(test, feature = "testing"))]
     async fn drop_connections(&self, id: &str) -> Result<()> {
         Accounts::network_changed(self, id).await
+    }
+
+    #[cfg(any(test, feature = "testing"))]
+    async fn lose_network(&self, id: &str, lost: bool) -> Result<()> {
+        Accounts::lose_network(self, id, lost).await
     }
 
     fn edits(&self) -> Option<&dyn Edits> {

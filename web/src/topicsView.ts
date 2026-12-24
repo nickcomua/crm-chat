@@ -19,6 +19,7 @@ import { customEmojiView, emojiText, richText } from './richText'
 import { may } from './rooms'
 import type { ForumTopic } from './topicSchema'
 import { baseChatId, commentsLabel, rowTopicName, topicRowKeys } from './topics'
+import { unreadLabel, unreadSaid } from './unreadBadge'
 
 const iconButtonClass =
   'flex size-10 shrink-0 items-center justify-center rounded-full text-tg-muted hover:bg-tg-hover'
@@ -154,8 +155,10 @@ const topicRow = (
                   .class(
                     `flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-medium text-tg-primary-text ${topic.muted ? 'bg-tg-badge-muted' : 'bg-tg-primary'}`,
                   )
-                  .attrs({ 'aria-label': `${topic.unread} unread` })
-                  .children(String(topic.unread))
+                  .attrs({
+                    'aria-label': unreadSaid(topic.unread, topic.unreadAtLeast),
+                  })
+                  .children(unreadLabel(topic.unread, topic.unreadAtLeast))
               : topic.pinned
                 ? h.span
                     .class('flex shrink-0 text-tg-muted')

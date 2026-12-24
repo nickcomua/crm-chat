@@ -74,14 +74,21 @@ pub async fn main() -> Result<bool> {
         .context("the scenarios directory")?;
     let mut outcomes = Vec::new();
     let mut left_up = Vec::new();
+    let list = std::env::var_os("CRM_CHAT_LIST").is_some();
     for entry in pick(&wanted, &root)? {
         let runs = prepare(&entry, &root).await?;
+        if list {
+            for run in runs {
+                outcomes.push(run_one(run, &dir, only.as_deref(), true).await);
+            }
+            continue;
+        }
         let watched = runs
             .first()
             .filter(|_| !entry.self_test)
             .map(|run| tokio::spawn(stop_when_stopped(run.clone())));
         for run in &runs {
-            outcomes.push(run_one(run.clone(), &dir, only.as_deref()).await);
+            outcomes.push(run_one(run.clone(), &dir, only.as_deref(), false).await);
         }
         if let Some(run) = runs.first() {
             // What the runs put up on the accounts goes, whatever the
@@ -182,8 +189,9 @@ const LATER: [&str; 2] = ["late", "last"];
 
 /// The scenario files of `dir` and its `live-only/` (not `ui-only/`): a
 /// cucumber run of
-/// those without a tag of [`LATER`], then one for each tag.
-pub async fn run_one(run: Arc<Run>, dir: &Path, only: Option<&str>) -> Outcome {
+/// those without a tag of [`LATER`], then one for each tag. With `list`, they
+/// are named and not run.
+pub async fn run_one(run: Arc<Run>, dir: &Path, only: Option<&str>, list: bool) -> Outcome {
     let name = format!("{} ({})", run.network, name_of(run.kind));
     println!("\n== {name}: {}", describe(&run.capabilities));
     let mut outcome = Outcome {
@@ -191,7 +199,7 @@ pub async fn run_one(run: Arc<Run>, dir: &Path, only: Option<&str>) -> Outcome {
         ..Outcome::default()
     };
     for turn in [None, Some(LATER[0]), Some(LATER[1])] {
-        let done = pass(run.clone(), dir, only, turn).await;
+        let done = pass(run.clone(), dir, only, turn, list).await;
         outcome.passed += done.passed;
         outcome.failed += done.failed;
         outcome.skipped.extend(done.skipped);
@@ -207,6 +215,7 @@ async fn pass(
     dir: &Path,
     only: Option<&str>,
     turn: Option<&'static str>,
+    list: bool,
 ) -> Outcome {
     let capabilities = run.capabilities.clone();
     let network = run.network.clone();
@@ -292,7 +301,10 @@ async fn pass(
                     .chain(elsewhere)
                     .collect();
                 if missing.is_empty() {
-                    return true;
+                    if list {
+                        println!("would run {}: {}", feature.name, scenario.name);
+                    }
+                    return !list;
                 }
                 let mut noted = noted.lock().unwrap_or_else(|e| e.into_inner());
                 let label = format!("{}: {}", feature.name, scenario.name);

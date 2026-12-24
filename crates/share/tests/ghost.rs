@@ -1,0 +1,96 @@
+//! Ghost mode's rules, from the shells' command to a read mark that still
+//! waits for a connection.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use crm_chat_account_kit::fake::Server;
+use crm_chat_core::Connection;
+use crm_chat_network::peer::{AccountPeer, Conversation, Peer};
+use crm_chat_network::{Network, Result};
+use crm_chat_share::{run, Hub};
+use serde_json::json;
+
+struct One {
+    network: Arc<dyn Network>,
+    folder: PathBuf,
+}
+
+impl Hub for One {
+    fn network(&self, _: &str) -> Result<Arc<dyn Network>> {
+        Ok(self.network.clone())
+    }
+
+    fn stickers(&self) -> Result<PathBuf> {
+        Ok(self.folder.join("stickers"))
+    }
+}
+
+async fn until(network: &dyn Network, id: &str, wanted: Connection) {
+    for _ in 0..1000 {
+        if network.connection(id).await.expect("open") == wanted {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("{id} is not {wanted:?}");
+}
+
+/// How many read marks went out after ghost mode was set so while one waited.
+async fn told(test: &str, everywhere: bool, on: &[&str], off: &[&str]) -> usize {
+    let name = format!("crm-chat-ghost-{test}-{}", std::process::id());
+    let folder = std::env::temp_dir().join(name);
+    let _ = std::fs::remove_dir_all(&folder);
+    let server = Server::default();
+    Server::save(&folder.join("one"), "a");
+    Server::save(&folder.join("two"), "b");
+    let network: Arc<dyn Network> = Arc::new(server.accounts(&folder.join("one")));
+    let theirs: Arc<dyn Network> = Arc::new(server.accounts(&folder.join("two")));
+    for (network, id) in [(&network, "a"), (&theirs, "b")] {
+        network.restore().await.expect("restored");
+        until(network.as_ref(), id, Connection::Ready).await;
+    }
+    let b = AccountPeer::new("B", theirs, "b").with_direct("b:a");
+    let sent = b.send(&Conversation::Direct, "read me").await;
+    sent.expect("sent");
+    let mut ids = Vec::new();
+    while ids.is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        let all = network.messages("a", "a:b", None).await.expect("history");
+        ids = all.into_iter().map(|message| message.id).collect();
+    }
+    network.lose_network("a", true).await.expect("lost");
+    until(network.as_ref(), "a", Connection::WaitingForNetwork).await;
+    network.mark_read("a", "a:b", &ids).await.expect("read");
+    let hub = One { network, folder };
+    let name = hub.network.network().as_str();
+    let rules = json!({
+        "everywhere": everywhere,
+        "on": on,
+        "off": off,
+        "accounts": [{ "network": name, "account": "a" }],
+    });
+    run(&hub, "ghost_rules", rules, 0).await.expect("set");
+    hub.network.lose_network("a", false).await.expect("back");
+    until(hub.network.as_ref(), "a", Connection::Ready).await;
+    for _ in 0..60 {
+        if server.read_marks() > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let told = server.read_marks();
+    hub.network.close().await;
+    let _ = std::fs::remove_dir_all(&hub.folder);
+    told
+}
+
+#[tokio::test]
+async fn a_read_mark_that_waits_goes_by_ghost_mode_as_it_is_then() {
+    assert_eq!(told("off", false, &[], &[]).await, 1);
+    assert_eq!(told("other", false, &["a:c"], &[]).await, 1);
+    assert_eq!(told("person", false, &["a:b"], &[]).await, 0);
+    assert_eq!(told("everywhere", true, &[], &[]).await, 0);
+    assert_eq!(told("never", true, &[], &["a:b"]).await, 1);
+}

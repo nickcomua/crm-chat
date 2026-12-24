@@ -13,7 +13,9 @@ use crm_chat_core::{
     SharedKind, Upload,
 };
 use crm_chat_network::peer::{AccountPeer, Conversation, Peer, PeerMedia};
-use crm_chat_network::{vocabulary, BrowserIdentity, LoginMethod, Network, WindowLogin};
+use crm_chat_network::{
+    vocabulary, BrowserIdentity, GhostRules, LoginMethod, Network, WindowLogin,
+};
 
 struct Pair {
     server: Server,
@@ -249,6 +251,12 @@ async fn an_album_is_one_message_of_several_rows() {
     together(&albums.send_album("a", "a:b", album()).await.expect("sent"));
     let seen = pair.b_until(|all| all.len() == 3).await;
     together(&seen);
+    // Nor can one of its files be deleted alone, and that is said before.
+    let second = seen[1].id.clone();
+    let network = pair.b.network();
+    let can = network.message_actions("b", "b:a", &second).await;
+    let others = [seen[0].id.clone(), seen[2].id.clone()];
+    assert_eq!(can.expect("actions").goes_with, others);
     let rows = pair.b.network().chat_previews("b").await.expect("rows");
     let row = rows.iter().find(|row| row.id == "b:a").expect("the chat");
     assert_eq!(row.unread, 1);
@@ -821,6 +829,92 @@ async fn what_came_while_away_is_caught_up_once() {
     pair.b.send(&DIRECT, "after the drop").await.expect("sent");
     let all = pair.until(|all| all.len() == 2).await;
     assert_eq!(all[1].text, "after the drop");
+}
+
+async fn connection(pair: &Pair, wanted: Connection) {
+    for _ in 0..1000 {
+        if pair.a.connection("a").await.expect("open") == wanted {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("the connection is not {wanted:?}");
+}
+
+#[tokio::test]
+async fn what_is_written_without_a_network_goes_out_once_in_order() {
+    let pair = pair().await;
+    pair.a.lose_network("a", true).await.expect("lost");
+    connection(&pair, Connection::WaitingForNetwork).await;
+    for text in ["one", "never", "two", "three"] {
+        let sent = pair.send(text).await;
+        assert_eq!(sent.sending, Some(Sending::Pending), "{text}");
+        if text == "never" {
+            let gone = pair.a.deletes().expect("deletes");
+            gone.delete_messages("a", "a:b", &[sent.id], false)
+                .await
+                .expect("deleted");
+        }
+    }
+    pair.b.send(&DIRECT, "meanwhile").await.expect("sent");
+    let all = pair.a.messages("a", "a:b", None).await.unwrap();
+    assert!(all.iter().all(|m| m.text != "meanwhile"));
+    pair.a.lose_network("a", false).await.expect("back");
+    connection(&pair, Connection::Ready).await;
+    pair.send("after").await;
+    pair.until(|all| all.len() == 5 && all.iter().all(|m| m.sending.is_none()))
+        .await;
+    let got = |all: &[Message]| -> Vec<String> {
+        let came = all.iter().filter(|m| !m.outgoing);
+        came.map(|m| m.text.clone()).collect()
+    };
+    let came = pair.b_until(|all| got(all).len() >= 4).await;
+    assert_eq!(got(&came), ["one", "two", "three", "after"]);
+}
+
+#[tokio::test]
+async fn what_is_read_without_a_network_is_told_once_there_is_one() {
+    let pair = pair().await;
+    pair.b.send(&DIRECT, "read me").await.expect("sent");
+    let all = pair.until(|all| all.len() == 1).await;
+    pair.a.lose_network("a", true).await.expect("lost");
+    connection(&pair, Connection::WaitingForNetwork).await;
+    let ids = [all[0].id.clone()];
+    pair.a.mark_read("a", "a:b", &ids).await.expect("read");
+    let row = &pair.a.chat_previews("a").await.unwrap()[0];
+    assert_eq!(row.unread, 0);
+    let told = || async {
+        let rows = pair.b.network().chat_previews("b").await.expect("list");
+        rows.iter()
+            .any(|row| row.id == "b:a" && row.receipt == Receipt::Read)
+    };
+    assert!(!told().await);
+    pair.a.lose_network("a", false).await.expect("back");
+    for _ in 0..1000 {
+        if told().await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("B was not told");
+}
+
+#[tokio::test]
+async fn what_was_read_is_not_told_once_ghost_mode_is_on() {
+    let pair = pair().await;
+    pair.b.send(&DIRECT, "read me").await.expect("sent");
+    let all = pair.until(|all| all.len() == 1).await;
+    pair.a.lose_network("a", true).await.expect("lost");
+    connection(&pair, Connection::WaitingForNetwork).await;
+    let ids = [all[0].id.clone()];
+    pair.a.mark_read("a", "a:b", &ids).await.expect("read");
+    // With this person only.
+    let rules: GhostRules = Arc::new(|chat| chat == "a:b");
+    pair.a.ghost_rules("a", rules);
+    pair.a.lose_network("a", false).await.expect("back");
+    connection(&pair, Connection::Ready).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(pair.server.read_marks(), 0);
 }
 
 #[tokio::test]

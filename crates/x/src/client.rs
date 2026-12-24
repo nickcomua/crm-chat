@@ -888,6 +888,7 @@ impl Online {
             },
             pending: false,
             link: None,
+            expires: None,
             extra: Value::Null,
         })
     }
@@ -1187,7 +1188,7 @@ impl Client for Online {
     }
 
     async fn close(&self) {
-        if let Err(error) = self.web.save() {
+        if let Err(error) = self.web.close() {
             tracing::warn!("the login's cookies were not saved: {error}");
         }
     }

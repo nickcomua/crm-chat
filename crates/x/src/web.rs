@@ -145,6 +145,11 @@ impl Web {
         self.browser.save()
     }
 
+    /// The last save ([`Browser::close`]).
+    pub fn close(&self) -> Result<()> {
+        self.browser.close()
+    }
+
     fn cookie(&self, name: &str) -> String {
         let session = self.browser.session();
         session.get(&self.page, name).unwrap_or_default().to_owned()

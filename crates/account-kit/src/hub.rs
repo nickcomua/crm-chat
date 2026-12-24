@@ -3,16 +3,16 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use crm_chat_core as core;
 use crm_chat_core::{
-    Activity, ChatActivity, Connection, GroupMember, LinkPreview, LiveEvent, Person, ReadMark,
-    Receipt, Relation, Sending,
+    Activity, ChatActivity, Connection, GroupMember, LinkPreview, LiveEvent, MediaKind, Person,
+    ReadMark, Receipt, Relation, Sending,
 };
 use crm_chat_network::pace::Pacer;
-use crm_chat_network::{Error, Result};
+use crm_chat_network::{sound, Error, GhostRules, Result};
 use tokio::sync::{watch, Notify};
 
 use crate::files::{private_dir, safe_name};
@@ -21,6 +21,8 @@ use crate::model::{Chat, Media, Message, Reaction, Reply};
 use crate::protocol::Identity;
 use crate::store::Store;
 
+/// How often at most the page hears how far a download is.
+const FAR: Duration = Duration::from_millis(200);
 /// Events held for a page that does not ask; past this it reloads anyway.
 const QUEUE: usize = 5_000;
 
@@ -42,6 +44,11 @@ struct Inner {
     pacer: OnceLock<Arc<Pacer>>,
     /// The account stays hidden ([`Hub::hidden`]).
     hidden: watch::Sender<bool>,
+    /// The connection, for who waits for it ([`Hub::connection`]).
+    connection: watch::Sender<Connection>,
+    ghost: Mutex<Option<GhostRules>>,
+    /// The network is taken away (`Network::lose_network`, for tests).
+    cut: watch::Sender<bool>,
 }
 
 /// What the store keeps [`Hub::folders`] under.
@@ -82,6 +89,9 @@ impl Hub {
             notify: Notify::new(),
             pacer: OnceLock::new(),
             hidden: watch::Sender::new(hidden),
+            connection: watch::Sender::new(Connection::Connecting),
+            ghost: Mutex::default(),
+            cut: watch::Sender::new(false),
         })))
     }
 
@@ -90,6 +100,13 @@ impl Hub {
     pub fn for_test(account: &str, dir: &Path, me: &str) -> Result<Self> {
         let (title, me) = (String::new(), me.to_owned());
         Self::open(account, dir, Identity { title, me })
+    }
+
+    /// How many messages of a chat are kept.
+    #[cfg(feature = "testing")]
+    pub fn count_for_test(&self, chat: &str) -> usize {
+        let page = self.state().store.page(chat, None, 100);
+        page.expect("read").len()
     }
 
     pub(crate) fn watch_action(&self, pacer: Arc<Pacer>) {
@@ -164,8 +181,28 @@ impl Hub {
         let mut state = self.state();
         if state.connection != connection {
             state.connection = connection;
+            self.0.connection.send_replace(connection);
             self.emit(&mut state, LiveEvent::Connection { state: connection });
         }
+    }
+
+    pub(crate) fn ghost_rules(&self, rules: GhostRules) {
+        *self.0.ghost.lock().unwrap_or_else(|e| e.into_inner()) = Some(rules);
+    }
+
+    /// Whether ghost mode is on in the chat now.
+    pub(crate) fn ghost_in(&self, chat: &str) -> bool {
+        let rules = self.0.ghost.lock().unwrap_or_else(|e| e.into_inner());
+        let rules = rules.clone();
+        rules.is_some_and(|rules| rules(&self.page_id(chat)))
+    }
+
+    pub(crate) fn cut(&self) -> &watch::Sender<bool> {
+        &self.0.cut
+    }
+
+    pub(crate) fn connection(&self) -> watch::Receiver<Connection> {
+        self.0.connection.subscribe()
     }
 
     /// Something the person should know, as a sentence; "" once it is over.
@@ -470,6 +507,71 @@ impl Hub {
         self.refresh(&mut state, chat)
     }
 
+    /// The messages' disappearing timer runs, and ends at `at`. One that runs
+    /// already is left as it is.
+    pub fn expires(&self, chat: &str, ids: &[String], at: i64) -> Result<()> {
+        let mut state = self.state();
+        for id in ids {
+            let Some(mut message) = state.store.message(chat, id)? else {
+                continue;
+            };
+            if message.expires.is_some() || message.expired || message.service.is_some() {
+                continue;
+            }
+            message.expires = Some(at);
+            self.changed(&mut state, &message)?;
+        }
+        Ok(())
+    }
+
+    /// Keeps a message that is here already with what changed in it.
+    fn changed(&self, state: &mut State, message: &Message) -> Result<()> {
+        state.store.put_message(message)?;
+        let shown = self.shown(state, message)?;
+        // Under its own id: the same message.
+        self.emit(
+            state,
+            LiveEvent::Sent {
+                chat_id: self.page_id(&message.chat),
+                old_id: message.id.clone(),
+                message: shown,
+            },
+        );
+        Ok(())
+    }
+
+    /// What tells the page how far the download of `file` is, at most every
+    /// [`FAR`]; ends the bar when it is dropped.
+    pub(crate) fn download_bar(&self, file: i32) -> Bar {
+        Bar {
+            hub: self.clone(),
+            file,
+            told: Mutex::default(),
+        }
+    }
+
+    /// A file is here: where the network did not say how long a voice message
+    /// is, the file does.
+    pub(crate) fn measured(&self, file: i32, bytes: &[u8]) -> Result<()> {
+        let mut state = self.state();
+        let key = unmeasured(file);
+        let of = state.store.kept(&key)?.unwrap_or_default();
+        let Ok((chat, id)) = serde_json::from_str::<(String, String)>(&of) else {
+            return Ok(());
+        };
+        state.store.keep(&key, "")?;
+        let (Some(seconds), Some(mut message)) =
+            (sound::seconds(bytes), state.store.message(&chat, &id)?)
+        else {
+            return Ok(());
+        };
+        match &mut message.media {
+            Some(media) if media.file == file && media.duration == 0 => media.duration = seconds,
+            _ => return Ok(()),
+        }
+        self.changed(&mut state, &message)
+    }
+
     /// The messages' disappearing timers ran out: they are gone from the
     /// network, and stay here with their files, marked expired. What was
     /// sent to the person is theirs.
@@ -560,7 +662,7 @@ impl Hub {
             id: key.to_owned(),
             sender: user.to_owned(),
             media: Some(crate::model::Media {
-                kind: core::MediaKind::Photo,
+                kind: MediaKind::Photo,
                 file,
                 thumb: None,
                 mini: None,
@@ -734,7 +836,8 @@ impl Hub {
     pub fn put_file(&self, id: i32, bytes: &[u8]) -> Result<()> {
         let row = self.state().store.file_row(id)?;
         let row = row.ok_or_else(|| Error::new("No such file"))?;
-        crate::accounts::write_file(&self.file_path(id, &row.name), bytes)
+        crate::accounts::write_file(self.dir(), &self.file_path(id, &row.name), bytes)?;
+        self.measured(id, bytes)
     }
 
     /// Something small the client keeps with the account (a cursor).
@@ -843,6 +946,7 @@ impl Hub {
             },
             date: i32::try_from(at / 1000).unwrap_or(0),
             unread,
+            unread_at_least: false,
             receipt,
             draft: chat.draft.clone(),
             photo: chat.photo,
@@ -922,6 +1026,7 @@ impl Hub {
             forward: message.forwarded.then(core::Forward::default),
             deleted: message.expired,
             expired: message.expired,
+            expires: message.expires.and_then(|at| i32::try_from(at / 1000).ok()),
             reactions: shown_reactions(&message.reactions),
             carriage: message.carriage,
             link_preview: message.link.clone(),
@@ -942,7 +1047,7 @@ impl Hub {
             ..core::Message::default()
         };
         if let Some(media) = &mut shown.media {
-            if media.kind == core::MediaKind::Sticker {
+            if media.kind == MediaKind::Sticker {
                 let file = state.store.file_row(media.file_id)?;
                 media.set_id = file.and_then(|file| crate::stickers::set_of(&file.source));
             }
@@ -978,6 +1083,50 @@ impl Hub {
             quoted: false,
         })
     }
+}
+
+/// A download the page shows a bar for, once there is something to show.
+pub(crate) struct Bar {
+    hub: Hub,
+    file: i32,
+    /// When it was told last, and what.
+    told: Mutex<Option<(Instant, i64, i64)>>,
+}
+
+impl Bar {
+    pub fn tell(&self, done: i64, total: i64) {
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        if told.is_none_or(|(at, _, _)| at.elapsed() >= FAR) {
+            *told = Some((Instant::now(), done, total));
+            self.emit(done, total, false);
+        }
+    }
+
+    fn emit(&self, done: i64, total: i64, complete: bool) {
+        let event = LiveEvent::Progress {
+            file_id: self.file,
+            done,
+            total,
+            upload: false,
+            complete,
+        };
+        self.hub.emit(&mut self.hub.state(), event);
+    }
+}
+
+impl Drop for Bar {
+    /// Here or failed: the page takes the bar away.
+    fn drop(&mut self) {
+        let told = self.told.get_mut().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, _, total)) = *told {
+            self.emit(total, total, true);
+        }
+    }
+}
+
+/// What the message of a voice file without a length is kept under.
+fn unmeasured(file: i32) -> String {
+    format!("unmeasured/{file}")
 }
 
 fn shown_folders(folders: &[Folder]) -> LiveEvent {
@@ -1093,11 +1242,18 @@ impl Batch<'_> {
             *media = sent.clone();
         }
         message.expired |= known.as_ref().is_some_and(|known| known.expired);
+        message.expires = known.as_ref().and_then(|m| m.expires).or(message.expires);
         message.pinned |= known.as_ref().is_some_and(|known| known.pinned);
         if temporary.is_none() && known.as_ref() == Some(&message) {
             return Ok(());
         }
         state.store.put_message(&message)?;
+        if let Some(media) = &message.media {
+            if media.kind == MediaKind::Voice && media.duration == 0 {
+                let of = serde_json::json!([chat, id]).to_string();
+                state.store.keep(&unmeasured(media.file), &of)?;
+            }
+        }
         if let Some(old) = &temporary {
             state.store.forget_message(&chat, &old.id)?;
         }
@@ -1145,5 +1301,84 @@ impl Batch<'_> {
             return Ok(());
         }
         hub.emit_preview(state, &row)
+    }
+}
+
+#[cfg(all(test, feature = "testing"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_download_is_told_now_and_then_and_ends_once() {
+        let dir = std::env::temp_dir().join(format!("crm-kit-bar-{}", std::process::id()));
+        let hub = Hub::for_test("a", &dir, "me").expect("a hub");
+        hub.state().events.clear();
+        drop(hub.download_bar(1));
+        assert!(hub.state().events.is_empty(), "nothing to show");
+        let bar = hub.download_bar(1);
+        bar.tell(10, 100);
+        bar.tell(11, 100);
+        drop(bar);
+        let told: Vec<_> = std::mem::take(&mut hub.state().events)
+            .into_iter()
+            .filter_map(|event| match event {
+                LiveEvent::Progress { done, complete, .. } => Some((done, complete)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told, [(10, false), (100, true)]);
+        std::fs::remove_dir_all(&dir).expect("removed");
+    }
+
+    #[test]
+    fn a_voice_message_gets_its_length_from_its_file() {
+        let dir = std::env::temp_dir().join(format!("crm-kit-length-{}", std::process::id()));
+        let hub = Hub::for_test("a", &dir, "me").expect("a hub");
+        let file = hub.file("voice", "voice.aac", &serde_json::json!("v"));
+        let file = file.expect("a file");
+        let message = Message {
+            id: "1".into(),
+            chat: "b".into(),
+            at: 1,
+            sender: "b".into(),
+            media: Some(Media {
+                kind: MediaKind::Voice,
+                file,
+                thumb: None,
+                mini: None,
+                width: 0,
+                height: 0,
+                duration: 0,
+                name: String::new(),
+                mime: "audio/aac".into(),
+                size: 0,
+                waveform: Vec::new(),
+            }),
+            ..Message::default()
+        };
+        hub.message(message, None).expect("kept");
+        hub.state().events.clear();
+
+        // Ten seconds of bare AAC: 431 frames of 20 bytes.
+        let mut frame = vec![0xff, 0xf1, 4 << 2, 0, 20 >> 3, (20 & 7) << 5, 0];
+        frame.resize(20, 0);
+        let sound = frame.repeat(431);
+        hub.put_file(file, &sound).expect("written");
+        let length = || {
+            let message = hub.find_message("b", "1").expect("read").expect("there");
+            message.media.expect("a file").duration
+        };
+        assert_eq!(length(), 10);
+        let told = std::mem::take(&mut hub.state().events);
+        assert!(matches!(
+            told.iter().collect::<Vec<_>>()[..],
+            [LiveEvent::Sent { old_id, message, .. }]
+                if old_id == "1" && message.media.as_ref().is_some_and(|m| m.duration == 10)
+        ));
+        // Once is enough.
+        hub.put_file(file, &frame).expect("written");
+        assert_eq!(length(), 10);
+        assert!(hub.state().events.is_empty());
+        std::fs::remove_dir_all(&dir).expect("removed");
     }
 }

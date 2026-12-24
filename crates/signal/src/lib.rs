@@ -17,6 +17,7 @@
 //! - `convert`: Signal's messages to and from the kit's.
 //! - `erase`: deleting for this account only, messages and whole chats.
 //! - `folders`: chat folders, and notes on people.
+//! - `fresh`: other people's profiles, read again while the app runs.
 //! - `groups`: changing a group.
 //! - `history`: the older messages a phone passes on when it links this
 //!   device.
@@ -56,6 +57,8 @@ mod erase;
 #[cfg(feature = "agpl-signal")]
 mod folders;
 #[cfg(feature = "agpl-signal")]
+mod fresh;
+#[cfg(feature = "agpl-signal")]
 mod groups;
 #[cfg(feature = "agpl-signal")]
 mod history;
@@ -94,6 +97,8 @@ mod wire;
 
 #[cfg(feature = "agpl-signal")]
 pub use client::{accounts, Signal};
+#[cfg(feature = "agpl-signal")]
+pub use crm_chat_account_kit::Accounts;
 
 /// Whether this build has Signal at all.
 pub const BUILT: bool = cfg!(feature = "agpl-signal");

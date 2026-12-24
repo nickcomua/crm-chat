@@ -33,6 +33,10 @@ export type UnreadMark = typeof UnreadMark.Type
 // Discord, `<id>`, `<id>#1`, `<id>#2`.
 const ownerOf = (id: string): string => id.split('#', 1)[0] ?? id
 
+/** Whether the network said which message was read last. */
+const isKnown = (lastRead: string | undefined): lastRead is string =>
+  lastRead !== undefined && lastRead !== '' && lastRead !== '0'
+
 /** Whether one message id is past another, both numbers in sending order;
  *  undefined where one is not. They may be too long for a JavaScript number. */
 export const isPast = (id: string, other: string): boolean | undefined => {
@@ -44,20 +48,24 @@ export const isPast = (id: string, other: string): boolean | undefined => {
       : one.length > two.length
 }
 
-/** The line of a chat being opened with `unread` messages. */
+/**
+ * The line of a chat being opened with `unread` messages. `atLeast`: there
+ * may be more of them, so without `lastRead` nobody knows where they begin,
+ * and there is no line rather than one at the wrong place.
+ */
 export const markOf = (
   chatId: string,
   unread: number,
   lastRead?: string,
+  atLeast = false,
 ): Option.Option<UnreadMark> =>
-  unread > 0
+  unread > 0 && !(atLeast && !isKnown(lastRead))
     ? Option.some({
         chatId,
-        older: unread,
+        // Nothing is counted back from a number that may be too low.
+        older: atLeast ? Number.MAX_SAFE_INTEGER : unread,
         opensHere: true,
-        ...(lastRead === undefined || lastRead === '' || lastRead === '0'
-          ? {}
-          : { lastRead }),
+        ...(isKnown(lastRead) ? { lastRead } : {}),
       })
     : Option.none()
 
@@ -106,11 +114,7 @@ export const readBefore = (
   mark: UnreadMark,
   lastRead: string | undefined,
 ): string | undefined =>
-  mark.messageId !== undefined ||
-  mark.older <= 0 ||
-  lastRead === undefined ||
-  lastRead === '' ||
-  lastRead === '0'
+  mark.messageId !== undefined || mark.older <= 0 || !isKnown(lastRead)
     ? undefined
     : lastRead
 

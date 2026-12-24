@@ -54,6 +54,7 @@
 //! as the bare string. See [`error`] for why it is a type of its own.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 pub use async_trait::async_trait;
@@ -88,11 +89,13 @@ mod recent;
 pub mod renewal;
 mod rooms;
 pub mod settings;
+pub mod sound;
 pub mod speech;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod typed;
 pub mod vocabulary;
+pub mod whole;
 
 pub use capabilities::*;
 pub use chat_view::*;
@@ -166,6 +169,9 @@ pub fn usual_reactions() -> Vec<String> {
         .map(str::to_owned)
         .to_vec()
 }
+
+/// Whether ghost mode is on in a chat, by its id ([`Network::ghost_rules`]).
+pub type GhostRules = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 /// What every network does. See the crate documentation for the shape of
 /// the calls; the methods follow `desktop/src/networks.rs`'s contract and
@@ -597,10 +603,19 @@ pub trait Network: MaybeSendSync {
         Ok(())
     }
 
+    /// Where ghost mode is on in account `id` from now on; the account need
+    /// not be open. Whoever asks for a read mark goes by it already: this is
+    /// for a client that tells some later (there was no connection), and has
+    /// to ask again before it does. By default none waits.
+    fn ghost_rules(&self, id: &str, rules: GhostRules) {
+        let _ = (id, rules);
+    }
+
     /// Turns ghost mode on or off for the whole of account `id`, as a test
     /// does: [`stay_hidden`](Self::stay_hidden), and a network that would
     /// tell anything else by itself stops that too.
     async fn set_ghost(&self, id: &str, on: bool) -> Result<()> {
+        self.ghost_rules(id, Arc::new(move |_| on));
         self.stay_hidden(id, on).await
     }
 

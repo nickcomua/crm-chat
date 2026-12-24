@@ -345,7 +345,7 @@ impl WhatsApp {
                 response.status_code
             )));
         }
-        std::fs::create_dir_all(dir).map_err(|error| io_error(dir, error))?;
+        crate::make_folder(dir)?;
         let partial = path.with_extension("part");
         std::fs::write(&partial, &response.body).map_err(|error| io_error(&partial, error))?;
         std::fs::rename(&partial, &path).map_err(|error| io_error(&path, error))?;

@@ -279,6 +279,7 @@ impl Protocol for GoogleMessages {
             window: self.window.clone(),
             unproven: Mutex::default(),
             renewing: tokio::sync::Mutex::default(),
+            closed: AtomicBool::new(false),
             waiting: Mutex::default(),
             taken: Mutex::default(),
             updates: Mutex::default(),
@@ -330,6 +331,9 @@ pub(crate) struct Phone {
     /// asked again until the person connects the account anew.
     unproven: Mutex<Option<String>>,
     renewing: tokio::sync::Mutex<()>,
+    /// The account's folder may hold another login by now, or be removed: a
+    /// renewal that ends later is not saved. Set under `session`'s lock.
+    closed: AtomicBool,
     /// Requests the phone has not answered yet.
     waiting: Mutex<HashMap<String, oneshot::Sender<wire::Response>>>,
     /// What arrived and is not acknowledged yet.
@@ -429,6 +433,10 @@ impl Phone {
         let (token, life) = answer?;
         let mut kept = lock(&self.session);
         kept.set_token(token, life);
+        // The command that waited for it still ends well.
+        if self.closed.load(Ordering::SeqCst) {
+            return Ok(kept.clone());
+        }
         if let Err(error) = kept.save(&self.dir) {
             tracing::warn!("the renewed login was not saved: {error}");
         }
@@ -1187,6 +1195,7 @@ impl Client for Phone {
         words?;
         Ok(Sent {
             link: None,
+            expires: None,
             pending: own.is_none(),
             id: own.unwrap_or(id),
             at,
@@ -1617,7 +1626,12 @@ impl Client for Phone {
     }
 
     async fn close(&self) {
-        if let Err(error) = self.google.save() {
+        {
+            // A save going on is through first.
+            let _session = lock(&self.session);
+            self.closed.store(true, Ordering::SeqCst);
+        }
+        if let Err(error) = self.google.close() {
             tracing::warn!("Google's cookies were not saved: {error}");
         }
     }
