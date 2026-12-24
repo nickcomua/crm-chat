@@ -899,6 +899,9 @@ impl Accounts {
         if let Some(live) = open.get(id) {
             return Ok(live.clone());
         }
+        if let Err(error) = crm_chat_network::whole::clear_leftovers(&self.dir(id)) {
+            log::warn!("what a save left could not be removed: {error}");
+        }
         let (whatsapp, updates) = WhatsApp::open(self.dir(id), options)
             .await
             .map_err(|error| error.to_string())?;
@@ -1883,11 +1886,13 @@ impl Accounts {
             Some(name) => name.to_owned(),
             None => fresh_part_name(),
         };
-        let path = part_path(&self.dir(id), &name)?;
+        let account = self.dir(id);
+        let path = part_path(&account, &name)?;
         let result = tokio::task::spawn_blocking(move || -> Result<(), String> {
             use std::io::Write;
             if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+                crm_chat_network::whole::make_inside(&account, parent)
+                    .map_err(|error| error.to_string())?;
             }
             let length = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
             if length != offset {

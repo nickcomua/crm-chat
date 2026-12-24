@@ -34,6 +34,8 @@ pub mod session;
 
 mod chats;
 mod client;
+#[cfg(test)]
+mod client_saving;
 mod convert;
 mod groups;
 mod notes;

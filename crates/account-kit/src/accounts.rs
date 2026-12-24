@@ -268,6 +268,7 @@ impl<P: Protocol> Accounts<P> {
             return Ok(live);
         }
         let dir = self.dir(id)?;
+        files::clear_leftovers(&dir);
         let identity: Identity = files::read_json(&dir, ACCOUNT_FILE)?
             .ok_or_else(|| Error::new("The account is not logged in"))?;
         let hub = Hub::open(id, &dir, identity)?;
@@ -493,6 +494,14 @@ impl<P: Protocol> Accounts<P> {
         live.task.abort();
         live.outbox.stop();
         live.hub.close();
+        // What it was writing is written before another login moves in, or the
+        // folder goes.
+        let ended = async {
+            while !live.task.is_finished() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let _ = tokio::time::timeout(CLOSE_WAIT, ended).await;
         let _ = tokio::time::timeout(CLOSE_WAIT, live.client.close()).await;
     }
 
@@ -1360,7 +1369,7 @@ impl<P: Protocol> Accounts<P> {
             let far = Arc::new(move |done, total| bar.tell(done, total));
             live.client.download_told(&row.source, far).await?
         };
-        write_file(&path, &bytes)?;
+        write_file(live.hub.dir(), &path, &bytes)?;
         if let Err(error) = live.hub.measured(file_id, &bytes) {
             tracing::warn!("a voice message's length was not kept: {error}");
         }
@@ -1401,7 +1410,8 @@ impl<P: Protocol> Accounts<P> {
         }
         let name = part.map_or_else(|| files::random_hex(32), str::to_owned);
         let path = part_path(&live, &name)?;
-        files::private_dir(&live.hub.dir().join("parts"))?;
+        crm_chat_network::whole::make_inside(live.hub.dir(), &live.hub.dir().join("parts"))
+            .map_err(|error| failed("The file could not be kept", error))?;
         let write = || -> std::io::Result<()> {
             let mut file = std::fs::OpenOptions::new()
                 .write(true)
@@ -1429,9 +1439,12 @@ fn part_path(live: &Live, part: &str) -> Result<PathBuf> {
     Ok(live.hub.dir().join("parts").join(part))
 }
 
-pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
+/// Writes a file at `path` in `account`'s folder. An account that was
+/// removed meanwhile does not come back with it.
+pub(crate) fn write_file(account: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
-    files::private_dir(dir)?;
+    crm_chat_network::whole::make_inside(account, dir)
+        .map_err(|error| failed("The file could not be kept", error))?;
     // Its own name: the page and the client may fetch one file at once.
     let tmp = path.with_extension(format!("{}.part", files::random_hex(8)));
     std::fs::write(&tmp, bytes)
@@ -1481,6 +1494,7 @@ pub(crate) fn first(rows: Vec<core::Message>) -> Result<core::Message> {
 fn keep_sent(hub: &Hub, local: &str, file: &OutFile) -> Result<Media> {
     let number = hub.file(local, &file.name, &file.source)?;
     write_file(
+        hub.dir(),
         &hub.file_path(number, &files::safe_name(&file.name)),
         &file.bytes,
     )?;
@@ -1492,7 +1506,7 @@ fn keep_sent(hub: &Hub, local: &str, file: &OutFile) -> Result<Media> {
                 "thumb.jpg",
                 &serde_json::Value::Null,
             )?;
-            write_file(&hub.file_path(thumb, "thumb.jpg"), bytes)?;
+            write_file(hub.dir(), &hub.file_path(thumb, "thumb.jpg"), bytes)?;
             Some(thumb)
         }
     };

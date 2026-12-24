@@ -474,7 +474,7 @@ impl WhatsApp {
         let downloading: std::pin::Pin<Box<dyn std::future::Future<Output = _> + Send + '_>> =
             Box::pin(client.download(pack, DownloadLimits::default()));
         let zip = downloading.await.map_err(wa_error)?;
-        std::fs::create_dir_all(dir).map_err(|error| crate::io_error(dir, error))?;
+        crate::make_folder(dir)?;
         tokio::task::spawn_blocking(move || unpack(&zip, &wanted))
             .await
             .map_err(|error| Error::Io(error.to_string()))?

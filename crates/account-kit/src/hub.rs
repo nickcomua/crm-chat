@@ -836,7 +836,7 @@ impl Hub {
     pub fn put_file(&self, id: i32, bytes: &[u8]) -> Result<()> {
         let row = self.state().store.file_row(id)?;
         let row = row.ok_or_else(|| Error::new("No such file"))?;
-        crate::accounts::write_file(&self.file_path(id, &row.name), bytes)?;
+        crate::accounts::write_file(self.dir(), &self.file_path(id, &row.name), bytes)?;
         self.measured(id, bytes)
     }
 

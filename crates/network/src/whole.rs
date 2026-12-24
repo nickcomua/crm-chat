@@ -96,6 +96,30 @@ pub fn clear_leftovers(folder: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Makes `folder` inside `account`, an account's folder that must be there:
+/// a download that ends after the account was removed does not bring the
+/// folder back.
+pub fn make_inside(account: &Path, folder: &Path) -> io::Result<()> {
+    let below = folder
+        .strip_prefix(account)
+        .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    let mut made = account.to_owned();
+    for name in below {
+        made.push(name);
+        match builder.create(&made) {
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// [`write_newest`] of bytes that are the newest already.
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_newest(path, || Some(bytes.to_vec()))
@@ -138,6 +162,19 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "160");
         assert_eq!(names(&dir), ["session.json"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn folders_are_made_only_inside_an_account_that_is_there() {
+        let account = folder("inside");
+        let deep = account.join("history").join("files");
+        make_inside(&account, &deep).unwrap();
+        make_inside(&account, &deep).unwrap();
+        assert!(deep.is_dir());
+        assert!(make_inside(&deep, &account).is_err());
+        std::fs::remove_dir_all(&account).unwrap();
+        assert!(make_inside(&account, &deep).is_err());
+        assert!(!account.exists());
     }
 
     #[test]

@@ -1793,6 +1793,11 @@ impl Client {
             if !folder.exists() {
                 clone::recover(&root);
             }
+            for folder in [&root, &folder] {
+                let _ = crm_chat_network::whole::clear_leftovers(folder);
+            }
+            // The name earlier versions wrote the proxies under.
+            let _ = std::fs::remove_file(root.join(".proxies.json.part"));
         })
         .await;
         self.open_folder(id, api_id, api_hash).await

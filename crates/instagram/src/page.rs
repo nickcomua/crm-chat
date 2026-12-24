@@ -42,7 +42,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::Duration;
 
 use base64::Engine;
@@ -59,7 +59,7 @@ use crm_chat_network::pace::{self, Clock, Pacer};
 use crate::client::offline_threading_id;
 use crate::model::{self, Chat, ChatKind, Media, MediaKind, Message, Reaction, Share};
 use crate::resume::{Older, Position};
-use crate::store::write_private;
+use crate::store::{write_newest, write_private};
 use crate::{BrowserIdentity, Client, Cookie, CookieJar, Error, Session, Upload, Viewer};
 
 const POLL_WAIT: Duration = Duration::from_secs(25);
@@ -190,9 +190,13 @@ impl Overview {
             })
     }
 
+    fn bytes(&self) -> Vec<u8> {
+        serde_json::to_vec(self).expect("an overview serializes")
+    }
+
+    #[cfg(test)]
     fn save(&self, dir: &Path) -> Result<(), Error> {
-        let bytes = serde_json::to_vec(self).expect("an overview serializes");
-        write_private(&dir.join(OVERVIEW), &bytes)
+        write_private(&dir.join(OVERVIEW), &self.bytes())
     }
 
     /// The account's name in the account list.
@@ -388,6 +392,9 @@ struct Live {
     dir: PathBuf,
     /// Replaced by each new connection; none until the first.
     client: RwLock<Option<Arc<Client>>>,
+    /// The client whose cookies are the saved login's. A command may still
+    /// use it after the connection is gone.
+    writer: Mutex<Weak<Client>>,
     overview: Mutex<Overview>,
     /// When the overview was last written, and whether it changed since.
     saved: Mutex<(Instant, bool)>,
@@ -838,6 +845,7 @@ impl Live {
             pacer: Pacer::open(&dir, clock),
             dir,
             client: RwLock::new(None),
+            writer: Mutex::default(),
             overview: Mutex::new(overview),
             saved: Mutex::new((Instant::now(), false)),
             applying: AtomicBool::new(false),
@@ -899,10 +907,18 @@ impl Live {
     }
 
     fn set_client(&self, client: Arc<Client>) {
+        *lock(&self.writer) = Arc::downgrade(&client);
         *self
             .client
             .write()
             .unwrap_or_else(|poison| poison.into_inner()) = Some(client);
+    }
+
+    /// The login's file goes to another client: the one before writes no more.
+    fn retire_client(&self) {
+        if let Some(client) = std::mem::take(&mut *lock(&self.writer)).upgrade() {
+            client.retire();
+        }
     }
 
     fn me(&self) -> String {
@@ -969,9 +985,12 @@ impl Live {
             due
         };
         if due {
-            let overview = lock(&self.overview).clone();
-            if let Err(error) = overview.save(&self.dir) {
+            let kept = write_newest(&self.dir.join(OVERVIEW), || {
+                Some(lock(&self.overview).bytes())
+            });
+            if let Err(error) = kept {
                 tracing::warn!("instagram: {error}");
+                lock(&self.saved).1 = true;
             }
         }
     }
@@ -1177,6 +1196,7 @@ impl Live {
             let _ = pump.await;
         }
         self.disconnected();
+        self.retire_client();
         self.save(true);
     }
 
@@ -1640,7 +1660,7 @@ impl LinkTarget {
     pub fn keep(&self, media: core::LinkMedia) -> Result<core::Message, String> {
         let failed = |_| "could not save the media".to_owned();
         let dir = linked_dir(&self.live.dir);
-        private_dir(&dir)?;
+        crm_chat_network::whole::make_inside(&self.live.dir, &dir).map_err(|_| failed(()))?;
         let bytes = serde_json::to_vec(&media).map_err(|_| failed(()))?;
         write_private(
             &dir.join(format!("{}.json", file_name(&self.message_id))),
@@ -1742,6 +1762,7 @@ impl Accounts {
             return Ok(live.clone());
         }
         let dir = self.dir(id);
+        crate::store::clear_leftovers(&dir);
         let session = Session::load(&dir)
             .map_err(shown)?
             .ok_or("no saved login")?;
@@ -2653,9 +2674,7 @@ impl Accounts {
                 client.download(&url).await.map_err(shown)?
             }
         };
-        tokio::fs::create_dir_all(&dir)
-            .await
-            .map_err(|error| error.to_string())?;
+        crm_chat_network::whole::make_inside(&live.dir, &dir).map_err(|error| error.to_string())?;
         // Whole or not at all: what is at `path` is served as it is.
         let partial = dir.join(fresh_part_name());
         tokio::fs::write(&partial, bytes)
@@ -2698,11 +2717,13 @@ impl Accounts {
             Some(name) => name.to_owned(),
             None => fresh_part_name(),
         };
-        let path = part_path(&self.dir(id), &name)?;
+        let account = self.dir(id);
+        let path = part_path(&account, &name)?;
         tokio::task::spawn_blocking(move || -> Result<(), String> {
             use std::io::Write;
             if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+                crm_chat_network::whole::make_inside(&account, parent)
+                    .map_err(|error| error.to_string())?;
             }
             let length = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
             if length != offset {
@@ -3227,6 +3248,7 @@ mod tests {
             height: 1136,
         });
         assert_eq!(snippet(&reel), "Reel");
+        std::fs::create_dir_all(&root).unwrap();
         let first = Arc::new(live(&root));
         let shown = first.page_messages(&reel).unwrap().remove(0);
         assert_eq!(shown.text, "");
@@ -3775,6 +3797,7 @@ mod tests {
     #[test]
     fn the_overview_is_written_privately_and_read_back() {
         let dir = temp_root();
+        std::fs::create_dir_all(&dir).unwrap();
         overview().save(&dir).unwrap();
         assert_eq!(Overview::load(&dir, "1001"), overview());
         // Another account's overview is not this one's.

@@ -250,6 +250,22 @@ impl Http {
         self.changed.swap(false, Ordering::SeqCst)
     }
 
+    /// The changes [`take_changed`](Self::take_changed) told of were not kept
+    /// after all.
+    pub fn put_changed(&self) {
+        self.changed.store(true, Ordering::SeqCst);
+    }
+
+    /// As if an answer had set this cookie.
+    #[cfg(test)]
+    pub fn answered(&self, set_cookie: &str) {
+        let mut headers = HeaderMap::new();
+        headers.insert("set-cookie", HeaderValue::from_str(set_cookie).unwrap());
+        let mut jar = self.jar.lock().expect("cookie jar lock");
+        assert!(jar.apply_response(&self.origin, &headers));
+        self.changed.store(true, Ordering::SeqCst);
+    }
+
     fn base_headers(&self, url: &Url, fetch: Fetch) -> HeaderMap {
         let mut headers = HeaderMap::new();
         let mut put = |name: &str, value: &str| {

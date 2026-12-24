@@ -45,6 +45,7 @@ use crate::kept::{kept_file_id, kept_path};
 use crate::media::MediaKind;
 use crate::places::now;
 use crate::rt::blocking;
+use crm_chat_network::whole::make_inside;
 
 /// Messages remembered per account; the oldest are forgotten.
 const SEEN_LIMIT: usize = 5_000;
@@ -484,11 +485,11 @@ fn kept_id((chat_id, message_id): At, part: Part) -> i32 {
 
 /// A hard link where the file system allows one, else a copy of a file up
 /// to `COPY_LIMIT`.
-fn link_or_copy(from: &Path, to: &Path) -> std::io::Result<()> {
+fn link_or_copy(account_dir: &Path, from: &Path, to: &Path) -> std::io::Result<()> {
     // Gone already (TDLib deleted it): an earlier link stays.
     let size = std::fs::metadata(from)?.len();
     if let Some(dir) = to.parent() {
-        std::fs::create_dir_all(dir)?;
+        make_inside(account_dir, dir)?;
     }
     let _ = std::fs::remove_file(to);
     if std::fs::hard_link(from, to).is_ok() {
@@ -501,12 +502,12 @@ fn link_or_copy(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// Moves a file, copying it where the file system cannot rename across.
-fn move_file(from: &Path, to: &Path) -> bool {
+fn move_file(account_dir: &Path, from: &Path, to: &Path) -> bool {
     if !from.exists() {
         return false;
     }
     if let Some(dir) = to.parent() {
-        if std::fs::create_dir_all(dir).is_err() {
+        if make_inside(account_dir, dir).is_err() {
             return false;
         }
     }
@@ -704,9 +705,9 @@ async fn save(account_dir: &Path, chats: Vec<(i64, Vec<Message>)>) {
             (seen_path(account_dir, chat_id), json)
         })
         .collect::<Vec<_>>();
-    let dir = seen_dir(account_dir);
+    let (account, dir) = (account_dir.to_owned(), seen_dir(account_dir));
     blocking(move || {
-        let _ = std::fs::create_dir_all(dir);
+        let _ = make_inside(&account, &dir);
         for (path, json) in writes {
             let _ = match json {
                 Some(json) => std::fs::write(path, json),
@@ -771,9 +772,10 @@ async fn link(account_dir: &Path, client_id: i32, wanted: Vec<Wanted>) {
     if jobs.is_empty() {
         return;
     }
+    let account = account_dir.to_owned();
     blocking(move || {
         for (from, to) in jobs {
-            let _ = link_or_copy(&from, &to);
+            let _ = link_or_copy(&account, &from, &to);
         }
     })
     .await;
@@ -814,9 +816,10 @@ async fn write(account_dir: &Path, chat_id: i64, record: &Record) {
     let Ok(json) = serde_json::to_string(record) else {
         return;
     };
+    let account = account_dir.to_owned();
     let _ = blocking(move || -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
+            make_inside(&account, dir)?;
         }
         std::fs::write(path, json)
     })
@@ -842,7 +845,9 @@ async fn keep_files(account_dir: &Path, chat_id: i64, message: &mut Message) {
             kept_path(account_dir, kept_id(at, part)),
         )
     });
-    let [file, thumb] = blocking(move || moves.map(|(from, to)| move_file(&from, &to))).await;
+    let account = account_dir.to_owned();
+    let [file, thumb] =
+        blocking(move || moves.map(|(from, to)| move_file(&account, &from, &to))).await;
     let thumb = (thumb && media.thumb_file_id.is_some()).then(|| kept_id(at, Part::Thumb));
     match (file, thumb) {
         (true, thumb) => {
@@ -1069,6 +1074,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("account dir");
         dir
+    }
+
+    #[test]
+    fn what_ends_after_the_removal_does_not_bring_the_account_back() {
+        let dir = account_dir("removed");
+        let from = dir.with_extension("download");
+        std::fs::write(&from, b"photo").expect("a download");
+        let to = files_dir(&dir).join("1");
+        link_or_copy(&dir, &from, &to).expect("kept");
+        std::fs::remove_dir_all(&dir).expect("removed");
+        assert!(link_or_copy(&dir, &from, &to).is_err());
+        assert!(!move_file(&dir, &from, &to));
+        let media = crm_chat_core::LinkMedia::default();
+        assert!(block_on(crate::linked::save(&dir, 1, 2, &media)).is_err());
+        assert!(!dir.exists());
+        let _ = std::fs::remove_file(from);
     }
 
     fn block_on<F: std::future::Future>(future: F) -> F::Output {

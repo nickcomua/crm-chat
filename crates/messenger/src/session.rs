@@ -73,9 +73,15 @@ impl Session {
             .collect()
     }
 
-    /// Writes the session, readable by this user only.
+    /// Writes a new login, readable by this user only.
     pub fn save(&self, dir: &Path) -> Result<(), Error> {
-        let bytes = serde_json::to_vec_pretty(self).expect("a session serializes");
-        crate::store::write_private(&Self::path(dir), &bytes)
+        std::fs::create_dir_all(dir)
+            .map_err(|e| crate::Error::Io(format!("{}: {e}", dir.display())))?;
+        crate::store::write_private(&Self::path(dir), &self.bytes())
+    }
+
+    /// The file's content.
+    pub(crate) fn bytes(&self) -> Vec<u8> {
+        serde_json::to_vec_pretty(self).expect("a session serializes")
     }
 }
