@@ -9,6 +9,7 @@ use crm_chat_account_kit::fake::Server;
 use crm_chat_core::Connection;
 use crm_chat_network::peer::{AccountPeer, Conversation, Peer};
 use crm_chat_network::{Network, Result};
+use crm_chat_share::ghost::Rules;
 use crm_chat_share::{run, Hub};
 use serde_json::json;
 
@@ -65,12 +66,14 @@ async fn told(test: &str, everywhere: bool, on: &[&str], off: &[&str]) -> usize 
     network.mark_read("a", "a:b", &ids).await.expect("read");
     let hub = One { network, folder };
     let name = hub.network.network().as_str();
-    let rules = json!({
-        "everywhere": everywhere,
-        "on": on,
-        "off": off,
-        "accounts": [{ "network": name, "account": "a" }],
-    });
+    let rules = |everywhere: bool| {
+        json!({
+            "everywhere": everywhere,
+            "on": on,
+            "off": off,
+            "accounts": [{ "network": name, "account": "a" }],
+        })
+    };
     if test == "unkept" {
         // Nothing can be written where a folder is.
         let file = hub.ghost().expect("a place");
@@ -90,10 +93,14 @@ async fn told(test: &str, everywhere: bool, on: &[&str], off: &[&str]) -> usize 
         });
         holds.recv().expect("held");
     }
-    let mut set = std::pin::pin!(run(&hub, "ghost_rules", rules, 0));
+    let mut before = std::pin::pin!(run(&hub, "ghost_rules", rules(!everywhere), 0));
+    let mut set = std::pin::pin!(run(&hub, "ghost_rules", rules(everywhere), 0));
     if test == "slow" {
-        let waits = tokio::time::timeout(Duration::from_millis(200), &mut set).await;
-        assert!(waits.is_err(), "it was kept without the file");
+        // Nor does a change wait for the one before it to be kept.
+        for change in [&mut before, &mut set] {
+            let waits = tokio::time::timeout(Duration::from_millis(200), change).await;
+            assert!(waits.is_err(), "it was kept without the file");
+        }
     } else {
         let set = set.as_mut().await;
         assert_eq!(set.is_err(), test == "unkept", "{set:?}");
@@ -109,7 +116,10 @@ async fn told(test: &str, everywhere: bool, on: &[&str], off: &[&str]) -> usize 
     let told = server.read_marks();
     if test == "slow" {
         release.send(()).expect("held");
-        set.await.expect("kept");
+        let (before, set) = tokio::join!(before, set);
+        before.and(set).expect("kept");
+        let kept = Rules::read(&hub.ghost().expect("a place"));
+        assert_eq!(kept.everywhere, everywhere, "the last change is kept");
     }
     hub.network.close().await;
     let _ = std::fs::remove_dir_all(&hub.folder);
