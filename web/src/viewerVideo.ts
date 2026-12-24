@@ -7,6 +7,7 @@ import { Mount } from 'effect/ui'
 import {
   STUCK_AFTER_MS as OPENS_WITHIN_MS,
   isStream,
+  isBusy,
   isUnsettled,
   letGo,
   mindsItself,
@@ -328,10 +329,17 @@ export const attachViewerVideo = (
     if (!webKitGtk || !args.src.startsWith('blob:') || openings >= OPENINGS) {
       return
     }
-    timer = setTimeout(() => {
-      if (player.video.readyState === 0 && isUnsettled(player.video)) {
+    const { video } = player
+    const again = () => {
+      if (video === player.video && video.readyState === 0) {
         anew()
         watch(openings + 1)
+      }
+    }
+    video.addEventListener('error', again, { once: true })
+    timer = setTimeout(() => {
+      if (isUnsettled(video)) {
+        again()
       }
     }, OPENS_WITHIN_MS)
   }
@@ -340,7 +348,7 @@ export const attachViewerVideo = (
     update: next => {
       const changes = next.src !== args.src
       args = next
-      if (webKitGtk && changes && isUnsettled(player.video)) {
+      if (webKitGtk && changes && isBusy(player.video)) {
         anew()
       } else {
         player.update(next)

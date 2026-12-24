@@ -606,7 +606,7 @@ A round video message records in a circle over the thread
   `mediaOpening.ts` tries more than once: for the preview, the bubble, the
   viewer and the still sent along. Each further try is another player beside
   the first, and the first of them to open is used. In the page a second try
-  begins after 10 s and a third after 20 s. For the still there are up to
+  begins after 10 s, or at once when the first fails, and a third after 20 s. For the still there are up to
   five, 3 s apart. If none opens for two minutes, the file is sent without
   its still. The slow one is never opened again in its own player: that
   closes it, and can freeze the page.
@@ -747,11 +747,15 @@ other.
   tells the page of the file's tracks (`handleStreamCollectionMessage`) and
   waits, holding a pad the closing needs. `letGo` (`mediaOpening.ts`) keeps
   such a video aside, without sound, and closes it when its first data, the
-  end of the seek or an error comes. No clock closes it. Clocks of 10 s and
+  end of the seek comes. No clock closes it. Clocks of 10 s and
   30 s did before; two of nine forced runs with a 70 MB video froze then
   (stacks of both, 2026-12-23). Which call closed the video in those two is
   not known. A log of later runs showed two risky ones: the clock of 10 s,
-  and a file closed before its loading had begun. Both are gone. When more than 12
+  and a file closed before its loading had begun. Both are gone.
+  An error is no end either. With both gone two of 11 runs still froze, and
+  the log named the call: the file was closed about 10 ms after its `error`,
+  while the player's thread told of its tracks. So a file that failed is not
+  loaded again in its player, and is closed only a minute later. When more than 12
   wait aside, those that have waited for a minute are closed, the oldest
   first: showing nothing for so long, they are stuck. Closing one of those
   could still freeze the page. Younger ones are never closed, so for a short

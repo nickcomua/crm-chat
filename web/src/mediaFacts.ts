@@ -127,7 +127,7 @@ const TRIES = 5
 const GIVE_UP_MS = 120_000
 
 /** The first of up to `TRIES` tries to succeed, each begun when those before
- *  it have taken `TRY_BESIDE_MS`; one alone unless `beside`. */
+ *  it have failed or taken `TRY_BESIDE_MS`; one alone unless `beside`. */
 export const firstOf = <A>(
   attempt: () => Promise<A>,
   beside: boolean,
@@ -147,8 +147,14 @@ export const firstOf = <A>(
         },
         error => {
           failed += 1
-          if (!done && failed === begun) {
-            clearTimeout(timer)
+          if (done || failed < begun) {
+            return
+          }
+          clearTimeout(timer)
+          if (beside && begun < TRIES) {
+            begin()
+          } else {
+            done = true
             reject(error)
           }
         },
