@@ -1,6 +1,6 @@
 //! "Active now", both ways, over one stream of the gateway (`stream`), as
 //! Instagram's own public page code has it (`PresenceUnifiedClient`,
-//! 2026-12-23); *unverified* here until a live run.
+//! 2026-12-23); proven live between two accounts on 2026-12-24.
 //!
 //! The page opens the stream unless the account's activity status is off,
 //! which it asks first, and says then whether the person is at it. Someone
@@ -24,7 +24,7 @@ pub(crate) const DISABLED: Operation = Operation {
 };
 
 /// Turns the account's activity status off (`disabled` 1) or on (0), as the
-/// page's settings do; read off its public code, *unverified* live.
+/// page's settings do; proven live on 2026-12-24.
 pub(crate) const SET_DISABLED: Operation = Operation {
     name: "PolarisActivityStatusSectionPresenceDisabledMutation",
     doc_id: "28103154812720938",
