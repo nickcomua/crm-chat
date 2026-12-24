@@ -48,6 +48,7 @@ const MOVED = [
   'export',
   'finder',
   'formatting',
+  'forumView',
   'forward',
   'ghostView',
   'gifs',

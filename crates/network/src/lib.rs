@@ -70,6 +70,7 @@ pub mod commands;
 pub mod communities;
 pub mod error;
 pub mod extras;
+mod forums;
 mod ghosts;
 mod groups;
 pub mod inbox;
@@ -103,6 +104,7 @@ pub use chat_view::*;
 pub use communities::*;
 pub use error::{Error, Result};
 pub use extras::*;
+pub use forums::*;
 pub use ghosts::{Asked, Ghosts};
 pub use groups::*;
 pub use inbox::*;
@@ -941,6 +943,10 @@ pub trait Network: MaybeSendSync {
     }
     /// [`Gifs`] (`gifs`).
     fn gifs(&self) -> Option<&dyn Gifs> {
+        None
+    }
+    /// [`RunForums`] (`runForums`).
+    fn run_forums(&self) -> Option<&dyn RunForums> {
         None
     }
     /// [`MentionsInbox`] (`mentionsInbox`).

@@ -1,6 +1,6 @@
 //! Forum topics and a channel post's comments.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::Message;
 
@@ -27,6 +27,54 @@ pub struct TopicInfo {
     /// of its chat id lists.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub posts: bool,
+    /// People talk in it too, and what is here is only its text chat.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub voice: bool,
+    /// The name of the group of topics it is in ([`TopicGroup`]), "" for
+    /// none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub group: String,
+}
+
+/// What a new topic is for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TopicKind {
+    #[default]
+    Text,
+    /// It holds posts, each with its own messages ([`TopicInfo::posts`]).
+    Posts,
+    /// [`TopicInfo::voice`].
+    Voice,
+}
+
+/// A topic to be made.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewTopic {
+    pub name: String,
+    #[serde(default)]
+    pub kind: TopicKind,
+    /// The id of the [`TopicGroup`] it goes into, "" for none.
+    #[serde(default)]
+    pub group: String,
+}
+
+/// What this account may do in a forum it can run (`RunForums`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForumRule {
+    /// Make, rename and delete topics and their groups.
+    pub topics: bool,
+    /// See, make and end the links into it.
+    pub links: bool,
+    /// Take it down: it is this account's own.
+    pub delete: bool,
+}
+
+/// A heading some of a forum's topics stand under.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TopicGroup {
+    pub id: String,
+    pub name: String,
 }
 
 /// What `updateForumTopic` says of a topic: pinned, read up to which

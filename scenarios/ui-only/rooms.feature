@@ -10,6 +10,7 @@ Feature: Badges, head counts and many chats at once
     When the network says that B is "Verified"
     Then the badge "Verified" stands after the name of the chat with B
 
+  @needs:profile
   Scenario: A business says where it is and what it sells
     When B is a business at "1 Mill Lane", open "Monday: 09:00–17:30"
     Then the profile of B says "1 Mill Lane"

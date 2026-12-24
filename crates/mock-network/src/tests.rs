@@ -906,7 +906,13 @@ async fn the_mock_has_every_capability() {
         }
         // A topic's rules are Discord's, and so are commands that are run:
         // Telegram's are messages.
-        if [vocabulary::TOPIC_RULES, vocabulary::RUN_COMMANDS].contains(&name) {
+        if [
+            vocabulary::TOPIC_RULES,
+            vocabulary::RUN_FORUMS,
+            vocabulary::RUN_COMMANDS,
+        ]
+        .contains(&name)
+        {
             assert!(!names.has(name));
             assert!(crate::poses::has(crm_chat_core::Network::Discord, name));
             continue;
@@ -1444,7 +1450,7 @@ async fn sent_as(network: &MockNetwork, text: &str) -> Sent {
     }
 }
 
-async fn posed(name: &str, pose: crm_chat_core::Network) -> MockNetwork {
+pub(crate) async fn posed(name: &str, pose: crm_chat_core::Network) -> MockNetwork {
     let network = MockNetwork::posing_as(root(name), pose);
     fast(&network);
     network.restore().await.expect("restored");

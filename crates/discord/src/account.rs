@@ -64,7 +64,7 @@ fn devices(answer: &Value, own: Option<&str>) -> DeviceList {
 }
 
 /// A picture as Discord takes it in JSON.
-fn data_url(bytes: &[u8]) -> Result<String> {
+pub(crate) fn data_url(bytes: &[u8]) -> Result<String> {
     let mime = match bytes {
         [0x89, b'P', b'N', b'G', ..] => "image/png",
         [0xFF, 0xD8, 0xFF, ..] => "image/jpeg",

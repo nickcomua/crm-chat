@@ -111,7 +111,6 @@
     "This invite is to add a friend, not a chat": "Це запрошення — додати друга, а не чат",
     "This server asks questions before it lets anyone in. Join it in Discord itself.": "Перед вступом цей сервер ставить запитання. Приєднайтеся до нього в самому Discord.",
     "Joined, but Discord has not listed the server yet. It will come by itself.": "Ви приєдналися, але Discord ще не показав сервер у списку. Він з’явиться сам.",
-    "This server is your own: give it to someone else, or delete it, in Discord itself.": "Це ваш власний сервер: передайте його комусь або видаліть у самому Discord.",
     "This account may invite nobody here": "Цей обліковий запис не може нікого сюди запрошувати",
     "This account may not see who is banned": "Цей обліковий запис не може бачити, кого заблоковано",
     "Discord is still listing the members: try again in a moment": "Discord ще складає список учасників: спробуйте за мить",
@@ -172,7 +171,6 @@
     "You may not use this here": "Ви не можете користуватися цим тут",
     "The bot did not answer": "Бот не відповів",
     "The bot asks to fill in a form, which works only in Discord's own app": "Бот просить заповнити форму, що працює лише в самому Discord",
-    "Discord servers and their channels are made in Discord's own app": "Сервери Discord і їхні канали створюють у самому Discord",
     "Discord keeps only the current picture": "Discord зберігає лише поточне зображення",
     "Discord logged this account out. Log in again under Accounts.": "Discord завершив вхід цього облікового запису. Увійдіть знову в розділі «Облікові записи».",
     "Discord is not connected yet.": "Discord ще не під’єднано.",
@@ -186,7 +184,10 @@
     "Discord asks to wait before more is loaded. Try again later.": "Discord просить зачекати, перш ніж завантажувати далі. Спробуйте пізніше.",
     "Discord has trouble at the moment. Try again later.": "У Discord зараз неполадки. Спробуйте пізніше.",
     "Discord did not give these messages.": "Discord не надав цих повідомлень.",
-    "Discord cannot be reached. Check the connection.": "Discord недоступний. Перевірте з’єднання."
+    "Discord cannot be reached. Check the connection.": "Discord недоступний. Перевірте з’єднання.",
+    "This server is your own: delete it, or give it to someone else in Discord itself.": "Цей сервер ваш: видаліть його або передайте комусь іншому в самому Discord.",
+    "The server is made, but Discord has not listed it yet. It will come by itself.": "Сервер створено, але Discord ще не показав його у списку. Він з’явиться сам.",
+    "Only its owner can delete a server": "Видалити сервер може лише його власник"
   },
   "Google Chat": {
     "Google Chat went silent": "Google Chat замовк",

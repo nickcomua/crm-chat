@@ -123,6 +123,7 @@ import { emojiText } from './richText'
 import {
   channelAccounts,
   folderAccounts,
+  forumAccounts,
   headcount,
   replyAccounts,
   unreadChats,
@@ -1387,6 +1388,18 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                 view: 'channel',
                                 chatId: '',
                                 accountId: channelAccounts(model)[0]?.id,
+                              }),
+                              h,
+                            )
+                          : null,
+                        forumAccounts(model).length > 0
+                          ? menuButton(
+                              usersIcon(h),
+                              t('New server'),
+                              Message.OpenedRoom({
+                                view: 'forum',
+                                chatId: '',
+                                accountId: forumAccounts(model)[0]?.id,
                               }),
                               h,
                             )

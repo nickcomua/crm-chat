@@ -222,6 +222,7 @@ mod contacts;
 mod control;
 mod extras;
 pub mod format;
+mod forums;
 mod groups;
 mod heavy;
 mod inbox;

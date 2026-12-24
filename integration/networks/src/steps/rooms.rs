@@ -464,7 +464,7 @@ pub(super) async fn topic(w: &World, name: &str, forum: &str) -> Result<(String,
         .forum_topics(&w.aid, &id, None)
         .await?;
     let names: Vec<_> = page.topics.iter().map(|t| t.info.name.clone()).collect();
-    let found = page.topics.into_iter().find(|t| t.info.name == name);
+    let found = crate::world::named_topic(&page.topics, name).cloned();
     let found = found.ok_or_else(|| anyhow!("no topic {name:?} among {names:?}"))?;
     Ok((id, found))
 }

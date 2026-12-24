@@ -106,11 +106,11 @@ export const squareJpeg = async (file: File): Promise<string> => {
   return readBase64(blob)
 }
 
-/** The upload a picture goes as. */
-const photoUpload = async (file: File) => ({
+/** The upload a picture of `squareJpeg` goes as. */
+export const photoUpload = (data: string) => ({
   kind: 'photo',
   name: 'photo.jpg',
-  data: await squareJpeg(file),
+  data,
   width: PHOTO_SIDE,
   height: PHOTO_SIDE,
 })
@@ -128,7 +128,7 @@ const change = async (
       return page(
         await accountCall(accountId, own ? 'add_own_photo' : 'add_chat_photo', {
           ...chat,
-          upload: await photoUpload(what.file),
+          upload: photoUpload(await squareJpeg(what.file)),
         }),
       )
     case 'Set':

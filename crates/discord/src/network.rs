@@ -32,6 +32,7 @@ use crm_chat_core::{
     Person, PersonAction, PhotoPage, PushAddress, SendOptions, Sender, TopicInfo, TopicPage,
     Upload,
 };
+use crm_chat_network::RunForums;
 use crm_chat_network::{
     chats_named, Albums, DeleteChats, Deletes, Edits, Error, Forums, GroupAdmin, GroupMembers,
     Joining, Jump, LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread, MessagePins, Mute,
@@ -40,9 +41,6 @@ use crm_chat_network::{
 
 use crate::page::{valid_id, Accounts};
 use crate::window_login;
-
-/// What a page of Discord's makes in Discord's own app.
-const MADE_IN_DISCORD: &str = "Discord servers and their channels are made in Discord's own app";
 
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
@@ -372,6 +370,14 @@ impl Network for Accounts {
     }
 
     fn own_photos(&self) -> Option<&dyn crm_chat_network::OwnPhotos> {
+        Some(self)
+    }
+
+    fn run_forums(&self) -> Option<&dyn crm_chat_network::RunForums> {
+        Some(self)
+    }
+
+    fn invites(&self) -> Option<&dyn crm_chat_network::InviteLinks> {
         Some(self)
     }
 
@@ -783,16 +789,35 @@ impl Forums for Accounts {
         Ok(Accounts::forum_topic(self, id, chat_id, topic_id).await?)
     }
 
-    async fn create_forum(&self, _id: &str, _title: &str) -> Result<String> {
-        Err(Error::new(MADE_IN_DISCORD))
+    async fn create_forum(&self, id: &str, title: &str) -> Result<String> {
+        self.new_forum(id, title, None).await
     }
 
     async fn make_forum(&self, _id: &str, _chat_id: &str) -> Result<()> {
-        Err(Error::new(MADE_IN_DISCORD))
+        Err(Error::new("A Discord group cannot become a server"))
     }
 
-    async fn create_topic(&self, _id: &str, _chat_id: &str, _name: &str) -> Result<TopicInfo> {
-        Err(Error::new(MADE_IN_DISCORD))
+    async fn create_topic(&self, id: &str, chat_id: &str, name: &str) -> Result<TopicInfo> {
+        let topic = crm_chat_core::NewTopic {
+            name: name.to_owned(),
+            ..Default::default()
+        };
+        self.new_topic(id, chat_id, &topic).await
+    }
+
+    /// A channel has a name and no picture.
+    async fn edit_topic(
+        &self,
+        id: &str,
+        chat_id: &str,
+        topic_id: i32,
+        name: &str,
+        icon: Option<&str>,
+    ) -> Result<()> {
+        if icon.is_some_and(|icon| !icon.is_empty()) {
+            return Err(Error::unsupported("manageTopics"));
+        }
+        self.rename_topic(id, chat_id, topic_id, name).await
     }
 
     fn starts_threads(&self) -> bool {
@@ -870,6 +895,7 @@ mod tests {
                 "moderation",
                 "groupRules",
                 "members",
+                "inviteLinks",
                 "suggestMentions",
                 "whoReacted",
                 "anyReaction",
@@ -894,7 +920,9 @@ mod tests {
                 "slowMode",
                 "limitMembers",
                 "adminLog",
+                "manyLinks",
                 "topicRules",
+                "runForums",
             ]
         );
         for name in [

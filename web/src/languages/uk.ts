@@ -2991,4 +2991,38 @@ export const words: Words = {
 
   // suggest
   Hashtags: 'Хештеги',
+
+  // Servers made and run from the app.
+  'New server': 'Новий сервер',
+  'Groups of topics': 'Групи тем',
+  'Delete topic': 'Видалити тему',
+  'Delete server': 'Видалити сервер',
+  'Server name': 'Назва сервера',
+  'The server’s picture': 'Зображення сервера',
+  'No picture': 'Без зображення',
+  'What it is for': 'Для чого вона',
+  'Posts, each with its own messages': 'Дописи, кожен зі своїми повідомленнями',
+  'Voice (here only its messages)': 'Голосова (тут лише її повідомлення)',
+  'Group of topics': 'Група тем',
+  'What may be written in it': 'Що в ній можна писати',
+  'No groups yet': 'Груп ще немає',
+  'The topics of a deleted group stay.': 'Теми видаленої групи залишаються.',
+  'New group’s name': 'Назва нової групи',
+  'Delete {name} with all that is written in it? It goes for everyone, and cannot be brought back.':
+    'Видалити {name} з усім, що там написано? Тема зникне для всіх, і повернути її не можна.',
+  'Delete {name} with all its topics and messages? It goes for everyone in it, and cannot be brought back.':
+    'Видалити {name} з усіма темами й повідомленнями? Сервер зникне для всіх, і повернути його не можна.',
+
+  // rooms
+  '30 minutes': '30 хвилин',
+  '6 hours': '6 годин',
+  '12 hours': '12 годин',
+
+  // roomsView
+  'No links yet': 'Посилань ще немає',
+  'How many may come': 'Скільки людей може прийти',
+  'Any number': 'Скільки завгодно',
+
+  // topicsView
+  'Voice##topic': 'Голосова',
 }

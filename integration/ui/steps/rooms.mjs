@@ -8,7 +8,7 @@ import { COUNTS_NO_MEMBERS, DEFAULT, eventually } from '../world.mjs'
 
 const group = name => ({ kind: 'group', name })
 const panel = (w, name) => w.page.getByRole('dialog', { name, exact: true })
-const profile = w => w.page.getByRole('complementary', { name: 'Profile' })
+export const profile = w => w.page.getByRole('complementary', { name: 'Profile' })
 export const press = async (within, name) => within.getByRole('button', { name, exact: true }).click()
 export const fill = async (within, label, text) => within.getByRole('textbox', { name: label, exact: true }).fill(text)
 
@@ -35,7 +35,7 @@ export const leave = async w => {
   if ((await close.count()) > 0) await close.click()
 }
 
-const openProfile = async (w, chat) => {
+export const openProfile = async (w, chat) => {
   await leave(w)
   await w.open(chat)
   if ((await profile(w).count()) === 0) await w.page.getByRole('button', { name: 'Chat info' }).click()
@@ -43,7 +43,7 @@ const openProfile = async (w, chat) => {
 }
 
 /** Opens a chat's profile and the panel its row `row` leads to. */
-const openPanel = async (w, chat, row, name = row) => {
+export const openPanel = async (w, chat, row, name = row) => {
   await openProfile(w, chat)
   await profile(w).locator('.tg-profile-rooms').getByRole('button', { name: row, exact: true }).click()
   return settled(w, name)
@@ -103,7 +103,7 @@ const pickRole = (dialog, role) => dialog.getByRole('combobox', { name: 'What th
 /** The panel of what the members may do. */
 const RULES = 'What members may do'
 
-const topicNamed = async (w, forum, name) => {
+export const topicNamed = async (w, forum, name) => {
   await leave(w)
   if ((await w.page.getByRole('button', { name: `Change topic ${name}`, exact: true }).count()) === 0) await w.open(group(forum))
   await w.page.getByRole('button', { name: `Change topic ${name}`, exact: true }).click()
@@ -535,6 +535,8 @@ export const roomUiSteps = [
       const change = w.page.getByRole('button', { name: `Change topic ${a.text(1)}`, exact: true })
       await w.open(group(a.text(2)))
       await change.click()
+      // Where topics can be changed too, the rules are one of the ways on.
+      if (await has(w, 'runForums')) await press(await settled(w, 'Topic'), 'What may be written in it')
       const dialog = await settled(w, RULES)
       await dialog.getByText(a.text(1), { exact: true }).waitFor({ timeout: DEFAULT })
       await dialog.getByRole('combobox', { name: 'Slow mode: between two messages of one', exact: true }).selectOption({ label: a.text(0) })

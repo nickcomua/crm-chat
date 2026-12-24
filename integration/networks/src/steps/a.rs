@@ -156,7 +156,7 @@ pub async fn in_group(w: &mut World, a: Args, forum: bool) -> Result<()> {
     }
     let alias = a.text(0);
     // No group configured and none of that title: the run makes one (a
-    // forum it cannot).
+    // forum: below).
     if !forum && !w.run.config.aliases.contains_key(alias) && w.run.groups.title(alias).is_none() {
         crate::world::ready(w.a.as_ref(), &w.aid, w.run.connect).await;
         let rows = w.previews().await?;
@@ -167,6 +167,14 @@ pub async fn in_group(w: &mut World, a: Args, forum: bool) -> Result<()> {
             let run = w.run.clone();
             run.groups.ensure(&run, alias).await?;
         }
+    }
+    // A forum it can make in the app: the run's one, with B in it.
+    if forum && w.a.run_forums().is_some() && !w.run.config.aliases.contains_key(alias) {
+        crate::world::ready(w.a.as_ref(), &w.aid, w.run.connect).await;
+        let run = w.run.clone();
+        run.servers.ensure(&run, alias).await?;
+        run.servers.ensure_topic(&run).await?;
+        run.servers.let_b_in(&run).await?;
     }
     let title = w.alias(alias);
     let row = eventually!(w.run.connect, {

@@ -98,6 +98,7 @@
 //! | `memberTags` | [`Moderation::tags_members`](crate::Moderation::tags_members) | yes |
 //! | `adminLog` | [`Moderation::logs_admins`](crate::Moderation::logs_admins) | yes |
 //! | `manyLinks` | [`InviteLinks::many_links`](crate::InviteLinks::many_links) | yes |
+//! | `changeLinks` | [`InviteLinks::changes_links`](crate::InviteLinks::changes_links) | yes |
 //! | `newChannel` | [`Joining::makes_channels`](crate::Joining::makes_channels) | yes |
 //! | `channelInvites` | [`Joining::channel_invites`](crate::Joining::channel_invites) | |
 //! | `channelAdmins` | [`Joining::channel_admins`](crate::Joining::channel_admins) | |
@@ -113,6 +114,7 @@
 //! | `shareFolders` | [`EditFolders::shares`](crate::EditFolders::shares) | yes |
 //! | `related` | [`Related`](crate::Related) | yes |
 //! | `orderPins` | [`PinChats::orders`](crate::PinChats::orders) | yes |
+//! | `runForums` | [`RunForums`](crate::RunForums) | yes |
 //! | `manageTopics` | [`Forums::manages`](crate::Forums::manages) | yes |
 //! | `stories` | [`Stories`](crate::Stories) | yes |
 //! | `postStories` | [`OwnStories`](crate::OwnStories) | yes |
@@ -332,6 +334,8 @@ pub const SHARE_FOLDERS: &str = "shareFolders";
 pub const RELATED: &str = "related";
 pub const ORDER_PINS: &str = "orderPins";
 pub const MANAGE_TOPICS: &str = "manageTopics";
+pub const RUN_FORUMS: &str = "runForums";
+pub const CHANGE_LINKS: &str = "changeLinks";
 pub const STORIES: &str = "stories";
 pub const POST_STORIES: &str = "postStories";
 pub const POSTS: &str = "posts";
@@ -631,6 +635,8 @@ pub const ALL: &[&str] = &[
     ADMIN_LOG,
     MANY_LINKS,
     TOPIC_RULES,
+    RUN_FORUMS,
+    CHANGE_LINKS,
     GROUP_MODERATION,
     GHOST,
     HIDE_ONLINE,
@@ -799,6 +805,8 @@ pub const PAGE_FEATURES: &[&str] = &[
     ADMIN_LOG,
     MANY_LINKS,
     TOPIC_RULES,
+    RUN_FORUMS,
+    CHANGE_LINKS,
 ];
 
 /// The capabilities a network has, by name.
@@ -1000,6 +1008,13 @@ impl Capabilities {
             (
                 ORDER_PINS,
                 network.pin_chats().is_some_and(|pins| pins.orders()),
+            ),
+            (RUN_FORUMS, network.run_forums().is_some()),
+            (
+                CHANGE_LINKS,
+                network
+                    .invites()
+                    .is_some_and(|links| links.many_links() && links.changes_links()),
             ),
             (
                 MANAGE_TOPICS,
