@@ -1321,8 +1321,8 @@ export const threadView = (
         contentAlignment: 'end',
         // Newer messages are not loaded after a jump: no following the end.
         followEnd: !detached,
-        // Space for the next older page while one may exist.
-        reserveStart: hasOlder(face) ? 240 : 0,
+        // No `reserveStart`: space kept for an older page goes once there is
+        // none, and at the chat's start took what is on screen up with it.
         scrollTo:
           jump === undefined || jumpRow === undefined
             ? unreadRow === undefined || mark?.opensHere !== true
