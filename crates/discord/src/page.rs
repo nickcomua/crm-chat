@@ -3957,6 +3957,7 @@ impl Accounts {
                 .map(ToOwned::to_owned)
                 .collect(),
             can_replace: false,
+            only_listed_reactions: false,
             can_see_readers: false,
         })
     }

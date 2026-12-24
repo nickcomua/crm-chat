@@ -506,6 +506,7 @@ impl Accounts {
                 Vec::new()
             },
             can_replace: false,
+            only_listed_reactions: false,
             can_see_readers: false,
         })
     }

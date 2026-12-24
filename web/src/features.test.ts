@@ -391,6 +391,50 @@ test('scrolled up, buttons go to the first message and back to the newest', () =
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test.each([
+  [false, 'and any other'],
+  [true, 'and no others'],
+])('the menu offers the listed reactions (only these: %s) %s', only => {
+  Effect.gen(function* () {
+    const arrow = HtmlLocator.role('button', { name: 'More reactions' })
+    const actions = {
+      canEdit: false,
+      canDeleteForAll: false,
+      canDeleteForSelf: true,
+      canReply: true,
+      canTranslate: false,
+      canPin: false,
+      reactions: ['👍', '❤️'],
+    }
+    const menu = Option.some({
+      chatId: 'a:1',
+      messageId: '1048576',
+      x: 10,
+      y: 10,
+      actions: Option.some(
+        only ? { ...actions, onlyListedReactions: true } : actions,
+      ),
+    })
+    const model = UiStruct.evolve(openAnn, {
+      accounts: [{ ...account, network: 'whatsapp' as const }],
+      reportedFeatures: [
+        { network: 'whatsapp' as const, features: ['anyReaction' as const] },
+      ],
+    })
+    const s = yield* HtmlScene.make(App, {})
+    s.given(UiStruct.evolve(model, { messageMenu: menu }))
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(EmojiField({ text: '' }))
+      .expect(HtmlLocator.role('button', { name: 'React 👍' }))
+      .toExist()
+    if (only) {
+      s.expect(arrow).toBeAbsent()
+    } else {
+      s.expect(arrow).toExist()
+    }
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('replying sends the reply target, and the reply bar clears', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})

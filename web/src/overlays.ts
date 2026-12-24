@@ -188,7 +188,9 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
     ? []
     : (loaded?.reactions ?? QUICK_REACTIONS)
   // Behind the arrow: the rest of the list, or every emoji there is.
-  const anyEmoji = canInChat(model, chatId, 'anyReaction')
+  const anyEmoji =
+    loaded?.onlyListedReactions !== true &&
+    canInChat(model, chatId, 'anyReaction')
   const every = everyReaction === true
   const width = every ? '19rem' : '14.5rem'
   const canReply = closed === undefined && (loaded?.canReply ?? true)

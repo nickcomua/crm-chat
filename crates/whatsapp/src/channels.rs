@@ -21,6 +21,7 @@ use crm_chat_core as core;
 use crm_chat_core::{FoundChat, Joined, LinkTarget, MemberRight, Membership, WriteRule};
 use serde_json::Value;
 use whatsapp_rust::prelude::{Client, Jid};
+use whatsapp_rust::wacore::iq::mex_operations::fetch_newsletter as facts;
 use whatsapp_rust::wacore::iq::mex_operations::fetch_newsletter_directory_search_results as directory;
 use whatsapp_rust::wacore::types::events::NewsletterLiveUpdate;
 use whatsapp_rust::wacore::types::message::EditAttribute;
@@ -70,6 +71,79 @@ const FOUND: i64 = 20;
 const REACTION: &str = "r:";
 const VOTE: &str = "v:";
 const SEEN: &str = "seen";
+
+/// The reactions a channel takes, as its admins chose.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Takes {
+    /// Any emoji, or not known: then the server's answer to a reaction tells.
+    #[default]
+    Any,
+    /// Only the usual six.
+    Usual,
+    Nothing,
+}
+
+impl Takes {
+    pub(crate) fn allows(self, emoji: &str) -> bool {
+        // The heart comes with and without the mark that makes it red.
+        let bare = |emoji: &str| emoji.replace('\u{fe0f}', "");
+        match self {
+            Takes::Any => true,
+            Takes::Usual => crm_chat_network::usual_reactions()
+                .iter()
+                .any(|usual| bare(usual) == bare(emoji)),
+            Takes::Nothing => false,
+        }
+    }
+
+    /// Why a reaction is not even sent, for the person to read.
+    fn refusal(self, emoji: &str) -> Option<Error> {
+        // Taking one's own back is always possible.
+        if emoji.is_empty() || self.allows(emoji) {
+            return None;
+        }
+        Some(Error::Unsupported(match self {
+            Takes::Nothing => "This channel takes no reactions.".to_owned(),
+            _ => format!(
+                "This channel takes only these reactions: {}",
+                crm_chat_network::usual_reactions().join(" ")
+            ),
+        }))
+    }
+}
+
+/// What a channel's facts say of its reactions. The values are those public
+/// libraries know: `all`, `basic`, `none` and `blocklist` (all but some,
+/// which are not named to a follower).
+fn takes_in(answer: &Value) -> Option<Takes> {
+    let codes = &answer["xwa2_newsletter"]["thread_metadata"]["settings"]["reaction_codes"];
+    let value = codes["value"].as_str()?;
+    match value.to_ascii_lowercase().as_str() {
+        "all" | "blocklist" => Some(Takes::Any),
+        "basic" => Some(Takes::Usual),
+        "none" => Some(Takes::Nothing),
+        other => {
+            log::info!("whatsapp: a channel's reactions are in an unknown form: {other}");
+            None
+        }
+    }
+}
+
+/// [`Takes`] of the channels opened since the start, by chat id.
+#[derive(Debug, Default)]
+pub(crate) struct Rules(Mutex<std::collections::HashMap<String, Takes>>);
+
+impl Rules {
+    pub(crate) fn of(&self, chat_id: &str) -> Takes {
+        let rules = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        rules.get(chat_id).copied().unwrap_or_default()
+    }
+
+    fn set(&self, chat_id: &str, takes: Takes) {
+        let mut rules = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        rules.insert(chat_id.to_owned(), takes);
+    }
+}
 
 pub(crate) fn is(chat_id: &str) -> bool {
     chat_id.ends_with("@newsletter")
@@ -745,6 +819,30 @@ impl WhatsApp {
         Ok(())
     }
 
+    /// Asks which reactions a channel takes; the library's own question
+    /// about a channel leaves that out of its answer.
+    async fn learn_reactions(&self, chat_id: &str) -> Result<(), Error> {
+        let client = self.ready_client().await?;
+        let mut input = facts::Input::default();
+        input.key = Some(Self::channel_jid(chat_id)?.to_string());
+        input.r#type = Some("JID".to_owned());
+        input.view_role = Some("GUEST".to_owned());
+        let mut asked = facts::Variables::default();
+        asked.input = Some(input);
+        asked.fetch_viewer_metadata = Some(true);
+        asked.fetch_full_image = Some(true);
+        asked.fetch_creation_time = Some(true);
+        asked.fetch_pinned_messages = Some(false);
+        asked.fetch_status_metadata = Some(false);
+        asked.fetch_wamo_sub = Some(false);
+        let operation = whatsapp_rust::mex_operation!(facts);
+        let answer = client.mex().execute(operation.request(asked)).await;
+        let answer = answer.map_err(wa_error)?.data.unwrap_or_default();
+        let takes = takes_in(&answer).unwrap_or_default();
+        self.inner.channel_takes.set(chat_id, takes);
+        Ok(())
+    }
+
     /// The page opened a channel: its newest posts are read, waited for
     /// when none is here, and its counts told while it stays open.
     pub(crate) async fn open_channel(&self, chat_id: &str) {
@@ -770,6 +868,9 @@ impl WhatsApp {
             }
             if let Err(error) = whatsapp.read_own(&chat_id).await {
                 log::info!("whatsapp: one's own reactions in a channel: {error}");
+            }
+            if let Err(error) = whatsapp.learn_reactions(&chat_id).await {
+                log::info!("whatsapp: which reactions a channel takes: {error}");
             }
             whatsapp.watch_channel(&chat_id, at).await;
         });
@@ -798,6 +899,10 @@ impl WhatsApp {
                 }
             };
             drop(client);
+            // What was counted before the server began to tell.
+            if let Err(error) = self.read_posts(chat_id, None).await {
+                log::info!("whatsapp: a channel's newest posts: {error}");
+            }
             tokio::time::sleep(Duration::from_secs(seconds)).await;
         }
     }
@@ -984,20 +1089,56 @@ impl WhatsApp {
         }
     }
 
+    /// Reacts to a post. The reaction is shown as given only once the
+    /// server took it: nobody else sees one it did not.
     pub(crate) async fn react_to_post(
         &self,
         chat_id: &str,
         message_id: &str,
         emoji: &str,
     ) -> Result<(), Error> {
+        if let Some(refusal) = self.inner.channel_takes.of(chat_id).refusal(emoji) {
+            return Err(refusal);
+        }
         let client = self.ready_client().await?;
         let jid = Self::channel_jid(chat_id)?;
         let number = self.number_of(chat_id, message_id)?;
-        client
+        let sent = client
             .newsletter()
             .send_reaction_raw(&jid, number, emoji)
             .await
             .map_err(wa_error)?;
+        match self.inner.acks.wait(sent.as_str(), crate::ACK_WAIT).await {
+            Some(ack) => {
+                if let Some(code) = ack.refused {
+                    // The channel's rule may have changed since it was read.
+                    if let Err(error) = self.learn_reactions(chat_id).await {
+                        log::info!("whatsapp: which reactions a channel takes: {error}");
+                    }
+                    let refusal = self.inner.channel_takes.of(chat_id).refusal(emoji);
+                    return Err(refusal.unwrap_or_else(|| {
+                        wa_error(format!(
+                            "The channel did not take the reaction (error {code})"
+                        ))
+                    }));
+                }
+            }
+            // No answer: the server's list of one's own reactions tells. One
+            // taken back is in no list, so that is believed.
+            None if !emoji.is_empty() => {
+                self.read_own(chat_id).await?;
+                let own = self
+                    .inner
+                    .store
+                    .read(|db| own_reaction(db, chat_id, message_id))
+                    .map_err(store_error)?;
+                if own.as_deref() != Some(emoji) {
+                    return Err(wa_error("WhatsApp did not confirm the reaction"));
+                }
+                return Ok(());
+            }
+            None => {}
+        }
         let reactions = self
             .inner
             .store
@@ -1035,11 +1176,17 @@ impl WhatsApp {
         let client = self.ready_client().await?;
         let jid = Self::channel_jid(chat_id)?;
         let number = self.number_of(chat_id, message_id)?;
-        client
+        let sent = client
             .newsletter()
             .send_poll_vote_raw(&jid, number, chosen)
             .await
             .map_err(wa_error)?;
+        let ack = self.inner.acks.wait(sent.as_str(), crate::ACK_WAIT).await;
+        if let Some(code) = ack.and_then(|ack| ack.refused) {
+            return Err(wa_error(format!(
+                "The channel did not take the vote (error {code})"
+            )));
+        }
         let updates = self
             .inner
             .store
@@ -1304,6 +1451,38 @@ mod tests {
         post.message_id = Some(whatsapp_rust::MessageId::new(sent_as).unwrap());
         post.message = Some(wa::Message::text(text));
         post
+    }
+
+    #[test]
+    fn a_channel_takes_the_reactions_its_facts_name() {
+        let facts = |value: &str| {
+            json!({ "xwa2_newsletter": { "thread_metadata": { "settings": {
+                "reaction_codes": { "value": value }
+            } } } })
+        };
+        for (value, takes) in [
+            ("ALL", Some(Takes::Any)),
+            ("blocklist", Some(Takes::Any)),
+            ("BASIC", Some(Takes::Usual)),
+            ("none", Some(Takes::Nothing)),
+            ("something new", None),
+        ] {
+            assert_eq!(takes_in(&facts(value)), takes, "{value}");
+        }
+        assert_eq!(takes_in(&json!({})), None);
+
+        assert!(Takes::Any.allows("🦔"));
+        assert!(Takes::Usual.allows("❤") && Takes::Usual.allows("❤️"));
+        assert!(!Takes::Usual.allows("🦔"));
+        assert!(!Takes::Nothing.allows("👍"));
+        // Taking one's own back is never refused.
+        assert!(Takes::Nothing.refusal("").is_none());
+        assert!(Takes::Usual.refusal("🦔").is_some());
+
+        let rules = Rules::default();
+        assert_eq!(rules.of(CHAT), Takes::Any);
+        rules.set(CHAT, Takes::Nothing);
+        assert_eq!(rules.of(CHAT), Takes::Nothing);
     }
 
     #[test]

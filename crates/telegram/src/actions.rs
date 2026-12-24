@@ -318,6 +318,7 @@ impl Client {
             goes_with: Vec::new(),
             reactions,
             can_replace: properties.can_edit_media,
+            only_listed_reactions: false,
             can_see_readers: properties.can_get_viewers || properties.can_get_read_date,
         })
     }
@@ -783,6 +784,7 @@ mod tests {
             goes_with: Vec::new(),
             reactions: vec!["👍".into()],
             can_replace: false,
+            only_listed_reactions: false,
             can_see_readers: false,
         };
         assert_eq!(

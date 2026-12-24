@@ -618,6 +618,8 @@ export const MessageActions = Schema.Struct({
   canReplace: Schema.optional(Schema.Boolean),
   canSeeReaders: Schema.optional(Schema.Boolean),
   reactions: Schema.Array(Schema.String),
+  // The list is all this message takes, also where any emoji goes elsewhere.
+  onlyListedReactions: Schema.optional(Schema.Boolean),
 })
 export type MessageActions = typeof MessageActions.Type
 
