@@ -33,6 +33,7 @@ pub(super) fn accounts(root: &Path, server: &Instagram) -> Accounts {
         adopting: tokio::sync::Mutex::new(()),
         haste: HASTE,
         clock: clock(),
+        ghosts: crm_chat_network::Ghosts::default(),
     }
 }
 

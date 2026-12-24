@@ -10,7 +10,7 @@ use crm_chat_core::{AuthStep, Connection, LiveEvent, Sending, Upload};
 use crm_chat_network::pace::{self, Pacer};
 use crm_chat_network::renewal;
 use crm_chat_network::typed::{mention_names, typed};
-use crm_chat_network::{paste, Error, GhostRules, LoginMethod, Markup, Result, WindowLogin};
+use crm_chat_network::{paste, Error, Ghosts, LoginMethod, Markup, Result, WindowLogin};
 use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
 
@@ -97,8 +97,8 @@ pub struct Accounts<P> {
     beside: Mutex<HashSet<String>>,
     /// The logins that renewed an account here, by the id each had.
     renewed: Mutex<HashMap<String, String>>,
-    /// Where ghost mode is on, by account; also of those not open yet.
-    ghost: Mutex<HashMap<String, GhostRules>>,
+    /// Where ghost mode is on, also in accounts not open yet.
+    pub(crate) ghosts: Arc<Ghosts>,
     /// Opening, logging in and out happen one at a time.
     gate: tokio::sync::Mutex<()>,
 }
@@ -230,7 +230,7 @@ impl<P: Protocol> Accounts<P> {
             again: Mutex::default(),
             beside: Mutex::default(),
             renewed: Mutex::default(),
-            ghost: Mutex::default(),
+            ghosts: Arc::default(),
             gate: tokio::sync::Mutex::default(),
         }
     }
@@ -272,6 +272,7 @@ impl<P: Protocol> Accounts<P> {
         let identity: Identity = files::read_json(&dir, ACCOUNT_FILE)?
             .ok_or_else(|| Error::new("The account is not logged in"))?;
         let hub = Hub::open(id, &dir, identity)?;
+        hub.go_by(&self.ghosts)?;
         let _ = std::fs::remove_dir_all(dir.join("parts"));
         let client = self.protocol.open(&dir, hub.clone()).await?;
         let kick = Arc::new(Notify::new());
@@ -306,10 +307,6 @@ impl<P: Protocol> Accounts<P> {
             files: Mutex::default(),
         });
         lock(&self.live).insert(id.to_owned(), live.clone());
-        // After that: rules that come now are told to it either way.
-        if let Some(rules) = lock(&self.ghost).get(id).cloned() {
-            live.hub.ghost_rules(rules);
-        }
         Ok(live)
     }
 
@@ -705,13 +702,6 @@ impl<P: Protocol> Accounts<P> {
     pub async fn network_changed(&self, id: &str) -> Result<()> {
         self.live(id)?.kick.notify_one();
         Ok(())
-    }
-
-    pub(crate) fn ghost_rules(&self, id: &str, rules: GhostRules) {
-        lock(&self.ghost).insert(id.to_owned(), rules.clone());
-        if let Ok(live) = self.live(id) {
-            live.hub.ghost_rules(rules);
-        }
     }
 
     /// Takes the network from the account, or gives it back, without telling

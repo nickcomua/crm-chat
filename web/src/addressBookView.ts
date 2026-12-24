@@ -49,6 +49,7 @@ import {
 } from './addressBookState'
 import type { StoredFace } from './chatFace'
 import * as Commands from './commands'
+import { isGhost } from './ghost'
 import { closeIcon, networkIcon, searchIcon, usersIcon } from './icons'
 import { type Model, type Settings, openMessage } from './main'
 import { Message } from './message'
@@ -66,6 +67,8 @@ export type PeopleSteps = {
     face: StoredFace,
     messageId: string | undefined,
   ) => Step
+  /** The newest messages of the open chat are read. */
+  readonly readOpen: (step: Step) => Step
 }
 
 /**
@@ -193,7 +196,7 @@ const listed = (model: Model, chatId: string): boolean =>
   model.accounts.some(account => account.chats.some(chat => chat.id === chatId))
 
 /** The contacts' messages' handlers, spread into `main.ts`'s update. */
-export const addressBookUpdates = ({ openFace }: PeopleSteps) => ({
+export const addressBookUpdates = ({ openFace, readOpen }: PeopleSteps) => ({
   ClickedContacts: ($: Step): Step =>
     ask(
       evolvePeople($.evolve({ menuOpen: false }), () => ({
@@ -219,16 +222,24 @@ export const addressBookUpdates = ({ openFace }: PeopleSteps) => ({
         ? { notice: addedText(book.added ?? 0) }
         : {}),
     }))
+    if ($.model.addressBook.loaded) {
+      return next
+    }
+    // The open chat was not told read while its person was not known
+    // (ghost.ts).
+    const open = Option.getOrUndefined($.model.maybeOpenChatId)
+    const known =
+      open !== undefined && isGhost($.model, open) && !isGhost(next.model, open)
+        ? readOpen(next)
+        : next
     // What changed on a phone while the page was away.
-    return $.model.addressBook.loaded
-      ? next
-      : (book.books ?? []).reduce(
-          (step, { account }) =>
-            step.model.connection[account] === 'Ready'
-              ? readAccountBook(step, account)
-              : step,
-          next,
-        )
+    return (book.books ?? []).reduce(
+      (step, { account }) =>
+        step.model.connection[account] === 'Ready'
+          ? readAccountBook(step, account)
+          : step,
+      known,
+    )
   },
   FailedPeople: ($: Step, { error }: Of<'FailedPeople'>): Step =>
     evolvePeople($, people => ({

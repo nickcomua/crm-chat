@@ -87,7 +87,11 @@ fn telegram_at(
     if let Some(client) = guard.as_ref() {
         return Ok(std::sync::Arc::clone(client));
     }
+    let kept = root.parent().map(dispatch::kept_ghost);
     let client = std::sync::Arc::new(crm_chat_telegram::Client::open(root)?);
+    if let Some(rules) = kept {
+        client.ghosts().keep(rules);
+    }
     // The Android app shows notifications (`push.rs`).
     if cfg!(target_os = "android") {
         client.enable_push();

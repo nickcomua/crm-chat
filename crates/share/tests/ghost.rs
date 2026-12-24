@@ -71,7 +71,13 @@ async fn told(test: &str, everywhere: bool, on: &[&str], off: &[&str]) -> usize 
         "off": off,
         "accounts": [{ "network": name, "account": "a" }],
     });
-    run(&hub, "ghost_rules", rules, 0).await.expect("set");
+    if test == "unkept" {
+        // Nothing can be written where a folder is.
+        let file = hub.ghost().expect("a place");
+        std::fs::create_dir_all(file.join("in the way")).expect("made");
+    }
+    let set = run(&hub, "ghost_rules", rules, 0).await;
+    assert_eq!(set.is_err(), test == "unkept", "{set:?}");
     hub.network.lose_network("a", false).await.expect("back");
     until(hub.network.as_ref(), "a", Connection::Ready).await;
     for _ in 0..60 {
@@ -93,4 +99,9 @@ async fn a_read_mark_that_waits_goes_by_ghost_mode_as_it_is_then() {
     assert_eq!(told("person", false, &["a:b"], &[]).await, 0);
     assert_eq!(told("everywhere", true, &[], &[]).await, 0);
     assert_eq!(told("never", true, &[], &["a:b"]).await, 1);
+}
+
+#[tokio::test]
+async fn ghost_mode_that_cannot_be_kept_still_holds_while_the_app_runs() {
+    assert_eq!(told("unkept", true, &[], &[]).await, 0);
 }

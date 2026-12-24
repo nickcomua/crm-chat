@@ -1021,3 +1021,26 @@ async fn a_login_of_the_same_user_renews_the_account() {
     assert_eq!(accounts.renew("c").await, Ok(None));
     accounts.close().await;
 }
+
+#[tokio::test]
+async fn a_read_that_waits_goes_by_ghost_mode() {
+    let tiktok = TikTok::start(vec![body(1, BO, "hi"), body(2, ME, "yo")]).await;
+    let root = tiktok.saved();
+    let accounts = tiktok.accounts(&root.0);
+    ready(&accounts).await;
+    let read = ["t1".to_owned()];
+    for (on, told) in [(true, 0), (false, 1)] {
+        accounts.ghosts.set("a", Arc::new(|_| false));
+        let held = accounts.open.lock().await;
+        let turned = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            accounts.ghosts.set("a", Arc::new(move |_| on));
+            tokio::task::yield_now().await;
+            drop(held);
+        };
+        let (marked, ()) = tokio::join!(accounts.mark_read("a", PAGE_CHAT, &read), turned);
+        marked.unwrap();
+        assert_eq!(tiktok.asked(2002), told);
+    }
+    accounts.close().await;
+}

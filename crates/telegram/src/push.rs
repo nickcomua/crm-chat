@@ -560,7 +560,11 @@ impl Client {
         };
         let chat = format!("{id}:{chat_id}");
         self.send_message(id, &chat, text, None).await?;
-        self.read_notice(id, group, ghost).await
+        // The answer goes out either way: TDLib has it.
+        if let Err(error) = self.read_notice(id, group, ghost).await {
+            crate::diag!("an answered notification was not marked read: {error}");
+        }
+        Ok(())
     }
 
     /// Mark read from a notification: the chat's messages it showed. Where

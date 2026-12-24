@@ -761,3 +761,24 @@ async fn in_ghost_mode_nothing_is_told() {
         assert!(setup.fake.calls(told).is_empty(), "{told}");
     }
 }
+
+/// Slack is told of what was read some seconds later, all at once: not where
+/// ghost mode came on meanwhile.
+#[tokio::test]
+async fn a_read_mark_that_waits_goes_by_ghost_mode() {
+    let setup = Setup::online(with_ann().await).await;
+    let on: crm_chat_network::GhostRules = Arc::new(|chat| chat == "a:D1");
+    let elsewhere: crm_chat_network::GhostRules = Arc::new(|chat| chat == "a:D9");
+    let turned = [(elsewhere.clone(), 1), (on, 1), (elsewhere, 2)];
+    for (n, (rules, told)) in (40..).zip(turned) {
+        setup.network.ghost_rules("a", Arc::new(|_| false));
+        setup.fake.post("D1", said("ann", n, "seen?"));
+        let all = setup.held("D1", |all| all.iter().any(|m| m.id == ts(n)));
+        let ids: Vec<String> = all.await.iter().map(|one| one.id.clone()).collect();
+        let read = setup.network.mark_read("a", "a:D1", &ids);
+        read.await.expect("read here");
+        setup.network.ghost_rules("a", rules);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(setup.fake.calls("conversations.mark").len(), told);
+    }
+}
