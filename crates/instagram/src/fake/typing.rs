@@ -153,8 +153,14 @@ impl Instagram {
                     let Some(change) = payload(heard?) else {
                         continue;
                     };
-                    let change = serde_json::from_slice(change.inner(3)?.bytes(2)?).ok()?;
+                    let change = change.inner(3)?;
+                    let ack = Struct(vec![(1, Value::Int(change.int(1)?))]);
+                    let change = serde_json::from_slice(change.bytes(2)?).ok()?;
                     self.world().activity.push(change);
+                    let ack = Struct(vec![(6, Value::Struct(ack))]);
+                    let ack = Struct(vec![(2, Value::List(vec![Value::Struct(ack)]))]);
+                    let ack = Struct(vec![(5, Value::Struct(ack))]).encode();
+                    send(&mut ws, &[stream_data(ack)]).await?;
                 }
             }
         }

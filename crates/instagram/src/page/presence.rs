@@ -2,6 +2,7 @@
 //! account shows as it.
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -20,20 +21,76 @@ const SOON: Duration = Duration::from_secs(1);
 const LONGEST: Duration = Duration::from_secs(15 * 60);
 /// How often the page names the people it watches again.
 const AGAIN: Duration = Duration::from_secs(150);
+/// The least time between two askings because a chat was opened. The page
+/// asks at every opening, a second after the last of them; here somebody who
+/// goes through their chats asks no oftener than this.
+const AT_LEAST: Duration = Duration::from_secs(30);
+/// How long the gateway may take to hear that this account goes.
+const GOODBYE: Duration = Duration::from_secs(1);
+
+/// The number the log knows the accounts kept under `root` by, in the order
+/// they were first opened here: a test run holds two sides at once, and no
+/// id or name goes into the log.
+pub(super) fn number(root: &Path) -> usize {
+    static ROOTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    let mut roots = lock(&ROOTS);
+    if let Some(at) = roots.iter().position(|known| known == root) {
+        return at + 1;
+    }
+    roots.push(root.to_owned());
+    roots.len()
+}
 
 #[derive(Default)]
 pub(super) struct Activity {
     state: Mutex<State>,
     /// Something was asked for that the stream does not know yet.
     asked: Notify,
+    /// The stream has said that this account goes, or cannot.
+    left: Notify,
+}
+
+impl Activity {
+    /// The app closes the account: Instagram is told that it is no longer
+    /// active, when it was told that it is.
+    pub(super) async fn leave(&self) {
+        lock(&self.state).leaving = true;
+        self.asked.notify_one();
+        let gone = async {
+            while lock(&self.state).shown {
+                self.left.notified().await;
+            }
+        };
+        // A little more than the stream itself waits.
+        let _ = tokio::time::timeout(GOODBYE * 3 / 2, gone).await;
+    }
+}
+
+/// Held as long as a stream is open, however it ends: with it goes what it
+/// said of this account.
+struct Open(Arc<Activity>);
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        lock(&self.0.state).shown = false;
+        self.0.left.notify_one();
+    }
 }
 
 #[derive(Default)]
 struct State {
     /// The person has the app in front of them, and is no ghost.
     online: bool,
+    /// Instagram was told that this account is active, over the stream that
+    /// is open.
+    shown: bool,
+    /// The account is being closed: no stream is opened any more.
+    leaving: bool,
     /// Whom the page asked for, by the ids messages know them by.
     watched: HashSet<String>,
+    /// When Instagram was last asked for them; none when it is to be asked
+    /// now.
+    named: Option<Instant>,
     seen: HashMap<String, Seen>,
     /// The account's activity status, once Instagram said.
     setting: Option<Setting>,
@@ -46,7 +103,7 @@ impl State {
     /// Nothing is opened before the page asks for someone or the person is
     /// to be shown, nor while the account's activity status is off.
     fn wanted(&self) -> bool {
-        (self.online || !self.watched.is_empty()) && self.untold().is_none()
+        !self.leaving && (self.online || !self.watched.is_empty()) && self.untold().is_none()
     }
 
     /// Why nothing is told of anybody.
@@ -68,6 +125,16 @@ impl State {
             },
             _ => self.untold().unwrap_or(core::Presence::Hidden),
         }
+    }
+
+    /// A chat was opened with somebody asked for before: they are asked for
+    /// again, unless that was only just done. True when it is to be done.
+    fn ask_again(&mut self) -> bool {
+        let due = self.named.is_some_and(|at| at.elapsed() >= AT_LEAST);
+        if due {
+            self.named = None;
+        }
+        due
     }
 
     /// How many of those asked for `told` names, and how many are active.
@@ -132,9 +199,12 @@ async fn wanted(live: &Weak<Live>) -> bool {
 /// One stream, from its opening to its end: an error when it ended without
 /// a word. None is opened while the account's activity status is off.
 async fn stream(live: &Weak<Live>, client: &Client) -> Result<(), Error> {
-    let Some(activity) = live.upgrade().map(|account| account.activity.clone()) else {
+    let Some(account) = live.upgrade() else {
         return Ok(());
     };
+    let activity = account.activity.clone();
+    let of = number(account.dir.parent().unwrap_or(&account.dir));
+    drop(account);
     // Whether it is off is asked once; the settings say when it changes.
     let known = lock(&activity.state).setting;
     if known.is_none() {
@@ -151,22 +221,31 @@ async fn stream(live: &Weak<Live>, client: &Client) -> Result<(), Error> {
         state.online
     };
     let mut stream = client.presences(online).await?;
-    let mut said = false;
+    let _open = Open(activity.clone());
     let mut watching = HashSet::new();
-    let mut named = Instant::now();
+
     let mut any = false;
     let mut opened = false;
     loop {
         // What is asked for is looked at before each wait: `asked` may have
         // been told of it while this was busy.
-        let (online, watched) = {
+        let (online, said, leaving, watched, due) = {
             let state = lock(&activity.state);
             if state.untold().is_some() {
                 // Turned off meanwhile.
                 return Ok(());
             }
-            (state.online, state.watched.clone())
+            let watched = state.watched.clone();
+            let due = state.named.is_none_or(|at| at.elapsed() > AGAIN);
+            (state.online, state.shown, state.leaving, watched, due)
         };
+        if leaving {
+            if said {
+                let taken = stream.leave(GOODBYE).await?;
+                diag!("side {of}: said to be gone, and the gateway took it: {taken}");
+            }
+            return Ok(());
+        }
         if online && !stream.tells() {
             return Ok(());
         }
@@ -175,20 +254,20 @@ async fn stream(live: &Weak<Live>, client: &Client) -> Result<(), Error> {
             if !opened {
                 opened = true;
                 diag!(
-                    "the activity stream opened, telling of this account: {}",
+                    "side {of}: the activity stream opened, telling of this account: {}",
                     stream.tells()
                 );
             }
             if online != said {
                 stream.say_active(online).await?;
-                diag!("said to be active: {online}");
-                said = online;
+                diag!("side {of}: said to be active: {online}");
+                lock(&activity.state).shown = online;
             }
-            if !watched.is_empty() && (watched != watching || named.elapsed() > AGAIN) {
+            if !watched.is_empty() && (watched != watching || due) {
                 stream.watch(&watched).await?;
-                diag!("{} people are asked for", watched.len());
+                diag!("side {of}: {} people are asked for", watched.len());
                 watching = watched;
-                named = Instant::now();
+                lock(&activity.state).named = Some(Instant::now());
             }
         }
         let came = tokio::select! {
@@ -209,7 +288,7 @@ async fn stream(live: &Weak<Live>, client: &Client) -> Result<(), Error> {
                     let active = told.seen.iter().filter(|seen| seen.active).count();
                     let (named, there) = lock(&activity.state).asked_for(&told);
                     diag!(
-                        "told of {} people, {active} active, the whole list: {}; \
+                        "side {of}: told of {} people, {active} active, the whole list: {}; \
                          of those asked for {named}, {there} active",
                         told.seen.len(),
                         told.all
@@ -307,6 +386,12 @@ impl Live {
         self.activity.asked.notify_one();
     }
 
+    /// As if everybody had been asked for this long ago.
+    #[cfg(test)]
+    pub(super) fn asked_ago(&self, ago: Duration) {
+        lock(&self.activity.state).named = Instant::now().checked_sub(ago);
+    }
+
     fn nobody_active(&self) {
         let mut changed = Vec::new();
         lock(&self.activity.state).seen.retain(|user, seen| {
@@ -368,7 +453,7 @@ impl Accounts {
         }
         let mut state = lock(&live.activity.state);
         let known = state.of(&person);
-        if state.watched.insert(person) {
+        if state.watched.insert(person) || state.ask_again() {
             live.activity.asked.notify_one();
         }
         Ok(known)

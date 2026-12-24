@@ -1,4 +1,3 @@
-@needs:ghost @needs:readReceipts
 Feature: A chat read without a network
   A read chat loses its number on this device at once, network or not. What
   the others and the network are told is another matter: a read mark once
@@ -11,6 +10,7 @@ Feature: A chat read without a network
     And the chat with B shows 1 unread
     And A loses its network
 
+  @needs:ghost @needs:readReceipts
   Scenario: The number goes at once and B is told later
     When A reads the chat with B
     Then the chat with B shows 0 unread within 5 seconds
@@ -19,6 +19,7 @@ Feature: A chat read without a network
     Then B sees "before the tunnel" read within 30 seconds
     And the chat with B shows 0 unread
 
+  @needs:ghost @needs:readReceipts
   Scenario: The number stays away when the read mark was given up
     When A reads the chat with B
     And 20 seconds pass
@@ -29,6 +30,7 @@ Feature: A chat read without a network
     And B sees "before the tunnel" unread
     And the chat with B shows 0 unread
 
+  @needs:ghost @needs:readReceipts
   Scenario: Ghost mode turned on meanwhile tells nobody and the number stays away
     When A reads the chat with B
     And A turns ghost mode on
@@ -41,12 +43,12 @@ Feature: A chat read without a network
 
   Scenario: Only what came since is counted
     When A reads the chat with B
-    And B sends "in the tunnel"
+    Then the chat with B shows 0 unread within 5 seconds
+    When B sends "in the tunnel"
     And A's network comes back
     Then the chat with B shows 1 unread within 30 seconds
-    And B sees "in the tunnel" unread
 
-  @needs:markUnread
+  @needs:readReceipts @needs:markUnread
   Scenario: A chat read without a network can be marked unread
     When A reads the chat with B
     And A marks the chat with B unread

@@ -7,7 +7,11 @@ Feature: Online status of accounts that have it turned off
   A and B do not follow each other. Of such a person Instagram tells only when
   asked, and an app asks again every two and a half minutes, as the website
   does: a change shows here within 170 seconds, and nothing seen sooner says
-  that there was none.
+  that there was none. An account that goes says so as it closes; one whose
+  connection only broke stayed active on Instagram for more than 150 seconds
+  and less than 300 (2026-12-24).
+
+  The log's "side 1" is A and "side 2" is B.
 
   Background:
     Given A has a chat with B

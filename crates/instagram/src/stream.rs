@@ -98,6 +98,8 @@ pub(crate) enum Came {
 pub(crate) struct Stream {
     link: Link,
     amended: i64,
+    /// The newest change the gateway said it took, by its number.
+    taken: Option<i64>,
     /// The gateway said that it began.
     pub started: bool,
 }
@@ -136,6 +138,7 @@ impl Stream {
         Ok(Self {
             link,
             amended: 0,
+            taken: None,
             started: false,
         })
     }
@@ -149,6 +152,19 @@ impl Stream {
         self.amended += 1;
         let message = Struct(vec![(3, Value::Struct(amend))]);
         self.link.send(&[data(0, false, &message)]).await
+    }
+
+    /// Waits until the gateway took the last change, or `patience` is over;
+    /// what comes meanwhile is of no use any more.
+    pub async fn taken(&mut self, patience: Duration) -> bool {
+        let wait = async {
+            while self.taken < Some(self.amended - 1) {
+                let came = self.receive().await.ok()?;
+                self.take(came).await.ok()??;
+            }
+            Some(())
+        };
+        matches!(tokio::time::timeout(patience, wait).await, Ok(Some(())))
     }
 
     /// Waits for what comes next. Nothing is lost when this is given up.
@@ -183,9 +199,10 @@ impl Stream {
                     if ack_wanted {
                         self.link.send(&[Frame::Ack { stream, seq }]).await?;
                     }
-                    let (started, data) = read(&payload)?;
-                    self.started |= started;
-                    told.extend(data);
+                    let read = read(&payload)?;
+                    self.started |= read.started;
+                    self.taken = self.taken.max(read.taken);
+                    told.extend(read.data);
                 }
                 Frame::Other { kind: 4, .. } => return Err(refused()),
                 // The gateway ends the stream, or asks to come again.
@@ -199,12 +216,20 @@ impl Stream {
     }
 }
 
-/// Whether a message of a stream says that it began, and the data in it;
-/// an error when it says that it ended.
-fn read(payload: &[u8]) -> Result<(bool, Vec<Vec<u8>>), Error> {
+/// What a message of a stream says.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Read {
+    /// The stream began.
+    started: bool,
+    /// The change it answers.
+    taken: Option<i64>,
+    data: Vec<Vec<u8>>,
+}
+
+/// An error when it says that the stream ended.
+fn read(payload: &[u8]) -> Result<Read, Error> {
     let message = Struct::decode(payload)?;
-    let mut started = false;
-    let mut told = Vec::new();
+    let mut read = Read::default();
     for delta in message
         .inner(5)
         .map(|response| response.list(2))
@@ -220,12 +245,13 @@ fn read(payload: &[u8]) -> Result<(bool, Vec<Vec<u8>>), Error> {
                 ended.int(1).unwrap_or_default()
             )));
         }
-        started |= delta.int(1) == Some(STARTED);
+        read.started |= delta.int(1) == Some(STARTED);
+        read.taken = read.taken.max(delta.inner(6).and_then(|ack| ack.int(1)));
         if let Some(data) = delta.inner(4).and_then(|data| data.bytes(1)) {
-            told.push(data.to_vec());
+            read.data.push(data.to_vec());
         }
     }
-    Ok((started, told))
+    Ok(read)
 }
 
 /// A message of a stream with this in it, as the gateway sends it.
@@ -245,7 +271,12 @@ mod tests {
 
     #[test]
     fn a_message_is_read_and_a_stream_that_ends_says_so() {
-        assert_eq!(read(&message("{}")).unwrap(), (true, vec![b"{}".to_vec()]));
+        let began = Read {
+            started: true,
+            taken: None,
+            data: vec![b"{}".to_vec()],
+        };
+        assert_eq!(read(&message("{}")).unwrap(), began);
         let ended = Struct(vec![
             (1, Value::Int(50)),
             (2, Value::Bytes(b"gone".to_vec())),

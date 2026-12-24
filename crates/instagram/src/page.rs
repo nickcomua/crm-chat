@@ -1197,6 +1197,7 @@ impl Live {
     async fn stop(&self) {
         let pump = lock(&self.pump).take();
         if let Some(pump) = pump {
+            self.activity.leave().await;
             pump.abort();
             let _ = pump.await;
         }
@@ -1723,8 +1724,10 @@ impl Accounts {
     /// The accounts under `root`; none is opened until `restore` or a
     /// login.
     pub fn new(root: impl Into<PathBuf>) -> Self {
+        let root = root.into();
+        presence::number(&root);
         Self {
-            root: root.into(),
+            root,
             open: tokio::sync::Mutex::new(HashMap::new()),
             opener: Arc::new(connect),
             adopting: tokio::sync::Mutex::new(()),

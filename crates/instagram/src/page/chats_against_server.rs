@@ -486,6 +486,71 @@ async fn who_is_active_shows_and_this_account_only_when_it_is() {
     over(root, accounts).await;
 }
 
+/// Of people outside one's own list Instagram tells only when asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn opening_a_chat_asks_for_its_person_again_but_not_at_once() {
+    let (root, server, accounts) = with_a_group().await;
+    let open = async || accounts.presence("acc", "acc:1001").await.unwrap();
+    open().await;
+    let mut asked = Vec::new();
+    until("the person is asked for", async || {
+        asked.extend(server.activity());
+        asked.len() == 2
+    })
+    .await;
+    let live = accounts.live("acc").await.unwrap();
+    let quiet = std::time::Duration::from_millis(300);
+    // Asked for a moment ago, however often the chat is opened.
+    for ago in [0, 25] {
+        live.asked_ago(std::time::Duration::from_secs(ago));
+        open().await;
+        open().await;
+        tokio::time::sleep(quiet).await;
+        assert_eq!(server.activity(), [json!(null); 0]);
+    }
+    live.asked_ago(std::time::Duration::from_secs(31));
+    open().await;
+    open().await;
+    tokio::time::sleep(quiet).await;
+    assert_eq!(server.activity(), [asked[1].clone()], "once");
+    over(root, accounts).await;
+}
+
+/// A socket that is only dropped leaves the account active on Instagram for
+/// minutes.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_that_is_closed_says_first_that_it_goes() {
+    let (root, server, accounts) = with_a_group().await;
+    accounts.set_online("acc", true).await.unwrap();
+    let mut said = Vec::new();
+    until("it shows as active", async || {
+        said.extend(server.activity());
+        said.len() == 2
+    })
+    .await;
+    accounts.close().await;
+    let [gone] = server.activity().try_into().unwrap();
+    let gone = &gone["payload"]["presenceReportingAmendment"]["reportingArguments"];
+    assert_eq!(gone["availability"], 2);
+    assert_eq!(gone["foregrounded"], false);
+
+    // One that did not show as active has nothing to say, nor to wait for.
+    accounts.restore().await.unwrap();
+    ready(&accounts).await;
+    accounts.presence("acc", "acc:1001").await.unwrap();
+    until("the person is asked for", async || {
+        !server.activity().is_empty()
+    })
+    .await;
+    server.activity();
+    let since = std::time::Instant::now();
+    over(root, accounts).await;
+    assert!(since.elapsed() < std::time::Duration::from_secs(1));
+    let said = server.activity();
+    let reports = |said: &serde_json::Value| said.to_string().contains("presenceReporting");
+    assert!(!said.iter().any(reports), "{said:?}");
+}
+
 /// The list an earlier version kept has no `interop` ids, and what changes
 /// since brings none: nobody was asked for in its chats.
 #[tokio::test(flavor = "multi_thread")]
