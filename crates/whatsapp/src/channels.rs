@@ -25,7 +25,9 @@ use whatsapp_rust::wacore::iq::mex_operations::fetch_newsletter_directory_search
 use whatsapp_rust::wacore::types::events::NewsletterLiveUpdate;
 use whatsapp_rust::wacore::types::message::EditAttribute;
 use whatsapp_rust::waproto::whatsapp as wa;
-use whatsapp_rust::{NewsletterError, NewsletterMessage, NewsletterMetadata, NewsletterRole};
+use whatsapp_rust::{
+    NewsletterError, NewsletterMessage, NewsletterMetadata, NewsletterRole, NewsletterState,
+};
 
 use crate::live::{self, chat_update};
 use crate::model::Receipt;
@@ -287,6 +289,18 @@ fn changed(
         text,
         entities,
     }))
+}
+
+/// Why a channel WhatsApp still names has nothing to open: a deleted one
+/// keeps its name and its link.
+fn why_closed(state: &NewsletterState) -> Option<&'static str> {
+    match state {
+        NewsletterState::Suspended => Some("WhatsApp has suspended this channel."),
+        NewsletterState::Other(state) if state.eq_ignore_ascii_case("deleted") => {
+            Some("This channel was deleted.")
+        }
+        _ => None,
+    }
 }
 
 /// A post was taken down: one's own goes, another's stays marked deleted.
@@ -1185,6 +1199,11 @@ impl Accounts {
             }
             Err(error) => return Err(error.to_string()),
         };
+        if let Some(reason) = why_closed(&channel.state) {
+            return Ok(Some(LinkTarget::Notice {
+                reason: reason.into(),
+            }));
+        }
         let place = place_of(channel.role.as_ref());
         let opened = async {
             let chat_id = whatsapp.keep_channel(&channel, place)?;
@@ -1388,13 +1407,23 @@ mod tests {
     }
 
     #[test]
+    fn a_deleted_channel_opens_nothing() {
+        let deleted = NewsletterState::Other("DELETED".to_owned());
+        assert_eq!(why_closed(&deleted), Some("This channel was deleted."));
+        assert!(why_closed(&NewsletterState::Suspended).is_some());
+        assert_eq!(why_closed(&NewsletterState::Active), None);
+        let new = NewsletterState::Other("QUIET".to_owned());
+        assert_eq!(why_closed(&new), None);
+    }
+
+    #[test]
     fn a_channel_looked_into_is_in_no_list() {
         let channel = NewsletterMetadata::builder()
             .jid(ids::parse(CHAT).unwrap())
             .name("News".to_owned())
             .subscriber_count(9)
             .verification(whatsapp_rust::NewsletterVerification::Unverified)
-            .state(whatsapp_rust::NewsletterState::Active)
+            .state(NewsletterState::Active)
             .build();
         Store::memory()
             .write(|db| {
