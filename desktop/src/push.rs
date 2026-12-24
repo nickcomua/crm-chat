@@ -29,7 +29,14 @@ mod android {
     }
 
     fn root(data_dir: &str) -> PathBuf {
+        speaks(data_dir);
         PathBuf::from(data_dir).join("tdlib")
+    }
+
+    /// The language kept for what is said here: a push may have started the
+    /// app without its page.
+    fn speaks(data_dir: &str) {
+        crate::language::start(std::path::Path::new(data_dir));
     }
 
     /// Where ghost mode is on, as the page last said.
@@ -40,7 +47,10 @@ mod android {
     /// `{"error": …}` or `{"groups": [NoticeGroup…]}`, as JSON.
     fn groups(outcome: Result<Vec<crm_chat_telegram::NoticeGroup>, String>) -> String {
         match outcome {
-            Ok(groups) => json!({ "groups": groups }).to_string(),
+            Ok(mut groups) => {
+                crate::language::told(&mut groups);
+                json!({ "groups": groups }).to_string()
+            }
             Err(error) => json!({ "error": error }).to_string(),
         }
     }
@@ -178,7 +188,10 @@ mod android {
             })
         });
         let out = match outcome {
-            Ok((account, groups)) => json!({ "account": account, "groups": groups }).to_string(),
+            Ok((account, mut groups)) => {
+                crate::language::told(&mut groups);
+                json!({ "account": account, "groups": groups }).to_string()
+            }
             Err(error) => json!({ "error": error }).to_string(),
         };
         answer(&mut env, out)
@@ -270,6 +283,7 @@ mod android {
         data_dir: &str,
         network: &str,
     ) -> Option<std::sync::Arc<dyn crm_chat_network::Network>> {
+        speaks(data_dir);
         crate::dispatch::registry_at(std::path::Path::new(data_dir))
             .get(network)
             .cloned()
@@ -368,7 +382,10 @@ mod android {
             None => Err(unknown(&network)),
         };
         let out = match outcome {
-            Ok(unread) => json!(unread).to_string(),
+            Ok(mut unread) => {
+                crate::language::told(&mut unread.groups);
+                json!(unread).to_string()
+            }
             Err(error) => json!({ "error": error }).to_string(),
         };
         answer(&mut env, out)

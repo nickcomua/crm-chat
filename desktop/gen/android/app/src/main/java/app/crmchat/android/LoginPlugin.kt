@@ -2,6 +2,7 @@ package app.crmchat.android
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Context
 import android.net.Uri
 import android.util.Log
 import android.util.TypedValue
@@ -82,7 +83,7 @@ class AskArgs {
  * deleted at the next start.
  */
 @TauriPlugin
-class LoginPlugin(activity: Activity) : Plugin(activity) {
+class LoginPlugin(private val host: Activity) : Plugin(host) {
   private class Login(
     val owner: AppCompatActivity,
     val dialog: ComponentDialog,
@@ -115,11 +116,13 @@ class LoginPlugin(activity: Activity) : Plugin(activity) {
     }
     val owner = PluginManager.activity
     if (owner == null || owner.isFinishing || owner.isDestroyed) {
-      invoke.reject("The app is not on screen.")
+      invoke.reject(Words.say(host, "The app is not on screen."))
       return
     }
     if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-      invoke.reject("Update Android System WebView (or Chrome) in the Play Store to log in here.")
+      invoke.reject(
+        Words.say(owner, "Update Android System WebView (or Chrome) in the Play Store to log in here."),
+      )
       return
     }
     show(owner, args)
@@ -225,7 +228,7 @@ class LoginPlugin(activity: Activity) : Plugin(activity) {
           if (request.isForMainFrame) allows(request.url, args.sites) else frames(request.url)
         if (!loads) {
           refused(request.url)
-          if (request.isForMainFrame) site.text = notHere(request.url)
+          if (request.isForMainFrame) site.text = notHere(site.context, request.url)
         }
         return !loads
       }
@@ -235,7 +238,7 @@ class LoginPlugin(activity: Activity) : Plugin(activity) {
         val uri = Uri.parse(url)
         if (!allows(uri, args.sites)) {
           refused(uri)
-          site.text = notHere(uri)
+          site.text = notHere(site.context, uri)
           view.stopLoading()
           return
         }
@@ -300,7 +303,7 @@ class LoginPlugin(activity: Activity) : Plugin(activity) {
     fun dp(value: Int) = (value * context.resources.displayMetrics.density).toInt()
     val close = TextView(context).apply {
       text = "✕"
-      contentDescription = "Cancel"
+      contentDescription = Words.say(context, "Cancel")
       gravity = Gravity.CENTER
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
       isClickable = true
@@ -386,7 +389,9 @@ class LoginPlugin(activity: Activity) : Plugin(activity) {
     }
 
     /** What the header says when a page is not the network's, so that a button which does nothing is explained. */
-    fun notHere(url: Uri) = "${url.host ?: "That page"} cannot be opened here"
+    fun notHere(context: Context, url: Uri): String =
+      url.host?.let { Words.say(context, "{} cannot be opened here").replace("{}", it) }
+        ?: Words.say(context, "That page cannot be opened here")
 
     /** Logs a page the window did not go to: its site only. */
     fun refused(url: Uri) {

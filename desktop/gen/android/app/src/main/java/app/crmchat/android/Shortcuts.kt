@@ -16,7 +16,7 @@ object Shortcuts {
    * home screen takes none.
    */
   fun add(context: Context, chat: String, title: String, picture: String): Boolean {
-    val label = title.ifBlank { "Chat" }
+    val label = title.ifBlank { Words.say(context, "Chat") }
     val shortcut =
       ShortcutInfoCompat.Builder(context, "chat:$chat")
         .setShortLabel(label.take(30))

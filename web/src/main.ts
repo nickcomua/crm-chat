@@ -113,7 +113,7 @@ import { moonIcon, sunIcon } from './icons'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
 import { KeptLanguage } from './languageSchema'
-import { languageUpdates } from './languages'
+import { languageSubscriptions, languageUpdates } from './languages'
 import * as Later from './later'
 import { readSnoozes } from './laterClient'
 import { LaterState, initialLater } from './laterState'
@@ -8873,6 +8873,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...lookSubscriptions(model),
     ...Export.exportSubscriptions(model),
     ...Lock.appLockSubscriptions(model),
+    ...languageSubscriptions(model),
     ...backgroundDownloads(model),
     ...firstLoadPopup(model),
     ...Later.laterSubscriptions(model),

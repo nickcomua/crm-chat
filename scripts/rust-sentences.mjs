@@ -103,3 +103,33 @@ if (process.argv.includes('--new')) {
   }
   console.log(`${known.size} sentences of Rust have their words.`)
 }
+
+/**
+ * Notifications are also made without the page, so Rust and Kotlin keep the
+ * few words of theirs themselves. They say the same as the page does.
+ */
+const page = new Map([
+  ...words.flatMap(Object.entries),
+  ...[...Object.values(patterns.lines)].flatMap(group =>
+    Object.entries(group).map(([key, { you, they }]) => [key, `${you}|${they}`]),
+  ),
+])
+const own = [
+  [
+    'desktop/src/language/uk.rs',
+    /\(\s*("(?:\\.|[^"\\])*"),\s*("(?:\\.|[^"\\])*"),?\s*(?:("(?:\\.|[^"\\])*"),?\s*)?\)/g,
+  ],
+]
+for (const [file, pairs] of own) {
+  const table = [...fs.readFileSync(file, 'utf8').matchAll(pairs)]
+  const other = table
+    .map(([, ...all]) => all.filter(Boolean).map(said))
+    .filter(
+      ([key, ...told]) => page.has(key) && page.get(key) !== told.join('|'),
+    )
+  for (const [key] of other) {
+    console.error(`${file} says it in another way than the page: ${key}`)
+    process.exitCode = 1
+  }
+  console.log(`${file}: ${table.length} words.`)
+}

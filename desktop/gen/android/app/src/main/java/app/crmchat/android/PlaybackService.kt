@@ -126,7 +126,7 @@ class PlaybackService : Service() {
   private fun notification(session: MediaSession, playing: Playing): Notification {
     val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       getSystemService(NotificationManager::class.java).createNotificationChannel(
-        NotificationChannel(CHANNEL, "Playback", NotificationManager.IMPORTANCE_LOW),
+        NotificationChannel(CHANNEL, Words.say(this, "Playback"), NotificationManager.IMPORTANCE_LOW),
       )
       Notification.Builder(this, CHANNEL)
     } else {
@@ -135,17 +135,17 @@ class PlaybackService : Service() {
     }
     val buttons = buildList {
       if (playing.previous) {
-        add(action(android.R.drawable.ic_media_previous, "Previous", "previous"))
+        add(action(android.R.drawable.ic_media_previous, Words.say(this, "Previous"), "previous"))
       }
       add(
         if (playing.playing) {
-          action(android.R.drawable.ic_media_pause, "Pause", "pause")
+          action(android.R.drawable.ic_media_pause, Words.say(this, "Pause"), "pause")
         } else {
-          action(android.R.drawable.ic_media_play, "Play", "play")
+          action(android.R.drawable.ic_media_play, Words.say(this, "Play"), "play")
         },
       )
       if (playing.next) {
-        add(action(android.R.drawable.ic_media_next, "Next", "next"))
+        add(action(android.R.drawable.ic_media_next, Words.say(this, "Next"), "next"))
       }
     }
     buttons.forEach { builder.addAction(it) }

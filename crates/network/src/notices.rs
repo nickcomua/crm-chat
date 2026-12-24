@@ -59,6 +59,7 @@ pub fn group(account: &str, chat: &ChatPreview, messages: &[Message]) -> NoticeG
                 .map(|sender| sender.name.clone())
                 .unwrap_or_default(),
             text: text_of(message),
+            label: message.label || message.text.trim().is_empty(),
             silent: false,
         })
         .collect::<Vec<_>>();
@@ -73,6 +74,7 @@ pub fn group(account: &str, chat: &ChatPreview, messages: &[Message]) -> NoticeG
             } else {
                 chat.text.clone()
             },
+            label: chat.label || chat.text.trim().is_empty(),
             silent: false,
         });
     }

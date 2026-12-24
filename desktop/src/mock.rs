@@ -233,8 +233,7 @@ pub(crate) fn notified(chat_id: &str, title: &str, line: &str) {
 pub(crate) fn words_hidden() {
     notices(|notices| {
         for (chat, title, text) in &mut notices.up {
-            let (bare, line) = crate::app_lock::bare(chat);
-            (*title, *text) = (bare.into(), line.into());
+            (*title, *text) = crate::app_lock::bare(chat);
         }
     });
 }

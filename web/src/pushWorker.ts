@@ -13,7 +13,8 @@ import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
 
-import { BARE_BODY, BARE_TITLE, hidesWords, keptLockState } from './lockNotices'
+import { newMessage } from './languageKept'
+import { BARE_TITLE, hidesWords, keptLockState } from './lockNotices'
 import {
   NOTIFIED_PARAM,
   NoticeData,
@@ -109,7 +110,7 @@ const onPush = async (event: PushEvent): Promise<void> => {
   const data: NoticeData = { account, chatId: action.chatId }
   const bare = hidesWords(await keptLockState(), windows.length)
   await worker.registration.showNotification(bare ? BARE_TITLE : action.title, {
-    body: bare ? BARE_BODY : action.body,
+    body: bare || action.body === '' ? await newMessage() : action.body,
     tag: action.tag,
     silent: action.silent,
     data,

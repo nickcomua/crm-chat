@@ -27,8 +27,6 @@ object Notices {
   const val STAY_CHANNEL = "connected"
   private const val REMINDERS_CHANNEL = "reminders"
 
-  private const val BARE = "New message"
-
   /** At most this many messages in a notification (as desktop/src/notices.rs). */
   private const val SHOWN = 5
 
@@ -41,16 +39,24 @@ object Notices {
     }
     val manager = context.getSystemService(NotificationManager::class.java)
     manager.createNotificationChannel(
-      NotificationChannel(CHANNEL, "Messages", NotificationManager.IMPORTANCE_HIGH),
+      NotificationChannel(CHANNEL, Words.say(context, "Messages"), NotificationManager.IMPORTANCE_HIGH),
     )
     manager.createNotificationChannel(
-      NotificationChannel(REMINDERS_CHANNEL, "Reminders", NotificationManager.IMPORTANCE_HIGH),
+      NotificationChannel(REMINDERS_CHANNEL, Words.say(context, "Reminders"), NotificationManager.IMPORTANCE_HIGH),
     )
     manager.createNotificationChannel(
-      NotificationChannel(STAY_CHANNEL, "Connected in the background", NotificationManager.IMPORTANCE_MIN),
+      NotificationChannel(
+        STAY_CHANNEL,
+        Words.say(context, "Connected in the background"),
+        NotificationManager.IMPORTANCE_MIN,
+      ),
     )
     manager.createNotificationChannel(
-      NotificationChannel(WORK_CHANNEL, "Checking for messages", NotificationManager.IMPORTANCE_MIN),
+      NotificationChannel(
+        WORK_CHANNEL,
+        Words.say(context, "Checking for messages"),
+        NotificationManager.IMPORTANCE_MIN,
+      ),
     )
   }
 
@@ -132,7 +138,7 @@ object Notices {
     }
     val title = group.optString("title")
     val isGroup = group.optBoolean("isGroup")
-    val me = Person.Builder().setName("You").build()
+    val me = Person.Builder().setName(Words.say(context, "You")).build()
     val style = NotificationCompat.MessagingStyle(me)
       .setGroupConversation(isGroup)
     if (isGroup) {
@@ -166,16 +172,16 @@ object Notices {
     val request = key(account, id).hashCode()
     val reply = NotificationCompat.Action.Builder(
       0,
-      "Reply",
+      Words.say(context, "Reply"),
       PushWork.replyIntent(context, account, id, group.optString("chatId"), request),
     )
-      .addRemoteInput(RemoteInput.Builder(PushWork.REPLY_KEY).setLabel("Message").build())
+      .addRemoteInput(RemoteInput.Builder(PushWork.REPLY_KEY).setLabel(Words.say(context, "Message")).build())
       .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
       .setShowsUserInterface(false)
       .build()
     val read = NotificationCompat.Action.Builder(
       0,
-      "Mark read",
+      Words.say(context, "Mark read"),
       PushWork.readIntent(context, account, id, group.optString("chatId"), request),
     )
       .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
@@ -208,7 +214,7 @@ object Notices {
   private fun bare(context: Context, reminder: Boolean, opens: PendingIntent?, silent: Boolean): Notification =
     NotificationCompat.Builder(context, if (reminder) REMINDERS_CHANNEL else CHANNEL)
       .setSmallIcon(R.drawable.ic_notification)
-      .setContentTitle(if (reminder) "Reminder" else BARE)
+      .setContentTitle(Words.say(context, if (reminder) "Reminder" else "New message"))
       .setCategory(if (reminder) NotificationCompat.CATEGORY_REMINDER else NotificationCompat.CATEGORY_MESSAGE)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setContentIntent(opens)

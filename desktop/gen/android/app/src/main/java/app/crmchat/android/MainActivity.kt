@@ -129,10 +129,13 @@ class MainActivity : TauriActivity() {
    */
   private fun sayNoDistributor() {
     AlertDialog.Builder(this)
-      .setTitle("No notifications yet")
+      .setTitle(Words.say(this, "No notifications yet"))
       .setMessage(
-        "New messages show as notifications through a UnifiedPush app, such as " +
-          "Sunup. Install one, then open this app again.",
+        Words.say(
+          this,
+          "New messages show as notifications through a UnifiedPush app, such as " +
+            "Sunup. Install one, then open this app again.",
+        ),
       )
       .setPositiveButton("OK", null)
       .show()
