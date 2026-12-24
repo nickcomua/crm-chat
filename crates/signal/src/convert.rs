@@ -131,6 +131,7 @@ pub enum Fact {
         thread: Thread,
         who: Uuid,
         time: u64,
+        version: u32,
     },
     Call(Call),
     /// Someone is in the group's call `era`.
@@ -340,11 +341,12 @@ pub fn data_facts(
                 time,
             }];
         }
-        Some(_) => {
+        Some(version) => {
             return vec![Fact::Regrouped {
                 thread,
                 who: author,
                 time,
+                version,
             }]
         }
         None => {}
