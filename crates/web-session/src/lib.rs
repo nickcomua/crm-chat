@@ -4,7 +4,9 @@
 //! ([`Session`]), and requests as the browser that logged in ([`Browser`]).
 
 mod browser;
+mod keeper;
 mod session;
 
 pub use browser::{Ask, Browser};
+pub use keeper::Keeper;
 pub use session::{now, Session, FILE};

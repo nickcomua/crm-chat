@@ -1570,4 +1570,71 @@ mod tests {
         assert_eq!(unpack_waveform(&packed), [1, 31, 0]);
         assert!(unpack_waveform("").is_empty());
     }
+
+    /// Account `a`, connected, taken out of its accounts with `task` as what
+    /// it runs.
+    async fn running(root: &Path, task: JoinHandle<()>) -> Arc<Live> {
+        crate::fake::Server::save(root, "a");
+        let accounts = crate::fake::Server::default().accounts(root);
+        accounts.restore().await.unwrap();
+        let mut live = lock(&accounts.live).remove("a").unwrap();
+        let place = Arc::get_mut(&mut live).expect("no one else has it");
+        std::mem::replace(&mut place.task, task).abort();
+        live
+    }
+
+    fn root() -> PathBuf {
+        std::env::temp_dir().join(format!("crm-chat-stop-{}", files::random_hex(8)))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stopping_waits_for_what_the_account_was_doing() {
+        /// Says that the task is over.
+        struct Over(Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for Over {
+            fn drop(&mut self) {
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let root = root();
+        let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let end = Over(over.clone());
+        let task = tokio::spawn(async move {
+            let _end = end;
+            std::future::pending::<()>().await;
+        });
+        let live = running(&root, task).await;
+        assert!(!over.load(std::sync::atomic::Ordering::SeqCst));
+        let began = tokio::time::Instant::now();
+        Accounts::<crate::fake::Fake>::stop(&live).await;
+        assert!(over.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(began.elapsed() < CLOSE_WAIT, "no longer than it takes");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stopping_gives_up_on_what_does_not_end() {
+        let root = root();
+        // On a thread of its own, in the middle of something that no abort
+        // reaches.
+        let busy = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .build()
+            .unwrap();
+        let (began, wait_began) = std::sync::mpsc::channel();
+        let (end, wait_end) = std::sync::mpsc::channel::<()>();
+        let task = busy.spawn(async move {
+            began.send(()).unwrap();
+            let _ = wait_end.recv();
+        });
+        wait_began.recv().unwrap();
+        let live = running(&root, task).await;
+        let asked = tokio::time::Instant::now();
+        Accounts::<crate::fake::Fake>::stop(&live).await;
+        assert!(!live.task.is_finished());
+        assert!((CLOSE_WAIT..CLOSE_WAIT * 2).contains(&asked.elapsed()));
+        end.send(()).unwrap();
+        busy.shutdown_background();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

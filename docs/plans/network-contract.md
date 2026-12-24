@@ -435,6 +435,22 @@ below is what the client can send, not what the network was seen to take.
 A wrong "no" hides emoji a person could send; a wrong "yes" ends in an error
 as the reaction is given.
 
+### Late writes and a removed account
+
+What ends after its account was removed, or after a new login moved in,
+changes no file and does not bring the folder back: files are written through
+`crates/network/src/whole.rs`, and folders in an account are made with its
+`make_inside`. Telegram, WhatsApp, Instagram, Messenger, TikTok,
+Google Chat, Google Messages, `account-kit` and `web-session` each have a
+test that was seen to fail without this; Discord is not covered here. These
+places have the same guard, no own test:
+
+- Telegram: `backfill.rs`, `kept.rs`, the upload copy in `linked.rs`, and
+  the shown messages and the record of edits and deletions in `history.rs`.
+- Instagram: `keep_page` after `retire`, and the calls of `retire_client`.
+- Uploads and link media in Instagram, uploads in Messenger, WhatsApp and
+  `account-kit`.
+
 ### Peer
 
 `Peer` covers what a scenario step can make the other side do and what it
