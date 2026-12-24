@@ -877,8 +877,7 @@ export const uiOnly = [
   }],
   [/^the chat with B is still open beside the list$/u, async w => stays(2_000, async () => (await w.openTitle()) === w.titleOf(B_ROW), 'the chat stays open')],
   [/^A opens the chat with B with the Enter key$/u, async w => {
-    const index = await w.rowIndex(B_ROW)
-    await w.page.evaluate(at => document.querySelectorAll('.chat-row')[at]?.focus(), index)
+    await (await w.rowAt(B_ROW)).evaluate(row => row.focus())
     if (!(await w.page.evaluate(() => document.activeElement?.matches('.chat-row')))) throw new Error('a chat row takes no focus')
     await w.page.press('Enter')
   }],

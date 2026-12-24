@@ -515,7 +515,7 @@ export const roomUiSteps = [
     'A chooses {chat} and {chat}',
     async (w, a) => {
       await menu(w, 'Choose chats')
-      for (const at of [0, 1]) await w.page.locator('.chat-row').nth(await w.rowIndex(a.chat(at))).click()
+      for (const at of [0, 1]) await w.clickRow(a.chat(at))
       await chosenBar(w).getByText('2 chosen', { exact: true }).waitFor({ timeout: DEFAULT })
     },
   ],
