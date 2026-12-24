@@ -5,17 +5,18 @@
 //! ```text
 //! cargo run -p crm-chat-integration-networks --example channel_once -- NETWORK make FILE
 //! cargo run -p crm-chat-integration-networks --example channel_once -- NETWORK delete FILE
+//! cargo run -p crm-chat-integration-networks --example channel_once -- NETWORK look FILE
 //! ```
 //!
 //! `make` writes the channel into `FILE`, as `network-half.json` has it, at
 //! once: a channel that is in the file is there to be deleted. `delete`
-//! deletes it and looks for it on B and on A. It is made once; a network
-//! that says no is not asked again.
+//! deletes it and looks for it on B and on A; `look` only looks for it on A.
+//! It is made once; a network that says no is not asked again.
 
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
-use crm_chat_core::SendOptions;
+use crm_chat_core::{LinkTarget, SendOptions};
 use crm_chat_integration_networks::config::{default_root, Config};
 use crm_chat_integration_networks::text::Nonce;
 use crm_chat_integration_networks::world::{ready, CONNECT};
@@ -38,11 +39,12 @@ async fn main() -> Result<()> {
     let done = match command.as_str() {
         "make" => make(b.as_ref(), file).await,
         "delete" => delete(b.as_ref(), file).await,
-        other => Err(anyhow!("make or delete, not {other}")),
+        "look" => Ok(()),
+        other => Err(anyhow!("make, look or delete, not {other}")),
     };
     b.close().await;
     done?;
-    if command == "delete" {
+    if command != "make" {
         let channel = kept(file)?;
         let a = (entry.open)(dir.join(&config.accounts.a)).await?;
         let there = listed(a.as_ref(), &channel).await;
@@ -85,6 +87,10 @@ async fn opens(net: &dyn Network, file: &str) -> Result<bool> {
     let id = online(net).await?;
     let joining = net.joining().ok_or_else(|| anyhow!("no join"))?;
     Ok(match joining.open_link(&id, link).await {
+        Ok(LinkTarget::Notice { reason }) => {
+            println!("A is told: {reason}");
+            false
+        }
         Ok(_) => true,
         Err(error) => {
             println!("A is told: {error}");
@@ -113,7 +119,10 @@ async fn make(b: &dyn Network, file: &str) -> Result<()> {
     b.send_message(&id, &made.id, text, None, &SendOptions::default())
         .await?;
     println!("one post is in it");
-    let details = b.details().ok_or_else(|| anyhow!("no message details"))?;
+    let Some(details) = b.details() else {
+        println!("the network tells no post's link");
+        return Ok(());
+    };
     // A message just sent has its server id a moment later.
     for _ in 0..20 {
         tokio::time::sleep(Duration::from_secs(1)).await;

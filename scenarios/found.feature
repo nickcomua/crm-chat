@@ -69,7 +69,7 @@ Feature: What A finds again, and sets for itself
     When A starts the thread "Side talk" in the topic "Test topic" of the forum "Test forum" with "first words"
     Then the forum "Test forum" has the thread "Side talk"
 
-  @needs:invites
+  @needs:invites @needs:forums
   Scenario: B's invite says where it leads
     Given A and B are in the forum "Test forum"
     When A opens B's invite to the forum "Test forum"

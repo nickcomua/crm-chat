@@ -328,6 +328,37 @@ pub async fn b_reads_description(w: &mut World, a: Args) -> Result<()> {
     })
 }
 
+// The grey lines of a group.
+
+/// What A did is told in A's chat, and in B's. A name the words cannot know
+/// is "…" in them.
+pub async fn tells(w: &mut World, a: Args, both: bool) -> Result<()> {
+    let (chat, words) = (group(&a, 0), a.text(1));
+    let (start, end) = words.split_once('…').unwrap_or((words, ""));
+    let line_in = |page: &[Message], own: bool| -> Result<()> {
+        let lines = page.iter().filter(|message| message.service.is_some());
+        let lines: Vec<_> = lines.map(|line| (line.outgoing, &line.text)).collect();
+        let told = lines.iter().any(|(outgoing, text)| {
+            *outgoing == own
+                && text.starts_with("You ") == own
+                && text.contains(start)
+                && text.ends_with(end)
+        });
+        ensure!(told, "no line says {words:?}, only {lines:?}");
+        Ok(())
+    };
+    eventually!(HEARD, {
+        let id = w.a_chat(&chat).await?;
+        line_in(&w.history(&id).await?, true).context("A's chat")
+    })?;
+    if both {
+        eventually!(HEARD, {
+            line_in(&w.b_messages(&chat).await?, false).context("B's chat")
+        })?;
+    }
+    Ok(())
+}
+
 // Restricting and banning.
 
 pub async fn silences(w: &mut World, a: Args) -> Result<()> {
@@ -405,7 +436,10 @@ pub async fn b_cannot_write(w: &mut World, a: Args) -> Result<()> {
         .network
         .send_message(&b.id, &id, &w.tag("refused"), None, &SendOptions::default())
         .await;
-    ensure!(sent.is_err(), "the network took a message all the same");
+    ensure!(
+        super::rights::refused(sent),
+        "the network took a message all the same"
+    );
     Ok(())
 }
 
@@ -554,4 +588,41 @@ pub async fn has_icon(w: &mut World, a: Args) -> Result<()> {
         );
         Ok(())
     })
+}
+
+// A public channel of B's.
+
+/// Its chat and newest post, as an account has them.
+async fn newest_post(w: &World, at_b: bool, alias: &str) -> Result<(String, Message)> {
+    let (network, id, chat) = if at_b {
+        let chat = w.b_chat(&ChatRef::Channel(alias.to_owned())).await?;
+        (&w.b_other.network, &w.b_other.id, chat)
+    } else {
+        (&w.a, &w.aid, super::a::channel_id(w, alias).await?)
+    };
+    let posts = network.messages(id, &chat, None).await?;
+    let newest = posts.into_iter().rev().find(|post| post.service.is_none());
+    Ok((chat, newest.context("the channel has no posts")?))
+}
+
+pub async fn reacts_to_post(w: &mut World, a: Args) -> Result<()> {
+    let (chat, post) = newest_post(w, false, a.text(0)).await?;
+    w.a.react(&w.aid, &chat, &post.id, a.text(1), true).await?;
+    Ok(())
+}
+
+/// Who reacted in a channel is told to nobody: B sees the count alone.
+pub async fn post_has_reaction(w: &mut World, a: Args) -> Result<()> {
+    for at_b in [false, true] {
+        eventually!(HEARD, {
+            let (_, post) = newest_post(w, at_b, a.text(0)).await?;
+            let there = post
+                .reactions
+                .iter()
+                .any(|one| one.emoji == a.text(1) && one.count > 0);
+            ensure!(there, "it has {:?} (at B: {at_b})", post.reactions);
+            Ok(())
+        })?;
+    }
+    Ok(())
 }
