@@ -1321,6 +1321,7 @@ impl Worker {
         let mut older = std::pin::pin!(self.older());
         let mut fresh = std::pin::pin!(self.keep_fresh());
         let mut closing = std::pin::pin!(self.keep_closed());
+        let mut telling = std::pin::pin!(self.tell_abilities());
         self.look.notify_one();
         loop {
             let done = tokio::select! {
@@ -1347,6 +1348,7 @@ impl Worker {
                 never = &mut older => match never {},
                 never = &mut fresh => match never {},
                 never = &mut closing => match never {},
+                never = &mut telling => match never {},
             };
             if let Err(error) = done {
                 tracing::warn!("a Signal message was not kept: {error}");
