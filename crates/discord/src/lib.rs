@@ -19,6 +19,7 @@ pub mod audit;
 pub mod bots;
 pub mod client;
 pub mod embeds;
+pub mod ends;
 pub mod error;
 mod files;
 pub mod gateway;

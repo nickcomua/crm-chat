@@ -859,7 +859,8 @@ async fn handle_dispatch(
         }
         "MESSAGE_DELETE" => {
             if let Ok(ev) = serde_json::from_value::<MessageDeleteEvent>(data) {
-                let cache = state.read().await;
+                let mut cache = state.write().await;
+                cache.end_deleted(&ev.channel_id, std::slice::from_ref(&ev.id));
                 let (chat_id, topic_id) =
                     cache.resolve_route(&ev.channel_id, ev.guild_id.as_deref());
                 let _ = event_tx.send(LiveEvent::Deleted {
@@ -871,7 +872,8 @@ async fn handle_dispatch(
         }
         "MESSAGE_DELETE_BULK" => {
             if let Ok(ev) = serde_json::from_value::<MessageDeleteBulkEvent>(data) {
-                let cache = state.read().await;
+                let mut cache = state.write().await;
+                cache.end_deleted(&ev.channel_id, &ev.ids);
                 let (chat_id, topic_id) =
                     cache.resolve_route(&ev.channel_id, ev.guild_id.as_deref());
                 let _ = event_tx.send(LiveEvent::Deleted {

@@ -256,11 +256,12 @@ impl Client {
     ) -> Result<HistoryPage> {
         let (parsed_forum, raw_id) = snowflake::parse_target_id(target_id)?;
         let raw_id_str = raw_id.to_string();
-        let forum_override = {
+        let (forum_override, last) = {
             let cache = self.state.read().await;
-            parsed_forum
+            let forum = parsed_forum
                 .map(|f| f.to_string())
-                .or_else(|| cache.topic_to_forum.get(&raw_id_str).cloned())
+                .or_else(|| cache.topic_to_forum.get(&raw_id_str).cloned());
+            (forum, cache.last_named(&raw_id_str).map(ToOwned::to_owned))
         };
         let self_id = self.self_user_id().await;
 
@@ -269,6 +270,13 @@ impl Client {
             .iter()
             .map(|m| message_from_wire(m, &self_id, forum_override.as_deref()))
             .collect();
+        if before.is_none() {
+            let page = messages
+                .iter()
+                .map(|message| (message.id.as_str(), message.outgoing));
+            let mut state = self.state.write().await;
+            state.end_loaded(&raw_id_str, last.as_deref(), page);
+        }
         let next_before = messages.last().map(|m| m.id.clone());
         Ok(HistoryPage {
             messages,
@@ -597,9 +605,17 @@ impl Client {
         self.rest.download_media_url(url).await
     }
 
-    /// Marks messages up to `message_id` as read (`ack`) and persists the updated ack token.
+    /// Marks messages up to `message_id` as read (`ack`), or to the end of the
+    /// chat when only deleted ones come after it, and persists the updated ack
+    /// token.
     pub async fn ack(&self, target_id: &str, message_id: &str) -> Result<()> {
-        let _ = self.rest.ack(target_id, message_id).await?;
+        let (_, channel) = snowflake::parse_target_id(target_id)?;
+        let upto = self
+            .state
+            .read()
+            .await
+            .read_to(&channel.to_string(), message_id);
+        let _ = self.rest.ack(target_id, &upto).await?;
         let _ = self.rest.keep_session(&self.store).await;
         Ok(())
     }

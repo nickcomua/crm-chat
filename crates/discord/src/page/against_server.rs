@@ -1020,6 +1020,43 @@ fn unread_counts_say_when_there_may_be_more() {
     });
 }
 
+/// The newest unread message is deleted: reading what is left reads the
+/// channel to its end.
+#[test]
+fn a_channel_whose_last_message_is_deleted_is_read() {
+    block_on(async {
+        let root = saved_account("deleted-last").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        *gateway.ready.lock().unwrap() = json!({
+            "guilds": [{ "id": "30",
+                "properties": { "id": "30", "name": "Club", "icon": null },
+                "channels": [{ "id": "7", "type": 0, "name": "general", "position": 0,
+                    "last_message_id": "905" }] }],
+            "read_state": { "version": 1, "partial": false, "entries": [
+                { "id": "7", "last_message_id": "899", "mention_count": 0 }] },
+        });
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        let page = accounts.forum_topics("dc-1", "dc-1:30", None).await;
+        let topic = format!("dc-1:30~t{}", page.expect("topics").topics[0].info.id);
+
+        // 903, 902 and 899 are there; 905 is not.
+        let page = accounts.messages("dc-1", &topic, None).await;
+        assert_eq!(page.expect("messages").len(), 3);
+        for read in ["902", "903"] {
+            let read = accounts.mark_read("dc-1", &topic, &[read.to_owned()]);
+            read.await.expect("read");
+        }
+        let told = gateway.told.lock().unwrap().clone();
+        let acked: Vec<_> = told.iter().filter(|line| line.contains("/ack")).collect();
+        assert!(acked[0].contains("/messages/902/ack"), "{acked:?}");
+        assert!(acked[1].contains("/messages/905/ack"), "{acked:?}");
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
 /// A server renamed and its channels renamed, made and deleted elsewhere: the
 /// page is told of each.
 #[test]

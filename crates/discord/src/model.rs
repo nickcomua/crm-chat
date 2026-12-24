@@ -751,6 +751,8 @@ pub struct ClientStateCache {
     pub servers: HashMap<String, Server>,
     /// What the ids in texts are called; shared with who shows the texts.
     pub names: Arc<std::sync::RwLock<Names>>,
+    /// The newest messages there are, by chat or channel.
+    pub ends: HashMap<String, crate::ends::End>,
 }
 
 impl ClientStateCache {
@@ -1181,6 +1183,7 @@ impl ClientStateCache {
             forum.unread = forum.topics.iter().any(|t| t.unread && !t.muted);
             forum.mentions = forum.topics.iter().map(|t| t.mentions).sum();
         }
+        self.end_heard(target_id, before.as_deref(), &msg.id, msg.outgoing);
         before
     }
 
