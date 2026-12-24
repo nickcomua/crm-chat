@@ -2263,25 +2263,38 @@ impl Accounts {
         let path = dir.join(file_name(&key));
         if !path.is_file() {
             let report = live.reporting(file_id, false);
-            let bytes = live
-                .client()?
-                .download(&media, &report)
-                .await
-                .map_err(|error| error.to_string())?;
-            crm_chat_network::whole::make_inside(&self.dir(id), &dir)
-                .map_err(|error| error.to_string())?;
-            // Whole or not at all: what is at `path` is served as it is.
-            let partial = dir.join(fresh_part_name());
-            tokio::fs::write(&partial, bytes)
-                .await
-                .map_err(|error| error.to_string())?;
-            tokio::fs::rename(&partial, &path)
-                .await
-                .map_err(|error| error.to_string())?;
+            let client = live.client()?;
+            let coming = async {
+                let bytes = client.download(&media, &report).await;
+                bytes.map_err(|error| error.to_string())
+            };
+            self.keep_file(id, &path, coming).await?;
             let size = u64::try_from(media.size).unwrap_or(0).max(1);
             report(size, size);
         }
         Ok(path.to_string_lossy().into_owned())
+    }
+
+    /// Writes what is `coming` to `path` in account `id`'s folder. An account
+    /// that is removed meanwhile does not come back with it.
+    async fn keep_file(
+        &self,
+        id: &str,
+        path: &Path,
+        coming: impl std::future::Future<Output = Result<Vec<u8>, String>>,
+    ) -> Result<(), String> {
+        let bytes = coming.await?;
+        let dir = path.parent().ok_or("FILE_NOT_FOUND")?;
+        crm_chat_network::whole::make_inside(&self.dir(id), dir)
+            .map_err(|error| error.to_string())?;
+        // Whole or not at all: what is at `path` is served as it is.
+        let partial = dir.join(fresh_part_name());
+        tokio::fs::write(&partial, bytes)
+            .await
+            .map_err(|error| error.to_string())?;
+        tokio::fs::rename(&partial, path)
+            .await
+            .map_err(|error| error.to_string())
     }
 
     /// A message's media as base64, up to 64 MB.

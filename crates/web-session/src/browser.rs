@@ -2,20 +2,17 @@
 //! the connection of a browser of its kind (`crates/chrome-net`).
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, MutexGuard};
 use std::time::Duration;
 
-use crm_chat_account_kit::files::private_dir;
 use crm_chat_chrome_net::wreq::{redirect, Client, Method, Response};
-use crm_chat_network::{whole, Error, Result};
+use crm_chat_network::{Error, Result};
 use url::Url;
 
-use crate::session::{now, Session, FILE};
+use crate::keeper::Keeper;
+use crate::session::{Session, FILE};
 
 const ANSWER_WAIT: Duration = Duration::from_secs(45);
-/// Changed cookies are written at most this often, in seconds.
-const SAVE_EVERY: i64 = 60;
 
 /// One request.
 pub struct Ask {
@@ -72,12 +69,7 @@ impl Ask {
 
 pub struct Browser {
     http: Client,
-    session: Mutex<Session>,
-    /// Where the session is saved, if it is.
-    place: Option<(PathBuf, &'static str)>,
-    saved: AtomicI64,
-    /// The file is another login's now ([`Browser::close`]).
-    closed: AtomicBool,
+    kept: Arc<Keeper>,
 }
 
 impl Browser {
@@ -101,42 +93,22 @@ impl Browser {
             .map_err(|error| Error::new(format!("No connection can be made: {error}")))?;
         Ok(Self {
             http,
-            session: Mutex::new(session),
-            place,
-            saved: AtomicI64::new(0),
-            closed: AtomicBool::new(false),
+            kept: Keeper::new(session, place),
         })
     }
 
     pub fn session(&self) -> MutexGuard<'_, Session> {
-        self.session
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.kept.session()
     }
 
     /// Writes the cookies as they are now.
     pub fn save(&self) -> Result<()> {
-        let Some((dir, file)) = &self.place else {
-            return Ok(());
-        };
-        whole::write_newest(&dir.join(file), || {
-            if self.closed.load(Ordering::SeqCst) {
-                return None;
-            }
-            // Where this fails, so does the write, and says why.
-            let _ = private_dir(dir);
-            Some(self.session().bytes())
-        })
-        .map_err(|error| Error::new(format!("Could not save the account: {error}")))
+        self.kept.save()
     }
 
-    /// Writes the cookies a last time. Answers that are still on their way
-    /// change no file after this: a new login may be in it by then, or the
-    /// account be removed.
+    /// The last save ([`Keeper::close`]).
     pub fn close(&self) -> Result<()> {
-        let saved = self.save();
-        self.closed.store(true, Ordering::SeqCst);
-        saved
+        self.kept.close()
     }
 
     /// Sends one request, and keeps the cookies the answer sets. No status
@@ -188,110 +160,8 @@ impl Browser {
                 any = true;
             }
         }
-        let now = now();
-        if any && now - self.saved.load(Ordering::Relaxed) >= SAVE_EVERY {
-            self.saved.store(now, Ordering::Relaxed);
-            if let Err(error) = self.save() {
-                tracing::warn!("the login's cookies were not saved: {error}");
-                self.saved.store(0, Ordering::Relaxed);
-            }
+        if any {
+            self.kept.changed();
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn lock(session: &Mutex<Session>) -> MutexGuard<'_, Session> {
-        session.lock().unwrap()
-    }
-
-    fn signed_in(value: &str) -> Session {
-        let login = crm_chat_network::WindowLogin {
-            url: "https://a.example/".into(),
-            cookies: vec![crm_chat_network::WindowCookie {
-                name: "token".into(),
-                value: value.into(),
-                domain: "a.example".into(),
-                path: "/".into(),
-                expires: None,
-                secure: true,
-                http_only: true,
-            }],
-            identity: crm_chat_network::BrowserIdentity {
-                user_agent: String::new(),
-                client_hints: Vec::new(),
-                accept_language: String::new(),
-                time_zone: String::new(),
-            },
-            stored: Default::default(),
-            late: false,
-        };
-        Session::new(login, &["a.example"])
-    }
-
-    fn folder(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("crm-chat-browser-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        dir
-    }
-
-    fn token(session: &Session) -> String {
-        let url = "https://a.example/".parse().unwrap();
-        session.get(&url, "token").unwrap().to_owned()
-    }
-
-    fn saved(dir: &std::path::Path) -> String {
-        token(&Session::load(dir).unwrap())
-    }
-
-    #[test]
-    fn saves_side_by_side_all_work_and_the_newest_cookies_stay() {
-        let dir = folder("many");
-        let web = Browser::new(signed_in("0"), dir.clone()).unwrap();
-        let url: Url = "https://a.example/".parse().unwrap();
-        std::thread::scope(|scope| {
-            for thread in 0..8 {
-                let (web, url) = (&web, &url);
-                scope.spawn(move || {
-                    for turn in 0..10 {
-                        let cookie = format!("token={thread}-{turn}; Path=/; Secure");
-                        lock(&web.session).take(url, &cookie);
-                        web.save().expect("saved");
-                    }
-                });
-            }
-        });
-        assert_eq!(saved(&dir), token(&lock(&web.session)));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn a_failed_save_leaves_the_login_that_was_there() {
-        let dir = folder("fails");
-        let web = Browser::new(signed_in("old"), dir.clone()).unwrap();
-        web.save().unwrap();
-        std::fs::create_dir(dir.join(format!("session.json.{}.tmp", std::process::id()))).unwrap();
-        *lock(&web.session) = signed_in("renewed");
-        let error = web.save().unwrap_err().to_string();
-        assert!(!error.contains("renewed"), "{error}");
-        assert_eq!(saved(&dir), "old");
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn after_the_last_save_a_late_answer_changes_no_file() {
-        let dir = folder("closed");
-        let web = Browser::new(signed_in("old"), dir.clone()).unwrap();
-        web.close().unwrap();
-        assert_eq!(saved(&dir), "old");
-        signed_in("new").save(&dir).unwrap();
-        web.save().unwrap();
-        assert_eq!(saved(&dir), "new");
-        std::fs::remove_dir_all(&dir).unwrap();
-        web.save().unwrap();
-        assert!(!dir.exists(), "a removed account does not come back");
     }
 }
