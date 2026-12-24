@@ -14,7 +14,7 @@ use crm_chat_account_kit::model::Chat;
 use crm_chat_account_kit::Hub;
 use crm_chat_network::{Error, Result};
 use presage::libsignal_service::master_key::StorageServiceKey;
-use presage::libsignal_service::prelude::{ProtobufMessage, Uuid};
+use presage::libsignal_service::prelude::{ProfileKey, ProtobufMessage, Uuid};
 use presage::libsignal_service::proto::account_record::{
     pinned_conversation::{Contact as PinnedContact, Identifier as PinnedId},
     PinnedConversation,
@@ -89,6 +89,9 @@ pub struct Known {
     /// What was changed in chats the phone does not share yet: here already,
     /// and written once their record is there.
     waiting: Vec<(String, Change)>,
+    /// The account's profile key was looked at with the rest. Older builds
+    /// did not, and what they read is read once more.
+    key_read: bool,
 }
 
 impl Known {
@@ -437,6 +440,16 @@ fn understood(me: Uuid, records: &[(Vec<u8>, Vec<u8>)]) -> Known {
     known
 }
 
+/// The account's own profile key, as the records have it.
+fn profile_key(records: &[(Vec<u8>, Vec<u8>)]) -> Option<[u8; 32]> {
+    records.iter().find_map(
+        |(_, bytes)| match StorageRecord::decode(&**bytes).ok()?.record? {
+            Record::Account(one) => one.profile_key.as_slice().try_into().ok(),
+            _ => None,
+        },
+    )
+}
+
 /// The people and groups the records have as blocked.
 fn blocked(records: &[(Vec<u8>, Vec<u8>)]) -> Vec<Thread> {
     let read = records.iter().filter_map(|(_, bytes)| {
@@ -496,7 +509,9 @@ impl Worker {
     pub(crate) async fn look(&self) -> Result<()> {
         let _one = self.sharing.lock().await;
         let vault = self.vault().await?;
-        match vault.manifest(known(&self.hub).version).await? {
+        let known = known(&self.hub);
+        let version = known.version.filter(|_| known.key_read);
+        match vault.manifest(version).await? {
             Some(manifest) => self.take_shared(&vault, &manifest).await.map(drop),
             None => Ok(()),
         }
@@ -519,6 +534,13 @@ impl Worker {
         let records = vault.records(manifest, &ids).await?;
         let mut new = understood(self.me, &records);
         new.version = Some(manifest.read.version);
+        // Before the version is kept: it would not be looked at again.
+        // The rest counts also where it fails.
+        let taken = self.take_key(&records).await;
+        if let Err(error) = &taken {
+            tracing::warn!("the account's profile key was not taken over: {error}");
+        }
+        new.key_read = taken.is_ok();
         let old = known(&self.hub);
         new.keep_made(&old);
         // As Signal has it, before what still waits here is put over it.
@@ -558,6 +580,27 @@ impl Worker {
             }
         }
         Ok(new)
+    }
+
+    /// Takes over the account's profile key where the phone made a new one.
+    /// With the old one nobody is given the profile, this device neither, and
+    /// no group takes the account in.
+    async fn take_key(&self, records: &[(Vec<u8>, Vec<u8>)]) -> Result<()> {
+        let Some(key) = profile_key(records) else {
+            tracing::info!("the phone shares no profile key");
+            return Ok(());
+        };
+        let failed = |error: crate::store::Error| Error::new(error.to_string());
+        if !self.store.take_own_key(key).map_err(failed)? {
+            tracing::info!("the account's profile key is the same");
+            return Ok(());
+        }
+        tracing::info!("the account has a new profile key");
+        self.rekeyed();
+        let mut store = self.store.clone();
+        let key = ProfileKey::create(key);
+        let kept = store.upsert_profile_key(&self.me, key).await;
+        kept.map(drop).map_err(failed)
     }
 
     /// Changes what the devices share of a chat, on all of them.
@@ -1023,6 +1066,37 @@ mod tests {
         // None has a record: nothing is asked of Signal.
         worker.write_waiting().await.expect("looked at");
         assert_eq!(known(&worker.hub).waiting, [mute(&stays)]);
+        std::fs::remove_dir_all(&dir).expect("removed");
+    }
+
+    #[tokio::test]
+    async fn a_new_profile_key_of_the_phone_is_taken_over() {
+        let dir = std::env::temp_dir().join(format!("crm-signal-key-{}", std::process::id()));
+        let hub = Hub::for_test("signal", &dir, &ME.to_string()).expect("a hub");
+        let store = crate::store::SignalStore::registered(ME);
+        let worker = Worker::new(&dir, store, hub, ME);
+        let shares = |key: Vec<u8>| {
+            let account = AccountRecord {
+                profile_key: key,
+                ..Default::default()
+            };
+            vec![(vec![3; 16], bytes(Record::Account(account)))]
+        };
+        // One that is none changes nothing, and neither does the same.
+        for (key, new) in [(vec![], 1), (vec![1; 32], 1), (vec![2; 32], 2)] {
+            worker.take_key(&shares(key)).await.expect("looked at");
+            let now = worker.own_key().await.expect("a key").get_bytes();
+            assert_eq!(now, [new; 32]);
+            assert_eq!(worker.new_key(), new == 2, "a new connection for it");
+            let manager = worker.manager().await.expect("a login");
+            let sends = manager.registration_data().profile_key().get_bytes();
+            assert_eq!(sends, [1; 32], "not in the middle of anything");
+        }
+        worker.take_up_key();
+        let manager = worker.manager().await.expect("a login");
+        let sends = manager.registration_data().profile_key().get_bytes();
+        assert_eq!(sends, [2; 32]);
+        assert!(!worker.new_key());
         std::fs::remove_dir_all(&dir).expect("removed");
     }
 
