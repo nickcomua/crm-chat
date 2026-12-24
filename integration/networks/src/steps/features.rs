@@ -368,11 +368,11 @@ pub enum BMark {
 
 pub async fn b_sees_mark(w: &mut World, a: Args, mark: BMark, positive: bool) -> Result<()> {
     let message = a.msg(0)?;
-    let conversation = w.b_conversation(&w.chat_of(&message))?;
     check!(!positive, a.bound(), {
-        let view = w.b.view(&conversation).await?;
         let holds = match mark {
             BMark::Read => {
+                let conversation = w.b_conversation(&w.chat_of(&message))?;
+                let view = w.b.view(&conversation).await?;
                 let found = w.b_find(&message).await?;
                 let newest_own = view.messages.iter().rev().find(|m| m.outgoing);
                 (!view.preview.read_outbox.is_empty()
