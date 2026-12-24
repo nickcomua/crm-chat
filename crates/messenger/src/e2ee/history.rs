@@ -555,7 +555,7 @@ mod tests {
 
     #[test]
     fn restored_messages_join_what_is_here() {
-        let dir = std::env::temp_dir().join(format!("crm-chat-history-{}", uuid::Uuid::new_v4()));
+        let dir = temp();
         let chat = ChatId::encrypted_dialog("7");
         let reaction = |emoji: &str| Reaction {
             emoji: emoji.to_owned(),
@@ -648,7 +648,7 @@ mod tests {
 
     #[test]
     fn messages_outlive_the_client() {
-        let dir = std::env::temp_dir().join(format!("crm-chat-history-{}", uuid::Uuid::new_v4()));
+        let dir = temp();
         let chat = ChatId::encrypted_dialog("7");
         {
             let mut history = History::open(&dir).expect("opens");
@@ -693,7 +693,9 @@ mod tests {
     }
 
     fn temp() -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("crm-chat-history-{}", uuid::Uuid::new_v4()))
+        let dir = std::env::temp_dir().join(format!("crm-chat-history-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        dir
     }
 
     fn mine(id: &str, timestamp_ms: i64) -> Message {

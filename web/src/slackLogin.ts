@@ -12,6 +12,7 @@ import type { Model } from './main'
 import { Message } from './message'
 import type { Network } from './networks'
 import manifest from './slackManifest.json'
+import { t } from './words'
 
 type NetworkLogin = Login & { readonly _tag: 'Network' }
 
@@ -78,7 +79,9 @@ export const slackLogin = (
     h.p
       .class(noteClass)
       .children(
-        'Slack gives your chats to an app you make in your own workspace. It takes a few minutes, once for each workspace and device.',
+        t(
+          'Slack gives your chats to an app you make in your own workspace. It takes a few minutes, once for each workspace and device.',
+        ),
       ),
     h.ol
       .class(
@@ -93,18 +96,22 @@ export const slackLogin = (
               target: '_blank',
               rel: 'noopener noreferrer',
             })
-            .children('Make the app on Slack’s page'),
-          ': choose your workspace, then Next and Create',
+            .children(t('Make the app on Slack’s page')),
+          t(': choose your workspace, then Next and Create'),
         ),
         h.li
           .class(stepClass)
           .children(
-            'In Basic Information → App-Level Tokens, generate a token with the scope connections:write and copy it',
+            t(
+              'In Basic Information → App-Level Tokens, generate a token with the scope connections:write and copy it',
+            ),
           ),
         h.li
           .class(stepClass)
           .children(
-            'In Install App, install it to your workspace and copy the User OAuth Token',
+            t(
+              'In Install App, install it to your workspace and copy the User OAuth Token',
+            ),
           ),
       ),
     h.form
@@ -112,17 +119,19 @@ export const slackLogin = (
       .on('submit', Message.SubmittedLoginKeys(), { preventDefault: true })
       .children(
         keyField(model, h, 0, 'App-Level Token', 'xapp-'),
-        keyField(model, h, 1, 'User OAuth Token', 'xoxp-'),
+        keyField(model, h, 1, t('User OAuth Token'), 'xoxp-'),
         h.button
           .class(primaryClass)
           .attrs({ type: 'submit' })
           .disabled(busy || !ready)
-          .children(busy ? 'Logging in…' : 'Log in'),
+          .children(busy ? t('Logging in…') : t('Log in')),
       ),
     h.p
       .class(noteClass)
       .children(
-        'The keys open your Slack chats. They stay on this device: give them to nobody. Some workspaces need an administrator to approve the app.',
+        t(
+          'The keys open your Slack chats. They stay on this device: give them to nobody. Some workspaces need an administrator to approve the app.',
+        ),
       ),
   )
 }

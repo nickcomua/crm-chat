@@ -606,7 +606,7 @@ export const uiOnly = [
   [/^A opens the channel "([^"]*)"$/u, async (w, a) => w.open({ kind: 'channel', name: a.text(0) })],
   [/^A opens the group "([^"]*)"$/u, async (w, a) => w.open({ kind: 'group', name: a.text(0) })],
   [/^A opens the forum "([^"]*)"$/u, async (w, a) => w.clickRow({ kind: 'group', name: a.text(0) })],
-  [/^A opens the topic "([^"]*)"$/u, async (w, a) => w.page.getByText(a.text(0), { exact: true }).first().click()],
+  [/^A opens the topic "([^"]*)"$/u, async (w, a) => w.page.locator('.tg-topic-list').getByText(a.text(0), { exact: true }).first().click()],
   [/^the topic list shows$/u, async w => w.page.locator('.tg-topic-list').waitFor({ timeout: DEFAULT })],
   [/^the topic list shows, not messages, with a General topic$/u, async w => {
     await w.page.locator('.tg-topic-list').waitFor({ timeout: DEFAULT })

@@ -10,6 +10,7 @@ import { SwipeGestures } from './gestures'
 import { App, type Model, initialModel } from './main'
 import { RecordButton } from './recordButton'
 import { lineFrom, messageOrFail, showable } from './telegram'
+import { WatchThread } from './threadWatch'
 
 const told = (over: Record<string, unknown>) =>
   lineFrom(
@@ -66,6 +67,7 @@ test('service lines and unshown kinds are named in the thread', () => {
     const s = yield* HtmlScene.make(App, {})
     s.given(opened)
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('region', { name: 'Open chat' }))

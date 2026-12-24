@@ -35,6 +35,8 @@ import {
   type ThreadInfo,
   type TopicList,
 } from './topicSchema'
+import { isPast } from './unreadMark'
+import { t, tCount } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -130,9 +132,11 @@ export const TdTopic = Schema.Struct({
   ...TopicInfo.fields,
   pinned: Schema.Boolean,
   unread: Schema.Number,
+  unreadAtLeast: Schema.optional(Schema.Boolean),
   mentions: Schema.Number,
   order: Schema.String,
   last: Schema.optional(TdMessage),
+  readInbox: Schema.optional(Schema.String),
   readOutbox: Schema.String,
   draft: Schema.optional(Schema.String),
   muted: Schema.Boolean,
@@ -146,7 +150,7 @@ const TdTopicPage = Schema.Struct({
 })
 
 const failed = (): Error =>
-  new Error('Telegram could not complete the request.')
+  new Error(t('Telegram could not complete the request.'))
 
 const decodePage = Schema.decodeUnknownOption(TdTopicPage)
 const decodeTopic = Schema.decodeUnknownOption(TdTopic)
@@ -397,13 +401,28 @@ const mapTopics = (
         },
       })
 
+/** What a forum's list says is unread of a topic, by its thread's chat id. */
+export const unreadRow = (
+  model: Model,
+  id: string,
+): Pick<ForumTopic, 'unread' | 'unreadAtLeast' | 'readInbox'> | undefined => {
+  const base = baseChatId(id)
+  return isTopic(id)
+    ? model.topics[base]?.topics.find(
+        topic => topicThreadId(base, topic.id) === id,
+      )
+    : undefined
+}
+
 /** A topic opened and read here: its unread count goes, as in Telegram. */
 const readTopic = (step: Step, chatId: string, topicId: number): Step =>
   isGhost(step.model, topicThreadId(chatId, topicId))
     ? step
     : mapTopics(step, chatId, topics =>
         topics.map(topic =>
-          topic.id === topicId ? { ...topic, unread: 0, mentions: 0 } : topic,
+          topic.id === topicId
+            ? { ...topic, unread: 0, unreadAtLeast: false, mentions: 0 }
+            : topic,
         ),
       )
 
@@ -584,12 +603,27 @@ export const afterLive = (
     }
   }, step)
 
-/** A topic read up to a message: none unread once that is its newest. */
-const readUpTo = (topic: ForumTopic, state: TopicState): number =>
-  topic.last?.id !== undefined &&
-  Number(state.readInbox) >= Number(topic.last.id)
-    ? 0
-    : topic.unread
+/**
+ * What is unread of a topic after its state changed: what the network's
+ * client counted, else none once it is read up to its newest message. One
+ * open here is read as it is looked at.
+ */
+const unreadAfter = (
+  topic: ForumTopic,
+  state: TopicState,
+  open: boolean,
+): Pick<ForumTopic, 'unread' | 'unreadAtLeast'> => {
+  if (state.unread !== undefined && !(open && topic.unread === 0)) {
+    return {
+      unread: state.unread,
+      unreadAtLeast: state.unreadAtLeast === true,
+    }
+  }
+  const last = topic.last?.id
+  return last !== undefined && isPast(last, state.readInbox) === false
+    ? { unread: 0, unreadAtLeast: false }
+    : { unread: topic.unread, unreadAtLeast: topic.unreadAtLeast === true }
+}
 
 /**
  * A topic changed in Telegram: its name, icon or state, or whether it is
@@ -602,6 +636,10 @@ export const topicEvent = (
 ): Step => {
   const { chatId, topicId, info, state } = event
   const list = step.model.topics[chatId]
+  const thread = topicThreadId(chatId, topicId)
+  const open =
+    Option.contains(step.model.maybeOpenChatId, thread) &&
+    !isGhost(step.model, thread)
   const named =
     info === undefined
       ? step
@@ -642,12 +680,46 @@ export const topicEvent = (
                     pinned: state.pinned,
                     mentions: state.mentions,
                     muted: state.muted,
-                    unread: readUpTo(topic, state),
+                    readInbox: state.readInbox,
+                    ...unreadAfter(topic, state, open),
                   }),
             },
       ),
     ),
   )
+}
+
+/**
+ * A topic was deleted: it leaves the lists it is in (a channel's posts have
+ * one of their own), and who had it open sees the list.
+ */
+export const topicGone = (
+  step: Step,
+  { chatId, topicId }: Extract<LiveEvent, { readonly _tag: 'TopicGone' }>,
+  steps: Steps,
+): Step => {
+  const id = topicThreadId(chatId, topicId)
+  const without = step.evolve({
+    topics: lists =>
+      Object.fromEntries(
+        Object.entries(lists).map(([key, list]) =>
+          baseChatId(key) === chatId &&
+          list.topics.some(topic => topic.id === topicId)
+            ? [
+                key,
+                {
+                  ...list,
+                  topics: list.topics.filter(topic => topic.id !== topicId),
+                  total: Math.max(0, list.total - 1),
+                },
+              ]
+            : [key, list],
+        ),
+      ),
+  })
+  return Option.contains(step.model.maybeOpenChatId, id)
+    ? steps.openChat(without, topicListId(chatId))
+    : without
 }
 
 // ---------------------------------------------------------------------------
@@ -697,7 +769,7 @@ export const openChatOf = (
   const info = model.threads[id]
   return Option.some({
     id,
-    title: info?.title ?? (isTopic(id) ? 'Topic' : 'Comments'),
+    title: info?.title ?? (isTopic(id) ? t('Topic') : t('Comments')),
     kind: 'Group',
   })
 }
@@ -715,15 +787,17 @@ export const threadStatus = (
   if (isTopic(id)) {
     const forum = chats.find(chat => chat.id === baseChatId(id))
     return info?.closed === true
-      ? `${forum?.title ?? 'Forum'} · closed`
-      : (forum?.title ?? 'topic')
+      ? `${forum?.title ?? t('Forum')} · ${t('closed')}`
+      : (forum?.title ?? t('topic'))
   }
   return commentsLabel(info?.count ?? 0)
 }
 
 /** "3 comments", "1 comment", "Leave a comment", as Telegram says them. */
 export const commentsLabel = (count: number): string =>
-  count === 0 ? 'Leave a comment' : `${count} comment${count === 1 ? '' : 's'}`
+  count === 0
+    ? t('Leave a comment')
+    : tCount(count, '{count} comment', '{count} comments')
 
 /** The name of the topic a forum's newest message is in, if known. */
 export const rowTopicName = (
@@ -768,7 +842,7 @@ export const topicUpdates = (steps: Steps) => ({
         ...threads,
         [id]:
           topic === undefined
-            ? (threads[id] ?? { chatId, title: 'Topic' })
+            ? (threads[id] ?? { chatId, title: t('Topic') })
             : topicThread(chatId, topic),
       }),
     })
@@ -881,7 +955,7 @@ export const topicUpdates = (steps: Steps) => ({
               ...threads,
               [thread.chatId]: {
                 chatId,
-                title: 'Comments',
+                title: t('Comments'),
                 postId: messageId,
                 count: thread.count,
               },
@@ -890,5 +964,5 @@ export const topicUpdates = (steps: Steps) => ({
           thread.chatId,
         ),
   FailedComments: ($: Step, { error }: Of<'FailedComments'>): Step =>
-    $.evolve({ notice: `Could not open the comments: ${error}` }),
+    $.evolve({ notice: t('Could not open the comments: {error}', { error }) }),
 })

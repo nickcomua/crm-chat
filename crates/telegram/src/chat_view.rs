@@ -235,19 +235,25 @@ impl Client {
             Some(enums::MessageTopic::Forum(topic)) => Some(topic.forum_topic_id),
             _ => None,
         };
-        match (kind, topic) {
-            (UnseenKind::Mention, None) => functions::read_all_chat_mentions(chat, client_id).await,
-            (UnseenKind::Mention, Some(topic)) => {
-                functions::read_all_forum_topic_mentions(chat, topic, client_id).await
+        let seen = async {
+            match (kind, topic) {
+                (UnseenKind::Mention, None) => {
+                    functions::read_all_chat_mentions(chat, client_id).await
+                }
+                (UnseenKind::Mention, Some(topic)) => {
+                    functions::read_all_forum_topic_mentions(chat, topic, client_id).await
+                }
+                (UnseenKind::Reaction, None) => {
+                    functions::read_all_chat_reactions(chat, client_id).await
+                }
+                (UnseenKind::Reaction, Some(topic)) => {
+                    functions::read_all_forum_topic_reactions(chat, topic, client_id).await
+                }
             }
-            (UnseenKind::Reaction, None) => {
-                functions::read_all_chat_reactions(chat, client_id).await
-            }
-            (UnseenKind::Reaction, Some(topic)) => {
-                functions::read_all_forum_topic_reactions(chat, topic, client_id).await
-            }
-        }
-        .map_err(public_error)
+            .map_err(public_error)
+        };
+        let told = self.telling(id, chat_id, client_id, seen);
+        told.await.map(drop)
     }
 
     /// A group's people for a mention, as Telegram ranks them; its bots too.

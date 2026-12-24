@@ -47,6 +47,7 @@ import {
   scheduledMessages,
 } from './telegram'
 import { withLinks } from './textLinks'
+import { english, t, told } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -212,8 +213,10 @@ export const sentScheduled = ($: Step, chatId: string, line: ChatLine): Step =>
       faces: withFlag(chatId, true),
       notice:
         line.scheduled?._tag === 'At'
-          ? `Message scheduled ${atLabel(line.scheduled.date, new Date())}`
-          : 'The message will be sent when the user is online',
+          ? t('Message scheduled {at}', {
+              at: atLabel(line.scheduled.date, new Date()),
+            })
+          : t('The message will be sent when the user is online'),
     }),
     chatId,
     list => ({ ...list, lines: upsert(list.lines, line) }),
@@ -269,7 +272,9 @@ export const applyScheduleLive = (step: Step, event: LiveEvent): Step => {
       )
       return event._tag === 'SendFailed'
         ? next.evolve({
-            error: `Could not schedule a message: ${line.failed?.error ?? 'Telegram refused it'}.`,
+            error: t('Could not schedule a message: {error}.', {
+              error: told(line.failed?.error ?? english('Telegram refused it')),
+            }),
           })
         : next
     }
@@ -622,7 +627,7 @@ export const sendMenu = (model: Model, h: Html.H<Message>) => {
   return h.div.children(
     h.button
       .class('fixed inset-0 z-90 cursor-default border-0 bg-transparent')
-      .attrs({ type: 'button', 'aria-label': 'Close menu', tabindex: '-1' })
+      .attrs({ type: 'button', 'aria-label': t('Close menu'), tabindex: '-1' })
       .on('click', Message.ClosedSendMenu())
       .on('contextmenu', Message.ClosedSendMenu(), { preventDefault: true }),
     h.div
@@ -631,7 +636,7 @@ export const sendMenu = (model: Model, h: Html.H<Message>) => {
         left: `max(0.5rem, min(${Math.round(menu.x)}px - ${MENU_WIDTH}, calc(100vw - ${MENU_WIDTH} - 0.5rem)))`,
         top: `max(0.5rem, calc(${Math.round(menu.y)}px - ${online ? '8.5rem' : '6.25rem'}${effects.length === 0 ? '' : ' - 2.75rem'}))`,
       })
-      .attrs({ role: 'menu', 'aria-label': 'Send options' })
+      .attrs({ role: 'menu', 'aria-label': t('Send options') })
       .children(
         // An animation that plays when it arrives (effects.ts).
         effects.length === 0
@@ -640,7 +645,7 @@ export const sendMenu = (model: Model, h: Html.H<Message>) => {
               .class(
                 `mx-[0.3rem] flex h-[2.75rem] items-center overflow-x-auto ${SIDE_SCROLL}`,
               )
-              .attrs({ role: 'group', 'aria-label': 'Send with an effect' })
+              .attrs({ role: 'group', 'aria-label': t('Send with an effect') })
               .children(
                 ...effects.map(({ id, emoji }) =>
                   h.button
@@ -651,7 +656,7 @@ export const sendMenu = (model: Model, h: Html.H<Message>) => {
                     .attrs({
                       type: 'button',
                       role: 'menuitem',
-                      'aria-label': `Send with effect ${emoji}`,
+                      'aria-label': t('Send with effect {emoji}', { emoji }),
                     })
                     .on('click', Message.ClickedSendWithEffect({ effect: id }))
                     .children(...emojiText(emoji, h)),
@@ -659,7 +664,7 @@ export const sendMenu = (model: Model, h: Html.H<Message>) => {
               ),
         silent
           ? menuItem(
-              'Send without sound',
+              t('Send without sound'),
               silentIcon(h),
               Message.ClickedSendSilently(),
               h,
@@ -667,7 +672,7 @@ export const sendMenu = (model: Model, h: Html.H<Message>) => {
           : null,
         scheduled
           ? menuItem(
-              'Schedule message',
+              t('Schedule message'),
               calendarIcon(h),
               Message.ClickedScheduleMessage(),
               h,
@@ -675,7 +680,7 @@ export const sendMenu = (model: Model, h: Html.H<Message>) => {
           : null,
         later
           ? menuItem(
-              'Send later',
+              t('Send later'),
               calendarIcon(h),
               Message.ClickedSendLater(),
               h,
@@ -683,7 +688,7 @@ export const sendMenu = (model: Model, h: Html.H<Message>) => {
           : null,
         online
           ? menuItem(
-              'Send when online',
+              t('Send when online'),
               onlineIcon(h),
               Message.ClickedSendWhenOnline(),
               h,
@@ -711,18 +716,18 @@ export const schedulePicker = (model: Model, h: Html.H<Message>) => {
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
-        'aria-label': moving ? 'Reschedule message' : 'Schedule message',
+        'aria-label': moving ? t('Reschedule message') : t('Schedule message'),
       })
       .children(
         h.h2
           .class('m-0 mb-3 text-[18px] font-semibold')
-          .children(moving ? 'Reschedule message' : 'Schedule message'),
+          .children(moving ? t('Reschedule message') : t('Schedule message')),
         h.div.class(dateTimeRow).children(
           h.input
             .class(dateField)
             .attrs({
               type: 'date',
-              'aria-label': 'Date',
+              'aria-label': t('Date'),
               min: dateValue(now),
               max: dateValue(new Date(now.getTime() + 365 * 86_400_000)),
             })
@@ -730,7 +735,7 @@ export const schedulePicker = (model: Model, h: Html.H<Message>) => {
             .on('input', ({ value }) => Message.UpdatedScheduleDate({ value })),
           h.input
             .class(timeField)
-            .attrs({ type: 'time', 'aria-label': 'Time' })
+            .attrs({ type: 'time', 'aria-label': t('Time') })
             .value(picker.time)
             .on('input', ({ value }) => Message.UpdatedScheduleTime({ value })),
         ),
@@ -749,14 +754,14 @@ export const schedulePicker = (model: Model, h: Html.H<Message>) => {
               .class(textButton)
               .attrs({ type: 'button' })
               .on('click', Message.ClosedSchedulePicker())
-              .children('Cancel'),
+              .children(t('Cancel')),
             h.button
               .class(textButton)
               .attrs({ type: 'button' })
               .on('click', Message.ConfirmedSchedule())
               .children(
                 moving
-                  ? 'Reschedule'
+                  ? t('Reschedule')
                   : sendAtLabel(
                       scheduleProblem(at, now) === '' ? at : undefined,
                       now,
@@ -787,46 +792,44 @@ export const scheduledList = (model: Model, h: Html.H<Message>) => {
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
-        'aria-label': 'Scheduled messages',
+        'aria-label': t('Scheduled messages'),
       })
       .children(
-        h.div
-          .class('mb-2 flex items-center gap-2')
-          .children(
-            h.h2
-              .class('m-0 flex-1 text-[18px] font-semibold')
-              .children('Scheduled messages'),
-            h.button
-              .class(
-                'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-              )
-              .attrs({ type: 'button', 'aria-label': 'Close' })
-              .on('click', Message.ClosedScheduledMessages())
-              .children(closeIcon(h)),
-          ),
+        h.div.class('mb-2 flex items-center gap-2').children(
+          h.h2
+            .class('m-0 flex-1 text-[18px] font-semibold')
+            .children(t('Scheduled messages')),
+          h.button
+            .class(
+              'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+            )
+            .attrs({ type: 'button', 'aria-label': t('Close') })
+            .on('click', Message.ClosedScheduledMessages())
+            .children(closeIcon(h)),
+        ),
         list.status === 'Loading' && list.lines.length === 0
           ? h.p
               .key('loading')
               .class('m-0 py-4 text-center text-[14px] text-tg-muted')
               .attr('role', 'status')
-              .children('Loading scheduled messages…')
+              .children(t('Loading scheduled messages…'))
           : list.status === 'Failed'
             ? h.p
                 .key('failed')
                 .class('m-0 py-4 text-center text-[14px] text-tg-muted')
                 .attr('role', 'status')
-                .children('Could not load scheduled messages')
+                .children(t('Could not load scheduled messages'))
             : list.lines.length === 0
               ? h.p
                   .key('empty')
                   .class('m-0 py-4 text-center text-[14px] text-tg-muted')
-                  .children('No scheduled messages here yet')
+                  .children(t('No scheduled messages here yet'))
               : h.ul
                   .key('rows')
                   .class(
                     'm-0 flex list-none flex-col gap-1 overflow-y-auto p-0',
                   )
-                  .attr('aria-label', 'Scheduled messages')
+                  .attr('aria-label', t('Scheduled messages'))
                   .children(
                     ...list.lines.map(line => {
                       const messageId = line.id ?? ''
@@ -837,7 +840,9 @@ export const scheduledList = (model: Model, h: Html.H<Message>) => {
                           'tg-scheduled flex flex-col gap-1 rounded-xl bg-tg-hover px-3 py-2',
                         )
                         .attrs({
-                          'aria-label': `Scheduled message: ${text}`,
+                          'aria-label': t('Scheduled message: {text}', {
+                            text,
+                          }),
                           'data-message-id': messageId,
                         })
                         .children(
@@ -847,7 +852,7 @@ export const scheduledList = (model: Model, h: Html.H<Message>) => {
                             )
                             .children(
                               line.sending === true
-                                ? 'Scheduling…'
+                                ? t('Scheduling…')
                                 : scheduleLabel(
                                     line.scheduled ?? Schedule.WhenOnline(),
                                     now,
@@ -882,7 +887,7 @@ export const scheduledList = (model: Model, h: Html.H<Message>) => {
                                     messageId,
                                   }),
                                 )
-                                .children('Send now'),
+                                .children(t('Send now')),
                               h.button
                                 .class(rowButton)
                                 .attrs({ type: 'button' })
@@ -894,7 +899,7 @@ export const scheduledList = (model: Model, h: Html.H<Message>) => {
                                     messageId,
                                   }),
                                 )
-                                .children('Reschedule'),
+                                .children(t('Reschedule')),
                               h.button
                                 .class(`${rowButton} text-tg-danger`)
                                 .attrs({ type: 'button' })
@@ -905,7 +910,7 @@ export const scheduledList = (model: Model, h: Html.H<Message>) => {
                                     messageId,
                                   }),
                                 )
-                                .children('Delete'),
+                                .children(t('Delete')),
                             ),
                         )
                     }),

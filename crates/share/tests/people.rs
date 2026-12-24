@@ -288,3 +288,28 @@ async fn ghost_mode_everywhere_hides_every_account_and_its_rules_are_kept() {
     let rules = Rules::read(&hub.ghost().expect("file"));
     assert!(!rules.hold("a:2") && rules.hold("w:7"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn changes_at_the_same_time_are_all_kept_and_a_failed_one_changes_nothing() {
+    let hub = std::sync::Arc::new(two("together").await);
+    let mut changes = tokio::task::JoinSet::new();
+    for at in 0..12 {
+        let hub = std::sync::Arc::clone(&hub);
+        changes.spawn(async move {
+            let text = vcf(&[(&format!("Person {at}"), &format!("+1 555 01{at:02}"))]);
+            hub.call("people_import", json!({ "text": text })).await;
+        });
+    }
+    changes.join_all().await;
+    let kept = hub.call("people_book", json!({})).await;
+    assert_eq!(kept["contacts"].as_array().expect("contacts").len(), 12);
+
+    let path = hub.people().expect("a file");
+    let name = path.file_name().expect("a name").to_str().expect("text");
+    let taken = path.with_file_name(format!("{name}.{}.tmp", std::process::id()));
+    std::fs::create_dir(&taken).expect("made");
+    let one = json!({ "text": vcf(&[("Bee", B_PHONE)]) });
+    assert!(run(&*hub, "people_import", one, 0).await.is_err());
+    let after = hub.call("people_book", json!({})).await;
+    assert_eq!(after["contacts"], kept["contacts"]);
+}

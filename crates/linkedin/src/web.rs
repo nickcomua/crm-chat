@@ -146,6 +146,11 @@ impl Web {
         self.browser.save()
     }
 
+    /// The last save ([`Browser::close`]).
+    pub fn close(&self) -> Result<()> {
+        self.browser.close()
+    }
+
     pub fn has_login(&self) -> bool {
         let session = self.browser.session();
         session.has(&self.site, "li_at") && session.has(&self.site, "JSESSIONID")

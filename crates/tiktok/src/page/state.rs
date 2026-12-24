@@ -464,6 +464,7 @@ impl State {
             closed: None,
             sim: None,
             encrypted: false,
+            unread_at_least: false,
             receipt: match mine {
                 false => core::Receipt::None,
                 true if last.index <= chat.other_read => core::Receipt::Read,

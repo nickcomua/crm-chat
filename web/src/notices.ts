@@ -21,6 +21,7 @@ import { type Model, storeSettings } from './main'
 import { Message } from './message'
 import { previewText } from './overlays'
 import { invoke } from './telegram'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 
@@ -110,7 +111,7 @@ export const noticeOf = (
     title: chat.title,
     // Hidden from screen captures, it does not say itself beside the app.
     text: model.settings.streamer
-      ? 'New message'
+      ? t('New message')
       : `${by === '' ? '' : `${by}: `}${said}`.slice(0, TEXT_MOST),
     date: line.date ?? 0,
   }

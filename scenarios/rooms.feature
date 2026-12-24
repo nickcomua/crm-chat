@@ -37,9 +37,9 @@ Feature: Looking after groups, channels and folders
   @needs:groupAdmin @needs:editChat
   Scenario: A group gets another name
     Given A has the group "Own group" of its own with B in it
-    When A puts "Renamed" before the name of the group "Own group"
-    Then B sees "Renamed" before the name of the group "Own group"
-    When A takes "Renamed" off the name of the group "Own group"
+    When A puts "New" before the name of the group "Own group"
+    Then B sees "New" before the name of the group "Own group"
+    When A takes "New" off the name of the group "Own group"
     Then B sees the group "Own group" by its old name
 
   @needs:groupAdmin @needs:members @needs:moderation @needs:groupModeration @needs:inviteLinks @needs:invites

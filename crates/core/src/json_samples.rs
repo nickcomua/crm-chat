@@ -222,6 +222,7 @@ fn sample_preview() -> crate::ChatPreview {
         by: Some("Ann".to_owned()),
         date: 1_700_000_001,
         unread: 2,
+        unread_at_least: false,
         receipt: crate::Receipt::Read,
         draft: String::new(),
         photo: Some(31),
@@ -266,6 +267,8 @@ fn sample_topic_info() -> crate::TopicInfo {
         closed: true,
         hidden: false,
         posts: false,
+        voice: false,
+        group: String::new(),
     }
 }
 
@@ -487,7 +490,13 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                         read_inbox: "5242880".to_owned(),
                         mentions: 1,
                         muted: false,
+                        unread: Some(100),
+                        unread_at_least: true,
                     }),
+                },
+                crate::LiveEvent::TopicGone {
+                    chat_id: "1".to_owned(),
+                    topic_id: 5,
                 },
                 crate::LiveEvent::Connection {
                     state: crate::Connection::WaitingForNetwork,
@@ -575,6 +584,7 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                 can_pin: false,
                 goes_with: Vec::new(),
                 can_replace: false,
+                only_listed_reactions: false,
                 can_see_readers: true,
                 reactions: vec!["👍".to_owned()],
             }),
@@ -700,9 +710,11 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                         info: sample_topic_info(),
                         pinned: false,
                         unread: 3,
+                        unread_at_least: true,
                         mentions: 0,
                         order: "5".to_owned(),
                         last: Some(crate::Message::default()),
+                        read_inbox: "1048576".to_owned(),
                         read_outbox: "0".to_owned(),
                         draft: "d".to_owned(),
                         muted: true,

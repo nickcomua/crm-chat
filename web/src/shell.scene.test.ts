@@ -21,6 +21,7 @@ import {
   initialModel,
 } from './main'
 import { RecordButton } from './recordButton'
+import { WatchThread } from './threadWatch'
 
 const nth = (locator: Locator.Locator, index: number): Locator.Locator =>
   Locator.make(`${locator.description}[${index}]`, root => {
@@ -64,6 +65,7 @@ test('opens a fixture chat, shows a caption, and returns with back', () => {
       .toHaveText(/Select a chat/)
       .click(nth(HtmlLocator.role('listitem'), 0))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '#0' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .resolve(LoadPresence, Message.CompletedQuietly())
@@ -124,6 +126,7 @@ test('the open chat menu mutes, sets auto-delete and deletes the chat in Telegra
     s.given(signedIn)
       .click(nth(HtmlLocator.role('listitem'), 0))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '#0' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .resolve(LoadPresence, Message.CompletedQuietly())
@@ -175,6 +178,7 @@ test('a channel thread has no composer', () => {
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: false }))
+      .expectMount(WatchThread({ first: '#0' }))
       .expect(HtmlLocator.role('region', { name: 'Open chat' }))
       .toHaveText(/Replies are off/)
       .expect(HtmlLocator.role('textbox', { name: 'Message' }))
@@ -246,6 +250,7 @@ test('Back closes the topmost menu, then the open chat, then the search', () => 
       .toBeAbsent()
       .click(nth(HtmlLocator.role('listitem'), 0))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '#0' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .resolve(LoadPresence, Message.CompletedQuietly())

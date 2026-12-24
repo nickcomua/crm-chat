@@ -29,6 +29,7 @@ use crate::proto::rest::{
     MessageAttachmentRequest, MessageReferenceRequest, RefreshUrlsRequest, RefreshUrlsResponse,
     RemoteAuthLoginRequest, RemoteAuthLoginResponse, RenameChannelRequest,
 };
+use crate::refused::{self, Refusals};
 use crate::session::{now_unix_secs, Session, SessionStore};
 use crate::snowflake;
 use crate::tls;
@@ -44,6 +45,10 @@ fn context(location: &str) -> String {
     let said = serde_json::json!({ "location": location }).to_string();
     base64::Engine::encode(&base64::engine::general_purpose::STANDARD, said)
 }
+
+/// The longest wait Discord may ask for, in seconds, before a request fails
+/// instead: nothing is asked again earlier than it said.
+const LONGEST_WAIT: f64 = 60.0;
 
 #[derive(Debug, Default)]
 struct RateLimitState {
@@ -73,6 +78,8 @@ pub struct RestClient {
     /// What Discord wants the person to do first, once it said so (the
     /// Gateway, or an answer here). Nothing is asked for the account then.
     asks: watch::Sender<Option<String>>,
+    /// While Discord's edge refuses this connection, nothing is asked.
+    refusals: Arc<std::sync::Mutex<Refusals>>,
     /// `API_BASE`; the tests have their own.
     pub(crate) api_base: String,
     /// The network half took the network away (`Network::lose_network`).
@@ -119,6 +126,7 @@ impl RestClient {
             timezone: "UTC".to_owned(),
             store: None,
             asks: watch::Sender::new(None),
+            refusals: Arc::default(),
             api_base: API_BASE.to_owned(),
             #[cfg(any(test, feature = "testing"))]
             lost: Arc::default(),
@@ -161,6 +169,7 @@ impl RestClient {
             timezone,
             store: None,
             asks: watch::Sender::new(None),
+            refusals: Arc::default(),
             api_base: API_BASE.to_owned(),
             #[cfg(any(test, feature = "testing"))]
             lost: Arc::default(),
@@ -175,6 +184,11 @@ impl RestClient {
     /// Returns a snapshot of the current session (including updated cookies / ack_token).
     pub async fn session_snapshot(&self) -> Option<Session> {
         self.session.lock().await.clone()
+    }
+
+    /// Saves the session as it is now in `store`.
+    pub(crate) async fn keep_session(&self, store: &SessionStore) -> Result<()> {
+        store.save_newest(self.session_snapshot()).await
     }
 
     /// Replaces the stored session (e.g., after token rotation or build-number refresh).
@@ -199,6 +213,16 @@ impl RestClient {
     /// Discord says what it wants the person to do, or that it is nothing.
     pub(crate) fn set_asks(&self, action: Option<String>) {
         self.asks.send_replace(action);
+    }
+
+    /// The Gateway connected again, or the device says so: the network may be
+    /// another one.
+    pub(crate) fn connected_anew(&self) {
+        self.refusals().connected_anew();
+    }
+
+    fn refusals(&self) -> std::sync::MutexGuard<'_, Refusals> {
+        self.refusals.lock().expect("discord refusals lock")
     }
 
     /// Changes the session in place (the token READY rotated, the auth
@@ -1128,6 +1152,26 @@ impl RestClient {
         Ok(())
     }
 
+    /// As [`request_from`](Self::request_from), for its answer.
+    pub(crate) async fn request_json_from<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        route_key: &str,
+        path: &str,
+        body: &serde_json::Value,
+        place: &serde_json::Value,
+    ) -> Result<T> {
+        let context = base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            place.to_string(),
+        );
+        let answer = self
+            .send_with_ratelimit(method, route_key, path, Some(body), true, Some(&context))
+            .await?;
+        serde_json::from_str(&answer.text().await?)
+            .map_err(|err| Error::Protocol(format!("the answer of {route_key}: {err}")))
+    }
+
     async fn request_in(
         &self,
         method: Method,
@@ -1204,6 +1248,10 @@ impl RestClient {
                 }
             }
 
+            if let Some(wait) = self.refusals().left(Instant::now()) {
+                return Err(Error::EdgeRefused { wait });
+            }
+
             let (headers, auth_token, cookie_header) = self.build_request_headers(auth).await?;
             let sent_token = auth_token.clone();
             let mut req = self.http.request(method.clone(), &url).headers(headers);
@@ -1226,6 +1274,7 @@ impl RestClient {
 
             let status = resp.status();
             if status.is_success() {
+                self.refusals().passed();
                 return Ok(resp);
             }
 
@@ -1242,6 +1291,17 @@ impl RestClient {
                 .and_then(|s| s.parse::<f64>().ok());
             let body_text = resp.text().await.unwrap_or_default();
 
+            if refused::is_refusal(status.as_u16(), &content_type, &body_text) {
+                let wait = self.refusals().refused(Instant::now());
+                eprintln!(
+                    "discord: {route_key} refused at the edge, nothing is asked for {} s: HTTP {status}: {}",
+                    wait.as_secs(),
+                    truncate(&body_text, 300)
+                );
+                return Err(Error::EdgeRefused { wait });
+            }
+            self.refusals().passed();
+
             if auth && wants_person(&body_text) {
                 let action = "verify".to_owned();
                 self.set_asks(Some(action.clone()));
@@ -1255,9 +1315,9 @@ impl RestClient {
                     .and_then(|e| e.retry_after)
                     .or(retry_after_header)
                     .unwrap_or(1.5)
-                    .clamp(0.25, 30.0);
+                    .max(0.25);
                 eprintln!("discord: rate limited on {route_key}, for {wait_secs} s");
-                if attempt < 2 {
+                if attempt < 2 && wait_secs <= LONGEST_WAIT {
                     tokio::time::sleep(Duration::from_secs_f64(wait_secs)).await;
                     continue;
                 }
@@ -1289,7 +1349,7 @@ impl RestClient {
             }
 
             // Detect non-JSON Cloudflare / WAF / TLS blocks clearly.
-            if (status == StatusCode::FORBIDDEN || status == StatusCode::SERVICE_UNAVAILABLE)
+            if status == StatusCode::SERVICE_UNAVAILABLE
                 && !content_type.contains("application/json")
             {
                 return Err(Error::TlsOrCloudflareRejected {

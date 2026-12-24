@@ -19,6 +19,7 @@ import { Message } from './message'
 import { can } from './networks'
 import { BioText, type OwnBioPanel } from './ownBioSchema'
 import { accountCall, desktopFailure } from './telegram'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -27,7 +28,7 @@ type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
 
 const bioText = (value: unknown): BioText =>
   Option.getOrThrowWith(Schema.decodeUnknownOption(BioText)(value), () =>
-    Error('The network answered something unexpected.'),
+    Error(t('The network answered something unexpected.')),
   )
 
 const failure =
@@ -227,29 +228,27 @@ export const ownBioDialog = (model: Model, h: Html.H<Message>) => {
         .attrs({
           role: 'dialog',
           'aria-modal': 'true',
-          'aria-label': 'Bio',
+          'aria-label': t('Bio'),
           'aria-busy':
             panel.status === 'Loading' || panel.status === 'Busy'
               ? 'true'
               : 'false',
         })
         .children(
-          h.div
-            .class('flex items-center gap-2')
-            .children(
-              h.h2
-                .class('m-0 min-w-0 flex-1 truncate text-[18px] font-semibold')
-                .children(`Bio of ${panel.title}`),
-              h.button
-                .class(
-                  'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-                )
-                .attrs({ type: 'button', 'aria-label': 'Close bio' })
-                .on('click', Message.ClosedOwnBio())
-                .children(closeIcon(h)),
-            ),
+          h.div.class('flex items-center gap-2').children(
+            h.h2
+              .class('m-0 min-w-0 flex-1 truncate text-[18px] font-semibold')
+              .children(t('Bio of {panel}', { panel: panel.title })),
+            h.button
+              .class(
+                'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+              )
+              .attrs({ type: 'button', 'aria-label': t('Close bio') })
+              .on('click', Message.ClosedOwnBio())
+              .children(closeIcon(h)),
+          ),
           panel.status === 'Loading'
-            ? h.p.class('m-0 text-[14px] text-tg-muted').children('Loading…')
+            ? h.p.class('m-0 text-[14px] text-tg-muted').children(t('Loading…'))
             : null,
           known
             ? h.div.key('field').children(
@@ -258,8 +257,8 @@ export const ownBioDialog = (model: Model, h: Html.H<Message>) => {
                     `block max-h-[40dvh] w-full resize-none rounded-lg border-2 bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none [field-sizing:content] placeholder:text-tg-muted ${long ? 'border-tg-danger' : 'border-tg-border focus:border-tg-primary'} ${panel.saved.oneLine ? 'min-h-[4.5rem]' : 'min-h-[7rem]'}`,
                   )
                   .attrs({
-                    placeholder: 'A few words about you',
-                    'aria-label': 'Bio',
+                    placeholder: t('A few words about you'),
+                    'aria-label': t('Bio'),
                     'aria-invalid': long ? 'true' : 'false',
                     'aria-describedby': 'own-bio-length',
                   })
@@ -275,7 +274,9 @@ export const ownBioDialog = (model: Model, h: Html.H<Message>) => {
                     long && limit !== undefined
                       ? h.span
                           .class('flex-1')
-                          .children(`Too long by ${length - limit}`)
+                          .children(
+                            t('Too long by {value}', { value: length - limit }),
+                          )
                       : null,
                     h.span
                       .class('tg-bio-length tabular-nums')
@@ -298,14 +299,14 @@ export const ownBioDialog = (model: Model, h: Html.H<Message>) => {
               .class(buttonClass)
               .attrs({ type: 'button' })
               .on('click', Message.ClosedOwnBio())
-              .children(known ? 'Cancel' : 'Close'),
+              .children(known ? t('Cancel') : t('Close')),
             known
               ? h.button
                   .class(buttonClass)
                   .attrs({ type: 'button' })
                   .disabled(!canSave(panel))
                   .on('click', Message.ClickedSaveOwnBio())
-                  .children(panel.status === 'Busy' ? 'Saving…' : 'Save')
+                  .children(panel.status === 'Busy' ? t('Saving…') : t('Save'))
               : null,
           ),
         ),

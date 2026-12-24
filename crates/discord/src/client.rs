@@ -159,9 +159,7 @@ impl Client {
             cache.account = Some(account);
             cache.know(crate::model::sender_from_wire(&wire_user));
         }
-        if let Some(updated) = rest.session_snapshot().await {
-            let _ = store.save(&updated).await;
-        }
+        let _ = rest.keep_session(&store).await;
 
         Ok(Self {
             store,
@@ -183,9 +181,7 @@ impl Client {
                 session.build_number_fetched_at = crate::session::now_unix_secs();
             }
         }
-        if let Some(current) = rest.session_snapshot().await {
-            let _ = store.save(&current).await;
-        }
+        let _ = rest.keep_session(store).await;
         Ok(rest)
     }
 
@@ -260,11 +256,12 @@ impl Client {
     ) -> Result<HistoryPage> {
         let (parsed_forum, raw_id) = snowflake::parse_target_id(target_id)?;
         let raw_id_str = raw_id.to_string();
-        let forum_override = {
+        let (forum_override, last) = {
             let cache = self.state.read().await;
-            parsed_forum
+            let forum = parsed_forum
                 .map(|f| f.to_string())
-                .or_else(|| cache.topic_to_forum.get(&raw_id_str).cloned())
+                .or_else(|| cache.topic_to_forum.get(&raw_id_str).cloned());
+            (forum, cache.last_named(&raw_id_str).map(ToOwned::to_owned))
         };
         let self_id = self.self_user_id().await;
 
@@ -273,6 +270,13 @@ impl Client {
             .iter()
             .map(|m| message_from_wire(m, &self_id, forum_override.as_deref()))
             .collect();
+        if before.is_none() {
+            let page = messages
+                .iter()
+                .map(|message| (message.id.as_str(), message.outgoing));
+            let mut state = self.state.write().await;
+            state.end_loaded(&raw_id_str, last.as_deref(), page);
+        }
         let next_before = messages.last().map(|m| m.id.clone());
         Ok(HistoryPage {
             messages,
@@ -404,6 +408,12 @@ impl Client {
             .get(&made.id)
             .cloned()
             .ok_or_else(|| Error::Protocol(format!("the new group {} is not a group", made.id)))
+    }
+
+    pub async fn rename_group(&self, channel_id: &str, name: &str) -> Result<()> {
+        let named = self.rest.rename_group_dm(channel_id, name).await?;
+        self.state.write().await.merge_private_channels(&[named]);
+        Ok(())
     }
 
     /// Leaves a group DM; it goes from the chat list.
@@ -595,12 +605,18 @@ impl Client {
         self.rest.download_media_url(url).await
     }
 
-    /// Marks messages up to `message_id` as read (`ack`) and persists the updated ack token.
+    /// Marks messages up to `message_id` as read (`ack`), or to the end of the
+    /// chat when only deleted ones come after it, and persists the updated ack
+    /// token.
     pub async fn ack(&self, target_id: &str, message_id: &str) -> Result<()> {
-        let _ = self.rest.ack(target_id, message_id).await?;
-        if let Some(updated) = self.rest.session_snapshot().await {
-            let _ = self.store.save(&updated).await;
-        }
+        let (_, channel) = snowflake::parse_target_id(target_id)?;
+        let upto = self
+            .state
+            .read()
+            .await
+            .read_to(&channel.to_string(), message_id);
+        let _ = self.rest.ack(target_id, &upto).await?;
+        let _ = self.rest.keep_session(&self.store).await;
         Ok(())
     }
 
@@ -613,6 +629,16 @@ impl Client {
             .read_states
             .get(target_id)
             .and_then(|state| state.last_read_message_id.clone())
+    }
+
+    /// The newest message of a Dialog or Group, as far as Discord said.
+    pub async fn last_message_id(&self, chat_id: &str) -> Option<String> {
+        let state = self.state.read().await;
+        state
+            .dialogs_and_groups
+            .get(chat_id)?
+            .last_message_id
+            .clone()
     }
 
     /// The pinned messages of a Dialog, Group, or Forum Topic, newest pinned
@@ -861,6 +887,12 @@ impl Client {
     /// Returns the logged-in user's snowflake ID (from cache or session).
     pub async fn current_user_id(&self) -> String {
         self.self_user_id().await
+    }
+
+    /// The device's network may be another one: Discord may be asked again
+    /// where it refused the one before.
+    pub fn network_changed(&self) {
+        self.rest.connected_anew();
     }
 
     /// Drops the Gateway connection without closing it, as a lost network

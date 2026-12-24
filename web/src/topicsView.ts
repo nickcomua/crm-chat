@@ -9,16 +9,25 @@ import { VirtualList } from 'effect/ui/kit'
 import type { ChatFace, ChatLine } from './chatFace'
 import type { Chat } from './generated/core'
 import { type SwipeEvent, SwipeGestures } from './gestures'
-import { backIcon, lockIcon, moreIcon, pinIcon, plusIcon } from './icons'
+import {
+  backIcon,
+  lockIcon,
+  moreIcon,
+  pinIcon,
+  plusIcon,
+  speakerIcon,
+} from './icons'
 import { type Model, customEmojiShown } from './main'
 import { avatar } from './mediaView'
 import { Message } from './message'
 import { canInChat } from './networks'
 import { previewText } from './overlays'
 import { customEmojiView, emojiText, richText } from './richText'
-import { may } from './rooms'
+import { forumRule, may } from './rooms'
 import type { ForumTopic } from './topicSchema'
 import { baseChatId, commentsLabel, rowTopicName, topicRowKeys } from './topics'
+import { unreadLabel, unreadSaid } from './unreadBadge'
+import { t, tCount } from './words'
 
 const iconButtonClass =
   'flex size-10 shrink-0 items-center justify-center rounded-full text-tg-muted hover:bg-tg-hover'
@@ -70,7 +79,7 @@ const topicPreview = (
 ): ReadonlyArray<View.Input<Message>> => {
   if (topic.draft !== undefined && topic.draft !== '') {
     return [
-      h.span.class('font-medium text-tg-danger').children('Draft: '),
+      h.span.class('font-medium text-tg-danger').children(`${t('Draft')}: `),
       ...emojiText(topic.draft, h),
     ]
   }
@@ -79,7 +88,7 @@ const topicPreview = (
     return []
   }
   const who = last.mine
-    ? 'You'
+    ? t('You')
     : last.sender?.name === undefined || last.sender.name === ''
       ? undefined
       : last.sender.name
@@ -96,7 +105,8 @@ const topicChanges = (
   model: Model,
   chatId: string,
 ): 'topic' | 'permissions' | undefined =>
-  canInChat(model, chatId, 'manageTopics')
+  canInChat(model, chatId, 'manageTopics') ||
+  forumRule(model, chatId)?.topics === true
     ? 'topic'
     : canInChat(model, chatId, 'topicRules') && may(model, chatId, 'Topics')
       ? 'permissions'
@@ -113,40 +123,53 @@ const topicRow = (
     .class(
       'tg-topic flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl border-0 bg-transparent px-3 py-2 text-left text-tg-text hover:bg-tg-hover',
     )
-    .attrs({ type: 'button', 'aria-label': `Topic ${topic.name}` })
+    .attrs({
+      type: 'button',
+      'aria-label': t('Topic {topic}', { topic: topic.name }),
+    })
     .on('click', Message.ClickedTopic({ chatId, topicId: topic.id }))
     .children(
       topicIcon(model, topic, h),
       h.div.class('min-w-0 flex-1').children(
-        h.div
-          .class('flex items-baseline justify-between gap-3')
-          .children(
-            h.div
-              .class('flex min-w-0 items-center gap-1 text-[16px] font-medium')
-              .children(
-                h.span.class('truncate').children(...emojiText(topic.name, h)),
-                topic.closed === true
-                  ? h.span
-                      .class('flex shrink-0 text-tg-muted')
-                      .attrs({ role: 'img', 'aria-label': 'Closed' })
-                      .children(lockIcon(h))
-                  : null,
-              ),
-            h.div
-              .class('shrink-0 text-xs text-tg-muted')
-              .children(topic.last?.time ?? ''),
-          ),
+        h.div.class('flex items-baseline justify-between gap-3').children(
+          h.div
+            .class('flex min-w-0 items-center gap-1 text-[16px] font-medium')
+            .children(
+              topic.voice === true
+                ? h.span
+                    .class('flex shrink-0 text-tg-muted')
+                    .attrs({ role: 'img', 'aria-label': t('Voice##topic') })
+                    .children(speakerIcon(h))
+                : null,
+              h.span.class('truncate').children(...emojiText(topic.name, h)),
+              topic.closed === true
+                ? h.span
+                    .class('flex shrink-0 text-tg-muted')
+                    .attrs({ role: 'img', 'aria-label': t('Closed##topic') })
+                    .children(lockIcon(h))
+                : null,
+            ),
+          h.div
+            .class('shrink-0 text-xs text-tg-muted')
+            .children(topic.last?.time ?? ''),
+        ),
         h.div.class('flex items-center justify-between gap-3').children(
           h.div
             .class('truncate text-[15px] text-tg-muted')
-            .children(...topicPreview(topic, h)),
+            .children(
+              ...(topic.last === undefined &&
+              (topic.draft ?? '') === '' &&
+              topic.group !== undefined
+                ? emojiText(topic.group, h)
+                : topicPreview(topic, h)),
+            ),
           h.span.class('flex shrink-0 items-center gap-1').children(
             topic.mentions > 0
               ? h.span
                   .class(
                     'flex size-5 items-center justify-center rounded-full bg-tg-primary text-[12px] font-semibold text-tg-primary-text',
                   )
-                  .attrs({ role: 'img', 'aria-label': 'Mentioned' })
+                  .attrs({ role: 'img', 'aria-label': t('Mentioned') })
                   .children('@')
               : null,
             topic.unread > 0
@@ -154,12 +177,14 @@ const topicRow = (
                   .class(
                     `flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-medium text-tg-primary-text ${topic.muted ? 'bg-tg-badge-muted' : 'bg-tg-primary'}`,
                   )
-                  .attrs({ 'aria-label': `${topic.unread} unread` })
-                  .children(String(topic.unread))
+                  .attrs({
+                    'aria-label': unreadSaid(topic.unread, topic.unreadAtLeast),
+                  })
+                  .children(unreadLabel(topic.unread, topic.unreadAtLeast))
               : topic.pinned
                 ? h.span
                     .class('flex shrink-0 text-tg-muted')
-                    .attrs({ role: 'img', 'aria-label': 'Pinned' })
+                    .attrs({ role: 'img', 'aria-label': t('Pinned') })
                     .children(pinIcon(h))
                 : null,
           ),
@@ -171,7 +196,10 @@ const topicRow = (
   opens !== undefined
     ? h.button
         .class(iconButtonClass)
-        .attrs({ type: 'button', 'aria-label': `Change topic ${topic.name}` })
+        .attrs({
+          type: 'button',
+          'aria-label': t('Change topic {topic}', { topic: topic.name }),
+        })
         .on(
           'click',
           Message.OpenedRoom({ view: opens, chatId, topic: topic.id }),
@@ -191,14 +219,14 @@ const topicsBody = (model: Model, chatId: string, h: Html.H<Message>) => {
         .class('flex min-h-0 flex-1 flex-col items-center justify-center gap-3')
         .attr('role', 'alert')
         .children(
-          h.p.class(statePill).children('Could not load topics'),
+          h.p.class(statePill).children(t('Could not load topics')),
           h.button
             .class(
               'cursor-pointer rounded-full border-0 bg-tg-primary px-4 py-2 text-[14px] font-semibold text-tg-primary-text',
             )
             .attrs({ type: 'button' })
             .on('click', Message.ClickedRetryTopics({ chatId }))
-            .children('Retry'),
+            .children(t('Retry')),
         )
     }
     return h.div
@@ -208,7 +236,9 @@ const topicsBody = (model: Model, chatId: string, h: Html.H<Message>) => {
           .class(statePill)
           .attr('role', 'status')
           .children(
-            list?.status === 'Loaded' ? 'No topics yet' : 'Loading topics…',
+            list?.status === 'Loaded'
+              ? t('No topics yet')
+              : t('Loading topics…'),
           ),
       )
   }
@@ -235,7 +265,9 @@ const topicsBody = (model: Model, chatId: string, h: Html.H<Message>) => {
         .children(
           virtualList
             .list(
-              h.ul.class('m-0 list-none p-0').attrs({ 'aria-label': 'Topics' }),
+              h.ul
+                .class('m-0 list-none p-0')
+                .attrs({ 'aria-label': t('Topics') }),
             )
             .children(
               virtualList.items.map(index => {
@@ -290,14 +322,14 @@ export const topicListPane = (model: Model, chat: Chat, h: Html.H<Message>) => {
         .children(
           h.button
             .class(iconButtonClass)
-            .attr('aria-label', 'Back')
+            .attr('aria-label', t('Back'))
             .on('click', Message.ClickedBack())
             .children(backIcon(h)),
           h.button
             .class(
               'tg-chat-info flex min-w-0 flex-1 cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left text-inherit',
             )
-            .attrs({ type: 'button', 'aria-label': 'Chat info' })
+            .attrs({ type: 'button', 'aria-label': t('Chat info') })
             .on('click', Message.ClickedChatInfo({ chatId }))
             .children(
               avatar(model, forum, 'size-10 text-sm', h),
@@ -311,15 +343,16 @@ export const topicListPane = (model: Model, chat: Chat, h: Html.H<Message>) => {
                     .class('truncate text-[13px] text-[var(--tg-muted)]')
                     .children(
                       count === 0
-                        ? 'topics'
-                        : `${count} topic${count === 1 ? '' : 's'}`,
+                        ? t('topics')
+                        : tCount(count, '{count} topic', '{count} topics'),
                     ),
                 ),
             ),
-          canInChat(model, chatId, 'manageTopics')
+          canInChat(model, chatId, 'manageTopics') ||
+            forumRule(model, chatId)?.topics === true
             ? h.button
                 .class(iconButtonClass)
-                .attrs({ type: 'button', 'aria-label': 'New topic' })
+                .attrs({ type: 'button', 'aria-label': t('New topic') })
                 .on('click', Message.OpenedRoom({ view: 'topic', chatId }))
                 .children(plusIcon(h))
             : null,
@@ -449,7 +482,9 @@ export const rowPreview = (
             .class(
               'tg-row-by text-tg-text group-[.chat-row-selected]/row:text-tg-selected-text',
             )
-            .children(...emojiText(`${face.by}: `, h)),
+            .children(
+              ...emojiText(`${face.by === 'You' ? t('You') : face.by}: `, h),
+            ),
           ...said,
         ]
   return name === undefined

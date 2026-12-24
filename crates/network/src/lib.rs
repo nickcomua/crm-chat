@@ -70,6 +70,8 @@ pub mod commands;
 pub mod communities;
 pub mod error;
 pub mod extras;
+mod forums;
+mod ghosts;
 mod groups;
 pub mod inbox;
 #[cfg(feature = "kept-texts")]
@@ -95,12 +97,15 @@ pub mod speech;
 pub mod testing;
 pub mod typed;
 pub mod vocabulary;
+pub mod whole;
 
 pub use capabilities::*;
 pub use chat_view::*;
 pub use communities::*;
 pub use error::{Error, Result};
 pub use extras::*;
+pub use forums::*;
+pub use ghosts::{Asked, Ghosts};
 pub use groups::*;
 pub use inbox::*;
 pub use login::{
@@ -356,6 +361,7 @@ pub trait Network: MaybeSendSync {
             can_pin: self.message_pins().is_some(),
             goes_with: Vec::new(),
             can_replace: false,
+            only_listed_reactions: false,
             can_see_readers: false,
             reactions: usual_reactions(),
         })
@@ -607,7 +613,14 @@ pub trait Network: MaybeSendSync {
     /// for a client that tells some later (there was no connection), and has
     /// to ask again before it does. By default none waits.
     fn ghost_rules(&self, id: &str, rules: GhostRules) {
-        let _ = (id, rules);
+        if let Some(ghosts) = self.ghosts() {
+            ghosts.set(id, rules);
+        }
+    }
+
+    /// Where a network whose client may tell something late keeps the rules.
+    fn ghosts(&self) -> Option<&Ghosts> {
+        None
     }
 
     /// Turns ghost mode on or off for the whole of account `id`, as a test
@@ -649,8 +662,9 @@ pub trait Network: MaybeSendSync {
     }
 
     /// Any emoji is a reaction (`anyReaction`), and
-    /// `MessageActions::reactions` only the ones offered first. Otherwise
-    /// that list is all of them.
+    /// `MessageActions::reactions` only the ones offered first, unless
+    /// `MessageActions::only_listed_reactions` is set. Otherwise that list is
+    /// all of them.
     fn any_reaction(&self) -> bool {
         false
     }
@@ -929,6 +943,10 @@ pub trait Network: MaybeSendSync {
     }
     /// [`Gifs`] (`gifs`).
     fn gifs(&self) -> Option<&dyn Gifs> {
+        None
+    }
+    /// [`RunForums`] (`runForums`).
+    fn run_forums(&self) -> Option<&dyn RunForums> {
         None
     }
     /// [`MentionsInbox`] (`mentionsInbox`).

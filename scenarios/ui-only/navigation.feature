@@ -50,6 +50,22 @@ Feature: Moving around
     When A has the chat with B open
     Then the unread messages are marked above "lots 1", in view
 
+  # The first loaded message lost its day as the page before it came, and all
+  # below it went up by as much.
+  Scenario: What A reads stays in place as older messages load
+    Given the chat with B has at least 6 pages of history
+    Then the messages A reads in the chat with B stay in place as 5 older pages load
+
+  # The empty space kept for older messages went with the last of them.
+  Scenario: What A reads stays in place as the chat's first message loads
+    Given the chat with B has at least 1 pages of history
+    Then the messages A reads in the chat with B stay in place as its first message loads
+
+  # It stood blank there, and nothing older came until the next scroll.
+  Scenario: A scroll back to where an older page was asked for shows messages
+    Given the chat with B has at least 4 pages of history
+    Then the messages of the chat with B show as A scrolls back to where an older page was asked for
+
   @shell:android
   Scenario: The phone's Back closes a profile, the chat staying open
     Given A has the chat with B open

@@ -2,19 +2,17 @@
 //! the connection of a browser of its kind (`crates/chrome-net`).
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, MutexGuard};
 use std::time::Duration;
 
 use crm_chat_chrome_net::wreq::{redirect, Client, Method, Response};
 use crm_chat_network::{Error, Result};
 use url::Url;
 
-use crate::session::{now, Session, FILE};
+use crate::keeper::Keeper;
+use crate::session::{Session, FILE};
 
 const ANSWER_WAIT: Duration = Duration::from_secs(45);
-/// Changed cookies are written at most this often, in seconds.
-const SAVE_EVERY: i64 = 60;
 
 /// One request.
 pub struct Ask {
@@ -71,10 +69,7 @@ impl Ask {
 
 pub struct Browser {
     http: Client,
-    session: Mutex<Session>,
-    /// Where the session is saved, if it is.
-    place: Option<(PathBuf, &'static str)>,
-    saved: AtomicI64,
+    kept: Arc<Keeper>,
 }
 
 impl Browser {
@@ -98,25 +93,22 @@ impl Browser {
             .map_err(|error| Error::new(format!("No connection can be made: {error}")))?;
         Ok(Self {
             http,
-            session: Mutex::new(session),
-            place,
-            saved: AtomicI64::new(0),
+            kept: Keeper::new(session, place),
         })
     }
 
     pub fn session(&self) -> MutexGuard<'_, Session> {
-        self.session
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.kept.session()
     }
 
     /// Writes the cookies as they are now.
     pub fn save(&self) -> Result<()> {
-        let Some((dir, file)) = &self.place else {
-            return Ok(());
-        };
-        let session = self.session().clone();
-        session.save_to(dir, file)
+        self.kept.save()
+    }
+
+    /// The last save ([`Keeper::close`]).
+    pub fn close(&self) -> Result<()> {
+        self.kept.close()
     }
 
     /// Sends one request, and keeps the cookies the answer sets. No status
@@ -168,12 +160,8 @@ impl Browser {
                 any = true;
             }
         }
-        let now = now();
-        if any && now - self.saved.load(Ordering::Relaxed) >= SAVE_EVERY {
-            self.saved.store(now, Ordering::Relaxed);
-            if let Err(error) = self.save() {
-                tracing::warn!("the login's cookies were not saved: {error}");
-            }
+        if any {
+            self.kept.changed();
         }
     }
 }

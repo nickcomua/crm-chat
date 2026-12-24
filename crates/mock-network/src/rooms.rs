@@ -15,6 +15,7 @@
 //! | `add_member` | `{chat, user}` | `{}`: the owner adds someone |
 //! | `shy` | `{chat, user}` | `{}`: someone nobody may add to it, only invite |
 //! | `take_invite` | `{chat, user}` | `{}`: they come in by the invite they were sent |
+//! | `come_in` | `{chat, user, link}` | `{}`: they come in by an invite link |
 //! | `plans` | `{chat}` | the names of what it plans |
 //! | `room` | `{chat}` | `{title, description, username, members, tags, links, asks, log, topics, topicNames, note}` |
 //! | `folder_rules` | `{account?}` | `{folders: [{id, …FolderRules}]}`, in their order |
@@ -25,7 +26,8 @@ use async_trait::async_trait;
 use crm_chat_core::{
     AdminAction, AdminLog, AdminRight, Badge, Birthday, Card, CardKind, ChatKind, ClearRule,
     EditRule, Folder, FolderRules, InviteLink, JoinAsk, LinkRules, LiveEvent, Member, MemberFilter,
-    NamedChat, NamedChats, Network, Role, Roster, Sender, ServiceEvent, Shop, TopicIcon,
+    NamedChat, NamedChats, Network, Role, Roster, Sender, ServiceEvent, Shop, TopicGroup,
+    TopicIcon, TopicKind,
 };
 use crm_chat_network::{
     user_id, ClearHistory, EditChat, EditFolders, Error, InviteLinks, Joining, Members, Related,
@@ -48,6 +50,8 @@ pub struct Room {
     pub asks: Vec<Ask>,
     pub log: Vec<Done>,
     pub topics: BTreeMap<i32, TopicKept>,
+    /// The groups its topics stand in (`crate::forums`).
+    pub groups: Vec<TopicGroup>,
     pub views: BTreeMap<u64, i32>,
     /// Its posts name their writer.
     pub signs: bool,
@@ -83,6 +87,11 @@ pub struct TopicKept {
     pub closed: bool,
     pub pinned: bool,
     pub muted: bool,
+    pub kind: TopicKind,
+    /// A group's id.
+    pub group: String,
+    /// The topic of posts this one is a post in.
+    pub parent: Option<i32>,
 }
 
 /// Pictures for topics: the id is the custom emoji's.
@@ -348,9 +357,11 @@ impl State {
                 info: Some(row.info),
                 state: Some(crm_chat_core::TopicState {
                     pinned: row.pinned,
-                    read_inbox: String::new(),
+                    read_inbox: row.read_inbox,
                     mentions: row.mentions,
                     muted: row.muted,
+                    unread: Some(row.unread),
+                    unread_at_least: row.unread_at_least,
                 }),
             })
         });
@@ -621,6 +632,13 @@ impl EditChat for MockNetwork {
     }
 }
 
+impl MockNetwork {
+    /// Whether a chat has a link that stays, made anew when it is ended.
+    fn has_lasting_link(&self) -> bool {
+        !self.many_links() || self.changes_links()
+    }
+}
+
 fn ruled(link: &mut InviteLink, rules: &LinkRules) -> Result<()> {
     if rules.asks && rules.limit > 0 {
         return Err(Error::new("USAGE_LIMIT_INVALID"));
@@ -636,10 +654,13 @@ fn ruled(link: &mut InviteLink, rules: &LinkRules) -> Result<()> {
 impl InviteLinks for MockNetwork {
     async fn invite_links(&self, id: &str, chat_id: &str) -> Result<Vec<InviteLink>> {
         let none = String::new();
+        let lasting = self.has_lasting_link();
         self.keeping(id, chat_id, AdminRight::Invite, none, |state, key| {
             let pose = state.pose;
             let chat = state.chat_mut(key)?;
-            chat.main_link(pose);
+            if lasting {
+                chat.main_link(pose);
+            }
             let asking = chat.room.asks.len() as i32;
             let mut links = chat.room.links.clone();
             for link in links.iter_mut().filter(|link| link.asks && !link.ended) {
@@ -654,17 +675,27 @@ impl InviteLinks for MockNetwork {
         self.has(crm_chat_network::vocabulary::MANY_LINKS)
     }
 
+    fn changes_links(&self) -> bool {
+        self.has(crm_chat_network::vocabulary::CHANGE_LINKS)
+    }
+
     async fn make_link(&self, id: &str, chat_id: &str, rules: &LinkRules) -> Result<InviteLink> {
         if !self.many_links() {
             // The one there is, by the new rule.
             let main = self.invite_link(id, chat_id).await?;
             return self.change_link(id, chat_id, &main, rules).await;
         }
+        let lasting = self.has_lasting_link();
+        if !lasting && (rules.asks || !rules.name.is_empty()) {
+            return Err(Error::unsupported("changeLinks"));
+        }
         let text = "made an invite link".to_owned();
         self.keeping(id, chat_id, AdminRight::Invite, text, |state, key| {
             let pose = state.pose;
             let chat = state.chat_mut(key)?;
-            chat.main_link(pose);
+            if lasting {
+                chat.main_link(pose);
+            }
             let mut link = InviteLink {
                 link: chat.next_link(pose),
                 ..InviteLink::default()
@@ -703,15 +734,20 @@ impl InviteLinks for MockNetwork {
 
     async fn end_link(&self, id: &str, chat_id: &str, link: &str) -> Result<()> {
         let text = "ended an invite link".to_owned();
+        let lasting = self.has_lasting_link();
         self.keeping(id, chat_id, AdminRight::Invite, text, |state, key| {
             let pose = state.pose;
             let chat = state.chat_mut(key)?;
-            chat.main_link(pose);
+            if lasting {
+                chat.main_link(pose);
+            }
             let known = chat.room.links.iter_mut().find(|known| known.link == link);
             known
                 .ok_or_else(|| Error::new("INVITE_HASH_INVALID"))?
                 .ended = true;
-            chat.main_link(pose);
+            if lasting {
+                chat.main_link(pose);
+            }
             Ok(())
         })
     }
@@ -1000,6 +1036,7 @@ pub(crate) fn world_op(network: &MockNetwork, op: &str, body: &Value) -> Option<
         "plans",
         "shy",
         "take_invite",
+        "come_in",
         "views",
         "signs",
         "badge",
@@ -1057,6 +1094,16 @@ fn change(network: &MockNetwork, op: &str, body: &Value) -> Result<Value> {
                 if !state.chat_mut(&key)?.room.invited.remove(&user) {
                     return Err(Error::new("They were sent no invite"));
                 }
+                state.put_in(&key, Who::user(&user), &user)?;
+            }
+            "come_in" => {
+                let (user, link): (String, String) = (arg(body, "user")?, arg(body, "link")?);
+                let links = &mut state.chat_mut(&key)?.room.links;
+                let known = links.iter_mut().find(|known| known.link == link);
+                let Some(known) = known.filter(|known| !known.ended) else {
+                    return Err(Error::new("The link lets nobody in"));
+                };
+                known.used += 1;
                 state.put_in(&key, Who::user(&user), &user)?;
             }
             "ask_to_join" => {

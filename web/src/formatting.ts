@@ -15,6 +15,7 @@ import { Message } from './message'
 import { type Markup, markupOf, networkOfChat } from './networks'
 import { SIDE_SCROLL } from './sideScroll'
 import type { Caret } from './suggestSchema'
+import { english, t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -25,19 +26,29 @@ const KINDS: ReadonlyArray<{
   readonly sign: string
   readonly look: string
 }> = [
-  { kind: 'bold', name: 'Bold', sign: 'B', look: 'font-bold' },
-  { kind: 'italic', name: 'Italic', sign: 'I', look: 'italic' },
-  { kind: 'underline', name: 'Underline', sign: 'U', look: 'underline' },
-  { kind: 'strike', name: 'Strikethrough', sign: 'S', look: 'line-through' },
+  { kind: 'bold', name: english('Bold'), sign: 'B', look: 'font-bold' },
+  { kind: 'italic', name: english('Italic'), sign: 'I', look: 'italic' },
+  {
+    kind: 'underline',
+    name: english('Underline'),
+    sign: 'U',
+    look: 'underline',
+  },
+  {
+    kind: 'strike',
+    name: english('Strikethrough'),
+    sign: 'S',
+    look: 'line-through',
+  },
   {
     kind: 'code',
-    name: 'Monospace',
+    name: english('Monospace'),
     sign: '<>',
     look: 'font-mono text-[13px]',
   },
-  { kind: 'spoiler', name: 'Spoiler', sign: '▒', look: '' },
-  { kind: 'quote', name: 'Quote', sign: '❝', look: '' },
-  { kind: 'link', name: 'Link', sign: '🔗\uFE0E', look: '' },
+  { kind: 'spoiler', name: english('Spoiler'), sign: '▒', look: '' },
+  { kind: 'quote', name: english('Quote'), sign: '❝', look: '' },
+  { kind: 'link', name: english('Link'), sign: '🔗\uFE0E', look: '' },
 ]
 
 /** A part of the text put in place of another, and what is chosen in it. */
@@ -248,7 +259,7 @@ export const formattingBar = (model: Model, h: Html.H<Message>) => {
     return bar
       .attrs({
         role: 'toolbar',
-        'aria-label': 'Formatting',
+        'aria-label': t('Formatting'),
         'data-no-swipe': '',
       })
       .children(
@@ -256,7 +267,7 @@ export const formattingBar = (model: Model, h: Html.H<Message>) => {
           h.button
             .key(kind)
             .class(`${buttonClass} ${look}`)
-            .attrs({ type: 'button', 'aria-label': name, title: name })
+            .attrs({ type: 'button', 'aria-label': t(name), title: t(name) })
             // The field keeps what is chosen in it.
             .on('mousedown', () => undefined, { preventDefault: true })
             .on('click', Message.ClickedFormat({ kind }))
@@ -265,7 +276,7 @@ export const formattingBar = (model: Model, h: Html.H<Message>) => {
       )
   }
   return bar
-    .attrs({ role: 'group', 'aria-label': 'Link', 'data-no-swipe': '' })
+    .attrs({ role: 'group', 'aria-label': t('Link'), 'data-no-swipe': '' })
     .children(
       h.input
         .class(
@@ -273,7 +284,7 @@ export const formattingBar = (model: Model, h: Html.H<Message>) => {
         )
         .attrs({
           type: 'url',
-          'aria-label': 'Link address',
+          'aria-label': t('Link address'),
           'aria-invalid': link.wrong ? 'true' : 'false',
           placeholder: 'https://',
         })
@@ -287,10 +298,10 @@ export const formattingBar = (model: Model, h: Html.H<Message>) => {
         .class(`${buttonClass} font-semibold text-tg-primary`)
         .attr('type', 'button')
         .on('click', Message.SubmittedLink())
-        .children('Add link'),
+        .children(t('Add link')),
       h.button
         .class(`${buttonClass} text-tg-muted`)
-        .attrs({ type: 'button', 'aria-label': 'Cancel the link' })
+        .attrs({ type: 'button', 'aria-label': t('Cancel the link') })
         .on('click', Message.ClosedLinkField())
         .children('✕'),
     )

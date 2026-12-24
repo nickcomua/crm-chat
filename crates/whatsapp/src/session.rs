@@ -142,6 +142,8 @@ pub struct Inner {
     pub(crate) invites: crate::rooms::Invites,
     /// The channel open on the page.
     pub(crate) open_channel: crate::channels::Open,
+    /// Which reactions the channels opened take.
+    pub(crate) channel_takes: crate::channels::Rules,
     /// Group subjects and channel names were fetched since the last start.
     titles_fetched: AtomicBool,
 }
@@ -295,6 +297,7 @@ impl Inner {
             calls: crate::service::Calls::default(),
             invites: crate::rooms::Invites::default(),
             open_channel: crate::channels::Open::default(),
+            channel_takes: crate::channels::Rules::default(),
         })
     }
 

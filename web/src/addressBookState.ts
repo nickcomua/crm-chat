@@ -12,6 +12,7 @@ import { UiSchema } from 'effect/ui'
 
 import { StoredFace } from './chatFace'
 import { Network } from './networks'
+import { t, tCount } from './words'
 
 /** A contact as the app keeps it. */
 export const Card = Schema.Struct({
@@ -274,6 +275,7 @@ export const oneRowEach = <C extends { readonly id: string }>(
 export const rowFace = <
   F extends {
     readonly unread: number
+    readonly unreadAtLeast?: boolean | undefined
     readonly muted?: boolean | undefined
     readonly markedUnread?: boolean | undefined
     readonly mentions?: number | undefined
@@ -298,6 +300,9 @@ export const rowFace = <
   return Option.some({
     ...face,
     unread: faces.reduce((sum, one) => sum + one.unread, 0),
+    unreadAtLeast: faces.some(
+      one => one.unread > 0 && one.unreadAtLeast === true,
+    ),
     muted: faces.every(one => one.muted === true),
     markedUnread: faces.some(one => one.markedUnread === true),
     mentions: faces.reduce((sum, one) => sum + (one.mentions ?? 0), 0),
@@ -365,10 +370,8 @@ export const knownNetwork = Schema.is(Network)
 /** "3 contacts added", "No new contacts". */
 export const addedText = (added: number): string =>
   added === 0
-    ? 'No new contacts: they were all here already'
-    : added === 1
-      ? '1 contact added'
-      : `${added} contacts added`
+    ? t('No new contacts: they were all here already')
+    : tCount(added, '{count} contact added', '{count} contacts added')
 
 /** Whether a member's chat is one of the page's. */
 export const memberKey = (member: Member): string =>

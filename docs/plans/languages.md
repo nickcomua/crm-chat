@@ -1,15 +1,19 @@
 # The app in other languages
 
-Item 59 of `telegram-gaps.md`. The mechanism is built and Settings has the
-choice; the first files are moved over. The rest of the page waits until the
-branches that still change its texts are in.
+Item 59 of `telegram-gaps.md`. The mechanism is built, Settings has the
+choice, and nearly all of the page and the fixed sentences of Rust have their
+Ukrainian words. "What is left" says what has not.
 
 **The Ukrainian words are written by a machine. Somebody who
 speaks the language has to read them, in the app and not only in the file,
 before anyone calls them good.** Tests can say that a text is there and has
-its values, never that it is right.
+its values, never that it is right. For that reader,
+`web/src/languages/uk.md` has all the words side by side with the English, by
+screen, and last what the core says. The page tests write it
+(`npx vitest run src/words.test.ts -u`) and fail when it is out of date.
+Corrections go into `uk.ts` and `fromRust.uk.json`.
 
-## What there is (counted on 2026-12-23, bba5676d)
+## What there was (counted on 2026-12-23, bba5676d)
 
 The page, by a script that reads the code; about, because it guesses which
 texts are for people:
@@ -178,84 +182,54 @@ QR, GIF.
 person: "Зберегти". A name put into a sentence stands after a
 colon or in quotes («Lost Phone»), as we cannot decline it.
 
-## The order of the rest
+Menus of another network's app that a person is told to press are given in
+Ukrainian with the English in brackets: we have not checked how each app calls
+them in Ukrainian.
 
-1. *Done:* the mechanism, the choice, App lock, Look, what loads by itself,
-   saving a chat, proxies, and the parts of the settings' panels.
-2. *Done:* the account's pages (devices, details, privacy, new chats,
-   password, passkeys, storage, spam) and `dates.ts`. What
-   comes from Rust on these pages (a privacy setting's note, why the network
-   said no) is still English, and so are the units of sizes ("12 MB").
-3. The rest of the page, in the order of "The files that are left", once all
-   branches are in. A file joins `MOVED` in the test when it is done.
-4. The texts from Rust, as "What Rust says" proposes.
-5. Notifications: Android's texts to `strings.xml`, with the app's language
+## What is left
+
+1. One text, "The file did not open.", in `mediaOpening.ts` and `mediaFacts.ts`, which another branch
+   has open. `main.ts` is done but is not in the test's `MOVED`: it also holds
+   lines for the diagnostics, which stay English.
+2. The sentences from Rust with values in them, and the last message in the
+   chat list ("Photo"): below.
+3. Notifications: Android's texts to `strings.xml`, with the app's language
    set through Android's own per-app setting (13 and later; before it the
    device's language). The words from Rust: the page tells the core the
    language, as it tells it of the lock.
-6. The hint in Settings goes, and the choice "as the device" comes.
+4. The hint in Settings goes, and the choice "as the device" comes.
 
-## The files that are left
+Workers (`telegramWorker`, `mediaWorker`, `pushWorker`) do not know the
+language: what they say is treated as a text from Rust.
 
-Counted on 2026-12-23 at e509efad by the script that guesses texts: 117 files,
-about 1,700 places. The number behind a file is its places; the same text in
-two places counts twice. Each group is one commit, so that it can be checked
-and merged by itself.
+How a file is done: the texts are put through `t`, the counts with one and many
+and the texts put together by hand, then the words, then the guard test, then a
+look in Ukrainian at a phone's width. That look found what no test had: titles
+cut off, and a button left in English.
 
-1. **Settings and accounts**, what the pages already moved hang off:
-   `networkLogin` 68, `loginView` 34, `pasteLogin` 23, `backup` 19,
-   `accountManager` 16, `accountTrouble` 14, `cloneLogin` 12, `slackLogin` 11,
-   `ghostView` 9, `loginFields` 3, `pushNotice` 2.
-2. **Menus and what opens over a chat**: `overlays` 122, `forward` 20,
-   `chatKey` 14, `pins` 14, `deletedView` 14, `shareIn` 9, `messageInfo` 9 (with
-   the units of sizes), `details` 10, `spam` 8, `attachMenu` 3.
-3. **Writing and sending**: `later` 48, `schedule` 26, `writing` 24,
-   `replying` 8, `voiceRecorder` 6, `sendOptions` 5, `unsentTexts` 5,
-   `videoRecorder` 5, `formatting` 3, `sendHow` 3, `suggest` 3, `recordButton` 2.
-4. **Groups, people, contacts**: `roomsView` 82, `asideView` 69, `rooms` 47,
-   `addressBookView` 44, `profileView` 32, `peopleView` 26, `join` 15,
-   `contactsView` 11, `people` 8, `ownBio` 7, `membersView` 6, `roster` 4,
-   `senderSearch` 4, `aside` 3.
-5. **Media, polls, places, stories**: `libraryView` 55, `mediaView` 36,
-   `pollView` 36, `speechView` 34, `storiesView` 26, `placesView` 25,
-   `ownPhotos` 17, `libraryUpdates` 15, `ownStories` 15, `stickerShelf` 15,
-   `viewerVideo` 15, `gifs` 13, `poll` 13, `articleView` 11, `cameraView` 11,
-   `mediaEditorView` 11, `cardsView` 8, `player` 8, `linkMediaView` 6,
-   `linkCard` 5, `places` 5, `emoji` 4, `stars` 4, `stories` 3.
-6. **Shortcuts, bots, finding, SIM cards**: `shortcuts` 51, `bots` 17,
-   `activity` 13, `carriage` 12, `finder` 11, `shortcutsView` 11, `commands` 5,
-   `sims` 4, `push` 3.
-7. **Last, as other branches have them open now**: `shellView` 74, `main` 35,
-   `threadView` 34, `chatFace` 18, `telegram` 15, `reactions` 10,
-   `topicsView` 7, `topics` 3, `networks` 2, `unseen` 2, `addressBookState` 1.
-   `shellView` and `threadView` are what a person sees most, so the app looks
-   half moved until this group is in.
-
-The files with one or two places that are not named go with the group they
-belong to. Workers (`telegramWorker`, `mediaWorker`, `pushWorker`) do not know
-the language: what they say is treated as a text from Rust, below.
-
-How a group is done: the texts are put through `t` by a script, the counts
-with one and many (some 50 places) and the texts put together by hand, then the
-words, then the guard test, then a look in Ukrainian at a phone's width. That
-look found what no test had: titles cut off, and a button left in English.
-
-## What Rust says (a proposal, nothing of it is built)
+## What Rust says
 
 By a search of the sources there are about 700 places where an error has fixed
 words and about 160 where values are put in. All arrive at the page as one
 bare string (`crates/network/src/error.rs`), and `desktopFailure`
 (`telegram.ts`) hands it to the views from about 40 files.
 
-### Fixed words: nothing changes in Rust
+### Fixed words: built
 
-The English sentence is the key, as in the page: `desktopFailure` looks the
-text up and shows it as it came when no language has it. What a server said
-passes through unharmed. The table of Telegram's codes that is in
-`desktopFailure` today (`EMAIL_INVALID` and others) stays there and goes
-through `t`. One place in the page and no Rust, for about four of five places.
+Nothing changes in Rust. The English sentence is the key, as in the page:
+`told(text)` (`words.ts`) looks it up in `web/src/languages/fromRust.uk.json`
+and gives it back as it came when it is not there. So what a server said passes
+through unharmed. It is called where the page shows such a text, for errors and
+for the notes of settings, and never for what a person wrote.
 
-### Values: the sentence with holes is the code
+The file has the sentences by who says them. A sentence that is changed in Rust
+is a new key and would show in English again without a word, so
+`scripts/rust-sentences.mjs` fails when one is no longer in the sources (the
+flake check `rust-sentences`; the website is built from `web/` alone, so a page
+test could not see them). With `--new` it lists the sentences of errors that
+have no words. Those it lists now are for developers and stay English.
+
+### Values: the sentence with holes is the code (a proposal, not built)
 
 ```rust
 Err(say!("Telegram asks to wait {time}.", time = Seconds(wait)))
@@ -283,31 +257,17 @@ finished English text, and is sent as
 - The first to move are those a person meets: waiting, limits of length and
   size, the proxy. An error only a developer sees can stay.
 
-### Keeping the list true
-
-The website is built from `web/` alone, so a page test cannot read the Rust
-sources. A committed list, `web/src/languages/fromRust.json`, holds the
-sentences. A Rust test collects those of `Error::new`, `Err` and `say!` and
-fails when the list differs, and writes it when asked to; `words.test.ts` wants
-the words for each in it. Whoever changes a sentence in Rust is so told to
-change the list, and by that the words. The Rust builds of `flake.nix` need the
-file named among their sources, as `slackManifest.json` is. The first list needs reading by hand:
-texts for developers are left out by a mark in it, with the reason.
-
 ### What is not an error
 
 - **Notes of settings** (`note`, `also`): fixed words, looked up in the same way.
-  Instagram's switch for being seen online does it already, as one sentence
-  the page knows by heart.
 - **"Photo", "Voice message" in the chat list**: these stand in the field for
   what a person wrote. They must not be looked up: somebody may have written
   "Photo". The core has to say which it is (the kind of the last message, with
   an empty text), which is a change of the chat's data and a step of its own.
-- **Notifications** are made while the page may be closed: step 5.
+- **Notifications** are made while the page may be closed: step 3.
 
 ### Order
 
-Decided by the coordinator on 2026-12-23: the fixed words, with the list, go
-together with the mass change of the page. The sentences with values (`say!`)
+Decided by the coordinator on 2026-12-23: the sentences with values (`say!`)
 are a later step with a commit of its own, as they touch `crates/network`,
 which every network uses. The chat list's labels come after that.

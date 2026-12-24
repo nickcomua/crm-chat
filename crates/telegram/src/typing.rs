@@ -145,6 +145,11 @@ impl Client {
     ) -> Result<(), String> {
         let client_id = self.ready_client(id)?;
         let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        // TDLib would tell it once connected: untrue by then, and maybe not
+        // to be told at all.
+        if !self.connected(client_id) {
+            return Ok(());
+        }
         functions::send_chat_action(
             td_chat_id,
             crate::threads::topic_of(chat_id),

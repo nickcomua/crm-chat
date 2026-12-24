@@ -18,6 +18,7 @@ import { Message } from './message'
 import { Schedule, SendOptions } from './sendOptions'
 import { lineFrom, loadMessages, scheduledMessages } from './telegram'
 import type { UnsentText } from './unsentSchema'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 
@@ -264,10 +265,46 @@ export const unsentNotice = (
   const chats = [...new Set(unsent.map(item => title(item.chatId)))]
   const many = unsent.length > 1
   const scheduled = unsent.every(item => item.scheduled)
-  const done = scheduled ? 'scheduled' : 'sent'
-  const what = `${many ? 'messages' : 'message'} to ${chats.join(', ')}`
-  const said = unsent.every(item => item.sure)
-    ? `The app closed before your ${what} ${many ? 'were' : 'was'} ${done}.`
-    : `The app closed as your ${what} ${many ? 'were' : 'was'} being ${done}: look whether ${many ? 'they' : 'it'} went.`
-  return `${said} ${many ? 'They are' : 'It is'} back in the message field.`
+  const sure = unsent.every(item => item.sure)
+  const values = { chats: chats.join(', ') }
+  if (many) {
+    return sure
+      ? scheduled
+        ? t(
+            'The app closed before your messages to {chats} were scheduled. They are back in the message field.',
+            values,
+          )
+        : t(
+            'The app closed before your messages to {chats} were sent. They are back in the message field.',
+            values,
+          )
+      : scheduled
+        ? t(
+            'The app closed as your messages to {chats} were being scheduled: look whether they went. They are back in the message field.',
+            values,
+          )
+        : t(
+            'The app closed as your messages to {chats} were being sent: look whether they went. They are back in the message field.',
+            values,
+          )
+  }
+  return sure
+    ? scheduled
+      ? t(
+          'The app closed before your message to {chats} was scheduled. It is back in the message field.',
+          values,
+        )
+      : t(
+          'The app closed before your message to {chats} was sent. It is back in the message field.',
+          values,
+        )
+    : scheduled
+      ? t(
+          'The app closed as your message to {chats} was being scheduled: look whether it went. It is back in the message field.',
+          values,
+        )
+      : t(
+          'The app closed as your message to {chats} was being sent: look whether it went. It is back in the message field.',
+          values,
+        )
 }

@@ -213,6 +213,21 @@ pub async fn removes(w: &mut World, a: Args) -> Result<()> {
     set_role(w, &group(&a, 0), Role::Left).await
 }
 
+/// A group of A's that B was never in, taken down at the run's end.
+pub async fn without_b(w: &mut World, a: Args) -> Result<()> {
+    let alias = a.text(0);
+    let title = crate::groups::title_for(alias, &w.run.nonce);
+    let joining = has(w.a.joining(), "join")?;
+    let made = joining.create_chat(&w.aid, &title, "", false).await?;
+    let made = crate::groups::Made {
+        title,
+        a_chat: made.id,
+        of_b: false,
+    };
+    w.run.groups.note(alias, made);
+    Ok(())
+}
+
 /// B's setting, whichever group: it is noted first, to be put back.
 pub async fn b_is_shy(w: &mut World, _: Args) -> Result<()> {
     let b = &w.b_other;
@@ -229,6 +244,13 @@ pub async fn b_is_shy(w: &mut World, _: Args) -> Result<()> {
     privacy
         .set_privacy(&b.id, PrivacyKey::Groups, nobody)
         .await?;
+    let now = privacy.privacy(&b.id).await?;
+    let now = now.iter().find(|one| one.key == PrivacyKey::Groups);
+    ensure!(
+        now.is_some_and(|one| one.audience == Audience::Nobody),
+        "asked again, the network says {:?} may add B",
+        now.map(|one| one.audience)
+    );
     Ok(())
 }
 
@@ -442,7 +464,7 @@ pub(super) async fn topic(w: &World, name: &str, forum: &str) -> Result<(String,
         .forum_topics(&w.aid, &id, None)
         .await?;
     let names: Vec<_> = page.topics.iter().map(|t| t.info.name.clone()).collect();
-    let found = page.topics.into_iter().find(|t| t.info.name == name);
+    let found = crate::world::named_topic(&page.topics, name).cloned();
     let found = found.ok_or_else(|| anyhow!("no topic {name:?} among {names:?}"))?;
     Ok((id, found))
 }
@@ -501,7 +523,8 @@ pub async fn topic_is(w: &mut World, a: Args, pinned: bool) -> Result<()> {
 pub async fn makes_folder(w: &mut World, a: Args) -> Result<()> {
     let chat = w.a_chat(&a.chat(1)?).await?;
     if w.room.folders_before.is_none() {
-        w.room.folders_before = super::live_rooms::folders(w).ok();
+        // An account with no folder may be told of none.
+        w.room.folders_before = Some(super::live_rooms::folders(w).unwrap_or_default());
     }
     let rules = FolderRules {
         title: a.text(0).into(),

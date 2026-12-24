@@ -22,6 +22,7 @@ import {
   triesAgain,
 } from './networks'
 import type { Account } from './telegram'
+import { t, told } from './words'
 
 /** The accounts a tab of the chat list is about: a network's, or all. */
 const accountsOf = (model: Model, network: Network | undefined) =>
@@ -61,7 +62,7 @@ export const connectionLine = (
   }
   const trying = accounts.filter(account => !settled(account))
   if (trying.length > 0 && !model.browserOnline) {
-    return { text: 'Waiting for network…', ended: false }
+    return { text: t('Waiting for network…'), ended: false }
   }
   const waiting = trying.filter(
     account => connectionLabel(stateOf(account)) !== '',
@@ -99,7 +100,7 @@ export const troublesIn = (
     // A ban for a while: the network said until when.
     const end = model.trouble[account.id] ?? ''
     if (state === 'Banned' && end !== '') {
-      return [{ id: account.id, text: end }]
+      return [{ id: account.id, text: told(end) }]
     }
     if (connectionEnded(state)) {
       // The only account's is the connection's line.
@@ -120,10 +121,12 @@ export const troublesIn = (
           id: account.id,
           text:
             text === ''
-              ? `${name} wants you to confirm something on its own site.`
-              : text,
+              ? t('{name} wants you to confirm something on its own site.', {
+                  name,
+                })
+              : told(text),
           ...(model.actionPages[account.id] !== undefined && { open: name }),
-          again: 'I’ve done it',
+          again: t('I’ve done it'),
         },
       ]
     }
@@ -133,8 +136,8 @@ export const troublesIn = (
       : [
           {
             id: account.id,
-            text,
-            ...(triesAgain(account.network) && { again: 'Try again' }),
+            text: told(text),
+            ...(triesAgain(account.network) && { again: t('Try again') }),
           },
         ]
   })
@@ -152,7 +155,7 @@ export const accountTroubles = (
     ? null
     : h.div
         .class('flex flex-col gap-1 px-4 py-1 text-[13px] text-tg-danger')
-        .attrs({ role: 'status', 'aria-label': 'Chats not loaded' })
+        .attrs({ role: 'status', 'aria-label': t('Chats not loaded') })
         .children(
           ...troubles.map(({ id, text, open, again }) =>
             h.div.key(id).children(
@@ -169,7 +172,7 @@ export const accountTroubles = (
                             'click',
                             Message.ClickedActionPage({ accountId: id }),
                           )
-                          .children(`Open ${open}`),
+                          .children(t('Open {network}', { network: open })),
                     again === undefined
                       ? null
                       : h.button
@@ -192,12 +195,12 @@ export const emptyListText = (
   network: Network | undefined,
 ): string => {
   if (model.fixturePreview) {
-    return model.archiveOpen ? 'No archived chats' : 'No chats'
+    return model.archiveOpen ? t('No archived chats') : t('No chats')
   }
   const accounts = accountsOf(model, network)
   const states = accounts.map(account => model.connection[account.id])
   if (accounts.some(account => (model.trouble[account.id] ?? '') !== '')) {
-    return 'The chats could not be loaded.'
+    return t('The chats could not be loaded.')
   }
   // The network may still be sending the list.
   if (
@@ -207,18 +210,20 @@ export const emptyListText = (
         state === undefined || state === 'Connecting' || state === 'Updating',
     )
   ) {
-    return 'Loading chats…'
+    return t('Loading chats…')
   }
   if (model.archiveOpen) {
-    return 'No archived chats'
+    return t('No archived chats')
   }
   if (states.includes('WaitingForNetwork')) {
-    return 'The chats show here once the account is connected.'
+    return t('The chats show here once the account is connected.')
   }
   return accounts.every(account => account.network === 'messenger') &&
     states.every(state => state === 'Ready')
-    ? 'Messenger has no chats in this account’s inbox. Message requests are in Messenger only.'
-    : 'No chats'
+    ? t(
+        'Messenger has no chats in this account’s inbox. Message requests are in Messenger only.',
+      )
+    : t('No chats')
 }
 
 /** Which kind of Messenger's encrypted chats a chat is, if it is one. */

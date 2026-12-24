@@ -97,7 +97,7 @@ impl Before {
     pub fn put_back(self) -> std::io::Result<()> {
         for (path, bytes) in self.files {
             match bytes {
-                Some(bytes) => write_private(&path, &bytes)?,
+                Some(bytes) => crate::whole::write(&path, &bytes)?,
                 None => match std::fs::remove_file(&path) {
                     Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                         return Err(error)
@@ -108,22 +108,6 @@ impl Before {
         }
         Ok(())
     }
-}
-
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let aside = path.with_extension("back");
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    let mut file = options.open(&aside)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    std::fs::rename(aside, path)
 }
 
 #[cfg(test)]

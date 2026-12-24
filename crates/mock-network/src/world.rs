@@ -149,6 +149,10 @@ pub struct Member {
     #[serde(default)]
     pub notices: crm_chat_core::NoticeLevel,
     pub marked_unread: bool,
+    /// The network counts this user's unread messages no further than this,
+    /// and says of more only that there are more.
+    #[serde(default)]
+    pub counts_to: Option<i32>,
     pub draft: String,
     /// What the user is doing in the chat, as the others see it.
     pub activity: Option<Activity>,
@@ -1174,7 +1178,7 @@ impl State {
         }
     }
 
-    fn read_mark(&self, chat: &ChatData, who: Who) -> u64 {
+    pub(crate) fn read_mark(&self, chat: &ChatData, who: Who) -> u64 {
         let network = chat.users.get(who.user).map_or(0, |m| m.read);
         let local = who
             .account
@@ -1231,6 +1235,15 @@ impl State {
 
     pub(crate) fn unread(&self, chat: &ChatData, who: Who, thread: Option<&str>) -> i32 {
         self.unread_messages(chat, who, thread).count() as i32
+    }
+
+    /// An unread count as `who` is told it, and whether there may be more
+    /// (`Member::counts_to`).
+    pub(crate) fn told_unread(chat: &ChatData, who: Who, unread: i32) -> (i32, bool) {
+        match chat.users.get(who.user).and_then(|m| m.counts_to) {
+            Some(most) if unread > most => (most.max(1), true),
+            _ => (unread, false),
+        }
     }
 
     pub(crate) fn unread_messages<'a>(
@@ -1303,7 +1316,7 @@ impl State {
     /// "Read up to this message" as the posed network says it: Telegram's
     /// ids are in order; the others say up to when
     /// (`crm_chat_core::ReadMark`).
-    fn mark_of(&self, chat: &ChatData, read: u64) -> String {
+    pub(crate) fn mark_of(&self, chat: &ChatData, read: u64) -> String {
         if read == 0 {
             String::new()
         } else if self.pose == crm_chat_core::Network::Telegram {
@@ -1311,6 +1324,16 @@ impl State {
         } else {
             let read = chat.messages.iter().rev().find(|m| m.id <= read);
             read.map_or_else(String::new, |m| format!("@{}", m.date))
+        }
+    }
+
+    /// How far this account has read, for `read_inbox`: Discord says it by a
+    /// message id, as its ids are in order too.
+    pub(crate) fn inbox_mark(&self, chat: &ChatData, read: u64) -> String {
+        if read != 0 && self.pose == crm_chat_core::Network::Discord {
+            manners::shown_id(self.pose, read)
+        } else {
+            self.mark_of(chat, read)
         }
     }
 
@@ -1341,6 +1364,7 @@ impl State {
             let date = last.map_or(0, |m| m.date.max(0) as u64);
             (date << 32) + chat.last_seq.max(1)
         };
+        let (unread, unread_at_least) = Self::told_unread(chat, who, self.unread(chat, who, None));
         ChatPreview {
             id: Self::chat_id(who, &chat.key, None),
             text: last.map(Self::line_of).unwrap_or_default(),
@@ -1353,7 +1377,8 @@ impl State {
                 _ => None,
             },
             date: last.map_or(0, |m| m.date),
-            unread: self.unread(chat, who, None),
+            unread,
+            unread_at_least,
             receipt: match last {
                 Some(m) if m.from == who.user => self.receipt_of(chat, m),
                 _ => Receipt::None,
@@ -1393,7 +1418,7 @@ impl State {
             } else {
                 0
             },
-            read_inbox: self.mark_of(chat, self.read_mark(chat, who)),
+            read_inbox: self.inbox_mark(chat, self.read_mark(chat, who)),
             reactions: self.unseen_reactions(chat, who),
             badge: chat.room.badge,
         }

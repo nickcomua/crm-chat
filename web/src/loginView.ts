@@ -16,6 +16,7 @@ import {
 } from './networkLogin'
 import { networkName } from './networks'
 import { proxyButtons } from './proxy'
+import { english, t } from './words'
 
 const titleClass = 'text-center text-[1.6rem] font-semibold tracking-[-0.02em]'
 
@@ -71,13 +72,15 @@ const passkeyNote = (model: Model, h: Html.H<Message>) =>
         .attr('role', 'status')
         .class('text-tg-muted text-center text-[14px] leading-5')
         .children(
-          'Passkey login is not available in this client. Use the QR code or your phone number.',
+          t(
+            'Passkey login is not available in this client. Use the QR code or your phone number.',
+          ),
         )
     : null
 
 const phoneLink = (disabled: boolean, h: Html.H<Message>) =>
   action(
-    'Log in by phone number',
+    t('Log in by phone number'),
     Message.ClickedPhoneForm(),
     disabled,
     linkClass,
@@ -85,10 +88,22 @@ const phoneLink = (disabled: boolean, h: Html.H<Message>) =>
   )
 
 const qrLink = (disabled: boolean, h: Html.H<Message>) =>
-  action('Log in by QR code', Message.ClickedQrLogin(), disabled, linkClass, h)
+  action(
+    t('Log in by QR code'),
+    Message.ClickedQrLogin(),
+    disabled,
+    linkClass,
+    h,
+  )
 
 const passkeyLink = (disabled: boolean, h: Html.H<Message>) =>
-  action('Log in by passkey', Message.ClickedPasskey(), disabled, linkClass, h)
+  action(
+    t('Log in by passkey'),
+    Message.ClickedPasskey(),
+    disabled,
+    linkClass,
+    h,
+  )
 
 const textLink = (
   label: string,
@@ -103,11 +118,13 @@ const qrSteps = (h: Html.H<Message>) =>
       'm-0 flex w-full list-none flex-col gap-[0.55rem] p-0 text-[15px] leading-[1.35] text-tg-text [counter-reset:step]',
     )
     .children(
-      h.li.class(stepClass).children('Open Telegram on your phone'),
-      h.li.class(stepClass).children('Go to Settings → Devices → Add Device'),
+      h.li.class(stepClass).children(t('Open Telegram on your phone')),
       h.li
         .class(stepClass)
-        .children('Point your phone at this screen to confirm login'),
+        .children(t('Go to Settings → Devices → Add Device')),
+      h.li
+        .class(stepClass)
+        .children(t('Point your phone at this screen to confirm login')),
     )
 
 // Each step has its key: without it the button just pressed became the next
@@ -120,12 +137,12 @@ const credentialsView = (model: Model, h: Html.H<Message>) =>
       h.p
         .class('text-tg-muted text-center text-[15px] leading-6')
         .children(
-          'Please confirm your country code and enter your phone number.',
+          t('Please confirm your country code and enter your phone number.'),
         ),
       countryPicker(model, h),
       phoneRow(model, Message.ClickedPhoneLogin(), h),
       action(
-        'Next',
+        t('Next'),
         Message.ClickedPhoneLogin(),
         model.status === 'Busy',
         primaryClass,
@@ -143,10 +160,10 @@ const qrEntry = (model: Model, h: Html.H<Message>) =>
     .children(
       h.p
         .class('text-tg-muted text-center text-[15px] leading-6')
-        .children('Scan with Telegram app on your phone'),
+        .children(t('Scan with Telegram app on your phone')),
       qrSteps(h),
       action(
-        'Log in by QR code',
+        t('Log in by QR code'),
         Message.ClickedQrLogin(),
         model.status === 'Busy',
         primaryClass,
@@ -176,42 +193,44 @@ type Asked = Readonly<{
 
 const asked: Readonly<Record<LoginAnswer, Asked>> = {
   Code: {
-    heading: 'Enter code',
-    label: 'Login code',
-    placeholder: 'Code',
+    heading: english('Enter code'),
+    label: english('Login code'),
+    placeholder: english('Code'),
     type: 'password',
   },
   Email: {
-    heading: 'Enter your e-mail',
-    label: 'E-mail address',
-    placeholder: 'E-mail address',
+    heading: english('Enter your e-mail'),
+    label: english('E-mail address'),
+    placeholder: english('E-mail address'),
     type: 'email',
   },
   EmailCode: {
-    heading: 'Check your e-mail',
-    label: 'E-mail code',
-    placeholder: 'Code',
+    heading: english('Check your e-mail'),
+    label: english('E-mail code'),
+    placeholder: english('Code'),
     type: 'password',
   },
   Password: {
-    heading: 'Two-step verification',
-    label: '2FA password',
-    placeholder: 'Password',
+    heading: english('Two-step verification'),
+    label: english('2FA password'),
+    placeholder: english('Password'),
     type: 'password',
   },
 }
 
 const askedText = Login.matchOrElse(
   {
-    Password: () => 'Enter your Telegram two-step verification password.',
+    Password: () => t('Enter your Telegram two-step verification password.'),
     Email: () =>
-      'Telegram wants an e-mail address for this account. It sends your login codes there.',
+      t(
+        'Telegram wants an e-mail address for this account. It sends your login codes there.',
+      ),
     EmailCode: ({ address }) =>
       address === ''
-        ? 'Enter the login code Telegram sent to your e-mail.'
-        : `Enter the login code Telegram sent to ${address}.`,
+        ? t('Enter the login code Telegram sent to your e-mail.')
+        : t('Enter the login code Telegram sent to {address}.', { address }),
   },
-  () => 'Enter the login code Telegram sent to your app or phone.',
+  () => t('Enter the login code Telegram sent to your app or phone.'),
 )
 
 const answerView = (model: Model, step: LoginAnswer, h: Html.H<Message>) => {
@@ -229,23 +248,23 @@ const answerView = (model: Model, step: LoginAnswer, h: Html.H<Message>) => {
         : h.p.class('m-0 text-center text-[16px] font-medium').children(number),
       textField(model, h, {
         id: 'telegram-answer',
-        label: asked[step].label,
+        label: t(asked[step].label),
         value: Redacted.value(model.answer),
-        placeholder: asked[step].placeholder,
+        placeholder: t(asked[step].placeholder),
         type: asked[step].type,
         onInput: value =>
           Message.UpdatedAnswer({ value: Redacted.make(value) }),
         onEnter: Message.SubmittedAnswer(),
       }),
       action(
-        'Continue',
+        t('Continue'),
         Message.SubmittedAnswer(),
         model.status === 'Busy',
         primaryClass,
         h,
       ),
       action(
-        number === '' ? 'Log in by phone number' : 'Change number',
+        number === '' ? t('Log in by phone number') : t('Change number'),
         Message.ClickedPhoneForm(),
         model.status === 'Busy',
         linkClass,
@@ -256,21 +275,21 @@ const answerView = (model: Model, step: LoginAnswer, h: Html.H<Message>) => {
 
 const headingFor = (model: Model): string => {
   if (asksAnswer(model.login)) {
-    return asked[model.login._tag].heading
+    return t(asked[model.login._tag].heading)
   }
   if (model.login._tag === 'Qr' || model.authEntry === 'Qr') {
-    return 'Log in by QR Code'
+    return t('Log in by QR Code')
   }
-  return 'Sign in to Telegram'
+  return t('Sign in to Telegram')
 }
 
 /** What the login card is for: Telegram, Add account's list, or a network. */
 const cardLabel = (model: Model): string =>
   model.login._tag === 'Choosing'
-    ? 'Add account'
+    ? t('Add account')
     : model.login._tag === 'Network'
       ? `${networkName[model.login.network]} login`
-      : 'Telegram login'
+      : t('Telegram login')
 
 /**
  * Whether the card has Cancel: not where there is nothing to go back to, nor
@@ -320,20 +339,20 @@ export const loginScreen = (model: Model, h: Html.H<Message>) => {
                 .children(
                   h.img
                     .class('w-64 rounded-2xl bg-[#f4f8fb] p-3')
-                    .attrs({ src: image, alt: 'Telegram login QR code' }),
-                  h.h1.class(titleClass).children('Log in by QR Code'),
+                    .attrs({ src: image, alt: t('Telegram login QR code') }),
+                  h.h1.class(titleClass).children(t('Log in by QR Code')),
                   h.p
                     .class('text-tg-muted text-center text-[15px] leading-6')
-                    .children('Scan with Telegram app on your phone'),
+                    .children(t('Scan with Telegram app on your phone')),
                   qrSteps(h),
                   textLink(
-                    'Log in by phone number',
+                    t('Log in by phone number'),
                     Message.ClickedPhoneForm(),
                     disabled,
                     h,
                   ),
                   textLink(
-                    'Log in by passkey',
+                    t('Log in by passkey'),
                     Message.ClickedPasskey(),
                     disabled,
                     h,
@@ -358,13 +377,19 @@ export const loginScreen = (model: Model, h: Html.H<Message>) => {
                   ),
                 ),
           loginCancels(model)
-            ? action('Cancel', Message.ClickedCancel(), disabled, linkClass, h)
+            ? action(
+                t('Cancel'),
+                Message.ClickedCancel(),
+                disabled,
+                linkClass,
+                h,
+              )
             : null,
           disabled && telegram
             ? h.p
                 .attr('role', 'status')
                 .class('text-sm text-tg-muted')
-                .children('Connecting to Telegram…')
+                .children(t('Connecting to Telegram…'))
             : null,
         ),
     )

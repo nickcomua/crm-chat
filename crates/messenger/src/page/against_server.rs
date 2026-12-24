@@ -21,6 +21,7 @@ use crate::client::Base;
 use crate::kept::Kept;
 use crate::mailbox::{Mailbox, Remove};
 use crate::meta::dgw::Frame;
+use crate::meta::http::{Fetch, Http};
 use crate::{BrowserIdentity, CookieJar, ReceiptPolicy, Session};
 
 const HTML: &str = concat!(
@@ -767,5 +768,74 @@ async fn chat_actions_are_the_web_clients_tasks() {
         ]
     );
     mailbox.close();
+    std::fs::remove_dir_all(root).expect("cleans up");
+}
+
+/// A file whose answer stays on its way: its address, when it is asked for,
+/// and what lets the answer go.
+fn slow_file() -> (
+    String,
+    tokio::sync::oneshot::Receiver<()>,
+    std::sync::mpsc::Sender<()>,
+) {
+    use std::io::{Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let address = listener.local_addr().expect("an address");
+    let (asked, wait_asked) = tokio::sync::oneshot::channel();
+    let (go, wait_go) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("a request");
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            stream.read_exact(&mut byte).expect("a request");
+            head.push(byte[0]);
+        }
+        let _ = asked.send(());
+        let _ = wait_go.recv();
+        let answer = b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\nphoto";
+        let _ = stream.write_all(answer);
+    });
+    (format!("http://{address}/photo.jpg"), wait_asked, go)
+}
+
+/// The download is the client's own request; the stand-in has no whole client
+/// (see above), so the test hands it to what keeps the file.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_comes_late_does_not_bring_a_removed_account_back() {
+    let (root, server) = (logged_in(), Messenger::new().await);
+    let accounts = server.accounts(&root);
+    accounts.restore().await.expect("restores");
+    until(&accounts, core::Connection::Ready).await;
+    let http = Http::new(
+        CookieJar::default(),
+        BrowserIdentity::default(),
+        url::Url::parse(&format!("http://127.0.0.1:{}/", server.port)).expect("a URL"),
+    )
+    .expect("a client");
+    let download = async |url: String| {
+        let url = url::Url::parse(&url).expect("a URL");
+        let answer = http.get(url, Fetch::Media).await;
+        answer
+            .map(|answer| answer.body.to_vec())
+            .map_err(|error| error.to_string())
+    };
+    let path = root.join("a").join(super::FILES).join("photo.jpg");
+    // While the account is there, the file is kept.
+    let (url, _, go) = slow_file();
+    go.send(()).expect("goes");
+    let kept = accounts.keep_file("a", &path, download(url)).await;
+    kept.expect("kept");
+    assert_eq!(std::fs::read(&path).expect("a file"), b"photo");
+
+    let (url, asked, go) = slow_file();
+    let (kept, ()) = tokio::join!(accounts.keep_file("a", &path, download(url)), async {
+        asked.await.expect("asked");
+        accounts.logout("a").await.expect("removed");
+        assert!(!root.join("a").exists());
+        go.send(()).expect("goes");
+    });
+    assert!(kept.is_err());
+    assert!(!root.join("a").exists(), "the account came back");
     std::fs::remove_dir_all(root).expect("cleans up");
 }

@@ -39,6 +39,15 @@ are in [telegram-gaps.md](telegram-gaps.md).
   messages.
 - Ads: the owner wants none from any network (2026-12-22). Not a gap, a decision.
 
+## Other networks, parts left out of picked features
+
+- D18, Discord: servers that ask questions before one joins, or have rules to
+  accept after it. The app says so, and they are joined in Discord's own app.
+- D18, Discord: a friend's invite (it adds a friend, not a chat).
+- D18, Discord: a server's picture and description after it was made, putting
+  channels in another order, and moving a channel to another category.
+- D11, Discord: voice channels are listed for their messages only.
+
 ## Other networks
 
 The owner picked everything in [other-networks-gaps.md](other-networks-gaps.md)

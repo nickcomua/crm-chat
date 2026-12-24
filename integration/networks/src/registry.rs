@@ -143,19 +143,23 @@ pub fn registry() -> Vec<Entry> {
             // `a/`, `b/`: one linked device each (`account.json` in it, as
             // the app links them). A login may run in one place at a time.
             name: "signal",
-            open: |dir| {
-                Box::pin(async move {
-                    let root = accounts_root("signal", &dir, "account.json")?;
-                    Ok(Arc::new(crm_chat_signal::accounts(root)) as Arc<dyn Network>)
-                })
-            },
+            open: |dir| Box::pin(async move { Ok(signal_network(&dir)? as Arc<dyn Network>) }),
             self_test: false,
             // B's phone stays online and receives for it.
             peer_offline: false,
-            also: &[MEDIA_CAPTIONS],
-            hands: None,
+            // Several files are one message, of any kinds.
+            also: &[MEDIA_CAPTIONS, CHAT_TIMER, MIXED_FILES],
+            hands: Some(crate::hands::signal),
         },
     ]
+}
+
+#[cfg(feature = "agpl-signal")]
+pub fn signal_network(
+    dir: &Path,
+) -> Result<Arc<crm_chat_signal::Accounts<crm_chat_signal::Signal>>> {
+    let root = accounts_root("signal", dir, "account.json")?;
+    Ok(Arc::new(crm_chat_signal::accounts(root)))
 }
 
 /// The one TDLib client of the process (TDLib's receiver is one per

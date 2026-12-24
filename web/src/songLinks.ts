@@ -5,6 +5,7 @@
  * link is kept as it is.
  */
 import { tauriInvoke } from './telegram'
+import { t } from './words'
 
 export type SongDetails = {
   readonly title: string
@@ -54,7 +55,7 @@ const bytesFrom = async (
   if (Array.isArray(value)) {
     return Uint8Array.from(value).buffer
   }
-  throw new Error('The song could not be read')
+  throw new Error(t('The song could not be read'))
 }
 
 /** The sound behind a link the shell can play. */

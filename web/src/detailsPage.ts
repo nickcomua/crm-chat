@@ -18,7 +18,7 @@ import {
   panelLoading,
   panelSelect,
 } from './panelParts'
-import { t } from './words'
+import { t, told } from './words'
 
 type H = Html.H<Message>
 
@@ -265,6 +265,6 @@ export const detailsPage = (model: Model, panel: AccountPanel, h: H) => {
         : null,
       details.note === undefined || details.note === ''
         ? null
-        : panelHint(details.note, h),
+        : panelHint(told(details.note), h),
     )
 }

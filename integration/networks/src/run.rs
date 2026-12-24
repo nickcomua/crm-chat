@@ -48,7 +48,7 @@ fn only_elsewhere(tags: &[&String], network: &str) -> Option<String> {
         .filter_map(|tag| tag.trim_start_matches('@').strip_prefix("only:"))
         .peekable();
     let first = *named.peek()?;
-    (!named.any(|name| name == network)).then(|| format!("{first}'s test hooks"))
+    (!named.any(|name| name == network)).then(|| format!("{first} alone"))
 }
 
 /// A scenario not run, and the capabilities it lacked.
@@ -74,15 +74,26 @@ pub async fn main() -> Result<bool> {
         .context("the scenarios directory")?;
     let mut outcomes = Vec::new();
     let mut left_up = Vec::new();
+    let list = std::env::var_os("CRM_CHAT_LIST").is_some();
     for entry in pick(&wanted, &root)? {
         let runs = prepare(&entry, &root).await?;
+        if list {
+            for run in runs {
+                outcomes.push(run_one(run, &dir, only.as_deref(), true).await);
+            }
+            continue;
+        }
         let watched = runs
             .first()
             .filter(|_| !entry.self_test)
             .map(|run| tokio::spawn(stop_when_stopped(run.clone())));
+        let before = outcomes.len();
         for run in &runs {
-            outcomes.push(run_one(run.clone(), &dir, only.as_deref()).await);
+            outcomes.push(run_one(run.clone(), &dir, only.as_deref(), false).await);
         }
+        let failed = outcomes[before..]
+            .iter()
+            .any(|outcome| outcome.failed + outcome.errors > 0);
         if let Some(run) = runs.first() {
             // What the runs put up on the accounts goes, whatever the
             // scenarios did; first, as some of it is in the groups.
@@ -93,6 +104,10 @@ pub async fn main() -> Result<bool> {
             // So do the groups they made.
             for (title, error) in run.groups.take_down(run).await {
                 println!("  the made group {title:?} was not taken down: {error}");
+                left_up.push(format!("{}: {title:?}", entry.name));
+            }
+            for (title, error) in run.servers.take_down(run, failed).await {
+                println!("  the forum {title:?} was not taken down: {error}");
                 left_up.push(format!("{}: {title:?}", entry.name));
             }
             if let Some(watched) = &watched {
@@ -182,8 +197,9 @@ const LATER: [&str; 2] = ["late", "last"];
 
 /// The scenario files of `dir` and its `live-only/` (not `ui-only/`): a
 /// cucumber run of
-/// those without a tag of [`LATER`], then one for each tag.
-pub async fn run_one(run: Arc<Run>, dir: &Path, only: Option<&str>) -> Outcome {
+/// those without a tag of [`LATER`], then one for each tag. With `list`, they
+/// are named and not run.
+pub async fn run_one(run: Arc<Run>, dir: &Path, only: Option<&str>, list: bool) -> Outcome {
     let name = format!("{} ({})", run.network, name_of(run.kind));
     println!("\n== {name}: {}", describe(&run.capabilities));
     let mut outcome = Outcome {
@@ -191,7 +207,7 @@ pub async fn run_one(run: Arc<Run>, dir: &Path, only: Option<&str>) -> Outcome {
         ..Outcome::default()
     };
     for turn in [None, Some(LATER[0]), Some(LATER[1])] {
-        let done = pass(run.clone(), dir, only, turn).await;
+        let done = pass(run.clone(), dir, only, turn, list).await;
         outcome.passed += done.passed;
         outcome.failed += done.failed;
         outcome.skipped.extend(done.skipped);
@@ -207,6 +223,7 @@ async fn pass(
     dir: &Path,
     only: Option<&str>,
     turn: Option<&'static str>,
+    list: bool,
 ) -> Outcome {
     let capabilities = run.capabilities.clone();
     let network = run.network.clone();
@@ -292,7 +309,10 @@ async fn pass(
                     .chain(elsewhere)
                     .collect();
                 if missing.is_empty() {
-                    return true;
+                    if list {
+                        println!("would run {}: {}", feature.name, scenario.name);
+                    }
+                    return !list;
                 }
                 let mut noted = noted.lock().unwrap_or_else(|e| e.into_inner());
                 let label = format!("{}: {}", feature.name, scenario.name);
@@ -405,6 +425,7 @@ pub async fn prepare(entry: &Entry, root: &Path) -> Result<Vec<Arc<Run>>> {
         None => None,
     };
     let groups: Arc<crate::groups::Groups> = Arc::default();
+    let servers: Arc<crate::servers::Servers> = Arc::default();
     let mut runs = Vec::new();
     let mut also = entry.also.to_vec();
     // As `steps::login::disposable` decides.
@@ -467,6 +488,7 @@ pub async fn prepare(entry: &Entry, root: &Path) -> Result<Vec<Arc<Run>>> {
             connect: crate::world::CONNECT,
             scenarios: AtomicUsize::new(0),
             groups: groups.clone(),
+            servers: servers.clone(),
             hands: hands.clone(),
             up: up.clone(),
             push: std::sync::Mutex::new(None),
@@ -538,6 +560,7 @@ async fn self_test(entry: &Entry, root: &Path, nonce: String) -> Result<Vec<Arc<
                 nonce: nonce.clone(),
                 scenarios: AtomicUsize::new(0),
                 groups: Arc::default(),
+                servers: Arc::default(),
                 hands: None,
                 up: Arc::default(),
                 push: std::sync::Mutex::new(None),

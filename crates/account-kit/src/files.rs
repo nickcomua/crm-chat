@@ -32,26 +32,24 @@ pub fn private_dir(dir: &Path) -> Result<()> {
         .map_err(|error| failed("Could not make the account's directory", error))
 }
 
-/// Writes `name` in `dir` whole (to a temporary name, then renamed), readable
-/// only by this user: sessions are logins.
+/// Writes `name` in `dir` whole or not at all, readable only by this user:
+/// sessions are logins. A state that changes meanwhile is written with
+/// `crm_chat_network::whole::write_newest`.
 pub fn write_private(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
-    use std::io::Write;
     private_dir(dir)?;
-    let tmp = dir.join(format!("{name}.tmp"));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+    crm_chat_network::whole::write(&dir.join(name), bytes)
+        .map_err(|error| failed("Could not save the account", error))
+}
+
+/// Removes what a save that was cut short left in an account's folder: it may
+/// hold a login. The fixed names are those of earlier versions.
+pub(crate) fn clear_leftovers(dir: &Path) {
+    for name in ["session.json.tmp", "account.json.tmp", "push.json.tmp"] {
+        let _ = std::fs::remove_file(dir.join(name));
     }
-    let write = || -> std::io::Result<()> {
-        let mut file = options.open(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        std::fs::rename(&tmp, dir.join(name))
-    };
-    write().map_err(|error| failed("Could not save the account", error))
+    if let Err(error) = crm_chat_network::whole::clear_leftovers(dir) {
+        tracing::warn!("what a save left could not be removed: {error}");
+    }
 }
 
 /// Reads a JSON file [`write_private`] wrote; `None` when there is none.
@@ -206,5 +204,45 @@ mod tests {
     fn random_hex_has_the_length_asked() {
         assert_eq!(random_hex(7).len(), 7);
         assert_ne!(random_hex(16), random_hex(16));
+    }
+
+    #[test]
+    fn a_file_that_comes_late_does_not_bring_a_removed_account_back() {
+        let dir = std::env::temp_dir().join(format!("crm-chat-kit-late-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_private(&dir, "session.json", b"login").unwrap();
+        for left in ["session.json.tmp", "session.json.1.tmp"] {
+            std::fs::write(dir.join(left), b"old login").unwrap();
+        }
+        clear_leftovers(&dir);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let photo = dir.join("files").join("1.jpg");
+        crate::accounts::write_file(&dir, &photo, b"photo").unwrap();
+        assert!(photo.is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(crate::accounts::write_file(&dir, &photo, b"photo").is_err());
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn writes_side_by_side_work_and_a_failed_one_leaves_the_old_file() {
+        let dir = std::env::temp_dir().join(format!("crm-chat-kit-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::thread::scope(|scope| {
+            for thread in 0..8 {
+                let dir = &dir;
+                scope.spawn(move || {
+                    for turn in 0..10 {
+                        write_json(dir, "a.json", &(thread, turn)).unwrap();
+                    }
+                });
+            }
+        });
+        let kept: (i32, i32) = read_json(&dir, "a.json").unwrap().unwrap();
+        assert_eq!(kept.1, 9);
+        std::fs::create_dir(dir.join(format!("a.json.{}.tmp", std::process::id()))).unwrap();
+        assert!(write_json(&dir, "a.json", &(0, 0)).is_err());
+        assert_eq!(read_json(&dir, "a.json").unwrap(), Some(kept));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

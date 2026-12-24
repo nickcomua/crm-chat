@@ -10,7 +10,7 @@ use std::time::Duration;
 use http::Method;
 use serde_json::{json, Value};
 
-use crate::model::ClientStateCache;
+use crate::model::{ClientStateCache, TopicKind};
 use crate::proto::gateway::ReadyGuild;
 use crate::rest::RestClient;
 use crate::server::right;
@@ -18,6 +18,8 @@ use crate::{Client, Error, Result};
 
 /// How long the Gateway may take to say that the account is in the server.
 const ARRIVES: Duration = Duration::from_secs(15);
+/// How long it may take to say what else changed.
+const CHANGES: Duration = Duration::from_secs(5);
 /// An invite made here ends after a week, as the site's own.
 const INVITE_LASTS: u64 = 7 * 24 * 60 * 60;
 
@@ -217,22 +219,17 @@ impl RestClient {
         .await
     }
 
-    pub(crate) async fn make_invite(&self, channel: &str) -> Result<String> {
+    /// Makes an invite into a server, from the menu under its name.
+    pub(crate) async fn post_invite(&self, channel: &str, body: &Value) -> Result<Value> {
         let id = crate::snowflake::parse_id(channel)?;
-        let answer: Value = self
-            .request_json(
-                Method::POST,
-                &format!("POST /channels/{id}/invites"),
-                &format!("/channels/{id}/invites"),
-                Some(&json!({
-                    "max_age": INVITE_LASTS, "max_uses": 0, "temporary": false
-                })),
-                true,
-            )
-            .await?;
-        let code = answer["code"].as_str();
-        let code = code.ok_or_else(|| Error::Protocol("an invite without its code".to_owned()))?;
-        Ok(format!("https://discord.gg/{code}"))
+        self.request_json_from(
+            Method::POST,
+            &format!("POST /channels/{id}/invites"),
+            &format!("/channels/{id}/invites"),
+            body,
+            &json!({ "location": "Guild Header" }),
+        )
+        .await
     }
 }
 
@@ -257,7 +254,7 @@ impl ClientStateCache {
         self.topic_to_forum.retain(|_, forum| forum != server);
     }
 
-    fn has_chat(&self, chat: &str) -> bool {
+    pub(crate) fn has_chat(&self, chat: &str) -> bool {
         self.forums.contains_key(chat) || self.dialogs_and_groups.contains_key(chat)
     }
 }
@@ -282,17 +279,36 @@ impl Client {
             ));
         }
         self.rest().accept_invite(&invite).await?;
-        let until = tokio::time::Instant::now() + ARRIVES;
-        while !self.state().read().await.has_chat(&chat) {
+        if !self.comes(&chat).await {
+            return Err(Error::Told(
+                "Joined, but Discord has not listed the server yet. It will come by itself."
+                    .to_owned(),
+            ));
+        }
+        Ok(chat)
+    }
+
+    /// Whether the Gateway tells of a chat the account just came into.
+    pub(crate) async fn comes(&self, chat: &str) -> bool {
+        self.within(ARRIVES, |state| state.has_chat(chat)).await
+    }
+
+    /// Whether the Gateway tells of a change this account just made.
+    pub(crate) async fn becomes(&self, so: impl Fn(&ClientStateCache) -> bool) -> bool {
+        self.within(CHANGES, so).await
+    }
+
+    async fn within(&self, time: Duration, so: impl Fn(&ClientStateCache) -> bool) -> bool {
+        let until = tokio::time::Instant::now() + time;
+        loop {
+            if so(&*self.state().read().await) {
+                return true;
+            }
             if tokio::time::Instant::now() > until {
-                return Err(Error::Told(
-                    "Joined, but Discord has not listed the server yet. It will come by itself."
-                        .to_owned(),
-                ));
+                return false;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        Ok(chat)
     }
 
     /// Leaves a server; one's own cannot be left.
@@ -305,7 +321,7 @@ impl Client {
         };
         if own {
             return Err(Error::Told(
-                "This server is your own: give it to someone else, or delete it, in Discord itself."
+                "This server is your own: delete it, or give it to someone else in Discord itself."
                     .to_owned(),
             ));
         }
@@ -314,22 +330,44 @@ impl Client {
         Ok(())
     }
 
-    /// An invite into a server, to the first channel this account may
-    /// invite to.
+    /// An invite into a server that ends in a week, as the site makes one
+    /// when its dialog opens.
     pub async fn make_invite(&self, server: &str) -> Result<String> {
-        let channel = {
-            let state = self.state().write().await;
+        let channel = self.invited_to(server, None).await?;
+        let made = self
+            .rest()
+            .post_invite(
+                &channel,
+                &json!({ "validate": null, "max_age": INVITE_LASTS, "max_uses": 0,
+                    "temporary": false, "flags": 0 }),
+            )
+            .await?;
+        let code = made["code"].as_str();
+        let code = code.ok_or_else(|| Error::Protocol("an invite without its code".to_owned()))?;
+        Ok(format!("https://discord.gg/{code}"))
+    }
+
+    /// Where an invite leads: `channel`, or the first channel this account
+    /// may invite to.
+    pub(crate) async fn invited_to(&self, server: &str, channel: Option<&str>) -> Result<String> {
+        let found = {
+            let state = self.state().read().await;
             let me = state.account.as_ref().map(|own| own.id.clone());
             let me = me.unwrap_or_default();
-            let topics = state.forum_topics(server);
+            let mut topics = state.forum_topics(server);
             let rights = state.servers.get(server);
-            topics.into_iter().map(|topic| topic.id).find(|channel| {
+            // A text channel before the text chat of a voice one.
+            topics.sort_by_key(|topic| topic.kind != TopicKind::Text);
+            let mut asked = topics
+                .into_iter()
+                .filter(|topic| topic.kind != TopicKind::Thread)
+                .map(|topic| topic.id)
+                .filter(|known| channel.is_none_or(|channel| channel == known));
+            asked.find(|channel| {
                 rights.is_none_or(|own| own.rights(&me, channel) & right::CREATE_INVITE != 0)
             })
         };
-        let channel =
-            channel.ok_or_else(|| Error::Told("This account may invite nobody here".into()))?;
-        self.rest().make_invite(&channel).await
+        found.ok_or_else(|| Error::Told("This account may invite nobody here".into()))
     }
 }
 

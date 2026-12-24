@@ -707,17 +707,15 @@ async fn handle_dispatch(
                 // old one at once, for REST too, and is saved before anything
                 // else can use the old one: the web client does the same
                 // (`UPDATE_TOKEN`).
-                if let Some(updated) = rest
-                    .update_session(|session| apply_ready(session, &ready))
-                    .await
-                {
-                    let _ = store.save(&updated).await;
-                }
+                rest.update_session(|session| apply_ready(session, &ready))
+                    .await;
+                let _ = rest.keep_session(store).await;
 
                 {
                     let mut cache = state.write().await;
                     cache.apply_ready(&ready);
                 }
+                rest.connected_anew();
                 rest.set_asks(required_action(&ready.required_action));
 
                 let _ = event_tx.send(LiveEvent::Connection {
@@ -774,19 +772,17 @@ async fn handle_dispatch(
         }
         "AUTH_SESSION_CHANGE" => {
             if let Ok(change) = serde_json::from_value::<AuthSessionChangeEvent>(data) {
-                let updated = rest
-                    .update_session(|session| {
-                        if change.auth_session_id_hash.is_some() {
-                            session.auth_session_id_hash = change.auth_session_id_hash.clone();
-                        }
-                    })
-                    .await;
-                if let Some(updated) = updated {
-                    let _ = store.save(&updated).await;
-                }
+                rest.update_session(|session| {
+                    if change.auth_session_id_hash.is_some() {
+                        session.auth_session_id_hash = change.auth_session_id_hash.clone();
+                    }
+                })
+                .await;
+                let _ = rest.keep_session(store).await;
             }
         }
         "RESUMED" => {
+            rest.connected_anew();
             let _ = event_tx.send(LiveEvent::Connection {
                 state: ConnectionState::Ready,
             });
@@ -815,11 +811,13 @@ async fn handle_dispatch(
                 let raw_channel = wire.channel_id.get().to_string();
                 let forum_override = cache.topic_to_forum.get(&raw_channel).cloned();
                 let msg = message_from_wire(&wire, &self_id, forum_override.as_deref());
-                cache.on_message(&msg);
+                let pings = cache.pings_me(&wire, &msg);
+                let after = cache.on_message(&msg, pings);
                 let _ = event_tx.send(LiveEvent::Message {
                     chat_id: msg.chat_id.clone(),
                     topic_id: msg.topic_id.clone(),
                     message: Box::new(msg),
+                    after,
                 });
             }
         }
@@ -861,7 +859,8 @@ async fn handle_dispatch(
         }
         "MESSAGE_DELETE" => {
             if let Ok(ev) = serde_json::from_value::<MessageDeleteEvent>(data) {
-                let cache = state.read().await;
+                let mut cache = state.write().await;
+                cache.end_deleted(&ev.channel_id, std::slice::from_ref(&ev.id));
                 let (chat_id, topic_id) =
                     cache.resolve_route(&ev.channel_id, ev.guild_id.as_deref());
                 let _ = event_tx.send(LiveEvent::Deleted {
@@ -873,7 +872,8 @@ async fn handle_dispatch(
         }
         "MESSAGE_DELETE_BULK" => {
             if let Ok(ev) = serde_json::from_value::<MessageDeleteBulkEvent>(data) {
-                let cache = state.read().await;
+                let mut cache = state.write().await;
+                cache.end_deleted(&ev.channel_id, &ev.ids);
                 let (chat_id, topic_id) =
                     cache.resolve_route(&ev.channel_id, ev.guild_id.as_deref());
                 let _ = event_tx.send(LiveEvent::Deleted {
@@ -980,8 +980,20 @@ async fn handle_dispatch(
                 state.write().await.recipient(channel, &user, here);
             }
         }
-        // Left, removed from, or ended: the DM or group DM goes.
-        "CHANNEL_DELETE" => {
+        // Left, removed from, or ended: the DM or group DM goes; a server's
+        // channel goes with its threads.
+        "CHANNEL_DELETE" | "THREAD_DELETE" => {
+            if let (Some(server), Some(channel)) = (data["guild_id"].as_str(), data["id"].as_str())
+            {
+                let gone = state.write().await.forget_channel(server, channel);
+                for topic_id in gone {
+                    let _ = event_tx.send(LiveEvent::TopicGone {
+                        chat_id: server.to_owned(),
+                        topic_id,
+                    });
+                }
+                return;
+            }
             if let Ok(ch) = serde_json::from_value::<WirePrivateChannel>(data) {
                 if matches!(
                     ch.kind,
@@ -1008,6 +1020,10 @@ async fn handle_dispatch(
             if let Ok(gch) = serde_json::from_value::<WireGuildChannel>(data) {
                 state.write().await.upsert_guild_topic(&gch);
                 if let Some(chat_id) = gch.guild_id {
+                    let _ = event_tx.send(LiveEvent::Topic {
+                        chat_id: chat_id.clone(),
+                        topic_id: gch.id,
+                    });
                     let _ = event_tx.send(LiveEvent::Rules { chat_id });
                 }
             }
@@ -1035,6 +1051,22 @@ async fn handle_dispatch(
             if let Ok(server) = serde_json::from_value::<ReadyGuild>(data) {
                 state.write().await.hear_server(&server);
                 let _ = event_tx.send(LiveEvent::Row { chat_id: server.id });
+            }
+        }
+        // Another name, picture or owner.
+        "GUILD_UPDATE" => {
+            state.write().await.hear_server_details(&data);
+            if let Some(server) = data["id"].as_str() {
+                for event in [
+                    LiveEvent::Row {
+                        chat_id: server.to_owned(),
+                    },
+                    LiveEvent::Rules {
+                        chat_id: server.to_owned(),
+                    },
+                ] {
+                    let _ = event_tx.send(event);
+                }
             }
         }
         // An outage takes no server off the list.

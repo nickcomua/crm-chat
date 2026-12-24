@@ -24,6 +24,7 @@ import { byOrder, dialogBackdrop, dialogClass, primaryButton } from './overlays'
 import type { ReplyTarget } from './replySchema'
 import { emojiText } from './richText'
 import type { Quote, SendOptions } from './sendOptions'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -247,7 +248,9 @@ const partStep = (model: Model, reply: ReplyTarget, h: Html.H<Message>) => [
   h.p
     .class('m-0 mb-2 text-[14px] text-tg-muted')
     .children(
-      'Choose the part of the message to answer. With nothing chosen, the whole message is answered.',
+      t(
+        'Choose the part of the message to answer. With nothing chosen, the whole message is answered.',
+      ),
     ),
   h.textarea
     .class(
@@ -256,7 +259,7 @@ const partStep = (model: Model, reply: ReplyTarget, h: Html.H<Message>) => [
     .attrs({
       id: PART_FIELD,
       readonly: '',
-      'aria-label': 'Message to quote from',
+      'aria-label': t('Message to quote from'),
     })
     .value(answeredLine(model, reply)?.text ?? ''),
   h.div
@@ -267,13 +270,13 @@ const partStep = (model: Model, reply: ReplyTarget, h: Html.H<Message>) => [
             .class(primaryButton)
             .attrs({ type: 'button' })
             .on('click', Message.ClickedReplyElsewhere())
-            .children('Reply in another chat')
+            .children(t('Reply in another chat'))
         : null,
       h.button
         .class(primaryButton)
         .attrs({ type: 'button' })
         .on('click', Message.ClickedUsePart())
-        .children('Quote'),
+        .children(t('Quote')),
     ),
 ]
 
@@ -301,8 +304,8 @@ const chatsStep = (
       )
       .attrs({
         type: 'search',
-        placeholder: 'Search',
-        'aria-label': 'Search chats to reply in',
+        placeholder: t('Search'),
+        'aria-label': t('Search chats to reply in'),
       })
       .value(query)
       .on('input', ({ value }) => Message.UpdatedReplyQuery({ value })),
@@ -311,7 +314,7 @@ const chatsStep = (
         ? [
             h.li
               .class('px-3 py-6 text-center text-[14px] text-tg-muted')
-              .children('No chats'),
+              .children(t('No chats')),
           ]
         : chats.map(chat =>
             h.li.key(chat.id).children(
@@ -321,7 +324,7 @@ const chatsStep = (
                 )
                 .attrs({
                   type: 'button',
-                  'aria-label': `Reply in ${chat.title}`,
+                  'aria-label': t('Reply in {chat}', { chat: chat.title }),
                 })
                 .on('click', Message.ChoseReplyChat({ chatId: chat.id }))
                 .children(
@@ -344,27 +347,23 @@ export const replyDialog = (model: Model, h: Html.H<Message>) => {
     return null
   }
   const title =
-    dialog.step === 'Part' ? 'Quote a part' : 'Reply in another chat'
+    dialog.step === 'Part' ? t('Quote a part') : t('Reply in another chat')
   return h.div.class(dialogBackdrop).children(
     h.div
       .class(dialogClass)
       .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': title })
       .children(
-        h.div
-          .class('mb-3 flex items-center gap-2')
-          .children(
-            h.span
-              .class('flex shrink-0 text-tg-primary')
-              .children(replyIcon(h)),
-            h.h2.class('m-0 flex-1 text-[17px] font-semibold').children(title),
-            h.button
-              .class(
-                'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-              )
-              .attrs({ type: 'button', 'aria-label': 'Close' })
-              .on('click', Message.ClosedReplyDialog())
-              .children(closeIcon(h)),
-          ),
+        h.div.class('mb-3 flex items-center gap-2').children(
+          h.span.class('flex shrink-0 text-tg-primary').children(replyIcon(h)),
+          h.h2.class('m-0 flex-1 text-[17px] font-semibold').children(title),
+          h.button
+            .class(
+              'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+            )
+            .attrs({ type: 'button', 'aria-label': t('Close') })
+            .on('click', Message.ClosedReplyDialog())
+            .children(closeIcon(h)),
+        ),
         ...(dialog.step === 'Part'
           ? partStep(model, reply, h)
           : chatsStep(model, reply, dialog.query, h)),

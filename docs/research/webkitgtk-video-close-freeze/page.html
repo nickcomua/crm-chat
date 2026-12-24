@@ -1,0 +1,25 @@
+<!doctype html><meta charset="utf-8"><title>closing a blob: video while it opens</title><div id="v"></div><script>
+// #error: load() soon after the error event; #open: load() while it opens; #keep: failed players are kept, to measure them
+const mode = location.hash.slice(1) || 'error'
+const beat = m => fetch('/beat' + (m ? '?m=' + encodeURIComponent(m) : '')).catch(() => {})
+setInterval(() => beat(), 1000)
+const wait = ms => new Promise(go => setTimeout(go, ms))
+const kept = []
+const close = v => { v.removeAttribute('src'); v.load() }
+const one = async (blob, i) => {
+  const v = document.createElement('video'); v.preload = 'auto'; v.volume = 0
+  const how = new Promise(go => { v.onerror = () => go('error'); v.onloadeddata = () => go('data') })
+  v.src = URL.createObjectURL(blob)
+  if (mode === 'open') { await wait(Math.random() * Number(new URLSearchParams(location.search).get("ms") ?? 1500)); const s = `rs${v.readyState} ns${v.networkState}`; close(v); return s }
+  const r = await Promise.race([how, wait(20000).then(() => 'nothing')])
+  if (mode === 'keep') { if (r === 'data') close(v); else kept.push(v); return r }
+  if (r === 'error') await wait(Math.random() * 20)
+  if (r !== 'nothing') close(v); else kept.push(v)
+  return r }
+;(async () => {
+  const blob = await (await fetch('/film.mp4')).blob(); beat(`${mode}, a video of ${blob.size} bytes`)
+  const seen = {}; let n = 0
+  const lane = async () => { for (;;) { const r = await one(blob, n); seen[r] = (seen[r] ?? 0) + 1; n++; if (n % 20 === 0) beat(`${n} ${JSON.stringify(seen)} kept ${kept.length}`); await wait(20); if (mode === 'keep' && kept.length >= 40) return } }
+  await Promise.all([1, 2, 3].map(lane)); beat(`done: kept ${kept.length} of ${n}`)
+})()
+</script>

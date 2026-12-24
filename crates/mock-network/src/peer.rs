@@ -74,6 +74,9 @@ pub struct ChatChange {
     pub archived: Option<bool>,
     pub muted: Option<bool>,
     pub marked_unread: Option<bool>,
+    /// The network counts the unread messages no further
+    /// (`Member::counts_to`).
+    pub counts_to: Option<i32>,
     pub draft: Option<String>,
 }
 
@@ -322,6 +325,9 @@ impl MockPeer {
                 }
                 if let Some(marked) = change.marked_unread {
                     m.marked_unread = marked;
+                }
+                if change.counts_to.is_some() {
+                    m.counts_to = change.counts_to;
                 }
                 if let Some(draft) = change.draft {
                     m.draft = draft;

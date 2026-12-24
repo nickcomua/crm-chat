@@ -50,6 +50,11 @@ impl Rules {
         }
     }
 
+    /// As the networks go by them.
+    pub fn shared(self) -> GhostRules {
+        Arc::new(move |chat| self.hold(chat))
+    }
+
     /// Whether ghost mode is on in a chat, or in the chat of a thread.
     pub fn hold(&self, chat_id: &str) -> bool {
         let chat = chat_id.split(THREAD).next().unwrap_or(chat_id);
@@ -72,22 +77,35 @@ pub struct Told {
 /// switch says: what a client says by itself (that the account
 /// is online or active) is said to everybody at once.
 pub async fn set(hub: &dyn Hub, told: Told) -> Result<()> {
+    // In the order they were asked for: what is kept, and what the accounts go
+    // by, is the last one.
+    static SETTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let setting = SETTING.lock().await;
     let path = hub.ghost()?;
     let rules = told.rules.clone();
-    aside(move || keep(&path, &rules)).await?;
-    let rules = told.rules.clone();
-    let rules: GhostRules = Arc::new(move |chat| rules.hold(chat));
+    // Not kept is no reason to go on telling: the switch is on in the page.
+    let kept = aside(move || keep(&path, &rules)).await;
+    let rules = told.rules.clone().shared();
+    // One that is not open now is told when the page starts with it.
     for At {
         network, account, ..
     } in &told.accounts
     {
-        // One that is not open now is told when the page starts with it.
         if let Ok(network) = hub.network(network) {
             network.ghost_rules(account, Arc::clone(&rules));
+        }
+    }
+    // A network that takes long to answer keeps no other change waiting.
+    drop(setting);
+    for At {
+        network, account, ..
+    } in &told.accounts
+    {
+        if let Ok(network) = hub.network(network) {
             let _ = network.stay_hidden(account, told.rules.everywhere).await;
         }
     }
-    Ok(())
+    kept
 }
 
 /// Written whole or not at all: a half-written file would hide everything.
@@ -97,9 +115,7 @@ fn keep(path: &Path, rules: &Rules) -> Result<()> {
         std::fs::create_dir_all(folder).map_err(failed)?;
     }
     let bytes = serde_json::to_vec(rules).map_err(|error| Error::new(error.to_string()))?;
-    let beside = path.with_extension("new");
-    std::fs::write(&beside, bytes).map_err(failed)?;
-    std::fs::rename(&beside, path).map_err(failed)
+    crm_chat_network::whole::write(path, &bytes).map_err(failed)
 }
 
 #[cfg(test)]
@@ -143,5 +159,24 @@ mod tests {
         super::keep(&path, &kept).expect("kept");
         assert_eq!(Rules::read(&path), kept);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn rules_that_cannot_be_kept_leave_the_ones_before() {
+        let name = format!("crm-chat-ghost-fails-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&folder);
+        let path = folder.join("ghost.json");
+        let all = rules(true, &[], &[]);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| super::keep(&path, &all).expect("kept"));
+            }
+        });
+        let before = std::fs::read(&path).unwrap();
+        std::fs::create_dir(folder.join(format!("ghost.json.{}.tmp", std::process::id()))).unwrap();
+        assert!(super::keep(&path, &rules(false, &[], &[])).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

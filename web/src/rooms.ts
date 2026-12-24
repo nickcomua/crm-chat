@@ -20,6 +20,7 @@ import type { StoredFace } from './chatFace'
 import type { Model } from './main'
 import { Message } from './message'
 import { type Feature, accountOfChat, canInChat } from './networks'
+import { photoUpload, squareJpeg } from './ownPhotos'
 import { personOfChat } from './people'
 import {
   AdminAction,
@@ -28,6 +29,7 @@ import {
   ClearRule,
   EditRule,
   FolderRules,
+  ForumRule,
   InviteLink,
   JoinAsk,
   Member,
@@ -41,6 +43,7 @@ import {
   RoomThen,
   type RoomView,
   type Rooms,
+  TopicGroup,
   TopicIcon,
 } from './roomsSchema'
 import {
@@ -49,7 +52,14 @@ import {
   decodeFace,
   desktopFailure,
 } from './telegram'
-import { LoadTopic, baseChatId, isTopicList, topicThreadId } from './topics'
+import {
+  LoadTopic,
+  baseChatId,
+  isTopicList,
+  opensTopics,
+  topicThreadId,
+} from './topics'
+import { english, locale, t, tCount } from './words'
 import { MemberRight } from './writingSchema'
 
 type Step = Component.Step<Model, Message, never>
@@ -67,6 +77,8 @@ export type RoomSteps = {
   readonly change: (step: Step, chatId: string, change: ChosenChange) => Step
   /** Puts a text on the clipboard. */
   readonly copy: (step: Step, text: string) => Step
+  /** A chat that is no more leaves the list. */
+  readonly gone: (step: Step, chatId: string) => Step
 }
 
 export const noRooms: Rooms = {
@@ -85,6 +97,7 @@ const noParts = {
   log: [],
   chats: [],
   icons: [],
+  groups: [],
   replies: [],
   fields: {},
   picks: [],
@@ -123,21 +136,21 @@ const ask = async <S extends Schema.Decoder<unknown>>(
     Schema.decodeUnknownOption(shape)(
       await accountCall(accountId, command, args),
     ),
-    () => new Error('The network answered something unexpected.'),
+    () => new Error(t('The network answered something unexpected.')),
   )
 
 /** The kinds of chat a folder takes whole, and what it leaves out of them. */
 export const FOLDER_KINDS = [
-  ['contacts', 'Contacts'],
-  ['others', 'People who are not contacts'],
-  ['groups', 'Groups'],
-  ['channels', 'Channels'],
-  ['bots', 'Bots'],
+  ['contacts', english('Contacts')],
+  ['others', english('People who are not contacts')],
+  ['groups', english('Groups')],
+  ['channels', english('Channels')],
+  ['bots', english('Bots')],
 ] as const
 export const FOLDER_LESS = [
-  ['noMuted', 'Leave out muted chats'],
-  ['noRead', 'Leave out read chats'],
-  ['noArchived', 'Leave out archived chats'],
+  ['noMuted', english('Leave out muted chats')],
+  ['noRead', english('Leave out read chats')],
+  ['noArchived', english('Leave out archived chats')],
 ] as const
 
 const folderFields = (rules: FolderRules) => ({
@@ -262,7 +275,30 @@ const load = async (
       )
     case 'topic':
       return {
-        icons: await ask(Schema.Array(TopicIcon), accountId, 'topic_icons'),
+        // Topics have pictures, or stand in groups.
+        ...(panel.runs === true
+          ? {
+              groups: await ask(
+                Schema.Array(TopicGroup),
+                accountId,
+                'topic_groups',
+                { chatId },
+              ),
+            }
+          : {
+              icons: await ask(
+                Schema.Array(TopicIcon),
+                accountId,
+                'topic_icons',
+              ),
+            }),
+      }
+    case 'topicGroups':
+      return {
+        groups: await ask(Schema.Array(TopicGroup), accountId, 'topic_groups', {
+          chatId,
+        }),
+        fields: { name: '' },
       }
     case 'replies':
       return {
@@ -279,15 +315,27 @@ const load = async (
     case 'folders':
     case 'channel':
     case 'reply':
+    case 'forum':
+    case 'dropTopic':
+    case 'dropForum':
       return {}
   }
 }
 
 /** Whether a view has nothing to ask: its form stands at once. */
 const asksNothing = (panel: RoomPanel): boolean =>
-  ['member', 'add', 'link', 'clear', 'folders', 'channel', 'reply'].includes(
-    panel.view,
-  ) ||
+  [
+    'member',
+    'add',
+    'link',
+    'clear',
+    'folders',
+    'channel',
+    'reply',
+    'forum',
+    'dropTopic',
+    'dropForum',
+  ].includes(panel.view) ||
   (panel.view === 'folder' && panel.folder === undefined)
 
 // Commands.
@@ -343,11 +391,26 @@ export const ChangeRoom = Command.make(
             then,
             ...(face === undefined ? {} : { face }),
             ...(typeof answer === 'string' ? { link: answer } : {}),
-            ...(calls.at(-1)?.command === 'create_topic' && isMade(answer)
+            ...(['create_topic', 'new_topic'].includes(
+              calls.at(-1)?.command ?? '',
+            ) && isMade(answer)
               ? { topicId: answer.id }
               : {}),
           })
         },
+        onFailure: error => Message.FailedRoom({ error: reason(error) }),
+      }),
+    ),
+)
+
+/** Reads a picture into the form, small and square. */
+export const ReadRoomPhoto = Command.make(
+  'ReadRoomPhoto',
+  { args: { file: Schema.instanceOf(File) } },
+  ({ file }) =>
+    Effect.tryPromise(() => squareJpeg(file)).pipe(
+      Effect.match({
+        onSuccess: value => Message.EditedRoomField({ name: 'photo', value }),
         onFailure: error => Message.FailedRoom({ error: reason(error) }),
       }),
     ),
@@ -368,7 +431,7 @@ export const AddToRoom = Command.make(
       for (const chat of people) {
         const person = await personOfChat(accountId, chat)
         if (person === null) {
-          throw new Error('Someone picked is no person to add.')
+          throw new Error(t('Someone picked is no person to add.'))
         }
         try {
           await accountCall(accountId, 'add_member', {
@@ -446,6 +509,12 @@ export const clearRule = (
   chatId: string,
 ): ClearRule | undefined => accessOf(model, chatId)?.clear
 
+/** What it may do in a forum that is run from the app; asked with the rest. */
+export const forumRule = (
+  model: Model,
+  chatId: string,
+): ForumRule | undefined => accessOf(model, chatId)?.forum
+
 const askAccess = (model: Model, accountId: string, chatId: string) => {
   const offered = (feature: Feature) => canInChat(model, chatId, feature)
   // What one question fails to answer is not offered; the rest stands.
@@ -462,12 +531,14 @@ const askAccess = (model: Model, accountId: string, chatId: string) => {
     role: group && offered('members'),
     edit: group && offered('editChat'),
     clear: offered('clearHistory'),
+    forum: group && offered('runForums') && opensTopics(model, chatId),
   }
   return Effect.promise(async () => {
-    const [role, edit, clear] = await Promise.all([
+    const [role, edit, clear, forum] = await Promise.all([
       part(wants.role, Role, 'own_role'),
       part(wants.edit, EditRule, 'edit_rule'),
       part(wants.clear, ClearRule, 'clear_rule'),
+      part(wants.forum, ForumRule, 'forum_rule'),
     ])
     return Message.LoadedRoomAccess({
       access: {
@@ -475,6 +546,7 @@ const askAccess = (model: Model, accountId: string, chatId: string) => {
         ...(role === undefined ? {} : { role }),
         ...(edit === undefined ? {} : { edit }),
         ...(clear === undefined ? {} : { clear }),
+        ...(forum === undefined ? {} : { forum }),
       },
     })
   })
@@ -506,7 +578,12 @@ export const lookedAfter = (model: Model): string => {
   // The rules of a forum's topics are opened from its topic list.
   const open = Option.getOrElse(model.maybeOpenChatId, () => '')
   const forum = baseChatId(open)
-  return isTopicList(open) && canInChat(model, forum, 'topicRules') ? forum : ''
+  return isTopicList(open) &&
+    (['topicRules', 'runForums'] as const).some(feature =>
+      canInChat(model, forum, feature),
+    )
+    ? forum
+    : ''
 }
 
 /**
@@ -553,8 +630,8 @@ export const roomSubscriptions = (model: Model) => {
   const accountId = accountOfChat(model.accounts, chatId)?.id
   return accountId === undefined ||
     model.fixturePreview ||
-    !(['members', 'editChat', 'clearHistory'] as const).some(feature =>
-      canInChat(model, chatId, feature),
+    !(['members', 'editChat', 'clearHistory', 'runForums'] as const).some(
+      feature => canInChat(model, chatId, feature),
     )
     ? []
     : [
@@ -577,27 +654,13 @@ export const headcount = (model: Model, chatId: string): string => {
   if (members === 0) {
     return ''
   }
-  const what = kindOf(model, chatId) === 'Channel' ? 'subscriber' : 'member'
   return [
-    `${members.toLocaleString('en-US')} ${what}${members === 1 ? '' : 's'}`,
-    ...(online === 0 ? [] : [`${online.toLocaleString('en-US')} online`]),
+    kindOf(model, chatId) === 'Channel'
+      ? tCount(members, '{count} subscriber', '{count} subscribers')
+      : tCount(members, '{count} member', '{count} members'),
+    ...(online === 0 ? [] : [t('{online} online', { online })]),
   ].join(', ')
 }
-
-const MONTHS = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-]
 
 export const birthdayLabel = (
   birthday:
@@ -610,11 +673,14 @@ export const birthdayLabel = (
 ): string =>
   birthday === undefined
     ? ''
-    : [
-        String(birthday.day),
-        MONTHS[birthday.month - 1] ?? '',
-        ...(birthday.year === undefined ? [] : [String(birthday.year)]),
-      ].join(' ')
+    : new Date(
+        Date.UTC(birthday.year ?? 2000, birthday.month - 1, birthday.day),
+      ).toLocaleDateString(locale('en-GB'), {
+        timeZone: 'UTC',
+        day: 'numeric',
+        month: 'long',
+        ...(birthday.year !== undefined && { year: 'numeric' }),
+      })
 
 // The changes.
 
@@ -638,13 +704,25 @@ const sorted = (picks: ReadonlyArray<string>): string =>
 const DAY = 86_400
 const now = (): number => Math.floor(Date.now() / 1000)
 
+/** The ends and limits of links that are made once and never changed. */
+export const LINK_SPANS = [
+  ['0', english('Never')],
+  [String(1800), english('30 minutes')],
+  [String(3600), english('1 hour')],
+  [String(6 * 3600), english('6 hours')],
+  [String(12 * 3600), english('12 hours')],
+  [String(DAY), english('1 day')],
+  [String(7 * DAY), english('1 week')],
+] as const
+export const LINK_LIMITS = ['0', '1', '5', '10', '25', '50', '100'] as const
+
 /** Seconds from now until a limit or a link ends; '0': never. */
 export const SPANS = [
-  ['0', 'For good'],
-  [String(3600), '1 hour'],
-  [String(DAY), '1 day'],
-  [String(7 * DAY), '1 week'],
-  [String(30 * DAY), '30 days'],
+  ['0', english('For good')],
+  [String(3600), english('1 hour')],
+  [String(DAY), english('1 day')],
+  [String(7 * DAY), english('1 week')],
+  [String(30 * DAY), english('30 days')],
 ] as const
 
 const until = (span: string | undefined): number => {
@@ -690,37 +768,37 @@ const rightsOf = (picked: ReadonlySet<string>): ReadonlyArray<AdminRight> =>
 
 /** What an admin may do, in words. */
 export const ADMIN_RIGHTS: ReadonlyArray<readonly [AdminRight, string]> = [
-  ['ChangeInfo', 'Change the name, photo and description'],
-  ['Post', 'Post messages'],
-  ['EditPosts', 'Edit the posts of others'],
-  ['DeleteMessages', 'Delete messages'],
-  ['Invite', 'Add people'],
-  ['Ban', 'Restrict and ban people'],
-  ['Pin', 'Pin messages'],
-  ['Topics', 'Manage topics'],
-  ['AddAdmins', 'Add admins'],
-  ['Calls', 'Manage calls'],
-  ['Stories', 'Post stories'],
-  ['Tags', 'Change the tags of others'],
-  ['Anonymous', 'Remain anonymous'],
+  ['ChangeInfo', english('Change the name, photo and description')],
+  ['Post', english('Post messages')],
+  ['EditPosts', english('Edit the posts of others')],
+  ['DeleteMessages', english('Delete messages')],
+  ['Invite', english('Add people')],
+  ['Ban', english('Restrict and ban people')],
+  ['Pin', english('Pin messages')],
+  ['Topics', english('Manage topics')],
+  ['AddAdmins', english('Add admins')],
+  ['Calls', english('Manage calls')],
+  ['Stories', english('Post stories')],
+  ['Tags', english('Change the tags of others')],
+  ['Anonymous', english('Remain anonymous')],
 ]
 
 /** What a plain member may do, in words. */
 export const MEMBER_RIGHTS: ReadonlyArray<readonly [MemberRight, string]> = [
-  ['Text', 'Send text messages'],
-  ['Photos', 'Send photos'],
-  ['Videos', 'Send videos'],
-  ['Files', 'Send files'],
-  ['Music', 'Send music'],
-  ['Voice', 'Send voice messages'],
-  ['RoundVideo', 'Send video messages'],
-  ['Stickers', 'Send stickers and GIFs'],
-  ['Polls', 'Send polls'],
-  ['Links', 'Show link previews'],
-  ['Invite', 'Add people'],
-  ['Pin', 'Pin messages'],
-  ['ChangeInfo', 'Change the name, photo and description'],
-  ['Topics', 'Create topics'],
+  ['Text', english('Send text messages')],
+  ['Photos', english('Send photos')],
+  ['Videos', english('Send videos')],
+  ['Files', english('Send files')],
+  ['Music', english('Send music##may')],
+  ['Voice', english('Send voice messages')],
+  ['RoundVideo', english('Send video messages')],
+  ['Stickers', english('Send stickers and GIFs')],
+  ['Polls', english('Send polls')],
+  ['Links', english('Show link previews')],
+  ['Invite', english('Add people')],
+  ['Pin', english('Pin messages')],
+  ['ChangeInfo', english('Change the name, photo and description')],
+  ['Topics', english('Create topics')],
 ]
 
 /** Those the network lets a group's admins choose. Where writing is one
@@ -734,20 +812,20 @@ export const rightsToChoose = (
     : MEMBER_RIGHTS.filter(([right]) => choices.includes(right)).map(
         ([right, words]) =>
           right === 'Text' && !choices.includes('Photos')
-            ? [right, 'Send messages']
+            ? [right, english('Send messages')]
             : [right, words],
       )
 }
 
 /** Slow mode's steps, in seconds. */
 export const SLOW = [
-  ['0', 'Off'],
-  ['10', '10 seconds'],
-  ['30', '30 seconds'],
-  ['60', '1 minute'],
-  ['300', '5 minutes'],
-  ['900', '15 minutes'],
-  ['3600', '1 hour'],
+  ['0', english('Off##slow mode')],
+  ['10', english('10 seconds')],
+  ['30', english('30 seconds')],
+  ['60', english('1 minute')],
+  ['300', english('5 minutes')],
+  ['900', english('15 minutes')],
+  ['3600', english('1 hour')],
 ] as const
 
 type Change = {
@@ -908,7 +986,17 @@ export const submission = (
         ? undefined
         : panel.topic === undefined
           ? {
-              calls: [call('create_topic', { name: field('name') })],
+              calls: [
+                panel.runs === true
+                  ? call('new_topic', {
+                      topic: {
+                        name: field('name'),
+                        kind: field('kind'),
+                        group: field('group'),
+                      },
+                    })
+                  : call('create_topic', { name: field('name') }),
+              ],
               then: 'Close',
             }
           : {
@@ -921,6 +1009,37 @@ export const submission = (
               ],
               then: 'Close',
             }
+    case 'forum':
+      return field('title') === ''
+        ? undefined
+        : {
+            calls: [
+              {
+                command: 'new_forum',
+                args: {
+                  title: field('title'),
+                  ...(field('photo') === ''
+                    ? {}
+                    : { photo: photoUpload(field('photo')) }),
+                },
+              },
+            ],
+            then: 'Close',
+          }
+    case 'topicGroups':
+      return field('name') === ''
+        ? undefined
+        : {
+            calls: [call('new_topic_group', { name: field('name') })],
+            then: 'Again',
+          }
+    case 'dropTopic':
+      return {
+        calls: [call('delete_topic', { topicId: panel.topic })],
+        then: 'Close',
+      }
+    case 'dropForum':
+      return { calls: [call('delete_group', {})], then: 'Gone' }
     case 'reply':
       return !/^\/?[^\s/]+$/u.test(field('shortcut')) || field('text') === ''
         ? undefined
@@ -998,7 +1117,12 @@ const opening = (
         known => known.id === panel.topic,
       )
       return {
-        fields: { name: topic?.name ?? '', icon: topic?.emoji ?? '' },
+        fields: {
+          name: topic?.name ?? '',
+          icon: topic?.emoji ?? '',
+          kind: 'text',
+          group: '',
+        },
         picks: [],
       }
     }
@@ -1030,6 +1154,17 @@ const asCame = (panel: Pick<RoomPanel, 'fields' | 'picks'>) => ({
   ...panel.fields,
   ticks: sorted(panel.picks),
 })
+
+/** A topic's name, where the view is about one's own rules. */
+const titled = (
+  model: Model,
+  chatId: string,
+  view: RoomView,
+  topic: number | undefined,
+): string | undefined =>
+  view === 'permissions'
+    ? model.topics[chatId]?.topics.find(({ id }) => id === topic)?.name
+    : undefined
 
 /** Shows a view: at once where it asks nothing, else once answered. */
 const show = ($: Step, next: RoomPanel): Step => {
@@ -1210,6 +1345,7 @@ export const roomUpdates = (steps: RoomSteps) => ({
         : show($, {
             ...before,
             view,
+            title: titled(model, chatId, view, before.topic) ?? before.title,
             from: [before.view, ...before.from],
             next: undefined,
             ...(view === 'member' ? { member: opened.member } : {}),
@@ -1224,10 +1360,7 @@ export const roomUpdates = (steps: RoomSteps) => ({
       return $
     }
     const title =
-      (view === 'permissions'
-        ? model.topics[chatId]?.topics.find(({ id }) => id === opened.topic)
-            ?.name
-        : undefined) ??
+      titled(model, chatId, view, opened.topic) ??
       model.accounts
         .flatMap(account => account.chats)
         .find(chat => chat.id === chatId)?.title ??
@@ -1249,6 +1382,7 @@ export const roomUpdates = (steps: RoomSteps) => ({
       folder: opened.folder,
       topic: opened.topic,
       reply: opened.reply,
+      runs: canInChat(model, chatId, 'runForums'),
     })
   },
   LoadedRoom: (
@@ -1278,6 +1412,7 @@ export const roomUpdates = (steps: RoomSteps) => ({
       links: part.links ?? panel.links,
       asks: part.asks ?? panel.asks,
       icons: part.icons ?? panel.icons,
+      groups: part.groups ?? panel.groups,
       replies: part.replies ?? panel.replies,
       total: part.total ?? panel.total,
       next: part.next,
@@ -1355,6 +1490,8 @@ export const roomUpdates = (steps: RoomSteps) => ({
         return back(settled)
       case 'Again':
         return again(settled)
+      case 'Gone':
+        return steps.gone(closed(settled), chatId)
       case 'Open':
         return face === undefined
           ? closed(settled)
@@ -1384,6 +1521,10 @@ export const roomUpdates = (steps: RoomSteps) => ({
             : {}),
         }),
     }),
+  ChoseRoomPhoto: ($: Step, { files }: Of<'ChoseRoomPhoto'>): Step => {
+    const file = files[0]
+    return file === undefined ? $ : $.run(ReadRoomPhoto.make({ file }))
+  },
   ToggledRoomPick: ($: Step, { pick }: Of<'ToggledRoomPick'>): Step =>
     Option.match($.model.rooms.panel, {
       onNone: () => $,
@@ -1558,6 +1699,7 @@ const ReloadProfile = Command.make(
 /** The accounts that make channels, and those with folders to change. */
 export const channelAccounts = (model: Model) =>
   accountsWith(model, 'newChannel')
+export const forumAccounts = (model: Model) => accountsWith(model, 'runForums')
 export const folderAccounts = (model: Model) =>
   accountsWith(model, 'editFolders')
 
@@ -1582,22 +1724,26 @@ export const roomsBack = (model: Model): Option.Option<Message> =>
 
 /** Shown while a view of `RoomView` is up. */
 export const viewTitle: Readonly<Record<RoomView, string>> = {
-  members: 'Members',
-  member: 'Member',
-  add: 'Add people',
-  edit: 'Edit',
-  permissions: 'What members may do',
-  links: 'Invite links',
-  link: 'Invite link',
-  asks: 'Requests to join',
-  log: 'Recent actions',
-  clear: 'Clear history',
-  common: 'Groups in common',
-  similar: 'Similar channels',
-  folders: 'Folders',
-  folder: 'Folder',
-  channel: 'New channel',
-  topic: 'Topic',
-  replies: 'Quick replies',
-  reply: 'Quick reply',
+  members: english('Members'),
+  member: english('Member'),
+  add: english('Add people##button'),
+  edit: english('Edit'),
+  permissions: english('What members may do'),
+  links: english('Invite links'),
+  link: english('Invite link'),
+  asks: english('Requests to join'),
+  log: english('Recent actions'),
+  clear: english('Clear history'),
+  common: english('Groups in common'),
+  similar: english('Similar channels'),
+  folders: english('Folders'),
+  folder: english('Folder'),
+  channel: english('New channel'),
+  topic: english('Topic'),
+  forum: english('New server'),
+  topicGroups: english('Groups of topics'),
+  dropTopic: english('Delete topic'),
+  dropForum: english('Delete server'),
+  replies: english('Quick replies'),
+  reply: english('Quick reply'),
 }

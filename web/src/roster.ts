@@ -17,6 +17,7 @@ import { OpenPersonChat } from './people'
 import { emojiText } from './richText'
 import { PersonAt, type Roster, RosterOf } from './rosterSchema'
 import { accountCall, desktopFailure } from './telegram'
+import { t, told } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -58,7 +59,7 @@ export const LoadRoster = Command.make(
             of,
             people,
             ...(next === undefined ? {} : { next }),
-            note: refusal ?? '',
+            note: told(refusal ?? ''),
           }),
         onFailure: error =>
           Message.LoadedRoster({
@@ -194,7 +195,7 @@ export const rosterDialog = (model: Model, h: Html.H<Message>) => {
                     .children(
                       h.span
                         .class('min-w-0 truncate')
-                        .children(...emojiText(who.name || 'Someone', h)),
+                        .children(...emojiText(who.name || t('Someone'), h)),
                       h.span
                         .class('shrink-0 text-[13px] text-tg-muted')
                         .children(when(at)),
@@ -203,11 +204,14 @@ export const rosterDialog = (model: Model, h: Html.H<Message>) => {
               ),
             ),
           status === 'Loading'
-            ? h.p.class(quiet).attr('role', 'status').children('Loading…')
+            ? h.p.class(quiet).attr('role', 'status').children(t('Loading…'))
             : note !== ''
               ? h.p.class(quiet).attr('role', 'status').children(note)
               : people.length === 0
-                ? h.p.class(quiet).attr('role', 'status').children('Nobody yet')
+                ? h.p
+                    .class(quiet)
+                    .attr('role', 'status')
+                    .children(t('Nobody yet'))
                 : null,
           h.div
             .class('mt-2 flex justify-end gap-1')
@@ -218,12 +222,12 @@ export const rosterDialog = (model: Model, h: Html.H<Message>) => {
                     .class(button)
                     .attrs({ type: 'button' })
                     .on('click', Message.ClickedMoreRoster())
-                    .children('Show more'),
+                    .children(t('Show more')),
               h.button
                 .class(button)
                 .attrs({ type: 'button' })
                 .on('click', Message.ClosedRoster())
-                .children('Close'),
+                .children(t('Close')),
             ),
         ),
     )

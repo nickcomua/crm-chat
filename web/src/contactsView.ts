@@ -43,6 +43,7 @@ import {
 } from './placesCalls'
 import { emojiText } from './richText'
 import { desktopFailure, lineFrom } from './telegram'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -244,7 +245,10 @@ export const contactUpdates = ({ openChat }: ContactSteps) => ({
   ): Step =>
     face === undefined
       ? $.evolve({
-          notice: `${contactName(contact)} is not on ${networkName[selectedNetwork($.model)]}`,
+          notice: t('{contact} is not on {network}', {
+            contact: contactName(contact),
+            network: networkName[selectedNetwork($.model)],
+          }),
         })
       : openChat($, face, undefined),
   ClickedCopyContact: ($: Step, { contact }: Of<'ClickedCopyContact'>): Step =>
@@ -351,7 +355,10 @@ export const contactsView = (
         return h.div
           .key(String(index))
           .class('tg-contact')
-          .attrs({ role: 'group', 'aria-label': `Contact: ${name}` })
+          .attrs({
+            role: 'group',
+            'aria-label': t('Contact: {name}', { name }),
+          })
           .children(
             h.div
               .class('flex items-center gap-2.5')
@@ -368,21 +375,21 @@ export const contactsView = (
               .children(
                 reachable
                   ? cardAction(
-                      'Message',
+                      t('Message##write'),
                       name,
                       Message.ClickedMessageContact({ contact }),
                       h,
                     )
                   : null,
                 cardAction(
-                  'Copy',
+                  t('Copy'),
                   name,
                   Message.ClickedCopyContact({ contact }),
                   h,
                 ),
                 savesContacts(model.inApp)
                   ? cardAction(
-                      'Save',
+                      t('Save'),
                       name,
                       Message.ClickedSaveContact({ contact }),
                       h,
@@ -432,12 +439,12 @@ export const contactPicker = (model: Model, h: Html.H<Message>) => {
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
-        'aria-label': 'Send contact',
+        'aria-label': t('Send contact'),
       })
       .children(
         h.h2
           .class('m-0 px-4 pt-4 pb-2 text-[18px] font-semibold')
-          .children('Send contact'),
+          .children(t('Send contact')),
         picker.error === ''
           ? null
           : h.p
@@ -467,7 +474,7 @@ export const contactPicker = (model: Model, h: Html.H<Message>) => {
                               .children(phoneIcon(h)),
                             h.span
                               .class('text-[15px] font-semibold')
-                              .children('From the phone…'),
+                              .children(t('From the phone…')),
                           ),
                       )
                   : null,
@@ -479,8 +486,8 @@ export const contactPicker = (model: Model, h: Html.H<Message>) => {
                       )
                       .attrs({
                         type: 'search',
-                        placeholder: 'Search contacts',
-                        'aria-label': 'Search contacts',
+                        placeholder: t('Search contacts'),
+                        'aria-label': t('Search contacts'),
                       })
                       .value(picker.query)
                       .on('input', ({ value }) =>
@@ -491,14 +498,14 @@ export const contactPicker = (model: Model, h: Html.H<Message>) => {
                   ? h.div
                       .key('rows')
                       .class('min-h-0 flex-1 overflow-y-auto px-2')
-                      .attrs({ role: 'list', 'aria-label': 'Contacts' })
+                      .attrs({ role: 'list', 'aria-label': t('Contacts') })
                       .children(
                         Option.isNone(picker.contacts)
                           ? h.p
                               .key('loading')
                               .class('m-0 px-2 py-3 text-[14px] text-tg-muted')
                               .attr('role', 'status')
-                              .children('Loading contacts…')
+                              .children(t('Loading contacts…'))
                           : found.length === 0
                             ? h.p
                                 .key('none')
@@ -507,8 +514,8 @@ export const contactPicker = (model: Model, h: Html.H<Message>) => {
                                 )
                                 .children(
                                   picker.query.trim() === ''
-                                    ? 'No contacts here.'
-                                    : 'No contact found.',
+                                    ? t('No contacts here.')
+                                    : t('No contact found.'),
                                 )
                             : null,
                         ...found.slice(0, ROWS_MAX).map((contact, index) =>
@@ -534,7 +541,9 @@ export const contactPicker = (model: Model, h: Html.H<Message>) => {
               .class('flex items-center gap-3 px-4 py-2')
               .attrs({
                 role: 'group',
-                'aria-label': `Send ${contactName(chosen)}?`,
+                'aria-label': t('Send {contact}?', {
+                  contact: contactName(chosen),
+                }),
               })
               .children(
                 face(chosen, h),
@@ -553,14 +562,14 @@ export const contactPicker = (model: Model, h: Html.H<Message>) => {
                   ? Message.ClosedContactPicker()
                   : Message.ClickedUnpickContact(),
               )
-              .children(chosen === undefined ? 'Cancel' : 'Back'),
+              .children(chosen === undefined ? t('Cancel') : t('Back')),
             chosen === undefined
               ? null
               : h.button
                   .class(textButton)
                   .attrs({ type: 'button' })
                   .on('click', Message.ClickedSendContact())
-                  .children('Send'),
+                  .children(t('Send')),
           ),
       ),
   )

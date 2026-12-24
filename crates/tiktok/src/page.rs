@@ -25,6 +25,7 @@ use std::time::Duration;
 use base64::Engine;
 use crm_chat_core as core;
 use crm_chat_network::renewal;
+use crm_chat_network::Ghosts;
 use tokio::sync::Mutex;
 
 use crate::web::{Browser, Jar};
@@ -62,6 +63,8 @@ pub struct Accounts {
     open: Mutex<HashMap<String, Arc<Live>>>,
     /// Logins are taken in one at a time (`finish_login`).
     adopting: Mutex<()>,
+    /// Where ghost mode is on (`Network::ghosts`).
+    pub(crate) ghosts: Ghosts,
 }
 
 /// An account id as the page makes them (a UUID): letters, digits, `-` and
@@ -116,6 +119,7 @@ impl Accounts {
             site: Arc::new(site),
             open: Mutex::new(HashMap::new()),
             adopting: Mutex::new(()),
+            ghosts: Ghosts::default(),
         }
     }
 
@@ -137,7 +141,16 @@ impl Accounts {
         if let Some(live) = open.get(id) {
             return Ok(live.clone());
         }
-        let live = Live::open(id, self.root.join(id), self.site.clone()).map_err(|e| plain(&e))?;
+        let dir = self.root.join(id);
+        // What a save that was cut short left may hold a login; the fixed
+        // names are those of earlier versions.
+        for name in ["session.json.tmp", "session.back"] {
+            let _ = std::fs::remove_file(dir.join(name));
+        }
+        if let Err(error) = crm_chat_network::whole::clear_leftovers(&dir) {
+            tracing::warn!("tiktok: what a save left could not be removed: {error}");
+        }
+        let live = Live::open(id, dir, self.site.clone()).map_err(|e| plain(&e))?;
         open.insert(id.to_owned(), live.clone());
         Ok(live)
     }
@@ -493,12 +506,26 @@ impl Accounts {
                 Vec::new()
             },
             can_replace: false,
+            only_listed_reactions: false,
             can_see_readers: false,
         })
     }
 
     /// Tells TikTok the chat is read up to the newest of these messages.
     pub async fn mark_read(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+    ) -> Result<(), String> {
+        let telling = self.read_now(id, chat_id, message_ids);
+        self.ghosts
+            .during(id, chat_id, telling)
+            .await
+            .unwrap_or(Ok(()))
+    }
+
+    async fn read_now(
         &self,
         id: &str,
         chat_id: &str,

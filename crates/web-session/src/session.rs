@@ -85,6 +85,11 @@ impl Session {
         write_json(dir, file, self)
     }
 
+    /// The file's content.
+    pub fn bytes(&self) -> Vec<u8> {
+        serde_json::to_vec_pretty(self).expect("a session serializes")
+    }
+
     /// The `Cookie` header for `url`; longer paths first, as browsers do.
     pub fn header(&self, url: &Url) -> String {
         let mut cookies: Vec<&WindowCookie> = self

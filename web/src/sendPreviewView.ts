@@ -23,6 +23,7 @@ import { type SendItem, canEdit } from './sendPreview'
 import { readTags, smallCover } from './songTags'
 import { kindForFile } from './telegram'
 import { silent } from './webKitGtk'
+import { t, tCount } from './words'
 
 type Step = Component.Step<Model, Message, never>
 
@@ -228,21 +229,34 @@ export const sendPreviewBack = (model: Model): Option.Option<Message> =>
 export const sendHeading = (
   items: ReadonlyArray<{ readonly kind: SendItem['kind'] }>,
 ): string => {
-  const names = {
-    picture: ['a photo', 'photos'],
-    video: ['a video', 'videos'],
-    music: ['a song', 'songs'],
-    file: ['a file', 'files'],
-  } as const
+  const count = items.length
   const kinds = new Set(items.map(item => item.kind))
-  const kind = items[0] === undefined || kinds.size > 1 ? 'file' : items[0].kind
-  const [one, many] = names[kind]
   // Photos and videos together are neither.
-  const mixed =
-    kinds.size === 2 && kinds.has('picture') && kinds.has('video')
-      ? 'photos and videos'
-      : many
-  return items.length === 1 ? `Send ${one}` : `Send ${items.length} ${mixed}`
+  if (kinds.size === 2 && kinds.has('picture') && kinds.has('video')) {
+    return tCount(
+      count,
+      'Send {count} photo or video',
+      'Send {count} photos and videos',
+    )
+  }
+  switch (kinds.size === 1 ? items[0]?.kind : 'file') {
+    case 'picture':
+      return count === 1
+        ? t('Send a photo')
+        : tCount(count, 'Send {count} photo', 'Send {count} photos')
+    case 'video':
+      return count === 1
+        ? t('Send a video')
+        : tCount(count, 'Send {count} video', 'Send {count} videos')
+    case 'music':
+      return count === 1
+        ? t('Send a song')
+        : tCount(count, 'Send {count} song', 'Send {count} songs')
+    default:
+      return count === 1
+        ? t('Send a file')
+        : tCount(count, 'Send {count} file', 'Send {count} files')
+  }
 }
 
 const remove = (item: SendItem, h: Html.H<Message>, className: string) =>
@@ -250,7 +264,10 @@ const remove = (item: SendItem, h: Html.H<Message>, className: string) =>
     .class(
       `flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 p-0 ${className}`,
     )
-    .attrs({ type: 'button', 'aria-label': `Remove ${item.file.name}` })
+    .attrs({
+      type: 'button',
+      'aria-label': t('Remove {file}', { file: item.file.name }),
+    })
     .on('click', Message.ClickedRemoveSendItem({ key: item.key }))
     .children(closeIcon(h))
 
@@ -263,6 +280,8 @@ const picture = (item: SendItem, alone: boolean, h: Html.H<Message>) =>
     .children(
       item.kind === 'video'
         ? h.video
+            // By its file, never another in the same element (mediaView.ts).
+            .key(`video:${item.url}`)
             .class(
               alone ? 'max-h-[46dvh] max-w-full' : 'size-full object-cover',
             )
@@ -287,7 +306,10 @@ const picture = (item: SendItem, alone: boolean, h: Html.H<Message>) =>
             .class(
               'absolute top-1 right-9 flex size-7 cursor-pointer items-center justify-center rounded-full border-0 bg-black/55 p-0 text-white hover:bg-black/75',
             )
-            .attrs({ type: 'button', 'aria-label': `Edit ${item.file.name}` })
+            .attrs({
+              type: 'button',
+              'aria-label': t('Edit {file}', { file: item.file.name }),
+            })
             .on('click', Message.ClickedEditItem({ key: item.key }))
             .children(pencilIcon(h))
         : null,
@@ -349,7 +371,7 @@ const choices = (how: SendHow, offered: HowOffered, h: Html.H<Message>) => {
   const rows = [
     offered.asFile
       ? check(
-          'Send as a file, nothing made smaller',
+          t('Send as a file, nothing made smaller'),
           asFile,
           { ...how, asFile: !asFile },
           h,
@@ -357,7 +379,7 @@ const choices = (how: SendHow, offered: HowOffered, h: Html.H<Message>) => {
       : null,
     offered.covered && !asFile
       ? check(
-          'Covered until a tap',
+          t('Covered until a tap'),
           how.covered,
           { ...how, covered: !how.covered },
           h,
@@ -368,12 +390,12 @@ const choices = (how: SendHow, offered: HowOffered, h: Html.H<Message>) => {
           .key('timer')
           .class('flex items-center gap-2 py-1 text-[15px]')
           .children(
-            h.span.class('flex-1').children('Once it is opened'),
+            h.span.class('flex-1').children(t('Once it is opened')),
             h.select
               .class(
                 'min-w-0 cursor-pointer rounded-lg border-2 border-tg-border bg-tg-panel px-2 py-1 text-[15px] text-tg-text outline-none focus:border-tg-primary',
               )
-              .attrs({ 'aria-label': 'Once it is opened' })
+              .attrs({ 'aria-label': t('Once it is opened') })
               .on('change', ({ value }) =>
                 Message.ChoseSendHow({
                   how: { ...how, timer: timerFrom(value) },
@@ -438,8 +460,8 @@ export const sendPreviewDialog = (model: Model, h: Html.H<Message>) => {
             )
             .attrs({
               rows: '1',
-              placeholder: 'Caption',
-              'aria-label': 'Caption',
+              placeholder: t('Caption'),
+              'aria-label': t('Caption'),
             })
             .value(preview.caption)
             .on('input', ({ value }) => Message.UpdatedSendCaption({ value })),
@@ -451,12 +473,12 @@ export const sendPreviewDialog = (model: Model, h: Html.H<Message>) => {
                 .class(textButton)
                 .attrs({ type: 'button' })
                 .on('click', Message.ClosedSendPreview())
-                .children('Cancel'),
+                .children(t('Cancel')),
               h.button
                 .class(textButton)
                 .attrs({ type: 'button' })
                 .on('click', Message.ClickedSendFiles())
-                .children('Send'),
+                .children(t('Send')),
             ),
         ),
     )

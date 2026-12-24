@@ -93,8 +93,8 @@ impl<P: Protocol> Network for Accounts<P> {
         Accounts::try_again(self, id).await
     }
 
-    fn ghost_rules(&self, id: &str, rules: crm_chat_network::GhostRules) {
-        Accounts::ghost_rules(self, id, rules);
+    fn ghosts(&self) -> Option<&crm_chat_network::Ghosts> {
+        Some(&self.ghosts)
     }
 
     async fn stay_hidden(&self, id: &str, hidden: bool) -> Result<()> {
@@ -197,6 +197,7 @@ impl<P: Protocol> Network for Accounts<P> {
                 Vec::new()
             },
             can_replace: false,
+            only_listed_reactions: false,
             can_see_readers: features.readers
                 && sent
                 && message.outgoing
@@ -562,7 +563,9 @@ impl<P: Protocol> Deletes for Accounts<P> {
 impl<P: Protocol> Typing for Accounts<P> {
     async fn chat_action(&self, id: &str, chat_id: &str, action: Activity) -> Result<()> {
         let live = self.live(id)?;
-        live.client.typing(local(id, chat_id)?, action).await
+        let chat = local(id, chat_id)?;
+        let typing = live.client.typing(chat, action);
+        live.hub.telling(chat, typing).await
     }
 }
 

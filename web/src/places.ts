@@ -10,6 +10,8 @@
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
+import { english, t } from './words'
+
 /** The live part of a location; times in Unix seconds, 0 when not said. */
 const LiveLocation = Schema.Struct({
   until: Schema.Number,
@@ -172,11 +174,11 @@ export const contactMessages = <Face extends Schema.Top>(Face: Face) => ({
 })
 
 /** The times a live location may be shared for, as Telegram's apps offer. */
-export const LIVE_TIMES: ReadonlyArray<readonly [number, string]> = [
-  [15 * 60, '15 minutes'],
-  [3600, '1 hour'],
-  [8 * 3600, '8 hours'],
-]
+export const LIVE_TIMES = [
+  [15 * 60, english('15 minutes')],
+  [3600, english('1 hour')],
+  [8 * 3600, english('8 hours')],
+] as const satisfies ReadonlyArray<readonly [number, string]>
 
 /** Whether a live location still moves. */
 export const isLive = (place: Location, now: number): boolean =>
@@ -188,37 +190,42 @@ export const isLive = (place: Location, now: number): boolean =>
 const minutesText = (seconds: number): string => {
   const minutes = Math.max(1, Math.ceil(seconds / 60))
   return minutes < 60
-    ? `${minutes} min`
-    : `${Math.floor(minutes / 60)} h${minutes % 60 === 0 ? '' : ` ${minutes % 60} min`}`
+    ? t('{minutes} min', { minutes })
+    : minutes % 60 === 0
+      ? t('{hours} h', { hours: minutes / 60 })
+      : t('{hours} h {minutes} min', {
+          hours: Math.floor(minutes / 60),
+          minutes: minutes % 60,
+        })
 }
 
 /** "12 min left" of a time that ends then. */
 export const leftText = (until: number, now: number): string =>
-  `${minutesText(until - now)} left`
+  t('{time} left', { time: minutesText(until - now) })
 
 /** A card's title: the venue's name, or what it is. */
 export const placeTitle = (place: Location): string =>
   place.live === undefined
     ? place.title === undefined || place.title === ''
-      ? 'Location'
+      ? t('Location')
       : place.title
-    : 'Live location'
+    : t('Live location')
 
 /** The line under it: an address, a live location's state, or the point. */
 export const placeLine = (place: Location, now: number): string => {
   const { live } = place
   if (live !== undefined) {
     if (!isLive(place, now)) {
-      return 'Sharing ended'
+      return t('Sharing ended')
     }
     if (live.until === 0) {
-      return 'Where it started'
+      return t('Where it started')
     }
     const ago = now - live.updated
     const seen =
       live.updated === 0 || ago < 60
-        ? 'Updated just now'
-        : `Updated ${minutesText(ago)} ago`
+        ? t('Updated just now')
+        : t('Updated {time} ago', { time: minutesText(ago) })
     return `${seen} · ${leftText(live.until, now)}`
   }
   return place.address !== undefined && place.address !== ''
@@ -249,7 +256,7 @@ export const mapsLink = (place: Location, android: boolean): string => {
 /** A contact's name, or its number when it has none. */
 export const contactName = (contact: Contact): string =>
   contact.name.trim() === ''
-    ? (contact.phones?.[0] ?? 'Contact')
+    ? (contact.phones?.[0] ?? t('Contact'))
     : contact.name.trim()
 
 /** What Copy puts on the clipboard: the numbers, or the name without one. */

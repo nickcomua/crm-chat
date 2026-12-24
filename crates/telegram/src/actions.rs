@@ -318,6 +318,7 @@ impl Client {
             goes_with: Vec::new(),
             reactions,
             can_replace: properties.can_edit_media,
+            only_listed_reactions: false,
             can_see_readers: properties.can_get_viewers || properties.can_get_read_date,
         })
     }
@@ -696,9 +697,10 @@ impl Client {
                 .await
                 .map_err(public_error)?;
             if let Some(last) = chat.last_message {
-                functions::view_messages(td_chat_id, vec![last.id], None, true, client_id)
-                    .await
-                    .map_err(public_error)?;
+                let viewed =
+                    functions::view_messages(td_chat_id, vec![last.id], None, true, client_id);
+                let telling = async { viewed.await.map_err(public_error) };
+                self.telling(id, chat_id, client_id, telling).await?;
             }
         }
         Ok(())
@@ -782,6 +784,7 @@ mod tests {
             goes_with: Vec::new(),
             reactions: vec!["👍".into()],
             can_replace: false,
+            only_listed_reactions: false,
             can_see_readers: false,
         };
         assert_eq!(

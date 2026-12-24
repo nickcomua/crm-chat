@@ -106,7 +106,7 @@ tried. "None" under Needs means nothing special.
 | 56 | Storage and automatic download | How much space, clear by chat, what loads by itself and where | None: photos up to a fixed size load by themselves, nothing is ever cleared | yes: `getStorageStatistics`, `optimizeStorage` | M | none | B |
 | 57 | Secret chats | Start one, compare keys | Existing ones open; none can be started | yes: `createNewSecretChat` | S | Telegram's terms forbid keeping what destroys itself, which we do | C |
 | 58 | Proxy | SOCKS, HTTP, MTProto; `t.me/proxy` links | None; the page can say "Connecting to proxy" but nothing sets one | yes: `addProxy` | S | our TDLib is patched to reach Telegram only: check the two together. Important where Telegram is blocked | C |
-| 59 | The app in other languages, and for screen readers | Dozens of languages | English only (words and dates are written into the code); labels for screen readers are there | not needed | L | a translator for each language | B |
+| 59 | The app in other languages, and for screen readers | Dozens of languages | Ukrainian for the whole page (made by a machine, to be read by a speaker); sentences with values from the core and the notifications are still English: `languages.md` | not needed | L | a translator for each language | B |
 | 60 | Save a chat to files | Export a chat or the whole account | None | history only; the files are ours to write | M | none | D |
 | 61 | Viewer and phone extras | True full screen, volume, picture in picture, share into the app from others, home-screen shortcuts | None of these; zoom, speed and seeking are there | not needed | M | a phone for the sharing part | B |
 

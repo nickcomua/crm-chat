@@ -32,6 +32,7 @@ use crm_chat_core::{
     Person, PersonAction, PhotoPage, PushAddress, SendOptions, Sender, TopicInfo, TopicPage,
     Upload,
 };
+use crm_chat_network::RunForums;
 use crm_chat_network::{
     chats_named, Albums, DeleteChats, Deletes, Edits, Error, Forums, GroupAdmin, GroupMembers,
     Joining, Jump, LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread, MessagePins, Mute,
@@ -40,9 +41,6 @@ use crm_chat_network::{
 
 use crate::page::{valid_id, Accounts};
 use crate::window_login;
-
-/// What a page of Discord's makes in Discord's own app.
-const MADE_IN_DISCORD: &str = "Discord servers and their channels are made in Discord's own app";
 
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
@@ -119,6 +117,10 @@ impl Network for Accounts {
         Ok(Accounts::connection(self, id).await?)
     }
 
+    async fn network_changed(&self, id: &str) -> Result<()> {
+        Ok(Accounts::network_changed(self, id).await?)
+    }
+
     async fn try_again(&self, id: &str) -> Result<()> {
         Ok(Accounts::try_again(self, id).await?)
     }
@@ -154,6 +156,10 @@ impl Network for Accounts {
         options: &SendOptions,
     ) -> Result<Message> {
         Ok(Accounts::send_message(self, id, chat_id, text, reply_to, options.silent).await?)
+    }
+
+    fn ghosts(&self) -> Option<&crm_chat_network::Ghosts> {
+        Some(&self.ghosts)
     }
 
     async fn mark_read(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<()> {
@@ -289,6 +295,10 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn edit_chat(&self) -> Option<&dyn crm_chat_network::EditChat> {
+        Some(self)
+    }
+
     fn moderation(&self) -> Option<&dyn crm_chat_network::Moderation> {
         Some(self)
     }
@@ -364,6 +374,14 @@ impl Network for Accounts {
     }
 
     fn own_photos(&self) -> Option<&dyn crm_chat_network::OwnPhotos> {
+        Some(self)
+    }
+
+    fn run_forums(&self) -> Option<&dyn crm_chat_network::RunForums> {
+        Some(self)
+    }
+
+    fn invites(&self) -> Option<&dyn crm_chat_network::InviteLinks> {
         Some(self)
     }
 
@@ -775,16 +793,35 @@ impl Forums for Accounts {
         Ok(Accounts::forum_topic(self, id, chat_id, topic_id).await?)
     }
 
-    async fn create_forum(&self, _id: &str, _title: &str) -> Result<String> {
-        Err(Error::new(MADE_IN_DISCORD))
+    async fn create_forum(&self, id: &str, title: &str) -> Result<String> {
+        self.new_forum(id, title, None).await
     }
 
     async fn make_forum(&self, _id: &str, _chat_id: &str) -> Result<()> {
-        Err(Error::new(MADE_IN_DISCORD))
+        Err(Error::new("A Discord group cannot become a server"))
     }
 
-    async fn create_topic(&self, _id: &str, _chat_id: &str, _name: &str) -> Result<TopicInfo> {
-        Err(Error::new(MADE_IN_DISCORD))
+    async fn create_topic(&self, id: &str, chat_id: &str, name: &str) -> Result<TopicInfo> {
+        let topic = crm_chat_core::NewTopic {
+            name: name.to_owned(),
+            ..Default::default()
+        };
+        self.new_topic(id, chat_id, &topic).await
+    }
+
+    /// A channel has a name and no picture.
+    async fn edit_topic(
+        &self,
+        id: &str,
+        chat_id: &str,
+        topic_id: i32,
+        name: &str,
+        icon: Option<&str>,
+    ) -> Result<()> {
+        if icon.is_some_and(|icon| !icon.is_empty()) {
+            return Err(Error::unsupported("manageTopics"));
+        }
+        self.rename_topic(id, chat_id, topic_id, name).await
     }
 
     fn starts_threads(&self) -> bool {
@@ -862,6 +899,8 @@ mod tests {
                 "moderation",
                 "groupRules",
                 "members",
+                "editChat",
+                "inviteLinks",
                 "suggestMentions",
                 "whoReacted",
                 "anyReaction",
@@ -886,7 +925,9 @@ mod tests {
                 "slowMode",
                 "limitMembers",
                 "adminLog",
+                "manyLinks",
                 "topicRules",
+                "runForums",
             ]
         );
         for name in [

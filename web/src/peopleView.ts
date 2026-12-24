@@ -16,6 +16,7 @@ import {
   type Person,
   type PersonAction,
   actionLabel,
+  actionQuestion,
   asksFirst,
   groupAccounts,
   isBusy,
@@ -23,6 +24,7 @@ import {
   relationLabel,
 } from './people'
 import { emojiText } from './richText'
+import { t } from './words'
 
 const dialogBackdrop =
   'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
@@ -51,7 +53,7 @@ export const personCard = (
   h: Html.H<Message>,
 ) => {
   const busy = isBusy(model, accountId, person.user)
-  const relation = relationLabel[person.relation]
+  const relation = t(relationLabel[person.relation])
   const details = [
     person.username === undefined || person.username === ''
       ? ''
@@ -90,7 +92,7 @@ export const personCard = (
                 'click',
                 Message.ClickedPersonMessage({ accountId, user: person.user }),
               )
-              .children('Message')
+              .children(t('Message##write'))
           : null,
         ...(person.actions ?? []).map(action =>
           h.button
@@ -99,7 +101,7 @@ export const personCard = (
             .attrs({ type: 'button' })
             .disabled(busy)
             .on('click', pressed(accountId, person, action))
-            .children(actionLabel[action]),
+            .children(t(actionLabel[action])),
         ),
       ),
     )
@@ -129,14 +131,14 @@ export const networkSearch = (model: Model, h: Html.H<Message>) => {
           )
           .attrs({ type: 'button' })
           .on('click', Message.ClickedSearchNetworks())
-          .children(`Search on networks for “${query}”`),
+          .children(t('Search on networks for “{query}”', { query })),
         accounts.length < 2
           ? null
           : h.select
               .class(
                 'max-w-[10rem] rounded-lg border border-tg-border bg-tg-panel px-2 py-1 text-[13px] text-tg-text',
               )
-              .attrs({ 'aria-label': 'Where to search' })
+              .attrs({ 'aria-label': t('Where to search') })
               .on('change', ({ value }) =>
                 Message.ChangedPeopleWhere({ accountId: value }),
               )
@@ -144,7 +146,7 @@ export const networkSearch = (model: Model, h: Html.H<Message>) => {
                 h.option
                   .attrs({ value: '' })
                   .prop('selected', people.where === '')
-                  .children('All networks'),
+                  .children(t('All networks')),
                 ...accounts.map(account =>
                   h.option
                     .key(account.id)
@@ -156,44 +158,45 @@ export const networkSearch = (model: Model, h: Html.H<Message>) => {
       ),
       current
         ? h.div
-            .attrs({ role: 'region', 'aria-label': 'People on the networks' })
+            .attrs({
+              role: 'region',
+              'aria-label': t('People on the networks'),
+            })
             .children(
               ...people.found.map(found =>
-                h.div
-                  .key(found.accountId)
-                  .children(
-                    h.div
-                      .class(sectionTitle)
-                      .children(
-                        `People on ${accountLabel(model, found.accountId)}`,
-                      ),
-                    found.status === 'Loading'
+                h.div.key(found.accountId).children(
+                  h.div.class(sectionTitle).children(
+                    t('People on {account}', {
+                      account: accountLabel(model, found.accountId),
+                    }),
+                  ),
+                  found.status === 'Loading'
+                    ? h.p
+                        .class('m-0 px-4 py-1 text-[14px] text-tg-muted')
+                        .attr('role', 'status')
+                        .children(t('Searching…'))
+                    : found.status === 'Failed'
                       ? h.p
-                          .class('m-0 px-4 py-1 text-[14px] text-tg-muted')
-                          .attr('role', 'status')
-                          .children('Searching…')
-                      : found.status === 'Failed'
+                          .class('m-0 px-4 py-1 text-[14px] text-tg-danger')
+                          .children(found.error ?? t('The search failed'))
+                      : found.people.length === 0
                         ? h.p
-                            .class('m-0 px-4 py-1 text-[14px] text-tg-danger')
-                            .children(found.error ?? 'The search failed')
-                        : found.people.length === 0
-                          ? h.p
-                              .class('m-0 px-4 py-1 text-[14px] text-tg-muted')
-                              .children('Nobody found')
-                          : h.ul
-                              .class('m-0 list-none px-2 py-0')
-                              .children(
-                                ...found.people.map(person =>
-                                  personCard(
-                                    model,
-                                    found.accountId,
-                                    person,
-                                    true,
-                                    h,
-                                  ),
+                            .class('m-0 px-4 py-1 text-[14px] text-tg-muted')
+                            .children(t('Nobody found'))
+                        : h.ul
+                            .class('m-0 list-none px-2 py-0')
+                            .children(
+                              ...found.people.map(person =>
+                                personCard(
+                                  model,
+                                  found.accountId,
+                                  person,
+                                  true,
+                                  h,
                                 ),
                               ),
-                  ),
+                            ),
+                ),
               ),
             )
         : null,
@@ -206,11 +209,11 @@ export const askingList = (model: Model, h: Html.H<Message>) =>
     ? null
     : h.div
         .key('asking')
-        .attrs({ role: 'region', 'aria-label': 'Friend requests' })
+        .attrs({ role: 'region', 'aria-label': t('Friend requests') })
         .children(
           h.h3
             .class('m-0 px-3 pt-3 pb-1 text-[15px] font-semibold')
-            .children('Friend requests'),
+            .children(t('Friend requests')),
           h.ul
             .class('m-0 list-none p-0')
             .children(
@@ -245,7 +248,7 @@ export const profilePerson = (
         ? null
         : h.div
             .class('text-[14px] text-tg-muted')
-            .children(relationLabel[person.relation]),
+            .children(t(relationLabel[person.relation])),
       h.div.class('flex flex-wrap gap-2').children(
         ...(person.actions ?? []).map(action =>
           h.button
@@ -254,7 +257,7 @@ export const profilePerson = (
             .attrs({ type: 'button' })
             .disabled(isBusy(model, accountId, person.user))
             .on('click', pressed(accountId, person, action))
-            .children(actionLabel[action]),
+            .children(t(actionLabel[action])),
         ),
       ),
     )
@@ -281,7 +284,7 @@ export const personQuestion = (model: Model, h: Html.H<Message>) =>
     onNone: () => null,
     onSome: ({ accountId, user, name, action }) => {
       const network = networkName[networkOfChat(model, `${accountId}:`)]
-      const title = `${actionLabel[action]} ${name}?`
+      const title = actionQuestion(action, name)
       return h.div.class(dialogBackdrop).children(
         h.div
           .class(dialogClass)
@@ -290,13 +293,17 @@ export const personQuestion = (model: Model, h: Html.H<Message>) =>
             h.h2
               .class('m-0 mb-2 text-[18px] font-semibold wrap-anywhere')
               .children(title),
-            h.p
-              .class('m-0 mb-4 text-[15px] wrap-anywhere')
-              .children(
-                action === 'block'
-                  ? `${name} will not be able to write to you on ${network}.`
-                  : `You and ${name} will no longer be connected on ${network}.`,
-              ),
+            h.p.class('m-0 mb-4 text-[15px] wrap-anywhere').children(
+              action === 'block'
+                ? t('{name} will not be able to write to you on {network}.', {
+                    name,
+                    network,
+                  })
+                : t(
+                    'You and {name} will no longer be connected on {network}.',
+                    { name, network },
+                  ),
+            ),
             h.div
               .class('flex justify-end gap-2')
               .children(
@@ -304,7 +311,7 @@ export const personQuestion = (model: Model, h: Html.H<Message>) =>
                   .class(primaryButton)
                   .attrs({ type: 'button' })
                   .on('click', Message.ClosedPersonQuestion())
-                  .children('Cancel'),
+                  .children(t('Cancel')),
                 h.button
                   .class(`${primaryButton} text-tg-danger`)
                   .attrs({ type: 'button' })
@@ -312,7 +319,7 @@ export const personQuestion = (model: Model, h: Html.H<Message>) =>
                     'click',
                     Message.ClickedPersonAction({ accountId, user, action }),
                   )
-                  .children(actionLabel[action]),
+                  .children(t(actionLabel[action])),
               ),
           ),
       )
@@ -329,7 +336,7 @@ export const deleteRequestDialog = (model: Model, h: Html.H<Message>) => {
   if (chatId === undefined || face === undefined) {
     return null
   }
-  const name = face.title ?? 'this person'
+  const name = face.title ?? t('this person')
   const network = networkName[networkOfChat(model, chatId)]
   return h.div.class(dialogBackdrop).children(
     h.div
@@ -337,17 +344,20 @@ export const deleteRequestDialog = (model: Model, h: Html.H<Message>) => {
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
-        'aria-label': 'Delete the request?',
+        'aria-label': t('Delete the request?'),
       })
       .children(
         h.h2
           .class('m-0 mb-2 text-[18px] font-semibold')
-          .children('Delete the request?'),
+          .children(t('Delete the request?')),
         h.p
           .class('m-0 mb-4 text-[15px] wrap-anywhere')
           .children(
             ...emojiText(
-              `The message from ${name} goes from ${network}, and they are not told.`,
+              t(
+                'The message from {name} goes from {network}, and they are not told.',
+                { name, network },
+              ),
               h,
             ),
           ),
@@ -358,12 +368,12 @@ export const deleteRequestDialog = (model: Model, h: Html.H<Message>) => {
               .class(primaryButton)
               .attrs({ type: 'button' })
               .on('click', Message.ClosedDeleteRequest())
-              .children('Cancel'),
+              .children(t('Cancel')),
             h.button
               .class(`${primaryButton} text-tg-danger`)
               .attrs({ type: 'button' })
               .on('click', Message.ClickedDeleteRequest({ chatId }))
-              .children('Delete'),
+              .children(t('Delete')),
           ),
       ),
   )
@@ -409,19 +419,19 @@ export const newGroupDialog = (model: Model, h: Html.H<Message>) =>
           .attrs({
             role: 'dialog',
             'aria-modal': 'true',
-            'aria-label': 'New group',
+            'aria-label': t('New group'),
           })
           .children(
             h.h2
               .class('m-0 mb-3 text-[18px] font-semibold')
-              .children('New group'),
+              .children(t('New group')),
             accounts.length < 2
               ? null
               : h.select
                   .class(
                     'mb-3 rounded-lg border border-tg-border bg-tg-panel px-2 py-2 text-[14px] text-tg-text',
                   )
-                  .attrs({ 'aria-label': 'Account' })
+                  .attrs({ 'aria-label': t('Account') })
                   .disabled(group.busy)
                   .on('change', ({ value }) =>
                     Message.ChangedNewGroupAccount({ accountId: value }),
@@ -441,8 +451,8 @@ export const newGroupDialog = (model: Model, h: Html.H<Message>) =>
               )
               .attrs({
                 type: 'text',
-                placeholder: 'Group name',
-                'aria-label': 'Group name',
+                placeholder: t('Group name'),
+                'aria-label': t('Group name'),
               })
               .value(group.title)
               .disabled(group.busy)
@@ -451,11 +461,11 @@ export const newGroupDialog = (model: Model, h: Html.H<Message>) =>
               ),
             h.div
               .class('mb-1 text-[14px] font-semibold text-tg-muted')
-              .children('Add members'),
+              .children(t('Add members')),
             chats.length === 0
               ? h.p
                   .class('m-0 py-2 text-[14px] text-tg-muted')
-                  .children('No private chats on this account yet')
+                  .children(t('No private chats on this account yet'))
               : h.div.class('min-h-0 flex-1 overflow-y-auto').children(
                   top.length === 0
                     ? null
@@ -465,10 +475,10 @@ export const newGroupDialog = (model: Model, h: Html.H<Message>) =>
                         .children(
                           h.div
                             .class('px-2 pt-1 text-[13px] text-tg-muted')
-                            .children('You write to most'),
+                            .children(t('You write to most')),
                           h.ul
                             .class('m-0 list-none p-0')
-                            .attrs({ 'aria-label': 'You write to most' })
+                            .attrs({ 'aria-label': t('You write to most') })
                             .children(...top.map(row)),
                         ),
                   h.ul
@@ -488,7 +498,7 @@ export const newGroupDialog = (model: Model, h: Html.H<Message>) =>
                 .attrs({ type: 'button' })
                 .disabled(group.busy)
                 .on('click', Message.ClosedNewGroup())
-                .children('Cancel'),
+                .children(t('Cancel')),
               h.button
                 .class(primaryButton)
                 .attrs({ type: 'button' })
@@ -498,7 +508,7 @@ export const newGroupDialog = (model: Model, h: Html.H<Message>) =>
                     group.picked.length === 0,
                 )
                 .on('click', Message.ClickedCreateGroup())
-                .children(group.busy ? 'Creating…' : 'Create'),
+                .children(group.busy ? t('Creating…') : t('Create')),
             ),
           ),
       )

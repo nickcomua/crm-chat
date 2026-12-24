@@ -71,6 +71,15 @@ pub trait InviteLinks: MaybeSendSync {
         true
     }
 
+    /// Whether such a link can have a name and let in only those an admin
+    /// accepts, and is changed after it was made (`changeLinks`). Otherwise
+    /// another is made in its place, and [`change_link`](Self::change_link),
+    /// [`join_asks`](Self::join_asks) and [`answer_ask`](Self::answer_ask)
+    /// have nothing to do. By default it can.
+    fn changes_links(&self) -> bool {
+        true
+    }
+
     async fn make_link(&self, id: &str, chat_id: &str, rules: &LinkRules) -> Result<InviteLink>;
 
     async fn change_link(

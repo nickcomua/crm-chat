@@ -1,8 +1,8 @@
 //! HTTP with chat.google.com, as the browser that logged in.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -13,7 +13,7 @@ use prost::Message;
 use serde_json::Value;
 use url::Url;
 
-use crate::session::{now, Session};
+use crate::session::{Keeper, Session, FILE};
 use crate::wire;
 
 /// The key Google Chat's web client carries in its page: it names that web
@@ -23,8 +23,6 @@ const ANSWER_WAIT: Duration = Duration::from_secs(45);
 const FILE_WAIT: Duration = Duration::from_secs(600);
 /// The page's request token is fetched anew this often.
 const TOKEN_LIFE: Duration = Duration::from_secs(12 * 60 * 60);
-/// Changed cookies are written at most this often, in seconds.
-const SAVE_EVERY: i64 = 60;
 const REDIRECTS: usize = 10;
 
 /// How a request failed.
@@ -76,10 +74,8 @@ struct Token {
 pub struct Web {
     http: Client,
     pub hosts: Hosts,
-    session: Mutex<Session>,
-    /// Where the session is saved; `None` while a login is not through.
-    dir: Option<PathBuf>,
-    saved: AtomicI64,
+    /// Written nowhere while a login is not through.
+    kept: Arc<Keeper>,
     token: Mutex<Option<Token>>,
     calls: AtomicU64,
 }
@@ -138,24 +134,24 @@ impl Web {
         Ok(Self {
             http,
             hosts,
-            session: Mutex::new(session),
-            dir,
-            saved: AtomicI64::new(0),
+            kept: Keeper::new(session, dir.map(|dir| (dir, FILE))),
             token: Mutex::default(),
             calls: AtomicU64::new(1),
         })
     }
 
     pub fn session(&self) -> Session {
-        lock(&self.session).clone()
+        self.kept.session().clone()
     }
 
     /// Writes the cookies as they are now.
     pub fn save(&self) -> Result<()> {
-        match &self.dir {
-            Some(dir) => self.session().save(dir),
-            None => Ok(()),
-        }
+        self.kept.save()
+    }
+
+    /// The last save ([`Keeper::close`]).
+    pub fn close(&self) -> Result<()> {
+        self.kept.close()
     }
 
     /// A page of Google Chat's, with a query.
@@ -167,7 +163,7 @@ impl Web {
     /// answer sets. No status is an error here.
     pub async fn send(&self, ask: Ask<'_>) -> Result<Response, Failed> {
         let (cookies, browser) = {
-            let session = lock(&self.session);
+            let session = self.kept.session();
             (session.header(&ask.url), session.browser.clone())
         };
         let mut request = self
@@ -211,18 +207,12 @@ impl Web {
             return;
         }
         {
-            let mut session = lock(&self.session);
+            let mut session = self.kept.session();
             for cookie in set {
                 session.take(url, cookie);
             }
         }
-        let now = now();
-        if now - self.saved.load(Ordering::Relaxed) >= SAVE_EVERY {
-            self.saved.store(now, Ordering::Relaxed);
-            if let Err(error) = self.save() {
-                tracing::warn!("Google's cookies were not saved: {error}");
-            }
-        }
+        self.kept.changed();
     }
 
     // The page's token.
@@ -489,5 +479,59 @@ mod tests {
     #[test]
     fn names_fit_a_header() {
         assert_eq!(header_text("звіт 1.pdf"), "____ 1.pdf");
+    }
+
+    fn signed_in(value: &str) -> Session {
+        let login = crm_chat_network::WindowLogin {
+            url: "https://a.example/".into(),
+            cookies: vec![crm_chat_network::WindowCookie {
+                name: "token".into(),
+                value: value.into(),
+                domain: "a.example".into(),
+                path: "/".into(),
+                expires: None,
+                secure: true,
+                http_only: true,
+            }],
+            identity: crm_chat_network::BrowserIdentity {
+                user_agent: String::new(),
+                client_hints: Vec::new(),
+                accept_language: String::new(),
+                time_zone: String::new(),
+            },
+            stored: Default::default(),
+            late: false,
+        };
+        Session::new(login, &["a.example"])
+    }
+
+    fn folder(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("crm-chat-gchat-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn token(session: &Session) -> String {
+        let url = "https://a.example/".parse().unwrap();
+        session.get(&url, "token").unwrap().to_owned()
+    }
+
+    fn saved(dir: &std::path::Path) -> String {
+        token(&Session::load(dir).unwrap())
+    }
+
+    #[test]
+    fn after_the_last_save_a_late_answer_changes_no_file() {
+        let dir = folder("closed");
+        let web = Web::new(Hosts::default(), signed_in("old"), Some(dir.clone())).unwrap();
+        web.close().unwrap();
+        assert_eq!(saved(&dir), "old");
+        signed_in("new").save(&dir).unwrap();
+        web.save().unwrap();
+        assert_eq!(saved(&dir), "new");
+        std::fs::remove_dir_all(&dir).unwrap();
+        web.save().unwrap();
+        assert!(!dir.exists(), "a removed account does not come back");
     }
 }

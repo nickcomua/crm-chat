@@ -227,7 +227,7 @@ Given, where it waits for that state.
 | `A accepts the request from B` / `A declines the request from B` | `Requests::answer_request(chat, true / false)` | the requests list, Accept / Delete |
 | `A deletes {chat}` / `A deletes {chat} for both sides` | `DeleteChats::delete_chat(chat, revoke false / true)`; for both sides only where the row's `can_delete_for_all` says so | the chat menu's Delete chat, its dialog's "Also delete for …" box left / ticked, Delete chat |
 | `A makes a group {text} with B` | `GroupAdmin::create_group` with B's `own_user_id`, titled `<text> (crm-chat <nonce>)`, taken down at the run's end unless left | New group in the menu, B ticked, the title, Create |
-| `A leaves the group {text}` | `GroupAdmin::leave_group`; a group the scenario made B leaves too | the chat menu's Leave group, confirmed |
+| `A leaves the group {text}` | `GroupAdmin::leave_group`; a group the scenario made B leaves too; on Signal A makes B an admin first, as its only admin may not leave | the chat menu's Leave group, confirmed |
 | `A looks for B on the network` | `People::find_people` with B's name (`names.third` for the stranger) | the search: B's name typed, then "Search on networks" |
 | `A looks for B's number on the network` | `People::find_people` with B's number (the configuration's `phones.b`, else what B's own account says; never printed) | the same search with B's number |
 | `A writes {text} to B from the people found` | `person_chat` with B from the people found, then `send_message`; B's chat with A is the one B then has the text in | the found person's Message, then the text sent in the chat that opens |
@@ -442,7 +442,7 @@ and A's typing and online status.
 | `B sees A typing` / `B sees A recording a voice message` / `B no longer sees A typing` | `Peer::activity_of(A)` | the mock's record of A's reports |
 | `B sees no activity from A` | no report at all, not even `Cancel`, for the quiet period | the mock got none |
 | `B sees A online` / `B sees A offline` / `B does not see A online` | `Peer::presence_of(A)` | the mock's record of A's presence |
-| `B's copy of {msg} goes after {n} seconds` / `B's copy of {msg} stays` | the message's `expires` at B: its date and {n} seconds / none | the same of the mock's record |
+| `B's copy of {msg} goes after {n} seconds` / `B's copy of {msg} stays` | the message's `expires` at B: its date and {n} seconds / none (on Signal B reads first: the time runs from then) | the same of the mock's record |
 | `B sees the chat with A delete new messages after {n} seconds` / `keep new messages` | the chat's auto-delete time at B | the mock's record |
 
 ## Checks: typing, presence, connection
@@ -742,6 +742,15 @@ one has no tags, log or links that ask.
 | `A clears the history of the group {text} for everyone` / `neither A nor B has {text} in the group {text}` | `ClearHistory::clear_history`; both accounts' messages | Clear history; the page and B's view |
 | `A makes the topic {text} in the forum {text}` / `A renames the topic {text} in the forum {text} to {text}` / `the forum {text} has the topic {text}` | `Forums::create_topic`, `edit_topic`, `forum_topics` | New topic, "Change topic …" |
 | `A pins the topic {text} in the forum {text}` / `A closes the topic {text} in the forum {text}` / `the topic {text} in the forum {text} is pinned` / `… is closed` | `Forums::set_topic_pinned`, `set_topic_closed` | the topic's panel; the mock's `room` |
+| `A has the forum {text} made in the app` | `RunForums::new_forum`: the run's one forum, `crate::servers` | Menu → New server |
+| `A makes the topic {text} for messages in the forum {text}` / `… for posts …` | `RunForums::new_topic`, after deleting one of that name | New topic, "What it is for" |
+| `A deletes the topic {text} in the forum {text}` / `the forum {text} has no topic {text}` | `RunForums::delete_topic`; `forum_topics` | the topic's panel, then its question |
+| `A makes the group of topics {text} in the forum {text}` / `A deletes the group of topics {text} of the forum {text}` / `the forum {text} has the group of topics {text}` / `… has no group of topics {text}` | `RunForums::new_topic_group`, `delete_topic_group`, `topic_groups` | New topic → Groups of topics |
+| `A renames the group of topics {text} of the forum {text} to {text}` (UI only) | `RunForums::rename_topic_group` | New topic → Groups of topics → Save |
+| `A renames the forum {text} to {text}` / `the forum {text} is in A's list, and {text} is not` (UI only) | `EditChat::set_title` | the forum's profile → Edit |
+| `A makes an invite link to the forum {text}` | the run's one invite (`InviteLinks::make_link`: a day, one person) | Invite links → New link |
+| `B comes into the forum {text} by that link` / `B is in the forum {text}` | `Joining::join_by_invite`, unless B is in it; B's list | the mock's `come_in`; its `room` |
+| `A ends that invite link of the forum {text}` / `that invite link of the forum {text} has ended` | `InviteLinks::end_link`; `invite_links` | Invite links → End; the mock's `room` |
 | `A makes the folder {text} with {chat} in it` / `A deletes the folder {text}` | `EditFolders::save_folder`, `delete_folder` | Menu → Folders |
 | `{chat} is in the folder {text}` / `A has no folder {text}` | the row's `folders`, `EditFolders::folder_rules` | the folder's tab |
 | `the group {text} is among the groups A shares with B` | `Related::common_groups` | the Groups in common panel |
@@ -750,12 +759,12 @@ one has no tags, log or links that ask.
 
 ### Only on the network itself
 
-`scenarios/live-only/rooms.feature` (`steps/live_rooms.rs`). It uses the steps
+`scenarios/live-only/rooms.feature` and `told.feature` (`steps/live_rooms.rs`). It uses the steps
 above too. `Strict group` and `Second group` are made as `Own group` is; the
 folders and links a failed scenario leaves are deleted at the run's end.
-`@only:<network>` marks what needs that network's test hooks (`hands.rs`) or a
-channel of its own. In the UI half it is what only that network has on its
-page: such a scenario runs only while the mock poses as it.
+`@only:<network>` marks what only that network can do, what needs its test hooks
+(`hands.rs`) or a channel of its own. In the UI half it is what only that network
+has on its page: such a scenario runs only while the mock poses as it.
 
 | Step | Network half |
 |---|---|
@@ -767,6 +776,10 @@ page: such a scenario runs only while the mock poses as it.
 | `B sees the folder {text} with {n} chat behind that link` / `that link leads B to no folder` | the test hook `read_folder_link` on B's account, which joins nothing |
 | `B is not in the channel {text}` | B's chat list |
 | `A looks at the public channel {text}` / `that channel has the badge {text}` / `channels like that channel are named` | `Joining::open_link`; `ChatProfile::badge`; `Related::similar_channels`. A does not join |
+| `A gives the newest post of the channel {text} the reaction {text}` | `react` to the newest post in the channel A joined |
+| `the newest post of the channel {text} has the reaction {text} for A and B` | the newest post's `reactions` in A's and B's account, with a count |
+| `A has the group {text} of its own that B was never in` | `Joining::create_chat` with nobody else in it; taken down at the run's end |
+| `the group {text} tells A that A {text}` / `the group {text} tells A and B that A {text}` | a grey line in A's chat that begins with "You", and one in B's that does not; "…" stands for a name |
 | `the group {text} says how many are online, B among them` | `Profiles::count_online` for the time of the check; `ChatProfile::online` is the number of members who are online, and a `LiveEvent::Headcount` said the same |
 | `B reads {text} in the profile of the group {text}` | B's `chat_profile` |
 | `A lets B write nothing in the group {text}` / `A bans B from the group {text}` / `A lifts B's ban from the group {text}` | `Moderation::set_role`: `Restricted`, `Banned`, and `Member` as the page sends it |
@@ -780,6 +793,22 @@ page: such a scenario runs only while the mock poses as it.
 | `the groups {text} and {text} have something unread` / `the groups {text} and {text} have nothing unread` | the rows' `unread` |
 | `A mutes the topic {text} in the forum {text}` / `the topic {text} in the forum {text} is muted, and the forum is not` | `Forums::set_topic_muted`; `ForumTopic::muted` and the forum's row |
 | `A gives the topic {text} in the forum {text} an icon` / `the topic {text} in the forum {text} has that icon` | `Forums::topic_icons`, `edit_topic`; `TopicInfo::emoji` |
+
+`scenarios/live-only/run-forums.feature` (`steps/run_forums.rs`), with the
+steps above. Where the network has `runForums`, `A and B are in the forum
+{text}` means the one forum the run makes (`src/servers.rs`), whatever it is
+called, with B in it by the run's one invite. A run with a failure leaves it up
+and the next one takes it over; a run that passes deletes it, but only if its
+title has the runs' mark and A owns it. `CRM_CHAT_SERVER=keep` or `=drop`
+decides otherwise.
+
+| Sentence | Means |
+|---|---|
+| `B has the forum {text} with the topic {text}` | `Forums::forum_topics` of B |
+| `B answers {text} in the post {text} of the topic {text} of the forum {text}` / `A reads {text} in the post …` | the post is a topic listed in its topic |
+| `the topic {text} of the forum {text} opens at {text}` | the first message past `ForumTopic::read_inbox` |
+| `A lets nobody write in the topic {text} of the forum {text}` / `A lets everyone write in …` / `B may write in …` / `B may not write in …` | `Moderation::set_refused`; B's `write_rule` |
+| `A lets one message in {n} seconds into the topic {text} of the forum {text}` | `Moderation::set_slow_mode`, 0: off; B's `write_rule` |
 
 `scenarios/live-only/looks.feature` (`steps/live_looks.rs`):
 
@@ -954,6 +983,8 @@ From the vocabulary:
 | `channelAdmins` | make a channel's follower an admin at once (on WhatsApp they have to accept it first) | `Joining::channel_admins` |
 | `channelMedia` | post photos, videos and files in a channel | `Joining::channel_media` |
 | `orderPins` | put pinned chats in another order | `PinChats::orders` |
+| `runForums` | make a forum, its topics and groups of topics, and delete them | `Network::run_forums` |
+| `changeLinks` | an invite link is changed after it was made | `InviteLinks::changes_links` |
 | `manageTopics` | rename, close, pin and mute a forum's topics, with an icon | `Forums::manages` |
 | `groupAdmin` | make a group with chosen people, leave it, delete one A owns | `GroupAdmin` |
 | `blocking` | block someone and unblock them (Instagram, Messenger and TikTok do it only in their own apps) | `People::blocks` |

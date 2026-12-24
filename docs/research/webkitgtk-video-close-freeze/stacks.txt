@@ -1,0 +1,67 @@
+The two threads that wait for each other (gdb, run 1 of 3).
+
+Thread 1 (Thread 0xf31757b1b020 (LWP 730326) "WebKitWebProces"):
+#0  0x0000f317517900f8 in __lll_lock_wait () from libc.so.6
+#1  0x0000f3175179710c in pthread_mutex_lock@@GLIBC_2.17 () from libc.so.6
+#2  0x0000f31750f211ac in activate_mode_internal () from libgstreamer-1.0.so.0
+#3  0x0000f31750f21da4 in gst_pad_set_active () from libgstreamer-1.0.so.0
+#4  0x0000f31750eee034 in activate_pads () from libgstreamer-1.0.so.0
+#5  0x0000f31750f0bda8 in gst_iterator_fold () from libgstreamer-1.0.so.0
+#6  0x0000f31750eee9f0 in iterator_activate_fold_with_resync.constprop () from libgstreamer-1.0.so.0
+#7  0x0000f31750ef13c0 in gst_element_pads_activate () from libgstreamer-1.0.so.0
+#8  0x0000f31750ef16d4 in gst_element_change_state_func () from libgstreamer-1.0.so.0
+#9  0x0000f31750ec64e8 in gst_bin_change_state_func () from libgstreamer-1.0.so.0
+#10 0x0000f3171e53abbc in gst_decodebin3_change_state () from gstreamer-1.0/libgstplayback.so
+#11 0x0000f31750ef3fb0 in gst_element_change_state () from libgstreamer-1.0.so.0
+#12 0x0000f31750ef4804 in gst_element_set_state_func () from libgstreamer-1.0.so.0
+#13 0x0000f31750ec6774 in gst_bin_change_state_func () from libgstreamer-1.0.so.0
+#14 0x0000f3171e54863c in gst_uri_decode_bin3_change_state () from gstreamer-1.0/libgstplayback.so
+#15 0x0000f31750ef3fb0 in gst_element_change_state () from libgstreamer-1.0.so.0
+#16 0x0000f31750ef4804 in gst_element_set_state_func () from libgstreamer-1.0.so.0
+#17 0x0000f31750ec6774 in gst_bin_change_state_func () from libgstreamer-1.0.so.0
+#18 0x0000f3171e56d27c in gst_play_bin3_change_state () from gstreamer-1.0/libgstplayback.so
+#19 0x0000f31750ef3fb0 in gst_element_change_state () from libgstreamer-1.0.so.0
+#20 0x0000f31750ef4804 in gst_element_set_state_func () from libgstreamer-1.0.so.0
+#21 0x0000f31759fe1834 in WebCore::MediaPlayerPrivateGStreamer::tearDown (this=0xf31741d6e800, clearMediaPlayer=true) at Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp:273
+#22 0x0000f31759fe0c74 in WebCore::MediaPlayerPrivateGStreamer::~MediaPlayerPrivateGStreamer (this=0xf31741d6e800) at Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp:215
+#23 0x0000f31759fe1ab8 in WebCore::MediaPlayerPrivateGStreamer::~MediaPlayerPrivateGStreamer (this=0xf31741d6e800) at Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp:214
+#24 0x0000f31759fd7a50 in WTF::ThreadSafeWeakPtrControlBlock::strongDeref<WebCore::MediaPlayerPrivateGStreamer, (WTF::DestructionThread)1>() const::{lambda()#1}::operator()() const (this=<optimized out>) at WTF/Headers/wtf/ThreadSafeWeakPtr.h:95
+#25 WTF::Detail::CallableWrapper<(lambda at build/WTF/Headers/wtf/ThreadSafeWeakPtr.h:94:63), void>::call(void) (this=<optimized out>) at WTF/Headers/wtf/Function.h:59
+#26 0x0000f31759fd793c in WTF::ThreadSafeRefCountedAndCanMakeThreadSafeWeakPtr<WebCore::MediaPlayerPrivateGStreamer, 1>::deref (this=<optimized out>) at WTF/Headers/wtf/Function.h:56
+#27 0x0000f31759f034fc in WTF::DefaultRefDerefTraits<WebCore::MediaPlayerPrivateInterface>::derefIfNotNull (ptr=0xf315d80e7cd0) at WTF/Headers/wtf/Ref.h:67
+#28 WTF::RefPtr<WebCore::MediaPlayerPrivateInterface, WTF::RawPtrTraits<WebCore::MediaPlayerPrivateInterface>, WTF::DefaultRefDerefTraits<WebCore::MediaPlayerPrivateInterface> >::~RefPtr (this=0xf3173f156a40) at WTF/Headers/wtf/RefPtr.h:116
+#29 WebCore::MediaPlayer::~MediaPlayer (this=0xf3173f156a00) at Source/WebCore/platform/graphics/MediaPlayer.cpp:536
+[Inferior 1 (process 730326) detached]
+
+Thread 6 (Thread 0xf315ed0d1a60 (LWP 730476) "qtdemux24:sink"):
+#0  0x0000f3175179d628 in __syscall_cancel_arch () from libc.so.6
+#1  0x0000f3175178fd14 in __futex_abstimed_wait_cancelable64 () from libc.so.6
+#2  0x0000f31751792d50 in pthread_cond_wait@@GLIBC_2.17 () from libc.so.6
+#3  0x0000f3175614de00 in WTF::ThreadCondition::wait (this=<optimized out>, mutex=...) at Source/WTF/wtf/posix/ThreadingPOSIX.cpp:774
+#4  0x0000f3175614de00 in WTF::ThreadCondition::timedWait (this=<optimized out>, mutex=..., absoluteTime=...) from libjavascriptcoregtk-4.1.so.0
+#5  0x0000f3175609d8c4 in WTF::ParkingLot::parkConditionallyImpl (address=<optimized out>, validation=..., beforeSleep=..., timeout=...) at Source/WTF/wtf/ParkingLot.cpp:593
+#6  0x0000f31754f87d60 in WTF::ParkingLot::parkConditionally<WTF::Condition::waitUntilUnchecked<WTF::Lock>(WTF::Lock&, WTF::TimeWithDynamicClockType const&)::{lambda()#1}, WTF::Condition::waitUntilUnchecked<WTF::Lock>(WTF::Lock&, WTF::TimeWithDynamicClockType 
+#7  WTF::Condition::waitUntilUnchecked<WTF::Lock> (this=this@entry=0xf315ed0cec3e, lock=..., timeout=...) at Source/WTF/wtf/Condition.h:192
+#8  0x0000f31756140df8 in WTF::Condition::waitUntil (timeout=..., this=<optimized out>, lock=...) at Source/WTF/wtf/Condition.h:77
+#9  WTF::Condition::waitUntilUnchecked<WTF::Lock, WTF::BinarySemaphore::waitUntil(WTF::TimeWithDynamicClockType const&)::$_0>(WTF::Lock&, WTF::TimeWithDynamicClockType const&, WTF::BinarySemaphore::waitUntil(WTF::TimeWithDynamicClockType const&)::$_0 const&) (
+#10 WTF::Condition::waitUntil<WTF::BinarySemaphore::waitUntil(WTF::TimeWithDynamicClockType const&)::$_0>(WTF::Lock&, WTF::TimeWithDynamicClockType const&, WTF::BinarySemaphore::waitUntil(WTF::TimeWithDynamicClockType const&)::$_0 const&) (this=<optimized out>
+#11 WTF::BinarySemaphore::waitUntil (this=0xf315ed0cec3c, absoluteTime=...) at Source/WTF/wtf/threads/BinarySemaphore.cpp:41
+#12 0x0000f31756091950 in WTF::BinarySemaphore::wait (this=0xf315ed0cec3c) at Source/WTF/wtf/threads/BinarySemaphore.h:51
+#13 WTF::callOnMainAndWait<(WTF::MainStyle)0> (function=...) at Source/WTF/wtf/MainThread.cpp:136
+#14 WTF::callOnMainThreadAndWait (function=...) at Source/WTF/wtf/MainThread.cpp:146
+#15 0x0000f31759fee00c in WebCore::MediaPlayerPrivateGStreamer::handleStreamCollectionMessage (this=0xf31741d6e800, message=<optimized out>) at Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp:1975
+#16 0x0000f317568ce170 in g_cclosure_marshal_VOID__BOXEDv () from libgobject-2.0.so.0
+#17 0x0000f317568ca294 in _g_closure_invoke_va () from libgobject-2.0.so.0
+#18 0x0000f317568e3fb0 in signal_emit_valist_unlocked () from libgobject-2.0.so.0
+#19 0x0000f317568e9044 in g_signal_emit_valist () from libgobject-2.0.so.0
+#20 0x0000f317568e90f8 in g_signal_emit () from libgobject-2.0.so.0
+#21 0x0000f31750ed26e4 in gst_bus_sync_signal_handler () from libgstreamer-1.0.so.0
+#22 0x0000f31750ed2bac in gst_bus_post () from libgstreamer-1.0.so.0
+#23 0x0000f31750eeec24 in gst_element_post_message_default () from libgstreamer-1.0.so.0
+#24 0x0000f31750ec1570 in gst_bin_post_message () from libgstreamer-1.0.so.0
+#25 0x0000f31750ef2bfc in gst_element_post_message () from libgstreamer-1.0.so.0
+#26 0x0000f31750ebd73c in bin_bus_handler () from libgstreamer-1.0.so.0
+#27 0x0000f31750ed291c in gst_bus_post () from libgstreamer-1.0.so.0
+#28 0x0000f31750eeec24 in gst_element_post_message_default () from libgstreamer-1.0.so.0
+#29 0x0000f31750ec1570 in gst_bin_post_message () from libgstreamer-1.0.so.0
+

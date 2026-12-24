@@ -611,6 +611,11 @@ pub struct UserGuildSettingsEntry {
     /// 0 all, 1 only mentions, 2 nothing, 3 as the server or its owner set.
     #[serde(default)]
     pub message_notifications: Option<u8>,
+    /// "Suppress @everyone and @here", and "Suppress All Role @mentions".
+    #[serde(default)]
+    pub suppress_everyone: bool,
+    #[serde(default)]
+    pub suppress_roles: bool,
     #[serde(default)]
     pub channel_overrides: Vec<ChannelMuteOverride>,
 }

@@ -158,13 +158,28 @@ impl Registry {
 /// ([`Registry::route_from_page`]).
 pub(crate) const WINDOW_LOGIN_COMMANDS: [&str; 3] = ["begin_login", "poll", "logout"];
 
+/// Where ghost mode was on last, as kept in the app's data folder.
+pub(crate) fn kept_ghost(data: &Path) -> crm_chat_network::GhostRules {
+    use crm_chat_share::ghost::{Rules, FILE};
+    Rules::read(&data.join(FILE)).shared()
+}
+
 static REGISTRY: OnceLock<Registry> = OnceLock::new();
 
 /// The registered networks, made on `data` (the app data directory) the
 /// first time. The window and Android's push service share them.
 pub(crate) fn registry_at(data: &Path) -> &'static Registry {
-    REGISTRY
-        .get_or_init(|| Registry::new(registrations().into_iter().map(|make| make(data)).collect()))
+    REGISTRY.get_or_init(|| {
+        let registry = Registry::new(registrations().into_iter().map(|make| make(data)).collect());
+        // Before any account connects: the page tells of ghost mode later.
+        let rules = kept_ghost(data);
+        for network in registry.all() {
+            if let Some(ghosts) = network.ghosts() {
+                ghosts.keep(std::sync::Arc::clone(&rules));
+            }
+        }
+        registry
+    })
 }
 
 /// The registered networks of the app's data directory, if it has one.

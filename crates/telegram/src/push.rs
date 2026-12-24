@@ -212,7 +212,7 @@ pub(crate) fn save_application(root: &Path, api_id: i32, api_hash: &str) {
         .is_some_and(|saved| saved == application);
     if !same {
         if let Ok(text) = serde_json::to_string(&application) {
-            let _ = std::fs::write(path, text);
+            let _ = crm_chat_network::whole::write(&path, text.as_bytes());
         }
     }
 }
@@ -343,7 +343,7 @@ impl Client {
                 Some(address) => serde_json::to_string(&address)
                     .map_err(|_| "could not save the push address".to_owned())
                     .and_then(|text| {
-                        std::fs::write(path, text)
+                        crm_chat_network::whole::write(&path, text.as_bytes())
                             .map_err(|_| "could not save the push address".to_owned())
                     })?,
                 None => {
@@ -560,7 +560,11 @@ impl Client {
         };
         let chat = format!("{id}:{chat_id}");
         self.send_message(id, &chat, text, None).await?;
-        self.read_notice(id, group, ghost).await
+        // The answer goes out either way: TDLib has it.
+        if let Err(error) = self.read_notice(id, group, ghost).await {
+            crate::diag!("an answered notification was not marked read: {error}");
+        }
+        Ok(())
     }
 
     /// Mark read from a notification: the chat's messages it showed. Where
@@ -693,7 +697,10 @@ fn forgetting(before: Option<&PushAddress>) -> PushAddress {
 async fn remember_receiver(directory: &Path, receiver: i64) {
     let directory = directory.to_owned();
     rt::blocking(move || {
-        let _ = std::fs::write(directory.join(RECEIVER_FILE), receiver.to_string());
+        let _ = crm_chat_network::whole::write(
+            &directory.join(RECEIVER_FILE),
+            receiver.to_string().as_bytes(),
+        );
     })
     .await;
 }

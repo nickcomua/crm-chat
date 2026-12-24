@@ -33,6 +33,7 @@ pub(super) fn accounts(root: &Path, server: &Instagram) -> Accounts {
         adopting: tokio::sync::Mutex::new(()),
         haste: HASTE,
         clock: clock(),
+        ghosts: crm_chat_network::Ghosts::default(),
     }
 }
 
@@ -937,5 +938,66 @@ async fn in_ghost_mode_nothing_is_told() {
     );
     assert!(server.typed().is_empty());
     accounts.close().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A file whose answer stays on its way: its address, when it is asked for,
+/// and what lets the answer go.
+fn slow_file() -> (
+    String,
+    tokio::sync::oneshot::Receiver<()>,
+    std::sync::mpsc::Sender<()>,
+) {
+    use std::io::{Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let address = listener.local_addr().expect("an address");
+    let (asked, wait_asked) = tokio::sync::oneshot::channel();
+    let (go, wait_go) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("a request");
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            stream.read_exact(&mut byte).expect("a request");
+            head.push(byte[0]);
+        }
+        let _ = asked.send(());
+        let _ = wait_go.recv();
+        let answer = b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\nphoto";
+        let _ = stream.write_all(answer);
+    });
+    (format!("http://{address}/photo.jpg"), wait_asked, go)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_comes_late_does_not_bring_a_removed_account_back() {
+    let (root, server) = (root(), Instagram::with_chats(1).await);
+    logged_in(&root);
+    let accounts = accounts(&root, &server);
+    accounts.restore().await.unwrap();
+    ready(&accounts).await;
+    let live = accounts.live("acc").await.unwrap();
+    let file = |url: String| {
+        let key = url.clone();
+        let from = None;
+        lock(&live.files)
+            .id(super::File { key, url, from })
+            .unwrap()
+    };
+    // While the account is there, the file is kept.
+    let (url, _, go) = slow_file();
+    go.send(()).unwrap();
+    let path = accounts.file_path("acc", file(url)).await.unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), b"photo");
+
+    let (url, asked, go) = slow_file();
+    let (read, ()) = tokio::join!(accounts.file_path("acc", file(url)), async {
+        asked.await.unwrap();
+        accounts.logout("acc").await.unwrap();
+        assert!(!root.join("acc").exists());
+        go.send(()).unwrap();
+    });
+    assert!(read.is_err());
+    assert!(!root.join("acc").exists(), "the account came back");
     std::fs::remove_dir_all(root).unwrap();
 }

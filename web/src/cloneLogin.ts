@@ -21,6 +21,7 @@ import type { Model } from './main'
 import { Message } from './message'
 import { accountCall, desktopFailure } from './telegram'
 import { telegramApp } from './telegramApp'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -275,14 +276,14 @@ export const cloneHint = (model: Model, h: Html.H<Message>) =>
         .children(
           h.p
             .class('m-0 text-[13px] text-tg-muted')
-            .children('Some accounts have to log in again for these.'),
+            .children(t('Some accounts have to log in again for these.')),
           h.button
             .class(
               'cursor-pointer border-0 bg-transparent p-0 text-[14px] font-semibold text-tg-primary',
             )
             .attrs({ type: 'button' })
             .on('click', Message.ClickedSettingsTab({ tab: 'Accounts' }))
-            .children('Show accounts'),
+            .children(t('Show accounts')),
         )
     : null
 
@@ -300,7 +301,9 @@ export const cloneOffer = (
           h.p
             .class('m-0 text-[13px] text-tg-muted')
             .children(
-              'Telegram does not send native notifications to the login it has here.',
+              t(
+                'Telegram does not send native notifications to the login it has here.',
+              ),
             ),
           h.button
             .class(
@@ -308,7 +311,7 @@ export const cloneOffer = (
             )
             .attrs({ type: 'button' })
             .on('click', Message.ClickedLogInAgain({ accountId: account.id }))
-            .children('Log in again for native notifications'),
+            .children(t('Log in again for native notifications')),
         )
     : null
 
@@ -334,7 +337,7 @@ export const cloneDialog = (model: Model, h: Html.H<Message>) => {
         .attrs({
           role: 'dialog',
           'aria-modal': 'true',
-          'aria-label': 'Log in again',
+          'aria-label': t('Log in again'),
           novalidate: '',
           autocomplete: 'off',
         })
@@ -347,20 +350,25 @@ export const cloneDialog = (model: Model, h: Html.H<Message>) => {
         .children(
           h.h2
             .class('m-0 mb-2 text-[18px] font-semibold')
-            .children('Log in again'),
+            .children(t('Log in again')),
           ...(asks
             ? [
                 h.p
                   .key('what')
                   .class('m-0 mb-2 text-[15px]')
                   .children(
-                    `This logs ${titleOf(model, dialog.accountId)} in to Telegram once more on this phone. The login you have here approves it, so no phone number or code is needed.`,
+                    t(
+                      'This logs {title} in to Telegram once more on this phone. The login you have here approves it, so no phone number or code is needed.',
+                      { title: titleOf(model, dialog.accountId) },
+                    ),
                   ),
                 h.p
                   .key('devices')
                   .class('m-0 text-[15px]')
                   .children(
-                    'A new device will appear in Telegram’s list of devices. The old one stays there until you end it. Your chats and this app’s settings stay as they are.',
+                    t(
+                      'A new device will appear in Telegram’s list of devices. The old one stays there until you end it. Your chats and this app’s settings stay as they are.',
+                    ),
                   ),
               ]
             : [
@@ -368,7 +376,9 @@ export const cloneDialog = (model: Model, h: Html.H<Message>) => {
                   .key('password')
                   .class('m-0 mb-2 text-[15px]')
                   .children(
-                    'This account has two-step verification. Enter its password to finish.',
+                    t(
+                      'This account has two-step verification. Enter its password to finish.',
+                    ),
                   ),
                 dialog.hint === ''
                   ? null
@@ -383,8 +393,8 @@ export const cloneDialog = (model: Model, h: Html.H<Message>) => {
                   )
                   .attrs({
                     type: 'password',
-                    placeholder: 'Password',
-                    'aria-label': 'Password',
+                    placeholder: t('Password'),
+                    'aria-label': t('Password'),
                     autocomplete: 'current-password',
                   })
                   .value(Redacted.value(dialog.secret))
@@ -408,14 +418,14 @@ export const cloneDialog = (model: Model, h: Html.H<Message>) => {
               .attrs({ type: 'button' })
               .disabled(dialog.busy)
               .on('click', Message.ClosedCloneDialog())
-              .children('Cancel'),
+              .children(t('Cancel')),
             h.button
               .class(textButton)
               .attrs({ type: 'submit' })
               .disabled(
                 dialog.busy || (!asks && Redacted.value(dialog.secret) === ''),
               )
-              .children(dialog.busy ? 'Logging in…' : 'Log in'),
+              .children(dialog.busy ? t('Logging in…') : t('Log in')),
           ),
         ),
     )

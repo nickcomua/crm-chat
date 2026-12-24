@@ -16,6 +16,7 @@ import { Message } from './message'
 import { accountIdOf, canInChat, networkName, networkOfChat } from './networks'
 import { dialogBackdrop, dialogClass, primaryButton } from './overlays'
 import { accountCall, desktopFailure } from './telegram'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -26,7 +27,7 @@ export const canReportSpam = (model: Model, chat: Chat): boolean =>
 
 /** What the menu and the dialog call it. */
 export const reportSpamLabel = (kind: Chat['kind']): string =>
-  kind === 'Group' ? 'Report spam' : 'Block and report'
+  kind === 'Group' ? t('Report spam') : t('Block and report')
 
 export const ReportSpam = Command.make(
   'ReportSpam',
@@ -94,13 +95,19 @@ export const reportSpamDialog = (model: Model, h: Html.H<Message>) => {
   const network = networkName[networkOfChat(model, chatId)]
   const lines = [
     kind === 'Group'
-      ? 'The group goes to “Spam” in the account’s settings. You stay in it.'
-      : 'They cannot write to you any more. The chat goes to “Spam” in the account’s settings.',
-    `Its latest messages go to ${network} for review${
-      canInChat(model, chatId, 'carrierTexts')
-        ? ', and may go to your carrier, which may charge for that'
-        : ''
-    }. A report cannot be taken back.`,
+      ? t('The group goes to “Spam” in the account’s settings. You stay in it.')
+      : t(
+          'They cannot write to you any more. The chat goes to “Spam” in the account’s settings.',
+        ),
+    canInChat(model, chatId, 'carrierTexts')
+      ? t(
+          'Its latest messages go to {network} for review, and may go to your carrier, which may charge for that. A report cannot be taken back.',
+          { network },
+        )
+      : t(
+          'Its latest messages go to {network} for review. A report cannot be taken back.',
+          { network },
+        ),
   ]
   return h.div.class(dialogBackdrop).children(
     h.div
@@ -110,7 +117,9 @@ export const reportSpamDialog = (model: Model, h: Html.H<Message>) => {
         h.h2
           .class('m-0 mb-2 text-[18px] font-semibold wrap-anywhere')
           .children(
-            kind === 'Group' ? `Report ${name}?` : `Block and report ${name}?`,
+            kind === 'Group'
+              ? t('Report {name}?', { name })
+              : t('Block and report {name}?', { name }),
           ),
         ...lines.map(line => h.p.class('m-0 mb-3 text-[15px]').children(line)),
         note === ''
@@ -127,7 +136,7 @@ export const reportSpamDialog = (model: Model, h: Html.H<Message>) => {
               .attrs({ type: 'button' })
               .disabled(busy)
               .on('click', Message.ClosedReportSpam())
-              .children('Cancel'),
+              .children(t('Cancel')),
             h.button
               .class(`${primaryButton} text-tg-danger`)
               .attrs({ type: 'button' })

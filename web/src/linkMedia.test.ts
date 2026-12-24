@@ -37,6 +37,7 @@ import {
 import { viewerItems } from './mediaView'
 import { RecordButton } from './recordButton'
 import { showable } from './telegram'
+import { WatchThread } from './threadWatch'
 
 const SHORT = 'https://youtube.com/shorts/BGQWPY4IigY'
 const SITE = 'https://example.com/a'
@@ -370,6 +371,7 @@ test('a link nobody marked is a link in the bubble, and opens', () => {
     }
     s.given(withLine(plain))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .click(HtmlLocator.role('link', { name: 'example.com/a' }))
@@ -385,6 +387,7 @@ test('the bubble has the button in the app, and the media once kept', () => {
     const s = yield* HtmlScene.make(App, {})
     s.given(withLine(line('1048576')))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(
@@ -396,6 +399,7 @@ test('the bubble has the button in the app, and the media once kept', () => {
     const s = yield* HtmlScene.make(App, {})
     s.given(withLine(line('1048576'), false))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(
@@ -413,6 +417,7 @@ test('the bubble has the button in the app, and the media once kept', () => {
       ),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('group', { name: 'Downloaded media' }))
@@ -447,6 +452,7 @@ test('a collection shows as an album, its music with a play button', () => {
     const s = yield* HtmlScene.make(App, {})
     s.given(withLine(slideshow))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('group', { name: 'Album of 2' }))
@@ -573,6 +579,7 @@ test('a link preview card shows its site, title and description', () => {
       ),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('link', { name: /Example\s*A page\s*About it/ }))
@@ -594,6 +601,7 @@ test("a playable link's card plays it here, and opens it elsewhere", () => {
     const s = yield* HtmlScene.make(App, {})
     s.given(withLine(line('1048576', { linkPreview: preview })))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .click(card)
@@ -620,6 +628,7 @@ test("a playable link's card plays it here, and opens it elsewhere", () => {
     const s = yield* HtmlScene.make(App, {})
     s.given(withLine(line('1048576', { linkPreview: preview }), false))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(card)

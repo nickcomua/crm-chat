@@ -33,6 +33,7 @@ import { Outgoing } from './outgoingSchema'
 import type { SendOptions } from './sendOptions'
 import { kindForFile } from './telegram'
 import { withinAfter } from './upload'
+import { english } from './words'
 
 type Step = Component.Step<Model, Message, never>
 
@@ -641,7 +642,10 @@ export const restored = (): Array<Outgoing> =>
       )
       return {
         ...line,
-        failed: { error: 'The app closed before it was sent', retry: false },
+        failed: {
+          error: english('The app closed before it was sent'),
+          retry: false,
+        },
       }
     }),
     arrived: {},

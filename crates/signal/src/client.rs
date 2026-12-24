@@ -26,7 +26,7 @@ use crm_chat_core::{
     MemberRole, Named, OwnDetails, Person, PersonAction, PhotoPage, Role, Sender, ServiceEvent,
     StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
 };
-use crm_chat_network::{Error, LoginKind, LoginMethod, Markup, Result};
+use crm_chat_network::{Asked, Error, LoginKind, LoginMethod, Markup, Result};
 use futures::future::{ready, Either, LocalBoxFuture};
 use futures::stream::FuturesUnordered;
 use futures::StreamExt;
@@ -71,6 +71,7 @@ use crate::profile::Change as ProfileChange;
 use crate::stickers;
 use crate::store::{Error as StoreError, SignalStore};
 use crate::timer;
+use crate::told;
 use crate::usernames;
 
 /// What presage keeps, in the account's directory.
@@ -461,20 +462,21 @@ impl Protocol for Signal {
             .parse()
             .map_err(|_| Error::new("The saved account cannot be read"))?;
         let (jobs, mut waiting) = mpsc::unbounded_channel::<Job>();
-        let dir = dir.to_owned();
+        let (dir, asked) = (dir.to_owned(), hub.clone());
         thread(move || async move {
             let worker = Rc::new(Worker::new(&dir, store, hub, me));
             while let Some(job) = waiting.recv().await {
                 tokio::task::spawn_local(job(worker.clone()));
             }
         })?;
-        Ok(Arc::new(SignalClient { jobs }))
+        Ok(Arc::new(SignalClient { hub: asked, jobs }))
     }
 }
 
 type Job = Box<dyn FnOnce(Rc<Worker>) -> LocalBoxFuture<'static, ()> + Send>;
 
 struct SignalClient {
+    hub: Hub,
     jobs: mpsc::UnboundedSender<Job>,
 }
 
@@ -531,9 +533,9 @@ impl Client for SignalClient {
             .await
     }
 
-    async fn read(&self, _chat: &str, _newest: &Message, read: &[Message]) -> Result<()> {
-        let read = read.to_vec();
-        self.on(move |worker| async move { worker.mark_read(&read).await })
+    async fn read(&self, chat: &str, _newest: &Message, read: &[Message]) -> Result<()> {
+        let (chat, read, asked) = (chat.to_owned(), read.to_vec(), self.hub.asked());
+        self.on(move |worker| async move { worker.mark_read(&chat, &read, asked).await })
             .await
     }
 
@@ -664,8 +666,8 @@ impl Client for SignalClient {
     }
 
     async fn typing(&self, chat: &str, activity: Activity) -> Result<()> {
-        let chat = chat.to_owned();
-        self.on(move |worker| async move { worker.typing(&chat, activity).await })
+        let (chat, asked) = (chat.to_owned(), self.hub.asked());
+        self.on(move |worker| async move { worker.typing(&chat, activity, asked).await })
             .await
     }
 
@@ -1056,9 +1058,14 @@ impl Client for SignalClient {
         .await
     }
 
+    /// Also of someone this device only knows by their id, as one is met in a
+    /// group: Signal needs no more to write to them.
     async fn person_chat(&self, user: &str) -> Result<String> {
         let user = user.to_owned();
         self.on(move |worker| async move {
+            if let Ok(who) = user.parse::<Uuid>() {
+                worker.open_chat(&Thread::Contact(Aci::from(who).into()))?;
+            }
             let row = worker.contact(&user)?;
             worker.hub.chat(&row.id, |chat| chat.quiet = false)?;
             Ok(row.id)
@@ -1353,6 +1360,10 @@ impl Worker {
 
     /// Reads what the account's devices share whenever it may have changed.
     async fn keep_looking(&self) -> std::convert::Infallible {
+        #[cfg(feature = "testing")]
+        if let Err(error) = self.read_all_again() {
+            tracing::warn!("the shared list is not read whole: {error}");
+        }
         loop {
             self.look.notified().await;
             let mut done = self.look().await;
@@ -2300,9 +2311,9 @@ impl Worker {
         messages.iter().try_for_each(|message| self.forget(message))
     }
 
-    async fn mark_read(&self, read: &[Message]) -> Result<()> {
+    async fn mark_read(&self, chat: &str, read: &[Message], asked: Asked) -> Result<()> {
         let now = chrono::Utc::now().timestamp_millis();
-        let mut senders: BTreeMap<Uuid, Vec<u64>> = BTreeMap::new();
+        let mut senders = told::Senders::new();
         // A grey line is no message: nobody waits for its receipt.
         for message in read.iter().filter(|message| message.service.is_none()) {
             timer::start(&self.hub, message, now)?;
@@ -2315,58 +2326,69 @@ impl Worker {
         if senders.is_empty() {
             return Ok(());
         }
-        let sync = senders
-            .iter()
-            .flat_map(|(author, times)| {
-                times.iter().map(|time| sync_message::Read {
-                    sender_aci: Some(author.to_string()),
-                    sender_aci_binary: Some(author.as_bytes().to_vec()),
-                    timestamp: Some(*time),
-                })
-            })
-            .collect();
-        self.sync(SyncMessage {
-            read: sync,
-            ..SyncMessage::with_padding(&mut rand::rng())
-        })
-        .await?;
-        // The person's own choice, made on their phone.
-        let manager = self.manager().await.map_err(|e| say(&e))?;
-        if !manager.settings().read_receipts {
-            return Ok(());
-        }
-        for (author, times) in senders {
-            let receipt = ReceiptMessage {
-                r#type: Some(receipt_message::Type::Read.into()),
-                timestamp: times,
-            };
-            let to = Thread::Contact(Aci::from(author).into());
-            self.post_at(&to, receipt, self.now()).await?;
-        }
-        Ok(())
+        let connected = async {
+            let manager = self.manager().await.map_err(|e| say(&e))?;
+            Ok(manager.settings().read_receipts)
+        };
+        let tell = async |part| self.tell_read(part).await;
+        told::read(&self.hub, chat, asked, senders, connected, tell).await
     }
 
-    async fn typing(&self, chat: &str, activity: Activity) -> Result<()> {
-        let manager = self.manager().await.map_err(|e| say(&e))?;
-        let thread = self.thread(chat)?;
-        if !manager.settings().typing_indicators || chat == self.me.to_string() {
-            return Ok(());
+    async fn tell_read(&self, part: told::Part) -> Result<()> {
+        match part {
+            told::Part::Devices(senders) => {
+                let read = senders
+                    .iter()
+                    .flat_map(|(author, times)| {
+                        times.iter().map(|time| sync_message::Read {
+                            sender_aci: Some(author.to_string()),
+                            sender_aci_binary: Some(author.as_bytes().to_vec()),
+                            timestamp: Some(*time),
+                        })
+                    })
+                    .collect();
+                self.sync(SyncMessage {
+                    read,
+                    ..SyncMessage::with_padding(&mut rand::rng())
+                })
+                .await
+                .map(drop)
+            }
+            told::Part::Person(author, times) => {
+                let receipt = ReceiptMessage {
+                    r#type: Some(receipt_message::Type::Read.into()),
+                    timestamp: times,
+                };
+                let to = Thread::Contact(Aci::from(author).into());
+                self.post_at(&to, receipt, self.now()).await.map(drop)
+            }
         }
-        let action = if activity == Activity::Cancel {
-            typing_message::Action::Stopped
-        } else {
-            typing_message::Action::Started
+    }
+
+    async fn typing(&self, chat: &str, activity: Activity, asked: Asked) -> Result<()> {
+        let thread = self.thread(chat)?;
+        let connected = async {
+            let manager = self.manager().await.map_err(|e| say(&e))?;
+            Ok(manager.settings().typing_indicators && chat != self.me.to_string())
         };
-        let time = self.now();
-        let typing = TypingMessage {
-            timestamp: Some(time),
-            action: Some(action.into()),
-            group_id: match &thread {
-                Thread::Contact(_) => None,
-                Thread::Group(key) => Some(group_id(key)),
-            },
+        let tell = async || {
+            let action = if activity == Activity::Cancel {
+                typing_message::Action::Stopped
+            } else {
+                typing_message::Action::Started
+            };
+            let time = self.now();
+            let typing = TypingMessage {
+                timestamp: Some(time),
+                action: Some(action.into()),
+                group_id: match &thread {
+                    Thread::Contact(_) => None,
+                    Thread::Group(key) => Some(group_id(key)),
+                },
+            };
+            self.post_at(&thread, typing, time).await.map(drop)
         };
-        self.post_at(&thread, typing, time).await.map(drop)
+        told::typing(&self.hub, chat, asked, connected, tell).await
     }
 
     async fn download(&self, source: &serde_json::Value, far: Option<&Far>) -> Result<Vec<u8>> {

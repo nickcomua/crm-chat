@@ -23,6 +23,7 @@ import { accountIdOf, canInChat } from './networks'
 import { emojiText } from './richText'
 import { openGallery } from './stories'
 import { accountCall, desktopFailure } from './telegram'
+import { english, t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -246,17 +247,17 @@ const picture = (
     )
 }
 
-const KINDS: Record<Card['kind'], string> = {
-  Story: 'Story',
-  Gift: 'Gift',
-  Giveaway: 'Giveaway',
-  Bill: 'Bill',
-  PaidMedia: 'Paid media',
-  Game: 'Game',
-  Event: 'Event',
-  Invite: 'Group invite',
+const KINDS = {
+  Story: english('Story'),
+  Gift: english('Gift'),
+  Giveaway: english('Giveaway'),
+  Bill: english('Bill'),
+  PaidMedia: english('Paid media'),
+  Game: english('Game'),
+  Event: english('Event'),
+  Invite: english('Group invite'),
   Other: '',
-}
+} as const satisfies Readonly<Record<Card['kind'], string>>
 
 /** A moment of a card's fact: the day and the time. */
 const moment = (seconds: string): string => {
@@ -275,10 +276,13 @@ const cardView = (
   const messageId = line.id ?? ''
   const go =
     opens?._tag === 'Link'
-      ? { label: 'Open link', message: Message.ClickedLink({ url: opens.url }) }
+      ? {
+          label: t('Open link'),
+          message: Message.ClickedLink({ url: opens.url }),
+        }
       : opens?._tag === 'Message'
         ? {
-            label: 'Go to the message',
+            label: t('Go to the message'),
             message: Message.ClickedQuote({
               chatId,
               messageId: opens.messageId,
@@ -289,14 +293,14 @@ const cardView = (
     .class('tg-card flex w-[17rem] max-w-full flex-col gap-1.5')
     .attrs({
       role: 'group',
-      'aria-label': `${KINDS[card.kind]}: ${card.title}`,
+      'aria-label': `${t(KINDS[card.kind])}: ${card.title}`,
     })
     .children(
       KINDS[card.kind] === ''
         ? null
         : h.span
             .class('text-[13px] font-semibold text-tg-primary')
-            .children(KINDS[card.kind]),
+            .children(t(KINDS[card.kind])),
       ...(card.media ?? []).map((media, index) =>
         media.fileId === 0
           ? h.span
@@ -308,7 +312,7 @@ const cardView = (
               .class(
                 'flex w-full cursor-pointer justify-center border-0 bg-transparent p-0 *:pointer-events-none',
               )
-              .attrs({ type: 'button', 'aria-label': 'View media' })
+              .attrs({ type: 'button', 'aria-label': t('View media') })
               .on(
                 'click',
                 Message.ClickedCardMedia({ chatId, messageId, index }),
@@ -374,12 +378,17 @@ const checklistView = (
   const done = list.tasks.filter(task => task.done).length
   return h.div
     .class('tg-checklist flex w-[17rem] max-w-full flex-col gap-1')
-    .attrs({ role: 'group', 'aria-label': `Checklist: ${list.title}` })
+    .attrs({
+      role: 'group',
+      'aria-label': t('Checklist: {title}', { title: list.title }),
+    })
     .children(
       h.span.class('font-semibold').children(...emojiText(list.title, h)),
       h.span
         .class('text-[13px] opacity-70')
-        .children(`${done} of ${list.tasks.length} done`),
+        .children(
+          t('{done} of {count} done', { done, count: list.tasks.length }),
+        ),
       ...list.tasks.map(task =>
         h.label
           .key(`${task.id}`)
@@ -425,7 +434,7 @@ const checklistView = (
         ? null
         : h.span
             .class('tg-checklist-closed text-[13px] opacity-70')
-            .children('This account cannot tick these tasks'),
+            .children(t('This account cannot tick these tasks')),
       !list.canAdd || !ours
         ? null
         : writing === undefined
@@ -436,7 +445,7 @@ const checklistView = (
               )
               .attrs({ type: 'button' })
               .on('click', Message.ClickedAddTask({ chatId, messageId }))
-              .children('Add a task')
+              .children(t('Add a task'))
           : h.div
               .key('write')
               .class('flex items-center gap-1')
@@ -445,7 +454,7 @@ const checklistView = (
                   .class(
                     'min-w-0 flex-1 rounded-lg border-2 border-tg-border bg-transparent px-2 py-1 text-[15px] text-inherit outline-none focus:border-tg-primary pointer-coarse:text-[16px]',
                   )
-                  .attrs({ type: 'text', 'aria-label': 'New task' })
+                  .attrs({ type: 'text', 'aria-label': t('New task') })
                   .value(writing.text)
                   .on('input', ({ value }) => Message.UpdatedTask({ value })),
                 h.button
@@ -454,14 +463,14 @@ const checklistView = (
                   )
                   .attrs({ type: 'button' })
                   .on('click', Message.SubmittedTask())
-                  .children('Add'),
+                  .children(t('Add')),
                 h.button
                   .class(
                     'cursor-pointer border-0 bg-transparent px-1 text-[14px] text-tg-muted',
                   )
                   .attrs({ type: 'button' })
                   .on('click', Message.ClosedTask())
-                  .children('Cancel'),
+                  .children(t('Cancel')),
               ),
     )
 }

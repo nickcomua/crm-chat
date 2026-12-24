@@ -10,6 +10,7 @@ import {
   Reaction,
   SharedTab,
 } from './chatFace'
+import { historyFailed } from './historyFailure'
 import { desktopNotified } from './laterClient'
 import { Message } from './message'
 import {
@@ -85,6 +86,7 @@ import {
   tryAgain,
 } from './telegram'
 import { forgetTextsOf } from './unsentTexts'
+import { t } from './words'
 
 const quietly = {
   onSuccess: () => Message.CompletedQuietly(),
@@ -184,7 +186,8 @@ export const LoadStart = Command.make(
             newest: false,
             start: true,
           }),
-        onFailure: () => Message.FailedHistory({ id: chatId }),
+        onFailure: error =>
+          Message.FailedHistory({ id: chatId, ...historyFailed(error.cause) }),
       }),
     ),
 )
@@ -228,7 +231,7 @@ export const FollowForward = Command.make(
           Message.FoundForwardTarget({
             accountId,
             target: ForwardTarget.Notice({
-              reason: 'The original message is not available',
+              reason: t('The original message is not available'),
             }),
           }),
       }),
@@ -494,7 +497,9 @@ export const DeleteChat = Command.make(
         onSuccess: () => Message.DeletedChat({ accountId, chatId }),
         onFailure: error =>
           Message.FailedDeleteChat({
-            error: `Could not delete the chat: ${desktopFailure(error.cause)}`,
+            error: t('Could not delete the chat: {error}', {
+              error: desktopFailure(error.cause),
+            }),
           }),
       }),
     ),
@@ -519,7 +524,9 @@ export const SetAutoDelete = Command.make(
           Message.FailedAutoDelete({
             chatId,
             seconds: before,
-            error: `Could not change auto-delete: ${desktopFailure(error.cause)}`,
+            error: t('Could not change auto-delete: {error}', {
+              error: desktopFailure(error.cause),
+            }),
           }),
       }),
     ),
@@ -544,7 +551,9 @@ export const LogOut = Command.make(
         onSuccess: () => Message.LoggedOut({ accountId }),
         onFailure: error =>
           Message.FailedLogOut({
-            error: `Could not log out: ${desktopFailure(error.cause)}`,
+            error: t('Could not log out: {error}', {
+              error: desktopFailure(error.cause),
+            }),
           }),
       }),
     ),
@@ -1059,7 +1068,9 @@ export const EnablePush = Command.make(
             error:
               error.cause instanceof PushUnavailable
                 ? error.cause.message
-                : `Could not turn notifications on: ${desktopFailure(error.cause)}`,
+                : t('Could not turn notifications on: {error}', {
+                    error: desktopFailure(error.cause),
+                  }),
           }),
       }),
     ),

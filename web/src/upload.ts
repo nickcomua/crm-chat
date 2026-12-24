@@ -14,6 +14,8 @@
 // JavaScript bridge as JSON, with bytes as an array of numbers (about 3.6
 // characters a byte, base64 is 1.33).
 
+import { t } from './words'
+
 // `invoke` here is one account's (telegram.ts): command names come without
 // their network, `upload_part`, and go to the account's network's client.
 type Invoke = (
@@ -32,10 +34,10 @@ export type SendPiece = (
 /** How much of a file one command carries: 2 MiB, under 3 MB of base64. */
 export const PIECE_BYTES = 2 * 1024 * 1024
 
-const unreadable = (): Error => new Error('The file could not be read.')
+const unreadable = (): Error => new Error(t('The file could not be read.'))
 
 const refused = (): Error =>
-  new Error('Telegram could not complete the request.')
+  new Error(t('Telegram could not complete the request.'))
 
 /** A blob's bytes as base64, encoded by the browser itself. */
 export const readBase64 = (blob: Blob): Promise<string> =>

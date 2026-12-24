@@ -539,9 +539,10 @@ async fn save(account_dir: &Path, chat_id: i64, walk: &Walk) {
     let Ok(text) = serde_json::to_string(walk) else {
         return;
     };
+    let account = account_dir.to_owned();
     blocking(move || {
         if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+            let _ = crm_chat_network::whole::make_inside(&account, parent);
         }
         let _ = std::fs::write(path, text);
     })
@@ -1020,6 +1021,7 @@ mod tests {
     fn a_walk_is_kept_per_chat_and_read_back() {
         let dir = std::env::temp_dir().join(format!("crm-chat-backfill-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("the account's folder");
         let walk = Walk {
             newest: 9 * STEP,
             oldest: STEP,

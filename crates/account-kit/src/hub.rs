@@ -12,7 +12,7 @@ use crm_chat_core::{
     ReadMark, Receipt, Relation, Sending,
 };
 use crm_chat_network::pace::Pacer;
-use crm_chat_network::{sound, Error, GhostRules, Result};
+use crm_chat_network::{sound, Asked, Error, Ghosts, Result};
 use tokio::sync::{watch, Notify};
 
 use crate::files::{private_dir, safe_name};
@@ -46,7 +46,7 @@ struct Inner {
     hidden: watch::Sender<bool>,
     /// The connection, for who waits for it ([`Hub::connection`]).
     connection: watch::Sender<Connection>,
-    ghost: Mutex<Option<GhostRules>>,
+    ghosts: Mutex<Arc<Ghosts>>,
     /// The network is taken away (`Network::lose_network`, for tests).
     cut: watch::Sender<bool>,
 }
@@ -90,7 +90,7 @@ impl Hub {
             pacer: OnceLock::new(),
             hidden: watch::Sender::new(hidden),
             connection: watch::Sender::new(Connection::Connecting),
-            ghost: Mutex::default(),
+            ghosts: Mutex::default(),
             cut: watch::Sender::new(false),
         })))
     }
@@ -100,6 +100,12 @@ impl Hub {
     pub fn for_test(account: &str, dir: &Path, me: &str) -> Result<Self> {
         let (title, me) = (String::new(), me.to_owned());
         Self::open(account, dir, Identity { title, me })
+    }
+
+    /// Where ghost mode is on, for a test to change.
+    #[cfg(feature = "testing")]
+    pub fn ghosts_for_test(&self) -> Arc<Ghosts> {
+        self.ghosts()
     }
 
     /// How many messages of a chat are kept.
@@ -186,15 +192,48 @@ impl Hub {
         }
     }
 
-    pub(crate) fn ghost_rules(&self, rules: GhostRules) {
-        *self.0.ghost.lock().unwrap_or_else(|e| e.into_inner()) = Some(rules);
+    /// Takes the network's ghost mode, before the client runs: an account
+    /// that is to stay hidden does from its first moment, a new one too.
+    pub(crate) fn go_by(&self, ghosts: &Arc<Ghosts>) -> Result<()> {
+        *self.0.ghosts.lock().unwrap_or_else(|e| e.into_inner()) = Arc::clone(ghosts);
+        ghosts
+            .everywhere(&self.0.account)
+            .map_or(Ok(()), |hidden| self.hide(hidden))
+    }
+
+    fn ghosts(&self) -> Arc<Ghosts> {
+        let ghosts = self.0.ghosts.lock().unwrap_or_else(|e| e.into_inner());
+        Arc::clone(&ghosts)
     }
 
     /// Whether ghost mode is on in the chat now.
     pub(crate) fn ghost_in(&self, chat: &str) -> bool {
-        let rules = self.0.ghost.lock().unwrap_or_else(|e| e.into_inner());
-        let rules = rules.clone();
-        rules.is_some_and(|rules| rules(&self.page_id(chat)))
+        self.ghosts().on(&self.0.account, &self.page_id(chat))
+    }
+
+    /// The other side is to be told something now ([`Hub::untold`]).
+    pub fn asked(&self) -> Asked {
+        self.ghosts().asked(&self.0.account)
+    }
+
+    /// Whether something the other side was to be told then is late by now
+    /// and ghost mode is on in the chat. A client that tells it from a task
+    /// of its own asks before it does.
+    pub fn untold(&self, asked: Asked, chat: &str) -> bool {
+        self.ghosts()
+            .holds(asked, &self.0.account, &self.page_id(chat))
+    }
+
+    /// Tells the other side something in a chat, or nothing once ghost mode
+    /// comes on there.
+    pub(crate) async fn telling(
+        &self,
+        chat: &str,
+        telling: impl std::future::Future<Output = Result<()>>,
+    ) -> Result<()> {
+        let (ghosts, chat) = (self.ghosts(), self.page_id(chat));
+        let told = ghosts.during(&self.0.account, &chat, telling);
+        told.await.unwrap_or(Ok(()))
     }
 
     pub(crate) fn cut(&self) -> &watch::Sender<bool> {
@@ -836,7 +875,7 @@ impl Hub {
     pub fn put_file(&self, id: i32, bytes: &[u8]) -> Result<()> {
         let row = self.state().store.file_row(id)?;
         let row = row.ok_or_else(|| Error::new("No such file"))?;
-        crate::accounts::write_file(&self.file_path(id, &row.name), bytes)?;
+        crate::accounts::write_file(self.dir(), &self.file_path(id, &row.name), bytes)?;
         self.measured(id, bytes)
     }
 
@@ -946,6 +985,7 @@ impl Hub {
             },
             date: i32::try_from(at / 1000).unwrap_or(0),
             unread,
+            unread_at_least: false,
             receipt,
             draft: chat.draft.clone(),
             photo: chat.photo,

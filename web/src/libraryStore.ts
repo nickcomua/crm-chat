@@ -8,6 +8,7 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
 import { Playlist, Song } from './library'
+import { t } from './words'
 
 const NAME = 'crm-chat-library'
 const VERSION = 1
@@ -94,7 +95,7 @@ export const songFile = async (song: Song): Promise<File> => {
     done(work.objectStore('files').get(song.id)),
   )
   if (!(blob instanceof Blob)) {
-    throw new Error('The song is no longer in the library')
+    throw new Error(t('The song is no longer in the library'))
   }
   return new File([blob], song.name, { type: song.mime })
 }

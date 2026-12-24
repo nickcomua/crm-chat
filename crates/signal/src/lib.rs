@@ -92,6 +92,8 @@ mod stories;
 #[cfg(feature = "agpl-signal")]
 mod timer;
 #[cfg(feature = "agpl-signal")]
+mod told;
+#[cfg(feature = "agpl-signal")]
 mod usernames;
 #[cfg(feature = "agpl-signal")]
 mod vault;
@@ -100,6 +102,8 @@ mod wire;
 
 #[cfg(feature = "agpl-signal")]
 pub use client::{accounts, Signal};
+#[cfg(feature = "agpl-signal")]
+pub use crm_chat_account_kit::Accounts;
 
 /// Whether this build has Signal at all.
 pub const BUILT: bool = cfg!(feature = "agpl-signal");

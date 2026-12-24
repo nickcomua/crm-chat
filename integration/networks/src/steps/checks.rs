@@ -11,7 +11,7 @@ use crm_chat_core::{
 use super::{b::elsewhere_chat, Args};
 use crate::sentence::{connection, ChatRef, Kind, MsgRef, Named, Side, State};
 use crate::text::{plain, utf16_slice};
-use crate::world::{World, CONNECT};
+use crate::world::{named_topic, World, CONNECT};
 use crate::{check, eventually, holds};
 
 /// A forum's topic as A's topic list shows it.
@@ -22,9 +22,8 @@ async fn topic_of(w: &World, topic: &str, forum: &str) -> Result<crm_chat_core::
     let forum_id = w.a_chat(&ChatRef::Group(forum.to_owned())).await?;
     let page = forums.forum_topics(&w.aid, &forum_id, None).await?;
     let name = w.alias(topic);
-    page.topics
-        .into_iter()
-        .find(|t| t.info.name == name)
+    named_topic(&page.topics, &name)
+        .cloned()
         .ok_or_else(|| anyhow!("no topic {name:?}"))
 }
 

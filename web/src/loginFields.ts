@@ -9,12 +9,14 @@ import { Input } from 'effect/ui/kit'
 import {
   countries,
   countryByIso,
+  countryName,
   defaultCountryIso,
   dialFor,
 } from './countries'
 import { countryFlag } from './flag'
 import type { Model } from './main'
 import { Message } from './message'
+import { t } from './words'
 
 const fieldClass =
   'w-full rounded-xl border border-tg-border bg-transparent px-4 py-3 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary'
@@ -69,7 +71,7 @@ export const countryPicker = (model: Model, h: Html.H<Message>) => {
       )
       .attrs({
         type: 'button',
-        'aria-label': 'Country',
+        'aria-label': t('Country'),
         'aria-expanded': `${model.countryOpen}`,
       })
       .disabled(model.status === 'Busy')
@@ -78,7 +80,7 @@ export const countryPicker = (model: Model, h: Html.H<Message>) => {
         countryFlag(h, country),
         h.span
           .class('min-w-0 flex-1 truncate text-left')
-          .children(country.name),
+          .children(countryName(country)),
         h.span.class('text-tg-muted').attr('aria-hidden', 'true').children('▾'),
       ),
     model.countryOpen
@@ -86,7 +88,7 @@ export const countryPicker = (model: Model, h: Html.H<Message>) => {
           .class(
             'absolute left-0 right-0 top-full z-20 mt-1 max-h-64 overflow-y-auto rounded-xl bg-tg-menu px-0 py-1 text-tg-text shadow-[0_0.25rem_1rem_rgba(0,0,0,0.35)] backdrop-blur-[12px]',
           )
-          .attrs({ role: 'listbox', 'aria-label': 'Country' })
+          .attrs({ role: 'listbox', 'aria-label': t('Country') })
           .children(
             countries.map(item =>
               h.button
@@ -94,11 +96,13 @@ export const countryPicker = (model: Model, h: Html.H<Message>) => {
                 .class(
                   'mx-[0.3rem] flex w-[calc(100%-0.6rem)] items-center gap-[1.1rem] rounded-lg px-3 py-[0.45rem] text-left text-[14px] font-medium [&:hover]:bg-tg-hover disabled:opacity-50',
                 )
-                .attrs({ type: 'button', 'aria-label': item.name })
+                .attrs({ type: 'button', 'aria-label': countryName(item) })
                 .on('click', Message.SelectedCountry({ iso: item.iso }))
                 .children(
                   countryFlag(h, item),
-                  h.span.class('min-w-0 flex-1 truncate').children(item.name),
+                  h.span
+                    .class('min-w-0 flex-1 truncate')
+                    .children(countryName(item)),
                   h.span.class('text-tg-muted').children(item.dial),
                 ),
             ),
@@ -120,9 +124,9 @@ export const phoneRow = (model: Model, onEnter: Message, h: Html.H<Message>) =>
         .children(dialFor(model.countryIso)),
       textField(model, h, {
         id: 'telegram-phone',
-        label: 'Phone number',
+        label: t('Phone number'),
         value: Redacted.value(model.phone),
-        placeholder: 'Phone number',
+        placeholder: t('Phone number'),
         type: 'tel',
         className: inlineFieldClass,
         onInput: value => Message.UpdatedPhone({ value: Redacted.make(value) }),

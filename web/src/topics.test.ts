@@ -1,5 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
 import { UiStruct } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
@@ -19,11 +20,13 @@ import {
 } from './main'
 import { RecordButton } from './recordButton'
 import { shownAfter } from './rowsOnScreen'
+import { WatchThread } from './threadWatch'
 import type { ForumTopic } from './topicSchema'
 import {
   LoadTopic,
   LoadTopics,
   OpenComments,
+  TdTopic,
   baseChatId,
   inThread,
   isThread,
@@ -437,6 +440,18 @@ test('a live message reaches its open topic and its row in the list', () => {
       Message.LoadedTopic({ chatId: 'a:5', topic: topic(7, 'Fresh') }),
     )
     expect(s.model.topics['a:5']?.topics).toHaveLength(3)
+
+    // Deleted on another device: the open one gives way to the list.
+    s.send(
+      Message.ReceivedLive({
+        accountId: 'a',
+        events: [LiveEvent.TopicGone({ chatId: 'a:5', topicId: 3 })],
+      }),
+    )
+    const left = s.model.topics['a:5']
+    expect(left?.topics.map(item => item.id)).not.toContain(3)
+    expect(left?.topics).toHaveLength(2)
+    expect(Option.getOrUndefined(s.model.maybeOpenChatId)).toBe('a:5~topics')
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -568,6 +583,7 @@ test('a topic shows its name over the forum, and a post its comments bar', () =>
     const s = yield* HtmlScene.make(App, {})
     s.given(channelOpen)
       .expectMount(SwipeGestures({ back: true, reply: false }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expect(HtmlLocator.role('button', { name: '2 comments' }))
       .toExist()
       .expect(HtmlLocator.role('button', { name: 'Leave a comment' }))
@@ -598,6 +614,7 @@ test('a post counts the comments its opened thread knows of, before Telegram res
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: false }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expect(HtmlLocator.role('button', { name: '1 comment' }))
       .toExist()
       .expect(HtmlLocator.role('button', { name: 'Leave a comment' }))
@@ -632,6 +649,7 @@ test('a post counts the comments its opened thread shows, the post at its top as
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: false }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expect(HtmlLocator.role('button', { name: '2 comments' }))
       .toHaveCount(2)
   }).pipe(Effect.scoped, Effect.runSync)
@@ -653,6 +671,7 @@ test("a topic's header names it under its forum, with Back to the topics", () =>
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '4194304' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('button', { name: 'Chat info' }))
@@ -660,4 +679,88 @@ test("a topic's header names it under its forum, with Back to the topics", () =>
       .expect(HtmlLocator.role('button', { name: 'Back' }))
       .toExist()
   }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a topic opens at its first unread message, told by the last one read', () => {
+  const read = { ...plans, unread: 1, unreadAtLeast: true, readInbox: '20' }
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(
+      UiStruct.evolve(topicsOpen, {
+        topics: {
+          'a:5': { status: 'Loaded', topics: [read], total: 1, more: 'Idle' },
+        },
+      }),
+    ).send(Message.ClickedTopic({ chatId: 'a:5', topicId: 3 }))
+    expect(s.model.unreadMark).toMatchObject(
+      Option.some({ chatId: 'a:5~t3', lastRead: '20' }),
+    )
+    expect(s.model.topics['a:5']?.topics[0]).toMatchObject({
+      unread: 0,
+      unreadAtLeast: false,
+    })
+    s.resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'a:5~t3',
+        lines: [line('19', 'read'), line('4194304', 'soon')],
+      }),
+    )
+    expect(s.model.unreadMark).toMatchObject(
+      Option.some({ messageId: '4194304' }),
+    )
+    s.resolve(MarkRead, quiet)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the network’s own count of a topic is taken as it says it', () => {
+  const told = (state: {
+    readonly readInbox: string
+    readonly unread?: number
+    readonly unreadAtLeast?: boolean
+  }) =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      s.given(topicsOpen).send(
+        Message.ReceivedLive({
+          accountId: 'a',
+          events: [
+            LiveEvent.Topic({
+              chatId: 'a:5',
+              topicId: 3,
+              state: { pinned: false, mentions: 0, muted: false, ...state },
+            }),
+          ],
+        }),
+      )
+      return s.model.topics['a:5']?.topics.find(item => item.id === 3)
+    }).pipe(Effect.scoped, Effect.runSync)
+  expect(
+    told({ readInbox: '4194303', unread: 100, unreadAtLeast: true }),
+  ).toMatchObject({ unread: 100, unreadAtLeast: true, readInbox: '4194303' })
+  // Without one: none once it is read to its newest message.
+  expect(told({ readInbox: '4194303' })?.unread).toBe(2)
+  expect(told({ readInbox: '4194304' })?.unread).toBe(0)
+})
+
+test('a topic as the network half sends it keeps how far it is read, and that its count may be too low', () => {
+  const sent = {
+    id: 4,
+    name: 'general',
+    color: 0,
+    pinned: false,
+    unread: 100,
+    unreadAtLeast: true,
+    mentions: 0,
+    order: '9000000000000000001',
+    readInbox: '1200000000000000001',
+    readOutbox: '0',
+    muted: false,
+  }
+  const read = Schema.decodeSync(TdTopic)(sent)
+  expect(topicFrom(read)).toMatchObject({
+    unread: 100,
+    unreadAtLeast: true,
+    readInbox: '1200000000000000001',
+  })
 })

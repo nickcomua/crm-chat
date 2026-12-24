@@ -43,19 +43,20 @@ import { shortcutButton } from './shareIn'
 import { SIDE_SCROLL } from './sideScroll'
 import { PRESS_WHOLE, postsGrid } from './storiesView'
 import { withLinks } from './textLinks'
+import { english, t } from './words'
 
 /** Each tab's name, as Telegram's profile says it. */
 const TAB_LABELS: Readonly<Record<SharedTab, string>> = {
-  members: 'Members',
-  chats: 'Chats',
-  messages: 'Messages',
-  media: 'Media',
-  files: 'Files',
-  links: 'Links',
-  music: 'Music',
-  voice: 'Voice',
+  members: english('Members'),
+  chats: english('Chats'),
+  messages: english('Messages'),
+  media: english('Media'),
+  files: english('Files'),
+  links: english('Links'),
+  music: english('Music'),
+  voice: english('Voice'),
   gifs: 'GIFs',
-  posts: 'Posts',
+  posts: english('Posts'),
 }
 
 const SHARED_TABS: ReadonlyArray<SharedTab> = [
@@ -69,16 +70,16 @@ const SHARED_TABS: ReadonlyArray<SharedTab> = [
 
 /** What a tab says when it has nothing. */
 const EMPTY: Readonly<Record<SharedTab, string>> = {
-  members: 'No members',
-  chats: 'No saved messages from other chats',
-  messages: 'No messages saved from here',
-  media: 'No photos or videos here yet',
-  files: 'No files here yet',
-  links: 'No links here yet',
-  music: 'No music here yet',
-  voice: 'No voice messages here yet',
-  gifs: 'No GIFs here yet',
-  posts: 'No posts yet',
+  members: english('No members'),
+  chats: english('No saved messages from other chats'),
+  messages: english('No messages saved from here'),
+  media: english('No photos or videos here yet'),
+  files: english('No files here yet'),
+  links: english('No links here yet'),
+  music: english('No music here yet'),
+  voice: english('No voice messages here yet'),
+  gifs: english('No GIFs here yet'),
+  posts: english('No posts yet'),
 }
 
 /** The tabs a chat's profile has: Chats in Saved Messages, a group's
@@ -153,10 +154,12 @@ const gridCell = (model: Model, line: ChatLine, h: Html.H<Message>) => {
       type: 'button',
       'aria-label':
         media.kind === 'photo'
-          ? 'Photo'
+          ? t('Photo')
           : media.kind === 'animation'
-            ? 'GIF'
-            : `Video ${durationLabel(media.duration)}`,
+            ? t('GIF')
+            : t('Video {duration}', {
+                duration: durationLabel(media.duration),
+              }),
     })
     .on('click', Message.ClickedProfileMedia({ messageId: line.id }))
     .children(
@@ -187,7 +190,10 @@ const topicRow = (
   return h.button
     .key(topic.id)
     .class(`tg-saved-topic ${ROW}`)
-    .attrs({ type: 'button', 'aria-label': `Saved from ${topic.title}` })
+    .attrs({
+      type: 'button',
+      'aria-label': t('Saved from {topic}', { topic: topic.title }),
+    })
     .on('click', Message.ClickedSavedTopic({ topic: topic.id }))
     .children(
       photo === undefined
@@ -232,23 +238,27 @@ const tabContent = (model: Model, h: Html.H<Message>) => {
     return profile.topics.length === 0
       ? h.p
           .class('m-0 px-4 py-8 text-center text-[14px] text-tg-muted')
-          .children(profile.status === 'Loading' ? 'Loading…' : EMPTY.chats)
+          .children(
+            profile.status === 'Loading' ? t('Loading…') : t(EMPTY.chats),
+          )
       : h.div
           .class('flex flex-col py-1')
-          .attrs({ role: 'list', 'aria-label': 'Saved from' })
+          .attrs({ role: 'list', 'aria-label': t('Saved from') })
           .children(...profile.topics.map(topic => topicRow(model, topic, h)))
   }
   if (profile.tab === 'messages') {
     return h.div
       .class('flex flex-col py-1')
-      .attrs({ role: 'list', 'aria-label': 'Saved messages' })
+      .attrs({ role: 'list', 'aria-label': t('Saved messages') })
       .children(
         ...(profile.items.length === 0
           ? [
               h.p
                 .class('m-0 px-4 py-8 text-center text-[14px] text-tg-muted')
                 .children(
-                  profile.status === 'Loading' ? 'Loading…' : EMPTY.messages,
+                  profile.status === 'Loading'
+                    ? t('Loading…')
+                    : t(EMPTY.messages),
                 ),
             ]
           : profile.items.map(line =>
@@ -302,7 +312,7 @@ const tabContent = (model: Model, h: Html.H<Message>) => {
                       .class(`tg-shared-link ${ROW} min-w-0 flex-1 items-start`)
                       .attrs({
                         type: 'button',
-                        'aria-label': `Link ${link.label}`,
+                        'aria-label': t('Link {link}', { link: link.label }),
                       })
                       .on('click', Message.ClickedLink({ url: link.url }))
                       .children(
@@ -345,7 +355,7 @@ const tabContent = (model: Model, h: Html.H<Message>) => {
                 line.id,
                 h.button
                   .class(`tg-shared-round ${ROW} min-w-0 flex-1`)
-                  .attrs({ type: 'button', 'aria-label': 'Video message' })
+                  .attrs({ type: 'button', 'aria-label': t('Video message') })
                   .on(
                     'click',
                     Message.ClickedProfileMedia({ messageId: line.id }),
@@ -358,11 +368,11 @@ const tabContent = (model: Model, h: Html.H<Message>) => {
                       : h.img
                           .class('size-11 shrink-0 rounded-full object-cover')
                           .attrs({ src: image, alt: '' }),
-                    h.span
-                      .class('text-[15px]')
-                      .children(
-                        `Video message · ${durationLabel(media.duration)}`,
-                      ),
+                    h.span.class('text-[15px]').children(
+                      t('Video message · {duration}', {
+                        duration: durationLabel(media.duration),
+                      }),
+                    ),
                   ),
                 h,
               )
@@ -388,10 +398,10 @@ const tabContent = (model: Model, h: Html.H<Message>) => {
           .class('m-0 px-4 py-8 text-center text-[14px] text-tg-muted')
           .children(
             profile.status === 'Loading'
-              ? 'Loading…'
+              ? t('Loading…')
               : profile.status === 'Failed'
-                ? 'Could not load these'
-                : EMPTY[profile.tab],
+                ? t('Could not load these')
+                : t(EMPTY[profile.tab]),
           )
       : list,
     profile.next !== undefined && items.length > 0
@@ -424,8 +434,8 @@ const withShowInChat = (
             )
             .attrs({
               type: 'button',
-              'aria-label': 'Show in chat',
-              title: 'Show in chat',
+              'aria-label': t('Show in chat'),
+              title: t('Show in chat'),
             })
             .on('click', Message.ClickedFoundMessage({ chatId, messageId }))
             .children(showInChatIcon(h)),
@@ -439,7 +449,7 @@ const moreButton = (loading: boolean, h: Html.H<Message>) =>
     )
     .attrs({ type: 'button' })
     .on('click', Message.ClickedMoreShared())
-    .children(loading ? 'Loading…' : 'Show more')
+    .children(loading ? t('Loading…') : t('Show more'))
 
 /**
  * A profile's phone number as it is read out: Telegram gives the digits
@@ -500,22 +510,20 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
     )
     .attrs({
       role: 'complementary',
-      'aria-label': 'Profile',
+      'aria-label': t('Profile'),
       'data-no-swipe': '',
     })
     .children(
-      h.div
-        .class('flex shrink-0 items-center gap-2 px-2 py-2')
-        .children(
-          h.button
-            .class(
-              'flex size-10 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-            )
-            .attrs({ type: 'button', 'aria-label': 'Close profile' })
-            .on('click', Message.ClosedProfile())
-            .children(closeIcon(h)),
-          h.span.class('text-[17px] font-semibold').children('Profile'),
-        ),
+      h.div.class('flex shrink-0 items-center gap-2 px-2 py-2').children(
+        h.button
+          .class(
+            'flex size-10 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+          )
+          .attrs({ type: 'button', 'aria-label': t('Close profile') })
+          .on('click', Message.ClosedProfile())
+          .children(closeIcon(h)),
+        h.span.class('text-[17px] font-semibold').children(t('Profile')),
+      ),
       // Its parts are keyed: the info and a topic come in once loaded, and
       // unkeyed the tabs would take the info's node as it comes, under a
       // press on a tab.
@@ -530,7 +538,7 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
                   .class(
                     `tg-profile-photo cursor-pointer rounded-full border-0 bg-transparent p-0 ${PRESS_WHOLE}`,
                   )
-                  .attrs({ type: 'button', 'aria-label': 'Profile photos' })
+                  .attrs({ type: 'button', 'aria-label': t('Profile photos') })
                   .on('click', Message.ClickedProfilePhotos())
                   .children(
                     avatar(model, chat, 'size-[6.5rem] text-[2.25rem]', h),
@@ -555,9 +563,9 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
                   .class(
                     'mt-1 cursor-pointer rounded-lg border-0 bg-transparent px-2 py-1 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover',
                   )
-                  .attrs({ type: 'button', 'aria-label': 'Change photo' })
+                  .attrs({ type: 'button', 'aria-label': t('Change photo') })
                   .on('click', Message.ClickedChatOwnPhotos())
-                  .children('Change photo')
+                  .children(t('Change photo'))
               : null,
           ),
         info === undefined && bio === ''
@@ -573,10 +581,10 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
                   h,
                 ),
                 infoRow(
-                  'Username',
+                  t('Username'),
                   (info?.username ?? '') === '' ? '' : `@${info?.username}`,
                 ),
-                infoRow('Phone', phoneLabel(info?.phone ?? '')),
+                infoRow(t('Phone'), phoneLabel(info?.phone ?? '')),
                 ...personFacts(model, chat.id).map(([label, value]) =>
                   infoRow(label, value),
                 ),
@@ -605,14 +613,19 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
               .children(
                 h.span
                   .class('min-w-0 flex-1 truncate text-[14px] text-tg-text')
-                  .children('Saved from ', ...emojiText(topic.title, h)),
+                  .children(
+                    ...emojiText(
+                      t('Saved from {topic}', { topic: topic.title }),
+                      h,
+                    ),
+                  ),
                 h.button
                   .class(
                     'flex size-8 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
                   )
                   .attrs({
                     type: 'button',
-                    'aria-label': 'Show all saved messages',
+                    'aria-label': t('Show all saved messages'),
                   })
                   .on('click', Message.ClickedSavedTopic({}))
                   .children(closeIcon(h)),
@@ -626,7 +639,7 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
                 .class(
                   `sticky top-0 z-1 flex gap-1 overflow-x-auto border-y border-tg-border bg-tg-card px-2 ${SIDE_SCROLL}`,
                 )
-                .attrs({ role: 'tablist', 'aria-label': 'Shared media' })
+                .attrs({ role: 'tablist', 'aria-label': t('Shared media') })
                 .children(
                   ...tabs.map(tab => {
                     const members = profile.info?.members ?? 0
@@ -649,11 +662,11 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
                         type: 'button',
                         role: 'tab',
                         'aria-selected': tab === profile.tab ? 'true' : 'false',
-                        'aria-label': TAB_LABELS[tab],
+                        'aria-label': t(TAB_LABELS[tab]),
                       })
                       .on('click', Message.ClickedProfileTab({ tab }))
                       .children(
-                        TAB_LABELS[tab],
+                        t(TAB_LABELS[tab]),
                         count === undefined || tab === 'chats'
                           ? null
                           : h.span
@@ -667,7 +680,7 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
                 .class('tg-profile-tab pb-4')
                 .attrs({
                   role: 'tabpanel',
-                  'aria-label': TAB_LABELS[profile.tab],
+                  'aria-label': t(TAB_LABELS[profile.tab]),
                 })
                 .children(tabContent(model, h)),
             ]),

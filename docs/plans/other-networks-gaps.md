@@ -67,7 +67,7 @@ Library: whatsapp-rust 0.8.0 (MIT). It can do much more than we use.
 | W18 | Mute for a time, clear a chat | 8 hours, a week; empty it but keep it | **Built** (`clear_chat` and `mute_for` in `crates/whatsapp/src/people.rs`) | library: mute until, `clear_chat` | `Mute`, [L] | S | none | B |
 | W19 | Log in with a code instead of a QR | Type 8 characters on the phone | **Built**: "Link with a phone number instead". The phone's typing it is seen on the mock only | library, ours is ready | existing login steps | S | none | C |
 | W20 | "Played" mark on voice messages | Blue microphone | **Built** both ways | library: receipts | `Listened` | S | none | C |
-| W21 | Channels: find, follow, react, make | A whole tab | **Built** (`crates/whatsapp/src/channels.rs`): found by name in the search, opened by a link (to a post too), looked into, followed and left; reactions, votes and how many saw a post, with counts that move while the channel is open; one's own channel is made, named, described and given a picture, and takes words, polls and quizzes, which are changed and taken down. Not built: photos and files in one's own channel (they go up unencrypted, which the library has no call for), more admins (they must accept an invite), deleting one's own channel from the page. WhatsApp may ask to accept its channel terms on the phone before the first one is made. Not seen live | library: newsletter calls; the search is its raw query | `Joining`, Telegram's channel parts | M | none | C |
+| W21 | Channels: find, follow, react, make | A whole tab | **Built** (`crates/whatsapp/src/channels.rs`). Live on 2026-12-24 between two test accounts: made with a post, opened by its link, followed, left, deleted. Not proven live: a reaction under a post reaching the other side. There is no link to a single post to copy here: found by name in the search, opened by a link (to a post too), looked into, followed and left; reactions, votes and how many saw a post, with counts that move while the channel is open; one's own channel is made, named, described and given a picture, and takes words, polls and quizzes, which are changed and taken down. Not built: photos and files in one's own channel (they go up unencrypted, which the library has no call for), more admins (they must accept an invite), deleting one's own channel from the page. WhatsApp may ask to accept its channel terms on the phone before the first one is made | library: newsletter calls; the search is its raw query | `Joining`, Telegram's channel parts | M | none | C |
 | W22 | Communities | Groups under one roof | **Built** (`crates/whatsapp/src/communities.rs`): a group's profile has "Community": its name, its description and its groups, which are opened, or joined where this account is not in them (an admin may have to let it in). Admins make a community of a group, make and take groups in and out, and end it. The chat list shows the groups side by side, not under their community. Leaving a whole community at once is not built: the library has no call for it, and each group is left by itself. Not seen live | library: community calls; the notices that link and unlink groups | new: `Communities` | M | none | C |
 | W23 | Own name, find by username | Both | **Built** (`crates/whatsapp/src/details.rs`, `people.rs`): the name is changed; "@name" in the search asks WhatsApp who has that username, with their key after it where WhatsApp wants one. Setting a username is left to the phone (the library does not offer it: it cannot be undone). Not seen live: no test account has a username | library: `set_push_name`, `find_by_username` | [T3], `People` | S | many lookups in a row | C |
 | W24 | Edit a caption | Yes | **Built** (`content::rewritten`), not tried live | protocol; to be tried | `Edits` | S | none | C |
@@ -108,12 +108,17 @@ must keep our own changed copy.
 | S20 | Voice and video calls | One to one and groups | None | Signal's RingRTC (AGPL), a large library to build | new: calls | L | untried | B |
 | S21 | Chat folders, nicknames, notes on people | Yes | None from Signal | same storage as S1 | Telegram's folders [L] | M after S1 | as S1 | D |
 
-State on 23 December 2026: S1 to S19 and S21 are written, not tried live. A note on
+State on 24 December 2026: S1 to S19 and S21 are written. Tried live between two
+test accounts and passed: S1 to S3, S5 to S9, S11, S14, S15, S17 and S21, and from S16
+the contact and view-once photos. Not tried live: the service
+lines other than "left" (S4), finding people (S10), adding a sticker pack (S12), stories (S13), an
+admin deleting others' messages (S18) and older messages when linking (S19);
+also refusing a request (S9) and a person's nickname (S21). What each does live is in [networks-features.md](networks-features.md). A note on
 a person is `PersonNotes` (`personNotes`), as on the other networks.
 S20 is left for later, as all calls are. A person's nickname is shown as the
-phone gives it; nothing in the app changes it. Beyond the table, and as
-untried: a group's people with their part in it and the banned ones, its name,
-its one link and those who ask to come in.
+phone gives it; nothing in the app changes it. Beyond the table, and live too: a
+group's people with their part in it, its name, its one link and those who ask to come
+in. The banned ones are written, not tried live.
 
 Two parts of them cannot be done:
 
@@ -222,25 +227,25 @@ Our own client with a normal user's login. See the section on risk below.
 | D2 | Link cards and bots' cards | Shown | Done [N]: both; a video plays on the site it is from (not checked live) | in the message already | existing preview; cards from [T2] | M | none | A |
 | D3 | Lines such as "Ann joined", "pinned a message", "missed call" | Grey lines | Done [N] (someone leaving a group checked live; the other lines not) | in the message already | new: service lines, [L] | S | none | A |
 | D4 | Who is online, own status | Dots, "playing…", custom text | Done [N]: dots and own status, custom text and what someone plays included (checked live, but for what someone plays) | the connection sends it | `OnlineStatus` | M | low if only for what is on screen | A |
-| D5 | Search | In a chat or server, by person, kind, date | Done [G2] by words and by person, on Enter: a chat, a server from inside it, every DM at once. Checked live in the chat, in a group and across the DMs; not in a server. Discord indexes a new message late, by half a minute or more. By kind and date: no | site: `messages/search` | `Search`, [T2] | M | one search per press of Enter, not per letter | A |
+| D5 | Search | In a chat or server, by person, kind, date | Done [G2] by words and by person, on Enter: a chat, a server from inside it, every DM at once. Checked live in the chat, in a group and across the DMs, and in a server of our own. Discord indexes a new message late, by half a minute or more. By kind and date: no | site: `messages/search` | `Search`, [T2] | M | one search per press of Enter, not per letter | A |
 | D6 | Jump to an old message | Yes | Done [G2] with D5 (not checked live) | documented: messages around an id | `Jump` | S | low | A |
-| D7 | Mute a server or a channel, for a time | Yes, and "only mentions" | Done [N]: servers, channels and chats, for a time, only mentions (checked live for a chat and a group DM; not for a server) | site | `Mute`, extended | M | low | A |
+| D7 | Mute a server or a channel, for a time | Yes, and "only mentions" | Done [N]: servers, channels and chats, for a time, only mentions (checked live for a chat and a group DM, and for a server of our own set to mentions only with one channel set to everything; not muting it) | site | `Mute`, extended | M | low | A |
 | D8 | All server emoji, who reacted | Full picker, names | Done [N]: both; emoji of other servers only as Nitro allows (who reacted checked live; server emoji not: no shared server) | site: reactions list | `CustomEmojis`, [T1] | M | low | B |
 | D9 | "@" suggestions | Yes | Done [N]: those already seen (checked live in a group DM) | those already seen: ours; others: a search on the connection | [T1] | M | reading many members raises risk: seen ones only | B |
 | D10 | Bots: buttons and slash commands | Yes | Done [N]: buttons, menus with one choice, commands typed after `/`. Not: forms a bot opens, files or channels in a command, menus for several choices or for people (mock only, see below) | site: `interactions` | bot buttons from [T2]; commands new | M buttons, L commands | middle: exact form is checked | B |
 | D11 | Voice channels and calls | The heart of Discord | None | protocol, encrypted end to end; no library checked | new: calls | L | middle to high: one more thing that must match | A |
 | D12 | Notifications while the app is closed | Phone push | Not possible as far as found: the site's scripts name device endpoints only and no web push, and the phone's push needs Discord's own sender | site registers devices; the rest unknown | `pushes` | M | middle | A |
-| D13 | Pins in servers, moderators' delete | By right | Done [N], shown by right (not checked live: no shared server) | same calls as now, with a check of rights | `MessagePins`, `Deletes` | S | low | C |
+| D13 | Pins in servers, moderators' delete | By right | Done [N], shown by right (checked live in a server of our own, 2026-12-24) | same calls as now, with a check of rights | `MessagePins`, `Deletes` | S | low | C |
 | D14 | Silent message | `@silent` | Done [N] (checked live) | documented flag | `silent` | S | low | C |
 | D15 | GIF panel | Search, favourites | Done [N]: search, trending and favourites (search and sending checked live) | site: `gifs/search`, `gifs/trending` | [T1] | M | low | B |
-| D16 | Start a thread or a forum post | Yes | Done [N] (not checked live: no shared server) | documented | `Forums` | S | low | B |
-| D17 | Server members, roles, own nickname | A side list | Done [N]: own nickname; members with their highest role, silence, remove, ban, the audit log; slow mode and what a channel refuses, from the channel's row. The whole list only for who may manage the server, others see those this app has seen write. Giving roles: no (not checked live: no shared server) | site and connection | [L] | M | middle: member lists are what scrapers read | C |
-| D18 | Join and leave a server | By invite | Done [N]. Not: servers with questions or rules to accept first, friends' invites, making a server (live only that a broken invite says so) | site: `invites` | `Joining` | S | **high to join** (often asks for a captcha), low to leave | C |
+| D16 | Start a thread or a forum post | Yes | Done [N] (checked live in a server of our own, 2026-12-24) | documented | `Forums` | S | low | B |
+| D17 | Server members, roles, own nickname | A side list | Done [N]: own nickname; members with their highest role, silence, remove, ban, the audit log; slow mode and what a channel refuses, from the channel's row. The whole list only for who may manage the server, others see those this app has seen write. Giving roles: no (own nickname, slow mode, a closed channel and the audit log checked live in a server of our own, 2026-12-24; silence, remove and ban not) | site and connection | [L] | M | middle: member lists are what scrapers read | C |
+| D18 | Join, leave, make and run a server | By invite | Done [N]: joining and leaving; making a server with a picture, its text, forum and voice channels (voice without calls) and categories, renaming and deleting a channel, invites (make, list, end), deleting an own server (checked live 2026-12-24, but not leaving, the picture and voice channels). Not: servers with questions or rules to accept first, friends' invites. A server, a group DM and a category are renamed too (tests only) | site: `invites` | `Joining` | S | **high to join** (often asks for a captcha), low to leave | C |
 | D19 | Message requests | A separate folder | Done [N] (mock only, see below) | site: message requests | `Requests` | S | low | C |
 | D20 | Inbox of mentions, saved messages | Both | Done [N]: both (both checked live, mentions in a group DM) | site: `mentions`, `saved-messages` | `SavedMessages`, new | S | low | C |
 | D21 | Own name and picture, devices, blocked people | Yes | Done [N]. Changing the username: no. A login can be ended only where Discord said which one is this one (devices, name, pictures and the list of the blocked checked live; ending a login not) | site: `auth/sessions` and others | `OwnPhotos`, [T3] | M | middle: changes to an account may ask for the password | C |
 | D22 | Scheduled messages | In the site's scripts, listed as a Nitro extra | The app's own Send later [N], which needs the app running. Discord's own: no, its form is unknown and it is a Nitro extra (not checked live) | site: `scheduled-messages` | `Scheduling` | S | low | C |
-| D23 | Notes on people, server events | Yes | Done [N]: both; events are listed, marked and planned, at a place outside Discord only (not checked live) | site | new | S each | low | D |
+| D23 | Notes on people, server events | Yes | Done [N]: both; events are listed, marked and planned, at a place outside Discord only (planning an event and coming to it checked live in a server of our own, 2026-12-24; notes not) | site | new | S each | low | D |
 
 ### Discord: what could not be built
 
@@ -255,6 +260,9 @@ Our own client with a normal user's login. See the section on risk below.
   and not gone round: the app's own "Send later" is offered.
 - **D18, joining:** a server that asks questions, or has rules to accept
   after joining, is joined in Discord's own app.
+- **D18, making a server:** the form is the site's "Create My Own" template,
+  read from its public scripts; it worked live on 2026-12-24. Renaming a channel, a
+  category or a server sends its new name only, where the site's settings send every field again.
 
 ### Discord: what raises the risk
 
@@ -308,6 +316,30 @@ progress there.
 
 The rows 56, 58 and 60 depend on how [T3] builds them: if they are made for
 Telegram's library alone, the other networks need their own part.
+
+### Discord: what its unread counts are
+
+Discord gives, for each chat and channel, the newest message, the last one
+read, and how many of the unread ones mention the account. It gives no number
+of unread messages; its own client shows a server or channel with a mark, and
+the mentions with a number. So here:
+
+- a DM or group DM is counted from one page of its history (100 messages), at
+  most ten chats in a run. More than a page is "100+"; one not counted has a
+  mark and no number;
+- a server and its channels have the mark. Nobody asks for a channel's history
+  to count it. A channel read to its end is counted from there on, as its
+  messages come;
+- a count that missed messages, as after a lost connection, is given up and
+  made again, not kept too low;
+- mentions in a server follow its settings for @everyone and roles. In a group
+  DM of more than 100 unread messages an older mention is not found.
+
+A channel opens at its first unread message, as a DM does. This is proven
+against the pretended server, on the mock and live, 2026-12-24. A channel whose
+newest unread message was deleted is read to its end: seen live in a server only,
+not in a DM or a group DM. One with only this account's own messages left stays
+unread.
 
 ### Discord: on the mock only
 

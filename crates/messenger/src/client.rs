@@ -125,6 +125,7 @@ pub(crate) fn actions_on(message: &Message, now_ms: i64) -> crm_chat_core::Messa
         goes_with: Vec::new(),
         reactions: crm_chat_network::usual_reactions(),
         can_replace: false,
+        only_listed_reactions: false,
         can_see_readers: false,
     }
 }
@@ -347,16 +348,19 @@ impl Base {
 
     /// Keeps the page, and the cookies Facebook refreshed.
     fn keep(&self, dir: &Path) -> Result<(), Error> {
-        let mut session = self.session.clone();
-        session.cookies = self.http.cookies();
-        session.save(dir)?;
-        let open = OpenPage {
-            loaded_at: self.loaded_at,
-            made: self.graphql.made(),
-            page: self.page.clone(),
-        };
-        let bytes = serde_json::to_vec(&open).expect("a page serializes");
-        crate::store::write_private(&dir.join(PAGE), &bytes)
+        crate::store::write_newest(&Session::path(dir), || {
+            let mut session = self.session.clone();
+            session.cookies = self.http.cookies();
+            Some(session.bytes())
+        })?;
+        crate::store::write_newest(&dir.join(PAGE), || {
+            let open = OpenPage {
+                loaded_at: self.loaded_at,
+                made: self.graphql.made(),
+                page: self.page.clone(),
+            };
+            Some(serde_json::to_vec(&open).expect("a page serializes"))
+        })
     }
 }
 

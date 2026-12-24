@@ -123,6 +123,7 @@ import { emojiText } from './richText'
 import {
   channelAccounts,
   folderAccounts,
+  forumAccounts,
   headcount,
   replyAccounts,
   unreadChats,
@@ -144,9 +145,11 @@ import {
   threadStatus,
 } from './topics'
 import { rowPreview, topicListPane } from './topicsView'
+import { unreadLabel, unreadSaid } from './unreadBadge'
 import { RecordVideo, VIDEO_NOTE_LIMIT_S } from './videoRecorder'
 import { type RecordEvent, RecordVoice } from './voiceRecorder'
 import { silent } from './webKitGtk'
+import { english, locale, t } from './words'
 import {
   closedBar,
   closedChat,
@@ -156,7 +159,12 @@ import {
   waitIn,
 } from './writing'
 
-const kindFolders = ['All', 'Personal', 'Groups', 'Channels'] as const
+const kindFolders = [
+  english('All'),
+  english('Personal'),
+  english('Groups'),
+  english('Channels'),
+] as const
 
 /**
  * The folder tabs: All, then a tab per network once the accounts are on more
@@ -168,8 +176,14 @@ const kindFolders = ['All', 'Personal', 'Groups', 'Channels'] as const
 type FolderTab = {
   readonly key: string
   readonly title: string
+  // The app's own word, said in its language; a folder's name is the person's.
+  readonly ours?: true
   readonly network?: Network
 }
+
+/** A folder tab as it is shown. */
+export const tabTitle = ({ title, ours }: FolderTab): string =>
+  ours === true ? t(title) : title
 
 export const folderTabs = remembered(
   ['accounts', 'connection', 'folders'],
@@ -180,7 +194,7 @@ export const folderTabs = remembered(
     )
     const networks = networksOf(model.accounts)
     return [
-      { key: 'All', title: 'All' },
+      { key: 'All', title: 'All', ours: true },
       ...(networks.length > 1
         ? networks.map(network => ({
             key: networkTab(network),
@@ -189,15 +203,21 @@ export const folderTabs = remembered(
           }))
         : []),
       ...(withFolders.length === 0 || accounts.length > 1
-        ? kindFolders.slice(1).map(key => ({ key, title: key }))
+        ? kindFolders
+            .slice(1)
+            .map(key => ({ key, title: key, ours: true as const }))
         : []),
       ...withFolders.flatMap(account =>
         (model.folders[account.id] ?? []).map(folder => ({
           key: folderTab(account.id, folder.id),
           title:
             withFolders.length > 1
-              ? `${folder.title || 'Folder'} · ${account.title}`
-              : folder.title || 'Folder',
+              ? `${folder.title || t('Folder')} · ${account.title}`
+              : folder.title || english('Folder'),
+          // A folder without a name.
+          ...(folder.title === '' && withFolders.length === 1
+            ? { ours: true as const }
+            : {}),
         })),
       ),
     ]
@@ -427,24 +447,31 @@ export const openChat = (model: Model): Option.Option<Chat> =>
 
 const receipt = (
   unread: number,
+  atLeast: boolean | undefined,
   mark: 'none' | 'sent' | 'delivered' | 'read',
   muted: boolean,
   h: Html.H<Message>,
 ) => {
   if (unread > 0) {
+    const label = unreadLabel(unread, atLeast)
     // Muted chats count in grey, as Telegram does.
     return h.div
       .class(
         `flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-[11px] font-medium text-tg-primary-text group-[.chat-row-selected]/row:bg-tg-selected-text group-[.chat-row-selected]/row:text-tg-selected ${muted ? 'bg-tg-badge-muted' : 'bg-tg-primary'}`,
       )
-      .children(String(unread))
+      .attrs(
+        atLeast === true
+          ? { role: 'img', 'aria-label': unreadSaid(unread, atLeast) }
+          : {},
+      )
+      .children(label)
   }
   if (mark === 'read') {
     return h.span
       .class(
         '-mr-0.5 flex shrink-0 text-tg-primary group-[.chat-row-selected]/row:text-tg-selected-text',
       )
-      .attrs({ role: 'img', 'aria-label': 'Read' })
+      .attrs({ role: 'img', 'aria-label': t('Read') })
       .children(checksIcon(h))
   }
   // Delivered to the other side's device, not read yet: two grey checks.
@@ -453,7 +480,7 @@ const receipt = (
       .class(
         '-mr-0.5 flex shrink-0 text-tg-muted group-[.chat-row-selected]/row:text-tg-selected-text',
       )
-      .attrs({ role: 'img', 'aria-label': 'Delivered' })
+      .attrs({ role: 'img', 'aria-label': t('Delivered') })
       .children(checksIcon(h))
   }
   if (mark === 'sent') {
@@ -461,7 +488,7 @@ const receipt = (
       .class(
         '-mr-0.5 flex shrink-0 text-tg-muted group-[.chat-row-selected]/row:text-tg-selected-text',
       )
-      .attrs({ role: 'img', 'aria-label': 'Sent' })
+      .attrs({ role: 'img', 'aria-label': t('Sent') })
       .children(checkIcon(h))
   }
   return null
@@ -488,10 +515,10 @@ const hasChatMenu = (model: Model, chat: Chat): boolean =>
 /** What the open chat's menu calls Delete chat for each kind, as Telegram. */
 const deleteChatLabel = (kind: Chat['kind']): string =>
   kind === 'Group'
-    ? 'Leave group'
+    ? t('Leave group')
     : kind === 'Channel'
-      ? 'Leave channel'
-      : 'Delete chat'
+      ? t('Leave channel')
+      : t('Delete chat')
 
 const menuLabel = (
   icon: View.Input<Message>,
@@ -553,8 +580,8 @@ const recordingBar = (recording: Recording, h: Html.H<Message>) => {
     .attrs({
       role: 'status',
       'aria-label': voice
-        ? 'Recording voice message'
-        : 'Recording video message',
+        ? t('Recording voice message')
+        : t('Recording video message'),
     })
     .children(
       h.span
@@ -589,7 +616,9 @@ const recordingBar = (recording: Recording, h: Html.H<Message>) => {
               `tg-recording-hint shrink-0 text-[14px] ${recording.cancelling ? 'font-semibold text-tg-danger' : 'text-tg-muted'}`,
             )
             .children(
-              recording.cancelling ? 'Release to cancel' : '‹ Slide to cancel',
+              recording.cancelling
+                ? t('Release to cancel')
+                : t('‹ Slide to cancel'),
             )
         : h.button
             .class(
@@ -597,7 +626,7 @@ const recordingBar = (recording: Recording, h: Html.H<Message>) => {
             )
             .attrs({ type: 'button' })
             .on('click', Message.ClickedCancelRecording())
-            .children('Cancel'),
+            .children(t('Cancel')),
     )
   return voice
     ? bar.onMount(
@@ -647,7 +676,7 @@ const roundRecorder = (model: Model, h: Html.H<Message>) => {
           .class(
             'tg-round-recorder relative size-full rounded-full bg-black shadow-[0_2px_16px_rgba(0,0,0,0.35)] [clip-path:circle(50%)]',
           )
-          .attrs({ role: 'img', 'aria-label': 'Camera' })
+          .attrs({ role: 'img', 'aria-label': t('Camera') })
           .onMount(
             RecordVideo({ send: recording.send, front: recording.front }).pipe(
               Mount.map(event =>
@@ -707,8 +736,8 @@ const roundRecorder = (model: Model, h: Html.H<Message>) => {
               )
               .attrs({
                 type: 'button',
-                'aria-label': 'Switch camera',
-                title: 'Switch camera',
+                'aria-label': t('Switch camera'),
+                title: t('Switch camera'),
                 // A tap here is not the chat's swipe.
                 'data-no-swipe': '',
               })
@@ -732,11 +761,11 @@ const recordButton = (model: Model, h: Html.H<Message>) => {
   const label =
     recording === undefined
       ? mode === 'Voice'
-        ? 'Record voice message'
-        : 'Record video message'
+        ? t('Record voice message')
+        : t('Record video message')
       : recording.kind === 'Voice'
-        ? 'Send voice message'
-        : 'Send video message'
+        ? t('Send voice message')
+        : t('Send video message')
   const button = h.button
     .class(`${sendButtonClass} touch-none select-none`)
     .attrs({
@@ -862,7 +891,7 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
     rowFace(mergedPeople(model), chat.id, id => facesById(model.faces).get(id)),
     () => faceFor(model.faces, chat.id),
   )
-  const preview = face.preview === '' ? kindStatus[chat.kind] : face.preview
+  const preview = face.preview === '' ? t(kindStatus[chat.kind]) : face.preview
   // Like Telegram, an unsent draft replaces the preview, except in the open chat.
   const draft =
     face.draft === undefined ||
@@ -911,7 +940,7 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
                 : h.span
                     .class('tg-carriage mr-1.5 font-medium')
                     .children(carriageMark(face.carriage)),
-              face.muted === true ? 'Muted' : face.time,
+              face.muted === true ? t('Muted') : face.time,
             ),
         ),
       h.div.class('flex items-center justify-between gap-3').children(
@@ -931,7 +960,7 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
                 : [
                     h.span
                       .class('font-medium text-tg-danger')
-                      .children('Draft: '),
+                      .children(t('Draft: ')),
                     ...emojiText(draft, h),
                   ]),
           ),
@@ -942,7 +971,7 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
                 .class(
                   'flex size-5 shrink-0 items-center justify-center rounded-full bg-tg-primary text-[12px] font-semibold text-tg-primary-text group-[.chat-row-selected]/row:bg-tg-selected-text group-[.chat-row-selected]/row:text-tg-selected',
                 )
-                .attrs({ role: 'img', 'aria-label': 'Mentioned' })
+                .attrs({ role: 'img', 'aria-label': t('Mentioned') })
                 .children('@')
             : null,
           face.unread === 0 && face.markedUnread === true
@@ -951,12 +980,18 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
                 .class(
                   `size-5 shrink-0 rounded-full ${face.muted === true ? 'bg-tg-badge-muted' : 'bg-tg-primary'} group-[.chat-row-selected]/row:bg-tg-selected-text`,
                 )
-                .attrs({ role: 'img', 'aria-label': 'Marked unread' })
-            : receipt(unread, face.receipt, face.muted === true, h),
+                .attrs({ role: 'img', 'aria-label': t('Marked unread') })
+            : receipt(
+                unread,
+                face.unreadAtLeast,
+                face.receipt,
+                face.muted === true,
+                h,
+              ),
           face.unread === 0 && face.pinned === true
             ? h.span
                 .class(`${rowMetaClass} flex shrink-0`)
-                .attrs({ role: 'img', 'aria-label': 'Pinned' })
+                .attrs({ role: 'img', 'aria-label': t('Pinned') })
                 .children(pinIcon(h))
             : null,
         ),
@@ -992,23 +1027,29 @@ const searchNote = (model: Model): string => {
     model.accounts.filter(account => model.search.failed.includes(account.id)),
   )
   const names = (networks: ReadonlyArray<Network>): string =>
-    new Intl.ListFormat('en').format(
+    new Intl.ListFormat(locale()).format(
       networks.map(network => networkName[network]),
     )
   return [
     onEnter.length === 0 || entered
       ? ''
-      : `Press Enter to search ${names(onEnter)}.`,
-    failed.length === 0 ? '' : `Could not search ${names(failed)}.`,
+      : t('Press Enter to search {names}.', { names: names(onEnter) }),
+    failed.length === 0
+      ? ''
+      : t('Could not search {names}.', { names: names(failed) }),
     partly.length === 0
       ? ''
-      : `On ${names(partly)}, only the messages on this device are searched.`,
+      : t('On {names}, only the messages on this device are searched.', {
+          names: names(partly),
+        }),
     outside.length === 0 || !entered
       ? ''
-      : `To search a server on ${names(outside)}, open it.`,
+      : t('To search a server on {names}, open it.', { names: names(outside) }),
     unsearched.length === 0
       ? ''
-      : `Messages on ${names(unsearched)} cannot be searched here yet.`,
+      : t('Messages on {names} cannot be searched here yet.', {
+          names: names(unsearched),
+        }),
   ]
     .filter(note => note !== '')
     .join(' ')
@@ -1036,18 +1077,18 @@ const searchResults = (
       .children(title)
   return h.div
     .class('tg-search-results')
-    .attrs({ role: 'region', 'aria-label': 'Search results' })
+    .attrs({ role: 'region', 'aria-label': t('Search results') })
     .children(
       !current || search.status === 'Loading'
         ? h.p
             .class('m-0 px-4 py-2 text-[14px] text-tg-muted')
             .attr('role', 'status')
-            .children('Searching…')
+            .children(t('Searching…'))
         : null,
       chats.length === 0
         ? null
         : h.div.children(
-            sectionTitle('Global search'),
+            sectionTitle(t('Global search')),
             ...chats.map(found =>
               h.button
                 .key(found.face.id)
@@ -1056,7 +1097,9 @@ const searchResults = (
                 )
                 .attrs({
                   type: 'button',
-                  'aria-label': `Open ${found.face.title ?? 'chat'}`,
+                  'aria-label': t('Open {chat}', {
+                    chat: found.face.title ?? t('chat'),
+                  }),
                 })
                 .on('click', Message.ClickedFoundChat({ face: found.face }))
                 .children(
@@ -1064,7 +1107,7 @@ const searchResults = (
                     model,
                     {
                       id: found.face.id,
-                      title: found.face.title ?? 'Chat',
+                      title: found.face.title ?? t('Chat'),
                       kind: found.face.kind ?? 'Dialog',
                     },
                     'size-[3rem] text-[1.1rem]',
@@ -1075,13 +1118,14 @@ const searchResults = (
                     .children(
                       h.div
                         .class('truncate text-[15px] font-medium')
-                        .children(found.face.title ?? 'Chat'),
+                        .children(found.face.title ?? t('Chat')),
                       h.div
                         .class(`${rowMetaClass} truncate text-[14px]`)
                         .children(
                           found.global
-                            ? 'Public chat'
-                            : kindStatus[found.face.kind ?? 'Dialog'] || 'Chat',
+                            ? t('Public chat')
+                            : t(kindStatus[found.face.kind ?? 'Dialog']) ||
+                                t('Chat'),
                         ),
                     ),
                 ),
@@ -1089,12 +1133,12 @@ const searchResults = (
           ),
       current && search.messages.length > 0
         ? h.div.children(
-            sectionTitle('Messages'),
+            sectionTitle(t('Messages')),
             ...search.messages.map(found => {
               const chat = listedChats(model).find(
                 known => known.id === found.chatId,
               )
-              const title = chat?.title ?? 'Chat'
+              const title = chat?.title ?? t('Chat')
               return h.button
                 .key(`${found.chatId}/${found.line.id ?? ''}`)
                 .class(
@@ -1102,7 +1146,10 @@ const searchResults = (
                 )
                 .attrs({
                   type: 'button',
-                  'aria-label': `Message in ${title}: ${previewText(found.line)}`,
+                  'aria-label': t('Message in {chat}: {text}', {
+                    chat: title,
+                    text: previewText(found.line),
+                  }),
                 })
                 .on(
                   'click',
@@ -1134,7 +1181,7 @@ const searchResults = (
                         .class(`${rowMetaClass} truncate text-[14px]`)
                         .children(
                           found.line.mine
-                            ? 'You: '
+                            ? t('You: ')
                             : found.line.sender === undefined ||
                                 chat?.kind === 'Dialog'
                               ? ''
@@ -1153,7 +1200,7 @@ const searchResults = (
         listed.length === 0
         ? h.p
             .class('m-0 px-4 py-6 text-center text-sm text-tg-muted')
-            .children('Nothing found')
+            .children(t('Nothing found'))
         : null,
       current && search.status === 'Done' && searchNote(model) !== ''
         ? h.p
@@ -1177,8 +1224,10 @@ const searchResults = (
               )
               .children(
                 all.length === 1
-                  ? 'All messages, by kind and day'
-                  : `All messages in ${accountName(model, account)}, by kind and day`,
+                  ? t('All messages, by kind and day')
+                  : t('All messages in {account}, by kind and day', {
+                      account: accountName(model, account),
+                    }),
               ),
           )
         : []),
@@ -1213,7 +1262,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
 
   return h.section
     .class(shellClass)
-    .attr('aria-label', 'Chats')
+    .attr('aria-label', t('Chats'))
     .children(
       h.aside
         .class(
@@ -1230,12 +1279,12 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                     .class(
                       'flex size-10 shrink-0 items-center justify-center rounded-full text-tg-muted hover:bg-tg-hover',
                     )
-                    .attr('aria-label', 'Back to chats')
+                    .attr('aria-label', t('Back to chats'))
                     .on('click', Message.ClickedArchive())
                     .children(backIcon(h)),
                   h.h2
                     .class('m-0 flex-1 text-[18px] font-semibold')
-                    .children('Archived chats'),
+                    .children(t('Archived chats')),
                 )
             : null,
           h.div
@@ -1248,7 +1297,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                   .class(
                     'flex size-10 shrink-0 items-center justify-center rounded-full text-tg-muted hover:bg-tg-hover',
                   )
-                  .attr('aria-label', 'Menu')
+                  .attr('aria-label', t('Menu'))
                   .on('click', Message.ClickedMenu())
                   .children(hamburgerIcon(h)),
                 model.menuOpen
@@ -1256,12 +1305,12 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                       .class(
                         `${menuClass} absolute left-0 top-12 z-40 w-64 py-2`,
                       )
-                      .attrs({ role: 'menu', 'aria-label': 'Menu' })
+                      .attrs({ role: 'menu', 'aria-label': t('Menu') })
                       .children(
                         accountsWith(model, 'savedMessages').length > 0
                           ? menuButton(
                               bookmarkIcon(h),
-                              'Saved messages',
+                              t('Saved messages'),
                               Message.ClickedSavedMessages(),
                               h,
                             )
@@ -1269,7 +1318,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                         accountsWith(model, 'starMessages').length > 0
                           ? menuButton(
                               starIcon(h),
-                              'Starred messages',
+                              t('Starred messages'),
                               Message.ClickedStarred(),
                               h,
                             )
@@ -1281,8 +1330,8 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                           ? menuButton(
                               archiveIcon(h),
                               model.archiveOpen
-                                ? 'All chats'
-                                : 'Archived chats',
+                                ? t('All chats')
+                                : t('Archived chats'),
                               Message.ClickedArchive(),
                               h,
                             )
@@ -1290,7 +1339,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                         // The music library (libraryView.ts).
                         menuButton(
                           musicIcon(h),
-                          'Music',
+                          t('Music'),
                           Message.ClickedLibrary(),
                           h,
                         ),
@@ -1298,27 +1347,27 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                           ? null
                           : menuButton(
                               bookmarkIcon(h),
-                              'Mentions and kept messages',
+                              t('Mentions and kept messages'),
                               Message.OpenedFound(found),
                               h,
                             ),
                         menuButton(
                           timerIcon(h),
-                          'Reminders and snoozed',
+                          t('Reminders and snoozed'),
                           Message.ClickedLaterList(),
                           h,
                         ),
                         // Contacts and joined people (addressBookView.ts).
                         menuButton(
                           userPlusIcon(h),
-                          'Contacts',
+                          t('Contacts'),
                           Message.ClickedContacts(),
                           h,
                         ),
                         groupAccounts(model).length > 0
                           ? menuButton(
                               usersIcon(h),
-                              'New group',
+                              t('New group'),
                               Message.ClickedNewGroup(),
                               h,
                             )
@@ -1326,7 +1375,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                         storyAccounts(model).length > 0
                           ? menuButton(
                               plusIcon(h),
-                              'Add a story',
+                              t('Add a story'),
                               Message.ClickedAddStory(),
                               h,
                             )
@@ -1334,7 +1383,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                         channelAccounts(model).length > 0
                           ? menuButton(
                               channelIcon(h),
-                              'New channel',
+                              t('New channel'),
                               Message.OpenedRoom({
                                 view: 'channel',
                                 chatId: '',
@@ -1343,10 +1392,22 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                               h,
                             )
                           : null,
+                        forumAccounts(model).length > 0
+                          ? menuButton(
+                              usersIcon(h),
+                              t('New server'),
+                              Message.OpenedRoom({
+                                view: 'forum',
+                                chatId: '',
+                                accountId: forumAccounts(model)[0]?.id,
+                              }),
+                              h,
+                            )
+                          : null,
                         replyAccounts(model).length > 0
                           ? menuButton(
                               quoteIcon(h),
-                              'Quick replies',
+                              t('Quick replies'),
                               Message.OpenedRoom({
                                 view: 'replies',
                                 chatId: '',
@@ -1358,7 +1419,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                         folderAccounts(model).length > 0
                           ? menuButton(
                               folderIcon(h),
-                              'Folders',
+                              t('Folders'),
                               Message.OpenedRoom({
                                 view: 'folders',
                                 chatId: '',
@@ -1369,54 +1430,56 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                           : null,
                         menuButton(
                           checkIcon(h),
-                          'Choose chats',
+                          t('Choose chats'),
                           Message.ClickedChooseChats({}),
                           h,
                         ),
                         unreadChats(model).length > 0
                           ? menuButton(
                               checksIcon(h),
-                              'Mark all as read',
+                              t('Mark all as read'),
                               Message.ClickedReadAll(),
                               h,
                             )
                           : null,
                         menuButton(
                           usersIcon(h),
-                          'Accounts',
+                          t('Accounts'),
                           Message.ClickedAccounts(),
                           h,
                         ),
                         menuButton(
                           settingsIcon(h),
-                          'Settings',
+                          t('Settings'),
                           Message.ClickedSettings(),
                           h,
                         ),
                         menuButton(
                           model.theme === 'Night' ? sunIcon(h) : moonIcon(h),
-                          model.theme === 'Night' ? 'Day mode' : 'Night mode',
+                          model.theme === 'Night'
+                            ? t('Day mode')
+                            : t('Night mode'),
                           Message.ClickedTheme(),
                           h,
                         ),
                         h.div.class(menuDividerClass),
                         h.button
                           .class(menuItemClass)
-                          .attr('aria-label', 'Refresh chats')
+                          .attr('aria-label', t('Refresh chats'))
                           .disabled(
                             model.status === 'Busy' ||
                               model.accounts.length === 0,
                           )
                           .on('click', Message.ClickedRefresh())
                           .children(
-                            ...menuLabel(refreshIcon(h), 'Refresh chats', h),
+                            ...menuLabel(refreshIcon(h), t('Refresh chats'), h),
                           ),
                         // Which build this is, as the menu's last line.
                         h.div
                           .class(
                             'tg-build mt-1 border-t border-tg-border px-4 pt-2 pb-1 text-[12.5px] text-tg-muted select-text',
                           )
-                          .attr('aria-label', 'Build')
+                          .attr('aria-label', t('Build'))
                           .children(`crm-chat ${buildLabel()}`),
                       )
                   : null,
@@ -1435,8 +1498,8 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                     )
                     .attrs({
                       type: 'search',
-                      placeholder: 'Search',
-                      'aria-label': 'Search chats',
+                      placeholder: t('Search'),
+                      'aria-label': t('Search chats'),
                     })
                     .ref(ListSearchField)
                     .value(model.query)
@@ -1460,9 +1523,11 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
             .class(
               `flex gap-[0.4rem] overflow-x-auto px-3 pt-[0.15rem] pb-[0.55rem] ${SIDE_SCROLL}${model.archiveOpen ? ' hidden' : ''}`,
             )
-            .attrs({ role: 'tablist', 'aria-label': 'Chat folders' })
+            .attrs({ role: 'tablist', 'aria-label': t('Chat folders') })
             .children(
-              folderTabs(model).map(({ key, title, network }) => {
+              folderTabs(model).map(tab => {
+                const { key, network } = tab
+                const title = tabTitle(tab)
                 const unread = unreadByFolder(model).get(key) ?? 0
                 const shown = activeFolder(model) === key
                 return h.button
@@ -1480,7 +1545,12 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                     'aria-selected': shown ? 'true' : 'false',
                     ...(unread === 0
                       ? {}
-                      : { title: `${title}: ${unread} unread` }),
+                      : {
+                          title: t('{folder}: {count} unread', {
+                            folder: title,
+                            count: unread,
+                          }),
+                        }),
                   })
                   .on('click', Message.ClickedFolder({ folder: key }))
                   .children(
@@ -1507,7 +1577,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
             ? h.p
                 .attr('role', 'status')
                 .class('px-4 py-2 text-sm text-[#9a9aa8]')
-                .children('Loading chats…')
+                .children(t('Loading chats…'))
             : null,
           chosenBar(model, h),
           model.archiveOpen ? null : dueRow(model, h),
@@ -1637,7 +1707,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
         .class(
           `${paneHidden(isOpen)} relative min-w-0 flex-1 flex-col md:-my-4`,
         )
-        .attr('aria-label', 'Open chat')
+        .attr('aria-label', t('Open chat'))
         .children(
           Option.match(opened, {
             onNone: () =>
@@ -1646,7 +1716,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                 .children(
                   h.p
                     .class(emptyPillClass)
-                    .children('Select a chat to start messaging'),
+                    .children(t('Select a chat to start messaging')),
                 ),
             onSome: chat => {
               if (isTopicList(chat.id)) {
@@ -1706,7 +1776,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                   ? iconButtonClass
                                   : `${iconButtonClass} md:hidden`,
                               )
-                              .attr('aria-label', 'Back')
+                              .attr('aria-label', t('Back'))
                               .on('click', Message.ClickedBack())
                               .children(backIcon(h)),
                             // The avatar and name open the chat's profile,
@@ -1722,7 +1792,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                   )
                                   .attrs({
                                     type: 'button',
-                                    'aria-label': 'Chat info',
+                                    'aria-label': t('Chat info'),
                                   })
                                   .on(
                                     'click',
@@ -1758,7 +1828,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                               doingIn(model, chat) !== ''
                                                 ? doingIn(model, chat)
                                                 : muted
-                                                  ? 'muted'
+                                                  ? t('muted')
                                                   : carriageStatus(
                                                         face.carriage,
                                                       ) !== ''
@@ -1769,7 +1839,14 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                           )
                                                           .children(
                                                             lockIcon(h),
-                                                            `${carriageStatus(face.carriage)}, end-to-end encrypted now`,
+                                                            t(
+                                                              '{way}, end-to-end encrypted now',
+                                                              {
+                                                                way: carriageStatus(
+                                                                  face.carriage,
+                                                                ),
+                                                              },
+                                                            ),
                                                           )
                                                       : carriageStatus(
                                                           face.carriage,
@@ -1789,7 +1866,9 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                           model,
                                                           chat.id,
                                                         ) ||
-                                                        kindStatus[chat.kind],
+                                                        t(
+                                                          kindStatus[chat.kind],
+                                                        ),
                                             ),
                                     ),
                                   ),
@@ -1821,7 +1900,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                 // its messages.
                                 canHere(model, 'search')
                                   ? iconButton(
-                                      'Search',
+                                      t('Search'),
                                       model.headerTool === 'Search',
                                       Message.ClickedHeaderSearch(),
                                       searchIcon(h),
@@ -1833,7 +1912,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                 face.scheduled === true &&
                                   canHere(model, 'scheduled')
                                   ? iconButton(
-                                      'Scheduled messages',
+                                      t('Scheduled messages'),
                                       Option.isSome(model.schedule.list),
                                       Message.ClickedScheduledMessages(),
                                       scheduledIcon(h),
@@ -1844,18 +1923,18 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                             hasChatMenu(model, chat)
                               ? h.button
                                   .class(`${iconButtonClass} relative`)
-                                  .attr('aria-label', 'Chat menu')
+                                  .attr('aria-label', t('Chat menu'))
                                   .on('click', Message.ClickedHeaderMenu())
                                   .children(moreIcon(h))
                               : null,
                             model.headerMenuOpen
                               ? h.div
                                   .class(
-                                    `${menuClass} absolute right-2 top-12 z-40 w-56 py-1.5`,
+                                    `${menuClass} absolute right-2 top-12 z-40 w-max min-w-56 max-w-72 py-1.5`,
                                   )
                                   .attrs({
                                     role: 'menu',
-                                    'aria-label': 'Chat menu',
+                                    'aria-label': t('Chat menu'),
                                   })
                                   .children(
                                     !canHere(model, 'autoDelete')
@@ -1865,7 +1944,10 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                             .class(
                                               `${menuItemClass} justify-between`,
                                             )
-                                            .attr('aria-label', 'Auto-delete')
+                                            .attr(
+                                              'aria-label',
+                                              t('Auto-delete'),
+                                            )
                                             .on(
                                               'click',
                                               Message.ClickedAutoDelete(),
@@ -1873,7 +1955,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                             .children(
                                               ...menuLabel(
                                                 timerIcon(h),
-                                                'Auto-delete',
+                                                t('Auto-delete'),
                                                 h,
                                               ),
                                               h.span
@@ -1894,7 +1976,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                 .attrs({
                                                   role: 'menu',
                                                   'aria-label':
-                                                    'Auto-delete menu',
+                                                    t('Auto-delete menu'),
                                                 })
                                                 .children(
                                                   autoDeleteTimes(
@@ -1935,7 +2017,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                               muted
                                                 ? bellIcon(h)
                                                 : bellOffIcon(h),
-                                              muted ? 'Unmute' : 'Mute',
+                                              muted ? t('Unmute') : t('Mute'),
                                               h,
                                             ),
                                           ),
@@ -1952,7 +2034,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                           .children(
                                             ...menuLabel(
                                               bellIcon(h),
-                                              'Notifications…',
+                                              t('Notifications…'),
                                               h,
                                             ),
                                           )
@@ -1971,7 +2053,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                           .children(
                                             ...menuLabel(
                                               editIcon(h),
-                                              'New thread',
+                                              t('New thread'),
                                               h,
                                             ),
                                           )
@@ -1987,7 +2069,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                           .children(
                                             ...menuLabel(
                                               upIcon(h),
-                                              'Go to first message',
+                                              t('Go to first message'),
                                               h,
                                             ),
                                           ),
@@ -2014,7 +2096,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                           .children(
                                             ...menuLabel(
                                               pollIcon(h),
-                                              'Create poll',
+                                              t('Create poll'),
                                               h,
                                             ),
                                           )
@@ -2047,12 +2129,14 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                               ghostIcon(h),
                                               ghostWhy(model, chat.id) ===
                                                 'everywhere'
-                                                ? 'Ghost mode is on everywhere'
+                                                ? t(
+                                                    'Ghost mode is on everywhere',
+                                                  )
                                                 : model.settings.ghostChats.includes(
                                                       chat.id,
                                                     )
-                                                  ? 'Ghost mode: on here'
-                                                  : 'Ghost mode here',
+                                                  ? t('Ghost mode: on here')
+                                                  : t('Ghost mode here'),
                                               h,
                                             ),
                                           ),
@@ -2065,8 +2149,9 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                               `${menuItemClass} justify-between`,
                                             )
                                             .attrs({
-                                              'aria-label':
+                                              'aria-label': t(
                                                 'Ghost mode with them',
+                                              ),
                                               'aria-haspopup': 'menu',
                                               'aria-expanded':
                                                 model.ghostMenuOpen
@@ -2080,7 +2165,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                             .children(
                                               ...menuLabel(
                                                 ghostIcon(h),
-                                                'With them',
+                                                t('With them'),
                                                 h,
                                               ),
                                               h.span
@@ -2100,8 +2185,9 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                 )
                                                 .attrs({
                                                   role: 'menu',
-                                                  'aria-label':
+                                                  'aria-label': t(
                                                     'Ghost mode with them',
+                                                  ),
                                                 })
                                                 .children(
                                                   ghostMenuEntries(
@@ -2161,7 +2247,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                             'pointer-events-none absolute top-[4.25rem] left-1/2 z-5 -translate-x-1/2 rounded-full bg-black/45 px-3 py-1 text-[0.8125rem] text-white',
                           )
                           .attr('role', 'status')
-                          .children('Loading older messages…')
+                          .children(t('Loading older messages…'))
                       : null,
                     slot('player', playerSlot(model, h)),
                     slot('sharing', sharingBar(model, chat, h)),
@@ -2239,7 +2325,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                               role: 'textbox',
                                               contenteditable: 'plaintext-only',
                                               tabindex: '0',
-                                              'aria-label': 'Message',
+                                              'aria-label': t('Message'),
                                               'aria-multiline': 'true',
                                               'data-placeholder':
                                                 keyboardHint(model, chat) ??
@@ -2276,7 +2362,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                             ),
                                       ...composerBotButtons(model, chat, h),
                                       iconButton(
-                                        'Emoji',
+                                        t('Emoji'),
                                         model.composerTool === 'Emoji',
                                         Message.ClickedEmoji(),
                                         emojiIcon(h),
@@ -2296,7 +2382,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                         .class(sendButtonClass)
                                         .attrs({
                                           type: 'button',
-                                          'aria-label': 'Send',
+                                          'aria-label': t('Send'),
                                         })
                                         // The message field keeps the focus,
                                         // so a phone's keyboard stays open
@@ -2360,7 +2446,7 @@ const skeletonRows = [
 export const loadingShell = (h: Html.H<Message>) =>
   h.section
     .class(shellClass)
-    .attrs({ 'aria-label': 'Loading chats', 'aria-busy': 'true' })
+    .attrs({ 'aria-label': t('Loading chats'), 'aria-busy': 'true' })
     .children(
       h.aside
         .class(`${listClass} flex w-full shrink-0 flex-col md:w-[24.375rem]`)
@@ -2383,7 +2469,7 @@ export const loadingShell = (h: Html.H<Message>) =>
           h.p
             .attr('role', 'status')
             .class('sr-only')
-            .children('Loading chats…'),
+            .children(t('Loading chats…')),
           h.ul
             .class('m-0 min-h-0 flex-1 list-none overflow-hidden p-0 px-2 py-2')
             .children(
@@ -2392,7 +2478,9 @@ export const loadingShell = (h: Html.H<Message>) =>
                   .class(
                     `${chatRowBase} cursor-default animate-skeleton-in motion-reduce:animate-none`,
                   )
-                  .style({ animationDelay: `${index * 60}ms` })
+                  .style({
+                    animationDelay: `${index * 60}ms`,
+                  })
                   .children(
                     h.div.class(
                       `${skeletonClass} size-[3.375rem] shrink-0 rounded-full`,
@@ -2428,7 +2516,7 @@ export const loadingShell = (h: Html.H<Message>) =>
                 .class(
                   `${emptyPillClass} animate-skeleton-pulse motion-reduce:animate-none`,
                 )
-                .children('Connecting…'),
+                .children(t('Connecting…')),
             ),
         ),
     )

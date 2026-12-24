@@ -9,6 +9,7 @@ import { Contact, Location } from './places'
 import { Poll } from './poll'
 import { Schedule } from './sendOptions'
 import { SimCard } from './simsSchema'
+import { english, locale, t, tCount } from './words'
 
 // `extrasSchema.ts` imports this module: whichever comes first, these are made
 // when they are used.
@@ -395,26 +396,30 @@ export const connectionEnded = (state: Connection | undefined): boolean => {
 export const connectionLabel = (state: Connection | undefined): string => {
   switch (state) {
     case 'WaitingForNetwork':
-      return 'Waiting for network…'
+      return t('Waiting for network…')
     case 'ConnectingToProxy':
-      return 'Connecting to proxy…'
+      return t('Connecting to proxy…')
     case 'Connecting':
     case undefined:
-      return 'Connecting…'
+      return t('Connecting…')
     case 'Updating':
-      return 'Updating…'
+      return t('Updating…')
     case 'ActionRequired':
-      return 'Paused'
+      return t('Paused')
     case 'LoggedOut':
-      return 'Logged out. Log in again under Accounts in the menu.'
+      return t('Logged out. Log in again under Accounts in the menu.')
     case 'Replaced':
-      return 'This login is in use somewhere else. Restart the app to connect here.'
+      return t(
+        'This login is in use somewhere else. Restart the app to connect here.',
+      )
     case 'Banned':
-      return 'This account is temporarily banned. Restart the app when the ban ends.'
+      return t(
+        'This account is temporarily banned. Restart the app when the ban ends.',
+      )
     case 'Outdated':
-      return 'This version of the app is too old to connect. Update the app.'
+      return t('This version of the app is too old to connect. Update the app.')
     case 'Refused':
-      return 'The connection was refused. Restart the app to try again.'
+      return t('The connection was refused. Restart the app to try again.')
     case 'Ready':
       return ''
   }
@@ -428,12 +433,16 @@ export const StoredFace = Schema.Struct({
   // Absent where the row names nobody.
   by: Schema.optional(Schema.String),
   unread: Schema.Number,
+  // There may be more unread than `unread` (unreadBadge.ts).
+  unreadAtLeast: Schema.optional(Schema.Boolean),
   receipt: Schema.Literals(['none', 'sent', 'delivered', 'read']),
   lines: Schema.Array(ChatLine),
   // Paging cursor: the oldest loaded message id. Older pages load before it.
   oldestId: Schema.optional(Schema.String),
   // 'Complete' once a page before `oldestId` came back empty.
   older: Schema.optional(Schema.Literals(['Idle', 'Loading', 'Complete'])),
+  // The last page asked for before `oldestId` did not come.
+  olderFailed: Schema.optional(Schema.Boolean),
   // The chat's unsent Telegram draft; absent or '' when there is none.
   draft: Schema.optional(Schema.String),
   // Unix seconds of the last message; newer chats sort first.
@@ -474,6 +483,9 @@ export const StoredFace = Schema.Struct({
   readOutbox: Schema.optional(Schema.String),
   // The history: loading, loaded or failed. Absent before it was asked for.
   history: Schema.optional(HistoryState),
+  // Why it failed, in words for a person; empty when nobody can say
+  // (historyFailure.ts).
+  historyError: Schema.optional(Schema.String),
   // After a jump to an older message the newest ones are not loaded:
   // 'Idle' or 'Loading' a page after `lines`' last. Absent when they are.
   newer: Schema.optional(Schema.Literals(['Idle', 'Loading'])),
@@ -499,10 +511,12 @@ export type ChatFace = {
   readonly preview: string
   readonly by?: string | undefined
   readonly unread: number
+  readonly unreadAtLeast?: boolean | undefined
   readonly receipt: 'none' | 'sent' | 'delivered' | 'read'
   readonly lines: ReadonlyArray<ChatLine>
   readonly oldestId?: string | undefined
   readonly older?: 'Idle' | 'Loading' | 'Complete' | undefined
+  readonly olderFailed?: boolean | undefined
   readonly draft?: string | undefined
   readonly date?: number | undefined
   readonly photo?: number | undefined
@@ -523,6 +537,7 @@ export type ChatFace = {
   readonly readInbox?: string | undefined
   readonly readOutbox?: string | undefined
   readonly history?: HistoryState | undefined
+  readonly historyError?: string | undefined
   readonly newer?: 'Idle' | 'Loading' | undefined
   readonly forum?: boolean | undefined
   readonly thread?: string | undefined
@@ -600,40 +615,44 @@ export const presenceLabel = (
 ): string => {
   switch (presence._tag) {
     case 'Online':
-      return 'online'
+      return t('online')
     case 'Offline': {
       const seen = new Date(presence.wasOnline * 1000)
       const minutes = Math.floor((now.getTime() - seen.getTime()) / 60_000)
       if (minutes < 1) {
-        return 'last seen just now'
+        return t('last seen just now')
       }
       if (minutes < 60) {
-        return `last seen ${minutes} minute${minutes === 1 ? '' : 's'} ago`
+        return tCount(
+          minutes,
+          'last seen {count} minute ago',
+          'last seen {count} minutes ago',
+        )
       }
       const day = dayLabel(presence.wasOnline, now)
       const time = clockTime(presence.wasOnline)
-      if (day === 'Today') {
-        return `last seen at ${time}`
+      if (day === t('Today')) {
+        return t('last seen at {time}', { time })
       }
-      if (day === 'Yesterday') {
-        return `last seen yesterday at ${time}`
+      if (day === t('Yesterday')) {
+        return t('last seen yesterday at {time}', { time })
       }
-      return `last seen ${day} at ${time}`
+      return t('last seen {day} at {time}', { day, time })
     }
     case 'Recently':
-      return 'last seen recently'
+      return t('last seen recently')
     case 'LastWeek':
-      return 'last seen within a week'
+      return t('last seen within a week')
     case 'LastMonth':
-      return 'last seen within a month'
+      return t('last seen within a month')
     case 'LongAgo':
-      return 'last seen a long time ago'
+      return t('last seen a long time ago')
     case 'Hidden':
       return ''
     case 'Off':
-      return 'not shown: your online status is off'
+      return t('not shown: your online status is off')
     case 'Unread':
-      return 'online status could not be read'
+      return t('online status could not be read')
   }
 }
 
@@ -647,16 +666,28 @@ export const durationLabel = (seconds: number): string => {
 /** "1.2 MB" for bytes. */
 export const sizeLabel = (bytes: number): string => {
   if (bytes < 1024) {
-    return `${bytes} B`
+    return t('{size} B', { size: bytes })
   }
-  const units = ['KB', 'MB', 'GB']
+  const units = [
+    english('{size} KB'),
+    english('{size} MB'),
+    english('{size} GB'),
+  ] as const
   let value = bytes / 1024
   let unit = 0
   while (value >= 1024 && unit < units.length - 1) {
     value /= 1024
     unit += 1
   }
-  return `${value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`
+  const digits = value < 10 ? 1 : 0
+  const text = units[unit] ?? units[0]
+  return t(text, {
+    size: value.toLocaleString(locale(), {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+      useGrouping: false,
+    }),
+  })
 }
 
 /** Where an account's background download of every chat is. */
@@ -683,6 +714,10 @@ export const TopicInfo = Schema.Struct({
   hidden: Schema.optional(Schema.Boolean),
   // It holds posts and no messages of its own.
   posts: Schema.optional(Schema.Boolean),
+  // People talk in it, which is not for here: only its messages are.
+  voice: Schema.optional(Schema.Boolean),
+  // The name of the group of topics it stands in.
+  group: Schema.optional(Schema.String),
 })
 export type TopicInfo = typeof TopicInfo.Type
 
@@ -695,6 +730,9 @@ export const TopicState = Schema.Struct({
   readInbox: Schema.String,
   mentions: Schema.Number,
   muted: Schema.Boolean,
+  // Where the network's client counts them; absent: the page does.
+  unread: Schema.optional(Schema.Number),
+  unreadAtLeast: Schema.optional(Schema.Boolean),
 })
 export type TopicState = typeof TopicState.Type
 
@@ -770,6 +808,8 @@ export const LiveEvent = UiSchema.TaggedEnum({
     info: Schema.optional(TopicInfo),
     state: Schema.optional(TopicState),
   },
+  // It was deleted.
+  TopicGone: { chatId: Schema.String, topicId: Schema.Number },
   Connection: { state: Connection },
   Folders: { folders: Schema.Array(Folder) },
   // The account's note on someone is another one than was read (aside.ts).
@@ -839,9 +879,9 @@ export const tintFor = (kind: ChatKind): string => {
 }
 
 export const kindStatus: Record<ChatKind, string> = {
-  Dialog: 'personal chat',
-  Group: 'group',
-  Channel: 'channel',
+  Dialog: english('personal chat'),
+  Group: english('group'),
+  Channel: english('channel'),
   Saved: '',
 }
 
@@ -878,15 +918,15 @@ export const dayLabel = (unix: number, now: Date = new Date()): string => {
   const date = new Date(unix * 1000)
   const days = Math.round((startOfDay(now) - startOfDay(date)) / 86_400_000)
   if (days === 0) {
-    return 'Today'
+    return t('Today')
   }
   if (days === 1) {
-    return 'Yesterday'
+    return t('Yesterday')
   }
   if (days > 1 && days < 7) {
-    return date.toLocaleDateString('en-US', { weekday: 'long' })
+    return date.toLocaleDateString(locale('en-US'), { weekday: 'long' })
   }
-  return date.toLocaleDateString('en-US', {
+  return date.toLocaleDateString(locale('en-US'), {
     month: 'long',
     day: 'numeric',
     ...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),

@@ -43,6 +43,7 @@ import {
   messageOrFail,
   savedMessages,
 } from './telegram'
+import { english, t, told } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -75,7 +76,7 @@ export const PressBotButton = Command.make(
             button,
           }),
         ),
-        () => Error('The bot answered something unexpected.'),
+        () => Error(t('The bot answered something unexpected.')),
       ),
     ).pipe(
       Effect.match({
@@ -123,7 +124,7 @@ export const SendOwnPhone = Command.make(
       const own = await savedMessages(accountId)
       const { phone } = await chatProfile(accountId, own.id)
       if (phone === '') {
-        throw Error('The network does not say your phone number.')
+        throw Error(t('The network does not say your phone number.'))
       }
       return sendContact(accountId, chatId, { name, phones: [phone] })
     }).pipe(
@@ -146,7 +147,7 @@ export const RunBotCommand = Command.make(
         Schema.decodeUnknownOption(ButtonAnswer)(
           await accountCall(accountId, 'run_command', { chatId, text }),
         ),
-        () => Error('The bot answered something unexpected.'),
+        () => Error(t('The bot answered something unexpected.')),
       ),
     ).pipe(
       Effect.match({
@@ -278,9 +279,9 @@ const openPage = ($: Step, url: string, app: boolean): Step =>
           ...state,
           leaving: Option.some({ url, app }),
         }))
-      : $.evolve({ notice: 'This button opens nothing this app can open' })
+      : $.evolve({ notice: t('This button opens nothing this app can open') })
 
-const NOT_PAID = 'Paying is not possible in this app'
+const NOT_PAID = english('Paying is not possible in this app')
 
 export type BotSteps = {
   // Sends a text, as main.ts's composer does.
@@ -348,9 +349,9 @@ export const botUpdates = (steps: BotSteps) => ({
           ? $
           : $.run(OpenPersonChat.make({ accountId, user: does.user }))
       case 'Pay':
-        return $.evolve({ notice: NOT_PAID })
+        return $.evolve({ notice: t(NOT_PAID) })
       case 'Unavailable':
-        return $.evolve({ notice: does.reason })
+        return $.evolve({ notice: told(does.reason) })
     }
   },
   AnsweredBotButton: (
@@ -413,7 +414,7 @@ export const botUpdates = (steps: BotSteps) => ({
             title:
               accountOfChat($.model.accounts, chatId)?.chats.find(
                 chat => chat.id === chatId,
-              )?.title ?? 'the bot',
+              )?.title ?? t('the bot'),
           }),
         }))
       case 'SendLocation':
@@ -421,7 +422,7 @@ export const botUpdates = (steps: BotSteps) => ({
       case 'App':
         return openPage($, key.does.url, true)
       case 'Unavailable':
-        return $.evolve({ notice: key.does.reason })
+        return $.evolve({ notice: told(key.does.reason) })
     }
   },
   ToggledKeyboard: ($: Step, { chatId }: Of<'ToggledKeyboard'>): Step =>
@@ -561,7 +562,7 @@ export const buttonsUnder = (
   return h.div
     .key('buttons')
     .class('tg-bot-buttons clear-both flex w-full flex-col gap-1 pt-2')
-    .attrs({ role: 'group', 'aria-label': 'Buttons' })
+    .attrs({ role: 'group', 'aria-label': t('Buttons') })
     .children(
       ...rows.map((row, at) =>
         h.div
@@ -634,7 +635,7 @@ const commandOptions = (
         .class(`tg-commands ${barClass} max-h-[14rem] overflow-y-auto py-1`)
         .attrs({
           role: 'group',
-          'aria-label': `What ${command.command} takes`,
+          'aria-label': t('What {command} takes', { command: command.command }),
         })
         .children(
           ...open.map(({ name, about, required, choices }) =>
@@ -648,7 +649,7 @@ const commandOptions = (
               .children(
                 h.span
                   .class('shrink-0 font-semibold')
-                  .children(required ? `${name} (needed)` : name),
+                  .children(required ? t('{name} (needed)', { name }) : name),
                 h.span
                   .class('min-w-0 truncate text-tg-muted')
                   .children(
@@ -672,7 +673,7 @@ export const commandList = (model: Model, chat: Chat, h: Html.H<Message>) => {
     ? commandOptions(commandIn(menu, model.draft), model.draft, h)
     : h.div
         .class(`tg-commands ${barClass} max-h-[14rem] overflow-y-auto py-1`)
-        .attrs({ role: 'listbox', 'aria-label': 'Commands' })
+        .attrs({ role: 'listbox', 'aria-label': t('Commands') })
         .children(
           ...found.map(({ command, about }) =>
             h.button
@@ -706,7 +707,7 @@ export const composerBotButtons = (
     : h.button
         .key('commands')
         .class(smallButton)
-        .attrs({ type: 'button', 'aria-label': 'Commands' })
+        .attrs({ type: 'button', 'aria-label': t('Commands') })
         .on('click', Message.ClickedCommands())
         .children('/'),
   (model.extras.keyboards[chat.id]?.rows.length ?? 0) === 0
@@ -716,7 +717,7 @@ export const composerBotButtons = (
         .class(smallButton)
         .attrs({
           type: 'button',
-          'aria-label': 'Bot keyboard',
+          'aria-label': t('Bot keyboard'),
           'aria-pressed': model.extras.hidden.includes(chat.id)
             ? 'false'
             : 'true',
@@ -743,7 +744,7 @@ export const botKeyboard = (model: Model, chat: Chat, h: Html.H<Message>) => {
         .class(
           `tg-bot-keyboard ${barClass} mb-2 flex max-h-[40dvh] flex-col gap-1.5 overflow-y-auto p-2`,
         )
-        .attrs({ role: 'group', 'aria-label': 'Bot keyboard keys' })
+        .attrs({ role: 'group', 'aria-label': t('Bot keyboard keys') })
         .children(
           ...keyboard.rows.map((keys, row) =>
             h.div
@@ -792,7 +793,7 @@ export const startBar = (
             )
             .attrs({ type: 'button' })
             .on('click', Message.ClickedStartBot({ chatId: chat.id }))
-            .children('Start'),
+            .children(t('Start')),
         )
     : null
 
@@ -806,7 +807,9 @@ export const aboutBot = (model: Model, chatId: string, h: Html.H<Message>) => {
           'tg-about-bot mb-3 max-w-[26rem] rounded-xl bg-tg-panel px-4 py-3 text-[15px] whitespace-pre-wrap text-tg-text shadow-tg-edge',
         )
         .children(
-          h.p.class('m-0 mb-1 font-semibold').children('What can this bot do?'),
+          h.p
+            .class('m-0 mb-1 font-semibold')
+            .children(t('What can this bot do?')),
           h.p.class('m-0 whitespace-pre-wrap').children(...emojiText(about, h)),
         )
 }
@@ -832,20 +835,18 @@ const question = (
         )
         .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': title })
         .children(
-          h.div
-            .class('flex items-center gap-2')
-            .children(
-              h.h2
-                .class('m-0 min-w-0 flex-1 text-[18px] font-semibold')
-                .children(title),
-              h.button
-                .class(
-                  'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-                )
-                .attrs({ type: 'button', 'aria-label': 'Close question' })
-                .on('click', close)
-                .children(closeIcon(h)),
-            ),
+          h.div.class('flex items-center gap-2').children(
+            h.h2
+              .class('m-0 min-w-0 flex-1 text-[18px] font-semibold')
+              .children(title),
+            h.button
+              .class(
+                'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+              )
+              .attrs({ type: 'button', 'aria-label': t('Close question') })
+              .on('click', close)
+              .children(closeIcon(h)),
+          ),
           ...body,
           h.div
             .class('flex justify-end gap-1')
@@ -868,22 +869,24 @@ export const botDialogs = (model: Model, h: Html.H<Message>) => {
   if (Option.isSome(leaving)) {
     const { url, app } = leaving.value
     return question(
-      app ? 'Open this bot’s app?' : 'Open this page?',
+      app ? t('Open this bot’s app?') : t('Open this page?'),
       [
         h.p
           .class('m-0 text-[15px] text-tg-muted')
           .children(
             app
-              ? 'It is a web page and opens in your browser, outside this app. It may not work there: it is made for Telegram’s own apps.'
-              : 'It opens in your browser, outside this app.',
+              ? t(
+                  'It is a web page and opens in your browser, outside this app. It may not work there: it is made for Telegram’s own apps.',
+                )
+              : t('It opens in your browser, outside this app.'),
           ),
         h.p
           .class('tg-leaving-url m-0 text-[15px] [overflow-wrap:anywhere]')
           .children(url),
       ],
       [
-        ['Cancel', Message.ClosedLeaving()],
-        ['Open', Message.ConfirmedLeaving()],
+        [t('Cancel'), Message.ClosedLeaving()],
+        [t('Open'), Message.ConfirmedLeaving()],
       ],
       Message.ClosedLeaving(),
       h,
@@ -891,15 +894,17 @@ export const botDialogs = (model: Model, h: Html.H<Message>) => {
   }
   if (Option.isSome(phoneFor)) {
     return question(
-      'Send your phone number?',
+      t('Send your phone number?'),
       [
-        h.p
-          .class('m-0 text-[15px]')
-          .children(`${phoneFor.value.title} will see your phone number.`),
+        h.p.class('m-0 text-[15px]').children(
+          t('{title} will see your phone number.', {
+            title: phoneFor.value.title,
+          }),
+        ),
       ],
       [
-        ['Cancel', Message.ClosedPhone()],
-        ['Send', Message.ConfirmedPhone()],
+        [t('Cancel'), Message.ClosedPhone()],
+        [t('Send'), Message.ConfirmedPhone()],
       ],
       Message.ClosedPhone(),
       h,
@@ -908,7 +913,7 @@ export const botDialogs = (model: Model, h: Html.H<Message>) => {
   return alert === ''
     ? null
     : question(
-        'The bot says',
+        t('The bot says'),
         [
           h.p
             .class('m-0 text-[15px] whitespace-pre-wrap')

@@ -36,14 +36,27 @@ export const PlayAudio = Mount.makeStream(
   (_node: HTMLElement, first, changes) =>
     Stream.callback<AudioState>(
       Effect.fnUntraced(function* (queue) {
-        const audio = yield* Effect.acquireRelease(
-          Effect.sync(() => apartFromPage(new Audio())),
-          player => Effect.sync(() => letGo(player)),
-        )
-        const changing = yield* Effect.acquireRelease(
-          Effect.sync(() => changesOf(audio)),
-          waiting => Effect.sync(() => waiting.drop()),
-        )
+        // Where a file that never came back from a seek was to go on.
+        let lost: { src: string; at: number } | undefined
+        const made = () => {
+          const player = apartFromPage(new Audio())
+          for (const event of [
+            'timeupdate',
+            'play',
+            'pause',
+            'ended',
+            'loadedmetadata',
+          ]) {
+            player.addEventListener(event, () => {
+              if (player === audio) {
+                report()
+              }
+            })
+          }
+          // It is not in the page, where `watchOpenings` would see it.
+          player.addEventListener('play', () => keepMoving(player))
+          return player
+        }
         const report = () => {
           // Still the file before.
           if (changing.waits()) {
@@ -56,17 +69,18 @@ export const PlayAudio = Mount.makeStream(
             ended: audio.ended,
           })
         }
-        for (const event of [
-          'timeupdate',
-          'play',
-          'pause',
-          'ended',
-          'loadedmetadata',
-        ]) {
-          audio.addEventListener(event, report)
-        }
-        // It is not in the page, where `watchOpenings` would see it.
-        audio.addEventListener('play', () => keepMoving(audio))
+        let audio = made()
+        yield* Effect.addFinalizer(() => Effect.sync(() => letGo(audio)))
+        const changing = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            changesOf(audio, () => {
+              lost = { src: audio.src, at: audio.currentTime }
+              audio = made()
+              return audio
+            }),
+          ),
+          waiting => Effect.sync(() => waiting.drop()),
+        )
         let nonce = 0
         const apply = (args: typeof first) => {
           // The file is still to come: nothing to seek in or to play, and
@@ -76,6 +90,10 @@ export const PlayAudio = Mount.makeStream(
           }
           if (args.src !== '' && audio.getAttribute('src') !== args.src) {
             audio.src = args.src
+            if (lost !== undefined && lost.src === audio.src && lost.at > 0) {
+              audio.currentTime = lost.at
+            }
+            lost = undefined
           }
           const sought = args.seekNonce !== nonce
           if (sought) {

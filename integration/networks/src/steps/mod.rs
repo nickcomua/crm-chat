@@ -9,7 +9,9 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context as _, Result};
-use crm_chat_core::{Activity, MemberRight, NoticeLevel, PersonAction, Relation, UnseenKind};
+use crm_chat_core::{
+    Activity, MemberRight, NoticeLevel, PersonAction, Relation, TopicKind, UnseenKind,
+};
 use futures::future::LocalBoxFuture;
 use regex::Regex;
 
@@ -41,6 +43,7 @@ pub mod push;
 pub mod quick;
 pub mod rights;
 pub mod rooms;
+pub mod run_forums;
 pub mod sending;
 pub mod settings;
 pub mod speech;
@@ -1977,6 +1980,20 @@ fn table() -> Vec<Binding> {
         bind!("A closes the topic {text} in the forum {text}", rooms::keeps_topic, false),
         bind!("the topic {text} in the forum {text} is pinned", rooms::topic_is, true),
         bind!("the topic {text} in the forum {text} is closed", rooms::topic_is, false),
+        bind!("A has the forum {text} made in the app", run_forums::made),
+        bind!("A makes the topic {text} for messages in the forum {text}", run_forums::makes, TopicKind::Text),
+        bind!("A makes the topic {text} for posts in the forum {text}", run_forums::makes, TopicKind::Posts),
+        bind!("A deletes the topic {text} in the forum {text}", run_forums::deletes),
+        bind!("the forum {text} has no topic {text}", run_forums::has_no),
+        bind!("A makes the group of topics {text} in the forum {text}", run_forums::makes_group),
+        bind!("A deletes the group of topics {text} of the forum {text}", run_forums::deletes_group),
+        bind!("the forum {text} has the group of topics {text}", run_forums::has_group, true),
+        bind!("the forum {text} has no group of topics {text}", run_forums::has_group, false),
+        bind!("A makes an invite link to the forum {text}", run_forums::invites),
+        bind!("B comes into the forum {text} by that link", run_forums::b_comes_in),
+        bind!("B is in the forum {text}", run_forums::b_is_in),
+        bind!("A ends that invite link of the forum {text}", rooms::ends_link),
+        bind!("that invite link of the forum {text} has ended", rooms::link_ended),
         bind!("A makes the folder {text} with {chat} in it", rooms::makes_folder),
         bind!("{chat} is in the folder {text}", rooms::in_folder),
         bind!("A deletes the folder {text}", rooms::deletes_folder),
@@ -1987,6 +2004,15 @@ fn table() -> Vec<Binding> {
         bind!("{chat} is above {chat}", rooms::is_above),
         // Only on the network itself (steps/live_rooms.rs).
         live!("A sends a {kind}, a {kind} and a {kind} with the caption {text} to {chat}", live_files::sends),
+        live!("B answers {text} in the post {text} of the topic {text} of the forum {text}", run_forums::b_answers),
+        live!("A reads {text} in the post {text} of the topic {text} of the forum {text}", run_forums::a_reads),
+        live!("the topic {text} of the forum {text} opens at {text}", run_forums::opens_at),
+        live!("A lets nobody write in the topic {text} of the forum {text}", run_forums::closes, true),
+        live!("A lets everyone write in the topic {text} of the forum {text}", run_forums::closes, false),
+        live!("B may write in the topic {text} of the forum {text}", run_forums::b_may_write, true),
+        live!("B may not write in the topic {text} of the forum {text}", run_forums::b_may_write, false),
+        live!("A lets one message in {n} seconds into the topic {text} of the forum {text}", run_forums::slows),
+        live!("B has the forum {text} with the topic {text}", run_forums::b_has_topic),
         live!("A gives {chat} its usual look", live_looks::usual),
         live!("A gives {chat} the network's first theme", live_looks::first_theme),
         live!("{chat} has the network's first theme", live_looks::has_theme, true),
@@ -2011,6 +2037,11 @@ fn table() -> Vec<Binding> {
         live!("A looks at the public channel {text}", live_rooms::looks_at_channel),
         live!("that channel has the badge {text}", live_rooms::has_badge),
         live!("channels like that channel are named", live_rooms::similar_named),
+        live!("A gives the newest post of the channel {text} the reaction {text}", live_rooms::reacts_to_post),
+        live!("the newest post of the channel {text} has the reaction {text} for A and B", live_rooms::post_has_reaction),
+        live!("A has the group {text} of its own that B was never in", rooms::without_b),
+        live!("the group {text} tells A that A {text}", live_rooms::tells, false),
+        live!("the group {text} tells A and B that A {text}", live_rooms::tells, true),
         live!("the group {text} says how many are online, B among them", live_rooms::says_online),
         live!("B reads {text} in the profile of the group {text}", live_rooms::b_reads_description),
         live!("A lets B write nothing in the group {text}", live_rooms::silences),

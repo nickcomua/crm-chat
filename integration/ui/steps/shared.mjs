@@ -16,6 +16,7 @@ import { attachFiles, chooseNetwork, chooseTelegram, giveCamera, holdAndLock } f
 import { mockChat, parseChat, parseKind, parseMsg, showChat, showMsg } from '../sentence.mjs'
 import { DEFAULT, NAMES_NO_ORIGIN, NETWORK_NAMES, QUIET, Skip, eventually, short, stays } from '../world.mjs'
 import { B_PHONE, contactsShared } from './contacts.mjs'
+import { threadPlace } from './older.mjs'
 import { places } from './places.mjs'
 
 // --- helpers ---------------------------------------------------------------
@@ -88,7 +89,8 @@ const scrollThreadTop = w =>
  * so it is read a screen at a time from the top down, then left at its
  * newest. The list draws the rows for a scroll on a later frame, later
  * still on a loaded machine: what a screen shows is taken by each row's own
- * place in the list (data-index), not by where the scroll is, and the
+ * place in the chat (aria-posinset: the first loaded row, not drawn until
+ * the page before it is there, counts too), not by where the scroll is, and the
  * thread read again until every place has been seen. A page that lands
  * meanwhile moves every place, and the read starts over.
  */
@@ -106,7 +108,7 @@ const threadIds = async w => {
           scroll.scrollTop = top
           for (let frame = 0; frame < 2; frame += 1) await new Promise(done => requestAnimationFrame(() => done()))
           const seen = [...document.querySelectorAll('.tg-open-chat [data-virtual-list-item][data-index]')].map(row => ({
-            index: Number(row.getAttribute('data-index')),
+            index: Number(row.getAttribute('aria-posinset')) - 1,
             size: Number(row.getAttribute('aria-setsize')),
             ids: [...row.querySelectorAll('.tg-message[data-message-id]')].map(m => m.getAttribute('data-message-id')),
           }))
@@ -803,7 +805,7 @@ export const shared = [
             const rows = await threadRows(w)
             if (rows >= wanted) return true
             await scrollThreadTop(w)
-            return { seen: `${rows} rows` }
+            return { seen: await threadPlace(w) }
           },
           `page ${i + 1} of older messages loads`,
         )

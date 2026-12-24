@@ -586,6 +586,12 @@ impl Worker {
         let own = self.own_key().await?.get_bytes();
         let old = known(&self.hub);
         new.keep_made(&old);
+        // As Signal has it, before what still waits here is put over it.
+        let count = new.chats.len();
+        let now = chrono::Utc::now().timestamp_millis();
+        let muted = new.chats.values().filter(|chat| chat.muted > now).count();
+        let waits = old.waiting.len();
+        tracing::info!("the devices share {count} chats, {muted} muted; {waits} changes wait");
         new.keep_waiting(&old);
         new.offered.clone_from(&old.offered);
         new.key_read = true;
@@ -611,7 +617,6 @@ impl Worker {
             self.people().await?;
         }
         self.block_shared(&records).await?;
-        let now = chrono::Utc::now().timestamp_millis();
         let ends: Vec<(&String, i64)> = new
             .chats
             .iter()
@@ -707,6 +712,15 @@ impl Worker {
             keep(&self.hub, &known)?;
         }
         self.note(chat, change)
+    }
+
+    /// The live tests read the whole list again at each start: what a chat shows
+    /// then is what Signal has, not what this device remembers of its writing.
+    #[cfg(feature = "testing")]
+    pub(crate) fn read_all_again(&self) -> Result<()> {
+        let mut known = known(&self.hub);
+        known.version = None;
+        keep(&self.hub, &known)
     }
 
     /// Writes the changes that waited for their chat's record. One for a group

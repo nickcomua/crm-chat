@@ -52,6 +52,7 @@ import {
   topicFrom,
   topicThreadId,
 } from './topics'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -68,7 +69,7 @@ const orFail =
   <A>(schema: Schema.Codec<A, unknown>) =>
   (value: unknown): A =>
     Option.getOrThrowWith(Schema.decodeUnknownOption(schema)(value), () =>
-      Error('The network answered something unexpected.'),
+      Error(t('The network answered something unexpected.')),
     )
 
 const failed = (error: { readonly cause?: unknown }): Message =>
@@ -412,7 +413,7 @@ export const MakeCommunityGroup = Command.make(
       })
       const face = decodeFace(made)[0]
       if (face === undefined) {
-        throw new Error('The network answered something unexpected.')
+        throw new Error(t('The network answered something unexpected.'))
       }
       return face
     }).pipe(
@@ -896,7 +897,7 @@ export const asideUpdates = (steps: Steps) => ({
             ? threads
             : {
                 ...threads,
-                [chatId]: { chatId: forum, title: row?.title ?? 'Topic' },
+                [chatId]: { chatId: forum, title: row?.title ?? t('Topic') },
               },
       }),
       chatId,
@@ -941,7 +942,7 @@ export const asideUpdates = (steps: Steps) => ({
         )
   },
   KeptMessage: ($: Step): Step =>
-    $.evolve({ notice: 'Kept. It is in Mentions and kept messages.' }),
+    $.evolve({ notice: t('Kept. It is in Mentions and kept messages.') }),
   OpenedOwnStatus: ($: Step, { accountId }: Of<'OpenedOwnStatus'>): Step => {
     const account = $.model.accounts.find(known => known.id === accountId)
     if (account === undefined) {
@@ -1134,7 +1135,7 @@ export const asideUpdates = (steps: Steps) => ({
     }
     const closed = $.evolve({ aside: Option.none() })
     return face === undefined
-      ? closed.evolve({ notice: REQUEST_SENT })
+      ? closed.evolve({ notice: t(REQUEST_SENT) })
       : steps.openFace(closed, face)
   },
   OpenedPosts: ($: Step, { chatId, title }: Of<'OpenedPosts'>): Step => {

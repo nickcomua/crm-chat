@@ -4,7 +4,14 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Mount } from 'effect/ui'
 
-import { isStream, letGo } from './mediaOpening'
+import {
+  STUCK_AFTER_MS as OPENS_WITHIN_MS,
+  isBusy,
+  isStream,
+  isUnsettled,
+  letGo,
+  mindsItself,
+} from './mediaOpening'
 import {
   fullScreenOf,
   setVolume,
@@ -13,7 +20,8 @@ import {
   storeVolume,
   storedVolume,
 } from './viewerWindow'
-import { isSilent, setSilent } from './webKitGtk'
+import { isSilent, onWebKitGtk, setSilent } from './webKitGtk'
+import { english, t } from './words'
 
 /**
  * What the viewer's video tells the page, each only when it changes: it
@@ -205,8 +213,8 @@ export const NOTE =
   'tg-viewer-video-note absolute top-1/2 left-1/2 flex w-max max-w-[80vw] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-2 rounded-xl bg-black/75 px-5 py-4 text-center text-[15px] text-white'
 export const NOTE_BUTTON =
   'h-9 cursor-pointer rounded-full border-0 bg-white/20 px-4 text-[14px] font-semibold text-white hover:bg-white/30'
-export const NOTE_WORDS = "This video doesn't play here."
-export const NOTE_SAVE = 'Save video'
+export const NOTE_WORDS = english("This video doesn't play here.")
+export const NOTE_SAVE = english('Save video')
 // The controls while hidden.
 const FADED = 'opacity-0'
 const INERT = 'pointer-events-none'
@@ -289,6 +297,74 @@ export interface ViewerVideoPlayer {
   readonly dispose: () => void
 }
 
+/** How often a file of the page's own is opened, in WebKitGTK. */
+const OPENINGS = 3
+
+/**
+ * The viewer's video player in `node` (`playerIn`). In WebKitGTK it is built
+ * anew when its file is to change while it still opens or seeks, or does not
+ * open: that one may not be closed yet (`letGo` in mediaOpening.ts).
+ */
+export const attachViewerVideo = (
+  node: HTMLElement,
+  first: ViewerVideoArgs,
+  emit: (event: ViewerVideoEvent) => void,
+  webKitGtk = onWebKitGtk(),
+): ViewerVideoPlayer => {
+  let args = first
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const build = () => {
+    const made = playerIn(node, args, emit, webKitGtk)
+    if (webKitGtk) {
+      mindsItself(made.video)
+    }
+    return made
+  }
+  let player = build()
+  const anew = () => {
+    player.dispose()
+    player = build()
+  }
+  const watch = (openings: number) => {
+    clearTimeout(timer)
+    if (!webKitGtk || !args.src.startsWith('blob:') || openings >= OPENINGS) {
+      return
+    }
+    const { video } = player
+    const again = () => {
+      if (video === player.video && video.readyState === 0) {
+        anew()
+        watch(openings + 1)
+      }
+    }
+    video.addEventListener('error', again, { once: true })
+    timer = setTimeout(() => {
+      if (isUnsettled(video)) {
+        again()
+      }
+    }, OPENS_WITHIN_MS)
+  }
+  watch(1)
+  return {
+    update: next => {
+      const changes = next.src !== args.src
+      args = next
+      if (webKitGtk && changes && isBusy(player.video)) {
+        anew()
+      } else {
+        player.update(next)
+      }
+      if (changes) {
+        watch(1)
+      }
+    },
+    dispose: () => {
+      clearTimeout(timer)
+      player.dispose()
+    },
+  }
+}
+
 /**
  * Builds the viewer's video player in `node`: the `<video>`, and over its
  * bottom Telegram's controls (play or pause, the time, a seek bar, speed and
@@ -296,17 +372,18 @@ export interface ViewerVideoPlayer {
  * the picture under the handle as it goes. `emit` hears `ViewerVideoEvent`s.
  * `ViewerVideo` is the same as a mount; this is it without Effect, for tests.
  */
-export const attachViewerVideo = (
+const playerIn = (
   node: HTMLElement,
   first: ViewerVideoArgs,
   emit: (event: ViewerVideoEvent) => void,
-): ViewerVideoPlayer => {
+  webKitGtk: boolean,
+): ViewerVideoPlayer & { readonly video: HTMLVideoElement } => {
   const doc = node.ownerDocument
   const view = doc.defaultView ?? window
   const root = element(doc, 'div', ROOT, {
     tabindex: '0',
     role: 'group',
-    'aria-label': 'Video player',
+    'aria-label': t('Video player'),
   })
   const video = element(doc, 'video', VIDEO, {
     playsinline: '',
@@ -320,7 +397,7 @@ export const attachViewerVideo = (
   const shade = element(doc, 'div', SHADE)
   const bar = element(doc, 'div', BAR, {
     role: 'group',
-    'aria-label': 'Video controls',
+    'aria-label': t('Video controls'),
     'data-no-swipe': '',
   })
   const seek = element(doc, 'input', SEEK, {
@@ -328,7 +405,7 @@ export const attachViewerVideo = (
     min: '0',
     max: String(SEEK_STEPS),
     step: 'any',
-    'aria-label': 'Seek',
+    'aria-label': t('Seek'),
   })
   seek.value = '0'
   const playButton = element(doc, 'button', BUTTON, { type: 'button' })
@@ -340,19 +417,19 @@ export const attachViewerVideo = (
     min: '0',
     max: '1',
     step: '0.05',
-    'aria-label': 'Volume',
+    'aria-label': t('Volume'),
   })
   const small = smallWindowOf(video)
   const smallButton = element(doc, 'button', BUTTON, {
     type: 'button',
-    'aria-label': 'Picture in picture',
+    'aria-label': t('Picture in picture'),
   })
   smallButton.append(icon(doc, SMALL_PATH, false))
   const fullButton = element(doc, 'button', BUTTON, { type: 'button' })
   const showFull = (isFull: boolean) => {
     fullButton.setAttribute(
       'aria-label',
-      isFull ? 'Leave full screen' : 'Full screen',
+      isFull ? t('Leave full screen') : t('Full screen'),
     )
     fullButton.replaceChildren(
       icon(doc, isFull ? LEAVE_FULL_PATH : FULL_PATH, false),
@@ -384,10 +461,10 @@ export const attachViewerVideo = (
   )
   bar.append(seek, row)
   const saveButton = element(doc, 'button', NOTE_BUTTON, { type: 'button' })
-  saveButton.textContent = NOTE_SAVE
+  saveButton.textContent = t(NOTE_SAVE)
   const note = element(doc, 'div', NOTE, { role: 'alert' })
   const words = element(doc, 'span', '')
-  words.textContent = NOTE_WORDS
+  words.textContent = t(NOTE_WORDS)
   note.append(words, saveButton)
   root.append(video, big, shade, bar)
   node.append(root)
@@ -454,7 +531,10 @@ export const attachViewerVideo = (
       time.textContent = label
       seek.setAttribute(
         'aria-valuetext',
-        `${clockLabel(now, length)} of ${clockLabel(length)}`,
+        t('{at} of {length}', {
+          at: clockLabel(now, length),
+          length: clockLabel(length),
+        }),
       )
     }
     // A drag's own pause shows as playing.
@@ -463,7 +543,7 @@ export const attachViewerVideo = (
       : (video.paused || video.ended) && !resumeOnSeeked
     if (paused !== lastPaused) {
       lastPaused = paused
-      playButton.setAttribute('aria-label', paused ? 'Play' : 'Pause')
+      playButton.setAttribute('aria-label', paused ? t('Play') : t('Pause'))
       playButton.replaceChildren(
         icon(doc, paused ? PLAY_PATH : PAUSE_PATH, true),
       )
@@ -472,7 +552,10 @@ export const attachViewerVideo = (
     const silenced = isSilent(video)
     if (silenced !== lastMuted) {
       lastMuted = silenced
-      mute.setAttribute('aria-label', silenced ? 'Unmute' : 'Mute')
+      mute.setAttribute(
+        'aria-label',
+        silenced ? t('Unmute##sound') : t('Mute##sound'),
+      )
       mute.replaceChildren(icon(doc, silenced ? MUTED_PATH : SOUND_PATH, false))
     }
     volume.value = String(shownVolume(video))
@@ -532,7 +615,10 @@ export const attachViewerVideo = (
   const renderRate = () => {
     const label = rateLabel(video.playbackRate)
     speed.textContent = label
-    speed.setAttribute('aria-label', `Playback speed ${label}`)
+    speed.setAttribute(
+      'aria-label',
+      t('Playback speed {rate}', { rate: label }),
+    )
   }
 
   // While it plays the bar moves every frame, not only at `timeupdate`
@@ -898,6 +984,7 @@ export const attachViewerVideo = (
   watchTimer = view.setInterval(watch, WATCH_EVERY_MS)
 
   return {
+    video,
     update: next => {
       if (next.src !== args.src) {
         load(next.src, next.from)
@@ -921,7 +1008,7 @@ export const attachViewerVideo = (
       view.removeEventListener('pointercancel', endDrag, true)
       small?.dispose()
       full?.dispose()
-      letGo(video)
+      letGo(video, webKitGtk)
       root.remove()
     },
   }

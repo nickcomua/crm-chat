@@ -39,7 +39,15 @@ type Given<S extends string> = [Names<S>] extends [never]
 const loads: Readonly<
   Record<Exclude<Language, 'en'>, () => Promise<{ readonly words: Words }>>
 > = {
-  uk: () => import('./languages/uk'),
+  // The page's own words before those for what Rust says.
+  uk: () =>
+    import('./languages/uk').then(({ words, fromRust }) => ({
+      words: Object.fromEntries(
+        [...Object.values(fromRust), words].flatMap(group =>
+          Object.entries<string | Forms>(group),
+        ),
+      ),
+    })),
 }
 
 const loaded = new Map<Language, Words>([['en', {}]])
@@ -97,18 +105,30 @@ export const t = <const S extends string>(
 }
 
 /**
+ * A sentence from Rust or a server: in the app's language where
+ * `fromRust.uk.json` has it, else as it came.
+ */
+export const told = (text: string): string => {
+  const words = wordsFor(text)
+  return typeof words === 'string' ? words : text
+}
+
+/**
  * A text with a number, `{count}`, whose words follow it: `tCount(3,
  * '{count} file', '{count} files')`. The key is the second one.
  */
-export const tCount = (count: number, one: string, other: string): string => {
+export const tCount = (
+  count: number,
+  one: string,
+  other: string,
+  values: Readonly<Record<string, string | number>> = {},
+): string => {
   const words = wordsFor(other)
   const text =
     typeof words === 'object'
       ? (words[new Intl.PluralRules(current).select(count)] ?? words.other)
-      : count === 1
-        ? one
-        : other
-  return fill(text, { count })
+      : said(count === 1 ? one : other)
+  return fill(text, { ...values, count })
 }
 
 /** Marks a text kept in a constant, for the tests; `t` translates it later. */

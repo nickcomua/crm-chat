@@ -64,7 +64,10 @@ pub async fn has_chat_with_b(w: &mut World, _: Args) -> Result<()> {
 /// would be.
 async fn fresh(w: &World, row: &crm_chat_core::ChatPreview) -> Result<()> {
     let id = &row.id;
-    let pins = w.a.message_pins().is_some();
+    // A server (`RunForums`) holds no messages itself: its topics do
+    // (`fresh_topics`).
+    let holds = !(row.forum && w.a.run_forums().is_some());
+    let pins = holds && w.a.message_pins().is_some();
     if !(row.marked_unread || row.unread > 0 || row.muted || pins) {
         return Ok(());
     }
@@ -84,7 +87,7 @@ async fn fresh(w: &World, row: &crm_chat_core::ChatPreview) -> Result<()> {
             marks.set_chat_read(&w.aid, id, true).await?;
         }
     }
-    if row.unread > 0 {
+    if holds && row.unread > 0 {
         // Until the row says 0: the network may count the read only once
         // its server has it, and a message from the scenario before may come
         // in after the history was read. A count left over would be added
@@ -112,7 +115,7 @@ async fn fresh(w: &World, row: &crm_chat_core::ChatPreview) -> Result<()> {
             mute.set_muted(&w.aid, id, false).await?;
         }
     }
-    if let Some(pins) = w.a.message_pins() {
+    if let Some(pins) = w.a.message_pins().filter(|_| holds) {
         for _ in 0..5 {
             let Some(pinned) = pins.pinned_message(&w.aid, id).await? else {
                 break;
@@ -156,7 +159,7 @@ pub async fn in_group(w: &mut World, a: Args, forum: bool) -> Result<()> {
     }
     let alias = a.text(0);
     // No group configured and none of that title: the run makes one (a
-    // forum it cannot).
+    // forum: below).
     if !forum && !w.run.config.aliases.contains_key(alias) && w.run.groups.title(alias).is_none() {
         crate::world::ready(w.a.as_ref(), &w.aid, w.run.connect).await;
         let rows = w.previews().await?;
@@ -167,6 +170,14 @@ pub async fn in_group(w: &mut World, a: Args, forum: bool) -> Result<()> {
             let run = w.run.clone();
             run.groups.ensure(&run, alias).await?;
         }
+    }
+    // A forum it can make in the app: the run's one, with B in it.
+    if forum && w.a.run_forums().is_some() && !w.run.config.aliases.contains_key(alias) {
+        crate::world::ready(w.a.as_ref(), &w.aid, w.run.connect).await;
+        let run = w.run.clone();
+        run.servers.ensure(&run, alias).await?;
+        run.servers.ensure_topic(&run).await?;
+        run.servers.let_b_in(&run).await?;
     }
     let title = w.alias(alias);
     let row = eventually!(w.run.connect, {
@@ -1336,7 +1347,10 @@ pub async fn opens_link(w: &mut World, a: Args, which: Link) -> Result<()> {
         Link::Public => links.public,
         // The newest post's link now: a configured one names the newest
         // only until something else is posted.
-        Link::Post => newest_post_link(w, a.text(0)).await.or(links.post),
+        Link::Post => match newest_post_link(w, a.text(0)).await.or(links.post) {
+            Some(link) => Some(link),
+            None => numbered_post_link(w, links.public.as_deref()).await,
+        },
         Link::Invite => links.invite,
         Link::Broken => Some(w.run.config.broken_invite(joining.link_hosts())),
     }
@@ -1348,6 +1362,19 @@ pub async fn opens_link(w: &mut World, a: Args, which: Link) -> Result<()> {
             .map_err(|error| error.to_string()),
     );
     Ok(())
+}
+
+/// On WhatsApp a post's link is the channel's with the post's number, which is
+/// its id for whoever reads the channel.
+async fn numbered_post_link(w: &World, public: Option<&str>) -> Option<String> {
+    let public = public.filter(|_| w.run.network == "whatsapp")?;
+    let opened = w.a.joining()?.open_link(&w.aid, public).await.ok()?;
+    let LinkTarget::Chat { chat, .. } = opened else {
+        return None;
+    };
+    let newest = w.a.messages(&w.aid, &chat.id, None).await.ok()?.pop()?;
+    newest.id.parse::<u64>().ok()?;
+    Some(format!("{public}/{}", newest.id))
 }
 
 /// The link to the newest post of B's channel `alias`, as B's network

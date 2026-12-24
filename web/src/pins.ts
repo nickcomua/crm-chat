@@ -21,6 +21,7 @@ import { dialogBackdrop, previewText, primaryButton } from './overlays'
 import { type PinsState, initialPins } from './pinsSchema'
 import { emojiText } from './richText'
 import { accountCall, desktopFailure, lineFrom, messagesFrom } from './telegram'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -142,15 +143,19 @@ export const barPin = (
       line,
       label:
         pins.at === 0
-          ? 'Pinned message'
+          ? t('Pinned message')
           : // Counted from the oldest, once all of them are known.
             pins.next === undefined
-            ? `Pinned message #${pins.lines.length - pins.at}`
-            : 'Earlier pinned message',
+            ? t('Pinned message #{number}', {
+                number: pins.lines.length - pins.at,
+              })
+            : t('Earlier pinned message'),
     }
   }
   const one = model.pinnedBar[chatId]
-  return one === undefined ? undefined : { line: one, label: 'Pinned message' }
+  return one === undefined
+    ? undefined
+    : { line: one, label: t('Pinned message') }
 }
 
 export const pinUpdates = (steps: PinSteps) => ({
@@ -417,7 +422,7 @@ export const pinnedBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
             .class(
               'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
             )
-            .attrs({ type: 'button', 'aria-label': 'All pinned messages' })
+            .attrs({ type: 'button', 'aria-label': t('All pinned messages') })
             .on('click', Message.ClickedPinnedList({ chatId: chat.id }))
             .children(pinIcon(h)),
     )
@@ -430,7 +435,7 @@ export const pinDialogs = (model: Model, h: Html.H<Message>) => {
   if (Option.isSome(pins.asking)) {
     const { notice } = pins.asking.value
     return ask(
-      'Pin this message?',
+      t('Pin this message?'),
       h.label
         .key('notice')
         .class('flex items-center gap-3 py-1 text-[15px]')
@@ -440,22 +445,22 @@ export const pinDialogs = (model: Model, h: Html.H<Message>) => {
             .attrs({ type: 'checkbox' })
             .prop('checked', notice)
             .on('change', Message.ToggledPinNotice()),
-          'Notify everyone here',
+          t('Notify everyone here'),
         ),
-      press('Pin', Message.ConfirmedPin(), h),
-      press('Cancel', Message.ClosedPin(), h),
+      press(t('Pin'), Message.ConfirmedPin(), h),
+      press(t('Cancel'), Message.ClosedPin(), h),
       h,
     )
   }
   if (pins.unpinning) {
     return ask(
-      'Unpin all messages?',
+      t('Unpin all messages?'),
       h.p
         .key('body')
         .class('m-0 text-[15px]')
-        .children('They stay in the chat, for everyone.'),
-      press('Unpin all', Message.ConfirmedUnpinAll(), h),
-      press('Cancel', Message.ClosedUnpinAll(), h),
+        .children(t('They stay in the chat, for everyone.')),
+      press(t('Unpin all'), Message.ConfirmedUnpinAll(), h),
+      press(t('Cancel'), Message.ClosedUnpinAll(), h),
       h,
     )
   }
@@ -471,13 +476,13 @@ export const pinDialogs = (model: Model, h: Html.H<Message>) => {
         .attrs({
           role: 'dialog',
           'aria-modal': 'true',
-          'aria-label': 'Pinned messages',
+          'aria-label': t('Pinned messages'),
           'aria-busy': pins.loading ? 'true' : 'false',
         })
         .children(
           h.h2
             .class('m-0 mb-2 text-[18px] font-semibold')
-            .children('Pinned messages'),
+            .children(t('Pinned messages')),
           h.ul
             .class('m-0 flex min-h-0 list-none flex-col overflow-y-auto p-0')
             .children(
@@ -503,7 +508,7 @@ export const pinDialogs = (model: Model, h: Html.H<Message>) => {
                         .class('text-[13px] text-tg-muted')
                         .children(
                           ...emojiText(
-                            `${line.mine ? 'You' : (line.sender?.name ?? '')} ${line.time}`.trim(),
+                            `${line.mine ? t('You') : (line.sender?.name ?? '')} ${line.time}`.trim(),
                             h,
                           ),
                         ),
@@ -516,9 +521,9 @@ export const pinDialogs = (model: Model, h: Html.H<Message>) => {
             .children(
               pins.next === undefined
                 ? null
-                : press('Show more', Message.ClickedMorePins(), h),
-              press('Unpin all', Message.ClickedUnpinAll(), h),
-              press('Close', Message.ClosedPinnedList(), h),
+                : press(t('Show more'), Message.ClickedMorePins(), h),
+              press(t('Unpin all'), Message.ClickedUnpinAll(), h),
+              press(t('Close'), Message.ClosedPinnedList(), h),
             ),
         ),
     )

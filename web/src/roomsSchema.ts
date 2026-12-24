@@ -124,6 +124,21 @@ export const TopicIcon = Schema.Struct({
 })
 export type TopicIcon = typeof TopicIcon.Type
 
+/** A heading some of a forum's topics stand under. */
+export const TopicGroup = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+})
+export type TopicGroup = typeof TopicGroup.Type
+
+/** What this account may do in a forum that is run from the app. */
+export const ForumRule = Schema.Struct({
+  topics: Schema.Boolean,
+  links: Schema.Boolean,
+  delete: Schema.Boolean,
+})
+export type ForumRule = typeof ForumRule.Type
+
 /** Words kept to be sent again, by the name typed after a "/". */
 export const QuickReply = Schema.Struct({
   id: Schema.String,
@@ -166,6 +181,11 @@ export const RoomView = Schema.Literals([
   'folder',
   'channel',
   'topic',
+  // Of a forum run from the app (forumView.ts).
+  'forum',
+  'topicGroups',
+  'dropTopic',
+  'dropForum',
   'replies',
   'reply',
 ])
@@ -182,6 +202,7 @@ export const roomParts = {
   log: Schema.Array(AdminAction),
   chats: Schema.Array(NamedChat),
   icons: Schema.Array(TopicIcon),
+  groups: Schema.Array(TopicGroup),
   replies: Schema.Array(QuickReply),
   // A form's fields and ticks, by name.
   fields: Schema.Record(Schema.String, Schema.String),
@@ -214,6 +235,8 @@ export const RoomPanel = Schema.Struct({
   folder: Schema.optional(Schema.Number),
   topic: Schema.optional(Schema.Number),
   reply: Schema.optional(QuickReply),
+  // The forum is run from the app (`runForums`).
+  runs: Schema.optional(Schema.Boolean),
   // Who the network did not let be added, to be sent an invite.
   refused: Schema.optional(RefusedPerson),
   // The fields as they came, to send only what changed.
@@ -232,6 +255,7 @@ export const RoomPart = Schema.Struct({
   log: Schema.optional(roomParts.log),
   chats: Schema.optional(roomParts.chats),
   icons: Schema.optional(roomParts.icons),
+  groups: Schema.optional(roomParts.groups),
   replies: Schema.optional(roomParts.replies),
   fields: Schema.optional(roomParts.fields),
   picks: Schema.optional(roomParts.picks),
@@ -244,6 +268,7 @@ export const RoomAccess = Schema.Struct({
   role: Schema.optional(Role),
   edit: Schema.optional(EditRule),
   clear: Schema.optional(ClearRule),
+  forum: Schema.optional(ForumRule),
 })
 export type RoomAccess = typeof RoomAccess.Type
 
@@ -273,6 +298,8 @@ export const RoomThen = Schema.Literals([
   'Back',
   // The view loads again.
   'Again',
+  // The chat is no more.
+  'Gone',
   // The answer is a chat to open, or a link to show.
   'Open',
   'Link',
@@ -335,6 +362,8 @@ export const roomMessages = {
   // with.
   PickedRoomAccount: { accountId: Schema.String },
   EditedRoomField: { name: Schema.String, value: Schema.String },
+  // A picture for what is being made.
+  ChoseRoomPhoto: { files: Schema.Array(Schema.instanceOf(File)) },
   ToggledRoomPick: { pick: Schema.String },
   FilteredRoomMembers: { filter: MemberFilter },
   SearchedRoomMembers: { query: Schema.String },

@@ -26,6 +26,7 @@ import { RecordButton } from './recordButton'
 import { ReplaceMedia } from './replaceMedia'
 import { LoadRoster } from './roster'
 import { sendOptionsArg } from './sendOptions'
+import { WatchThread } from './threadWatch'
 
 const line = (id: string, text: string, extras?: Extras): ChatLine => ({
   id,
@@ -440,6 +441,7 @@ test('a message whose picture is being replaced shows it is on its way', () => {
       const s = yield* HtmlScene.make(App, {})
       s.given(model)
         .expectMount(SwipeGestures({ back: true, reply: true }))
+        .expectMount(WatchThread({ first: '1048576' }))
         .expectMount(EmojiField({ text: '' }))
         .expectMount(RecordButton({}))
         .expect(HtmlLocator.role('img', { name: 'Sending' }))

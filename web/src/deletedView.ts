@@ -15,6 +15,7 @@ import { stillOf } from './mediaView'
 import { Message } from './message'
 import { previewText } from './overlays'
 import { emojiText } from './richText'
+import { t, tCount } from './words'
 
 const panelBackdrop =
   'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
@@ -57,7 +58,7 @@ export const deletedPanel = (model: Model, h: Html.H<Message>) => {
       .class('fixed inset-0 cursor-default border-0 bg-transparent')
       .attrs({
         type: 'button',
-        'aria-label': 'Close deleted messages',
+        'aria-label': t('Close deleted messages'),
         tabindex: '-1',
       })
       .on('click', Message.ClosedDeleted()),
@@ -66,35 +67,35 @@ export const deletedPanel = (model: Model, h: Html.H<Message>) => {
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
-        'aria-label': 'Deleted messages',
+        'aria-label': t('Deleted messages'),
         'aria-busy': status === 'Loading' || clearing ? 'true' : 'false',
       })
       .children(
         h.div.class('flex items-center gap-2 px-4 pt-4 pb-2').children(
           h.h2
             .class('m-0 min-w-0 flex-1 text-[18px] font-semibold')
-            .children('Deleted messages'),
+            .children(t('Deleted messages')),
           h.span
             .class('text-[13px] text-tg-muted tabular-nums')
             .attr('role', 'status')
             .children(
               status === 'Loading'
-                ? 'Loading…'
+                ? t('Loading…')
                 : status === 'Failed'
                   ? ''
-                  : shown.length === 1
-                    ? '1 message'
-                    : `${shown.length} messages`,
+                  : tCount(shown.length, '{count} message', '{count} messages'),
             ),
         ),
         h.p
           .class('m-0 px-4 pb-2 text-[13px] text-tg-muted')
           .children(
-            'Deleted messages that were seen here, kept on this device only.',
+            t(
+              'Deleted messages that were seen here, kept on this device only.',
+            ),
           ),
         h.div
           .class('tg-deleted-list min-h-0 flex-1 overflow-y-auto py-1')
-          .attrs({ role: 'list', 'aria-label': 'Deleted messages' })
+          .attrs({ role: 'list', 'aria-label': t('Deleted messages') })
           .children(
             ...(shown.length === 0
               ? [
@@ -105,10 +106,10 @@ export const deletedPanel = (model: Model, h: Html.H<Message>) => {
                     )
                     .children(
                       status === 'Loading'
-                        ? 'Loading…'
+                        ? t('Loading…')
                         : status === 'Failed'
-                          ? 'Could not read the deleted messages'
-                          : 'No deleted messages kept for this chat',
+                          ? t('Could not read the deleted messages')
+                          : t('No deleted messages kept for this chat'),
                     ),
                 ]
               : shown.map(line =>
@@ -167,13 +168,15 @@ export const deletedPanel = (model: Model, h: Html.H<Message>) => {
               .class('border-0 border-t border-solid border-tg-hover px-4 py-3')
               .attrs({
                 role: 'alertdialog',
-                'aria-label': 'Clear deleted messages',
+                'aria-label': t('Clear deleted messages'),
               })
               .children(
                 h.p
                   .class('m-0 mb-2 text-[14.5px]')
                   .children(
-                    'Forget these deleted messages and their files on this device? This cannot be undone.',
+                    t(
+                      'Forget these deleted messages and their files on this device? This cannot be undone.',
+                    ),
                   ),
                 h.div
                   .class('flex justify-end gap-1')
@@ -182,12 +185,12 @@ export const deletedPanel = (model: Model, h: Html.H<Message>) => {
                       .class(textButton)
                       .attrs({ type: 'button' })
                       .on('click', Message.CancelledClearDeleted())
-                      .children('Cancel'),
+                      .children(t('Cancel')),
                     h.button
                       .class(`${textButton} text-tg-danger`)
                       .attrs({ type: 'button' })
                       .on('click', Message.ConfirmedClearDeleted())
-                      .children('Clear'),
+                      .children(t('Clear')),
                   ),
               )
           : h.div
@@ -199,12 +202,12 @@ export const deletedPanel = (model: Model, h: Html.H<Message>) => {
                   .attrs({ type: 'button' })
                   .disabled(shown.length === 0 || clearing)
                   .on('click', Message.ClickedClearDeleted())
-                  .children(clearing ? 'Clearing…' : 'Clear'),
+                  .children(clearing ? t('Clearing…') : t('Clear')),
                 h.button
                   .class(textButton)
                   .attrs({ type: 'button' })
                   .on('click', Message.ClosedDeleted())
-                  .children('Close'),
+                  .children(t('Close')),
               ),
       ),
   )
@@ -239,5 +242,5 @@ export const deletedMenuItem = (
             ),
           ),
       ),
-      h.span.children('Deleted messages'),
+      h.span.children(t('Deleted messages')),
     )

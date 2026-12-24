@@ -21,6 +21,7 @@ import { accountIdOf, canInChat } from './networks'
 import { emojiText } from './richText'
 import { accountCall } from './telegram'
 import { silent } from './webKitGtk'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -287,7 +288,7 @@ export const diceView = (
       role: 'img',
       'aria-label':
         dice.value === 0
-          ? `${dice.emoji} rolling`
+          ? t('{emoji} rolling', { emoji: dice.emoji })
           : `${dice.emoji} ${dice.value}`,
     })
     .children(
@@ -327,7 +328,7 @@ export const effectMark = (
     .class(
       'tg-effect cursor-pointer rounded-full border-0 bg-[color-mix(in_srgb,var(--tg-primary)_14%,transparent)] px-2 py-0.5 text-[13px] text-inherit',
     )
-    .attrs({ type: 'button', 'aria-label': 'Play the effect again' })
+    .attrs({ type: 'button', 'aria-label': t('Play the effect again') })
     .on('click', Message.ClickedEffect({ chatId, effect }))
     .children(...emojiText(known?.emoji ?? '✨', h))
 }

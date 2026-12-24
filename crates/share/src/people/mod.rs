@@ -261,6 +261,13 @@ pub struct Args {
 /// Runs one of [`COMMANDS`]. `now` is in milliseconds.
 pub async fn run(hub: &dyn Hub, command: &str, args: Args, now: i64) -> Result<Book> {
     let path = hub.people()?;
+    // One change at a time, from reading the file to writing it: a second
+    // one would write over what the first added.
+    static CHANGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = match command {
+        "people_book" => None,
+        _ => Some(CHANGING.lock().await),
+    };
     let mut stored = load(path.clone()).await?;
     let mut added = None;
     let rematch = match command {
@@ -607,10 +614,7 @@ async fn save(path: PathBuf, stored: Stored) -> Result<()> {
             std::fs::create_dir_all(folder)
                 .map_err(|error| Error::new(format!("The contacts could not be kept: {error}")))?;
         }
-        // A new file, then over the old: never half a file.
-        let fresh = path.with_extension("json.new");
-        std::fs::write(&fresh, bytes)
-            .and_then(|()| std::fs::rename(&fresh, &path))
+        crm_chat_network::whole::write(&path, &bytes)
             .map_err(|error| Error::new(format!("The contacts could not be kept: {error}")))
     })
     .await

@@ -17,6 +17,7 @@ import {
   VideoEdit,
 } from './mediaEditor'
 import { factsOf, setCover } from './mediaFacts'
+import { STANDS_IN } from './mediaOpening'
 import { Message } from './message'
 import { nearestKey, readMovie, trimmed } from './mp4Trim'
 import {
@@ -42,6 +43,7 @@ import type { SendItem } from './sendPreview'
 import { DropPictures } from './sendPreviewView'
 import { SIDE_SCROLL } from './sideScroll'
 import { silent } from './webKitGtk'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Point = { readonly x: number; readonly y: number }
@@ -62,7 +64,7 @@ const pictureOf = async (
 ): Promise<PictureEditor> => {
   const { width, height } = await factsOf(file).size
   if (width === 0 || height === 0) {
-    throw new Error('This photo cannot be edited here')
+    throw new Error(t('This photo cannot be edited here'))
   }
   return {
     kind: 'picture',
@@ -86,7 +88,7 @@ const videoOf = async (
   const movie = await readMovie(file).catch(() => undefined)
   const duration = movie?.duration ?? (await factsOf(file).size).duration
   if (duration <= 0) {
-    throw new Error('This video cannot be edited here')
+    throw new Error(t('This video cannot be edited here'))
   }
   const kept = edit ?? {
     from: 0,
@@ -129,7 +131,7 @@ export const OpenMediaEditor = Command.make(
       } catch (error) {
         URL.revokeObjectURL(url)
         return Message.FailedMediaEditor({
-          error: failure(error, 'This cannot be edited here'),
+          error: failure(error, t('This cannot be edited here')),
         })
       }
     }),
@@ -181,7 +183,7 @@ export const MakeEditedMedia = Command.make(
         })
       } catch (error) {
         return Message.FailedMediaEditor({
-          error: failure(error, 'The edited file could not be made'),
+          error: failure(error, t('The edited file could not be made')),
         })
       }
     }),
@@ -490,9 +492,10 @@ const drawCrop = (
 export const ShowMoment = Mount.makeStream(
   'ShowMoment',
   { args: { at: Schema.Number } },
-  (video: HTMLVideoElement, first, changes) =>
+  (own: HTMLVideoElement, first, changes) =>
     Stream.callback<never>(
       Effect.fnUntraced(function* () {
+        let video = own
         let wanted = first.at
         let shown = -1
         const go = () => {
@@ -501,12 +504,33 @@ export const ShowMoment = Mount.makeStream(
             video.currentTime = wanted
           }
         }
-        video.addEventListener('loadedmetadata', go)
-        video.addEventListener('seeked', go)
+        const listen = () => {
+          video.addEventListener('loadedmetadata', go)
+          video.addEventListener('seeked', go)
+        }
+        const unlisten = () => {
+          video.removeEventListener('loadedmetadata', go)
+          video.removeEventListener('seeked', go)
+        }
+        // Another took its place, as it did not open (mediaOpening.ts).
+        const onStandIn = (event: Event) => {
+          if (
+            event instanceof CustomEvent &&
+            event.detail instanceof HTMLVideoElement
+          ) {
+            unlisten()
+            video = event.detail
+            shown = -1
+            listen()
+            go()
+          }
+        }
+        listen()
+        own.addEventListener(STANDS_IN, onStandIn)
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
-            video.removeEventListener('loadedmetadata', go)
-            video.removeEventListener('seeked', go)
+            unlisten()
+            own.removeEventListener(STANDS_IN, onStandIn)
           }),
         )
         yield* Stream.runForEach(changes, ({ at }) =>
@@ -807,7 +831,7 @@ const slider = (
 const markTools = (what: PictureEditor, h: Html.H<Message>) => [
   h.div
     .class('flex flex-wrap items-center justify-center gap-2')
-    .attrs({ role: 'group', 'aria-label': 'Colour' })
+    .attrs({ role: 'group', 'aria-label': t('Colour') })
     .children(
       ...COLOURS.map(({ name, value }) =>
         h.button
@@ -818,7 +842,7 @@ const markTools = (what: PictureEditor, h: Html.H<Message>) => [
           .style({ background: value })
           .attrs({
             type: 'button',
-            'aria-label': name,
+            'aria-label': t(name),
             'aria-pressed': what.colour === value ? 'true' : 'false',
           })
           .on('click', Message.ClickedMarkColour({ colour: value })),
@@ -827,9 +851,9 @@ const markTools = (what: PictureEditor, h: Html.H<Message>) => [
   h.label
     .class('flex w-full max-w-[24rem] items-center gap-3 text-[13px]')
     .children(
-      'Size',
+      t('Size'),
       slider(
-        'Size',
+        t('Size'),
         what.thickness,
         { min: 1, max: MOST_THICK, step: 1, says: String(what.thickness) },
         value => Message.ChangedMarkThickness({ value }),
@@ -857,11 +881,11 @@ const pictureTools = (what: PictureEditor, h: Html.H<Message>) => {
           h.div
             .key('shapes')
             .class(`flex max-w-full gap-1 overflow-x-auto ${SIDE_SCROLL}`)
-            .attrs({ role: 'group', 'aria-label': 'Shape' })
+            .attrs({ role: 'group', 'aria-label': t('Shape') })
             .children(
               ...SHAPES.map(({ name }) =>
                 choice(
-                  name,
+                  t(name),
                   what.shape === name,
                   Message.ClickedCropShape({ name }),
                   h,
@@ -882,8 +906,8 @@ const pictureTools = (what: PictureEditor, h: Html.H<Message>) => {
                 )
                 .attrs({
                   rows: '1',
-                  placeholder: 'Text',
-                  'aria-label': 'Text on the photo',
+                  placeholder: t('Text'),
+                  'aria-label': t('Text on the photo'),
                 })
                 .value(what.text)
                 .on('input', ({ value }) => Message.UpdatedMarkText({ value })),
@@ -892,7 +916,7 @@ const pictureTools = (what: PictureEditor, h: Html.H<Message>) => {
                 .attrs({ type: 'button' })
                 .disabled(what.text.trim() === '')
                 .on('click', Message.ClickedAddMarkText())
-                .children('Add'),
+                .children(t('Add')),
             ),
         ]
       : []),
@@ -901,27 +925,27 @@ const pictureTools = (what: PictureEditor, h: Html.H<Message>) => {
       .class('flex items-center gap-1')
       .children(
         choice(
-          'Crop',
+          t('Crop'),
           what.tool === 'crop',
           Message.ClickedEditTool({ tool: 'crop' }),
           h,
         ),
         choice(
-          'Draw',
+          t('Draw'),
           what.tool === 'draw',
           Message.ClickedEditTool({ tool: 'draw' }),
           h,
         ),
         choice(
-          'Text',
+          t('Text'),
           what.tool === 'text',
           Message.ClickedEditTool({ tool: 'text' }),
           h,
         ),
-        icon('Turn', Message.ClickedTurnPicture(), turnIcon(h)),
-        icon('Mirror', Message.ClickedMirrorPicture(), mirrorIcon(h)),
+        icon(t('Turn'), Message.ClickedTurnPicture(), turnIcon(h)),
+        icon(t('Mirror'), Message.ClickedMirrorPicture(), mirrorIcon(h)),
         icon(
-          'Undo',
+          t('Undo'),
           Message.ClickedUndoEdit(),
           undoIcon(h),
           what.past.length === 0,
@@ -967,17 +991,21 @@ const videoTools = (what: VideoEditor, h: Html.H<Message>) => {
           h.p
             .key('whole')
             .class('m-0 text-center text-[13px] text-white/70')
-            .children('This video cannot be trimmed here.'),
+            .children(t('This video cannot be trimmed here.')),
         ]
       : [
-          row('Start', 'from'),
-          row('End', 'to'),
+          row(t('Start##of a video'), 'from'),
+          row(t('End'), 'to'),
           h.p
             .key('length')
             .class('m-0 text-[13px] text-white/70')
-            .children(`Length ${momentLabel(what.edit.to - what.edit.from)}`),
+            .children(
+              t('Length {moment}', {
+                moment: momentLabel(what.edit.to - what.edit.from),
+              }),
+            ),
         ]),
-    row('Cover', 'cover'),
+    row(t('Cover'), 'cover'),
   ]
 }
 
@@ -988,7 +1016,7 @@ export const mediaEditorDialog = (model: Model, h: Html.H<Message>) => {
     return null
   }
   const { what, url, working, error } = editor
-  const heading = what.kind === 'picture' ? 'Edit photo' : 'Edit video'
+  const heading = what.kind === 'picture' ? t('Edit photo') : t('Edit video')
   return h.div
     .class(
       'tg-media-editor fixed inset-0 z-110 flex flex-col bg-black pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-white',
@@ -1000,14 +1028,14 @@ export const mediaEditorDialog = (model: Model, h: Html.H<Message>) => {
           .class(QUIET)
           .attrs({ type: 'button' })
           .on('click', Message.ClosedMediaEditor())
-          .children('Cancel'),
+          .children(t('Cancel')),
         h.h2.class('m-0 text-[16px] font-semibold').children(heading),
         h.button
           .class(QUIET)
           .attrs({ type: 'button' })
           .disabled(working)
           .on('click', Message.ClickedDoneEditing())
-          .children(working ? 'Working…' : 'Done'),
+          .children(working ? t('Working…') : t('Done')),
       ),
       h.div
         .class(
@@ -1018,7 +1046,7 @@ export const mediaEditorDialog = (model: Model, h: Html.H<Message>) => {
             ? h.canvas
                 .key('picture')
                 .class('block touch-none')
-                .attrs({ 'aria-label': 'The photo as it will be sent' })
+                .attrs({ 'aria-label': t('The photo as it will be sent') })
                 .onMount(
                   Mount.map(
                     EditPicture({

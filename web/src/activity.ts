@@ -8,6 +8,8 @@
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
+import { t } from './words'
+
 /** What someone is doing in a chat (crates/telegram's `Activity`). */
 export const ActivityKind = Schema.Literals([
   'Typing',
@@ -179,31 +181,31 @@ export const expired = (
 export const verb = (action: ActivityKind): string => {
   switch (action) {
     case 'Typing':
-      return 'typing'
+      return t('typing')
     case 'RecordingVideo':
-      return 'recording a video'
+      return t('recording a video')
     case 'UploadingVideo':
-      return 'sending a video'
+      return t('sending a video')
     case 'RecordingVoice':
-      return 'recording a voice message'
+      return t('recording a voice message')
     case 'UploadingVoice':
-      return 'sending a voice message'
+      return t('sending a voice message')
     case 'UploadingPhoto':
-      return 'sending a photo'
+      return t('sending a photo')
     case 'UploadingDocument':
-      return 'sending a file'
+      return t('sending a file')
     case 'ChoosingSticker':
-      return 'choosing a sticker'
+      return t('choosing a sticker')
     case 'ChoosingLocation':
-      return 'choosing a location'
+      return t('choosing a location')
     case 'ChoosingContact':
-      return 'choosing a contact'
+      return t('choosing a contact')
     case 'PlayingGame':
-      return 'playing a game'
+      return t('playing a game')
     case 'RecordingVideoNote':
-      return 'recording a video message'
+      return t('recording a video message')
     case 'UploadingVideoNote':
-      return 'sending a video message'
+      return t('sending a video message')
     case 'Cancel':
       return ''
   }
@@ -228,14 +230,23 @@ export const activityLabel = (
   if (!group) {
     return `${verb(first.action)}…`
   }
-  const names = shown.map(item => item.name || 'Someone')
+  const names = shown.map(item => item.name || t('Someone'))
   if (shown.length === 1) {
-    return `${names[0]} is ${verb(first.action)}…`
+    return t('{name} is {doing}…', {
+      name: names[0] ?? '',
+      doing: verb(first.action),
+    })
   }
   if (shown.length === 2) {
-    return `${names[0]} and ${names[1]} are typing…`
+    return t('{name} and {other} are typing…', {
+      name: names[0] ?? '',
+      other: names[1] ?? '',
+    })
   }
-  return `${names[0]} and ${shown.length - 1} others are typing…`
+  return t('{name} and {count} others are typing…', {
+    name: names[0] ?? '',
+    count: shown.length - 1,
+  })
 }
 
 /** This account's report went out: nothing more until it lapses. */

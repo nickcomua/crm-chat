@@ -33,6 +33,7 @@ import { customEmojiIds, emojiText, richText } from './richText'
 import { openGallery } from './stories'
 import { accountCall, desktopFailure } from './telegram'
 import { withLinks } from './textLinks'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -159,7 +160,7 @@ const read = (
       ...state,
       reading: Option.some({ ...reading, status: 'Failed' as const }),
     })).evolve({
-      notice: error ?? 'This page cannot be shown in the app',
+      notice: error ?? t('This page cannot be shown in the app'),
     })
   }
   return steps.loadAssets(
@@ -298,7 +299,7 @@ const picture = (
       )
       .attrs({ type: 'button' })
       .on('click', Message.ClickedArticleMedia({ fileId: media.fileId }))
-      .children(media.name === '' ? 'Audio' : media.name)
+      .children(media.name === '' ? t('Audio') : media.name)
   }
   const { image, blurred } = stillOf(model, media)
   return h.button
@@ -306,7 +307,7 @@ const picture = (
     .class(
       'relative block w-full cursor-pointer overflow-hidden rounded-lg border-0 bg-black/10 p-0 *:pointer-events-none',
     )
-    .attrs({ type: 'button', 'aria-label': 'View picture' })
+    .attrs({ type: 'button', 'aria-label': t('View picture') })
     .style({
       aspectRatio:
         media.width > 0 && media.height > 0
@@ -459,7 +460,7 @@ const blocksView = (
                   )
                   .attrs({ type: 'button' })
                   .on('click', Message.ToggledArticlePart({ part: place }))
-                  .children(flipped ? 'Show less' : 'Show all')
+                  .children(flipped ? t('Show less') : t('Show all'))
               : null,
             part.credit === undefined
               ? null
@@ -550,7 +551,7 @@ const blocksView = (
           )
       case 'Place':
         return linkRow(
-          part.caption.text === '' ? 'Show on the map' : part.caption.text,
+          part.caption.text === '' ? t('Show on the map') : part.caption.text,
           mapsLink(part.location, false),
           h,
         )
@@ -560,7 +561,7 @@ const blocksView = (
         return h.p
           .key(place)
           .class('m-0 text-[14px] text-tg-muted')
-          .children('This part does not show in this app')
+          .children(t('This part does not show in this app'))
     }
   })
 
@@ -584,7 +585,7 @@ export const articleBubble = (
     .class('tg-article-bubble flex w-[20rem] max-w-full flex-col gap-2')
     .attrs({
       role: 'group',
-      'aria-label': `Post: ${titleOf(article)}`,
+      'aria-label': t('Post: {post}', { post: titleOf(article) }),
       ...(article.rtl === true ? { dir: 'rtl' } : {}),
     })
     .children(
@@ -600,7 +601,7 @@ export const articleBubble = (
           'click',
           Message.ClickedWholeMessage({ chatId, messageId: line.id ?? '' }),
         )
-        .children('Read the post'),
+        .children(t('Read the post')),
     )
 
 /** "Read here" under a link's card, where the network has the page. */
@@ -614,7 +615,7 @@ export const readHere = (line: ChatLine, h: Html.H<Message>) =>
         )
         .attrs({ type: 'button' })
         .on('click', Message.ClickedArticle({ url: line.linkPreview.url }))
-        .children('⚡ Read here')
+        .children(t('⚡ Read here'))
 
 /** The reader, over the page. */
 export const articleReader = (model: Model, h: Html.H<Message>) => {
@@ -633,7 +634,7 @@ export const articleReader = (model: Model, h: Html.H<Message>) => {
         .attrs({
           role: 'dialog',
           'aria-modal': 'true',
-          'aria-label': 'Article',
+          'aria-label': t('Article'),
           'aria-busy': reading.status === 'Loading' ? 'true' : 'false',
         })
         .children(
@@ -652,13 +653,13 @@ export const articleReader = (model: Model, h: Html.H<Message>) => {
                     )
                     .attrs({ type: 'button' })
                     .on('click', Message.ClickedLink({ url }))
-                    .children('Open the site')
+                    .children(t('Open the site'))
                 : null,
               h.button
                 .class(
                   'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
                 )
-                .attrs({ type: 'button', 'aria-label': 'Close article' })
+                .attrs({ type: 'button', 'aria-label': t('Close article') })
                 .on('click', Message.ClosedArticle())
                 .children(closeIcon(h)),
             ),
@@ -675,8 +676,8 @@ export const articleReader = (model: Model, h: Html.H<Message>) => {
                       .attr('role', 'status')
                       .children(
                         reading.status === 'Loading'
-                          ? 'Loading…'
-                          : 'This page cannot be shown in the app',
+                          ? t('Loading…')
+                          : t('This page cannot be shown in the app'),
                       ),
                   ]
                 : blocksView(model, article.blocks, '', reading.toggled, h)),

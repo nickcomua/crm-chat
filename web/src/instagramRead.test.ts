@@ -226,3 +226,36 @@ test('a mark read that fails is tried once more after Instagram reconnects', () 
     expect(pendingArgs(s, 'MarkRead')).toEqual([])
   }).pipe(Effect.scoped, Effect.runSync)
 })
+
+test('a mark read that failed is not tried again once ghost mode is on', () => {
+  const turnedOn = [
+    [{ ghost: true }, 0],
+    [{ ghostChats: [CHAT] }, 0],
+    [{ ghostPeople: { [CHAT]: 'Always' } }, 0],
+    [{ ghostChats: ['ig:another'] }, 1],
+  ] as const
+  for (const [settings, told] of turnedOn) {
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      s.given(
+        UiStruct.evolve(phone(kept), {
+          settings: before => ({ ...before, ...settings }),
+          unsentReads: () => [
+            { accountId: 'ig', chatId: CHAT, messageIds: incoming },
+          ],
+        }),
+      ).send(
+        Message.ReceivedLive({
+          accountId: 'ig',
+          events: [LiveEvent.Connection({ state: 'Ready' })],
+        }),
+      )
+      expect(pendingArgs(s, 'MarkRead')).toHaveLength(told)
+      // Nor later, when it is off again.
+      expect(s.model.unsentReads).toEqual([])
+      if (told > 0) {
+        s.resolve(MarkRead, quiet)
+      }
+    }).pipe(Effect.scoped, Effect.runSync)
+  }
+})

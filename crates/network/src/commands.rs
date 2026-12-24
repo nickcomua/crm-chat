@@ -174,6 +174,14 @@ pub const COMMANDS: &[&str] = &[
     "set_topic_closed",
     "set_topic_pinned",
     "set_topic_muted",
+    "new_forum",
+    "forum_rule",
+    "new_topic",
+    "delete_topic",
+    "topic_groups",
+    "new_topic_group",
+    "rename_topic_group",
+    "delete_topic_group",
     "count_online",
 ];
 
@@ -987,6 +995,46 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 .set_topic_muted(&a.id()?, &a.chat()?, a.req("topicId")?, a.req("muted")?)
                 .await?,
         ),
+        "new_forum" => json(
+            has(n.run_forums(), v::RUN_FORUMS)?
+                .new_forum(&a.id()?, &a.text("title")?, a.opt("photo")?)
+                .await?,
+        ),
+        "forum_rule" => json(
+            has(n.run_forums(), v::RUN_FORUMS)?
+                .forum_rule(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "new_topic" => json(
+            has(n.run_forums(), v::RUN_FORUMS)?
+                .new_topic(&a.id()?, &a.chat()?, &a.req("topic")?)
+                .await?,
+        ),
+        "delete_topic" => json(
+            has(n.run_forums(), v::RUN_FORUMS)?
+                .delete_topic(&a.id()?, &a.chat()?, a.req("topicId")?)
+                .await?,
+        ),
+        "topic_groups" => json(
+            has(n.run_forums(), v::RUN_FORUMS)?
+                .topic_groups(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "new_topic_group" => json(
+            has(n.run_forums(), v::RUN_FORUMS)?
+                .new_topic_group(&a.id()?, &a.chat()?, &a.text("name")?)
+                .await?,
+        ),
+        "rename_topic_group" => json(
+            has(n.run_forums(), v::RUN_FORUMS)?
+                .rename_topic_group(&a.id()?, &a.chat()?, &a.text("group")?, &a.text("name")?)
+                .await?,
+        ),
+        "delete_topic_group" => json(
+            has(n.run_forums(), v::RUN_FORUMS)?
+                .delete_topic_group(&a.id()?, &a.chat()?, &a.text("group")?)
+                .await?,
+        ),
         "count_online" => json(
             has(n.profiles(), v::PROFILE)?
                 .count_online(&a.id()?, &a.chat()?, a.req("on")?)
@@ -1076,6 +1124,7 @@ mod tests {
             "chatIds": ["a:b"],
             "archived": false,
             "topicId": 1,
+            "topic": {"name": "Plans", "kind": "posts"},
             "closed": true,
             "pinned": true,
             "starred": true,

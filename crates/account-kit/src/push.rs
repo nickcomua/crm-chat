@@ -46,6 +46,15 @@ pub fn push_address(dir: &Path) -> Option<WebPushAddress> {
     load(dir).address
 }
 
+/// The folder is not made: an answer of the network that comes late does not
+/// bring a removed account back.
+fn save(dir: &Path, saved: &Saved) -> Result<()> {
+    let bytes = serde_json::to_vec_pretty(saved)
+        .map_err(|error| files::failed("Could not save the account", error))?;
+    crm_chat_network::whole::write(&dir.join(ADDRESS_FILE), &bytes)
+        .map_err(|error| files::failed("Could not save the account", error))
+}
+
 /// Keeps `address` for the account in `dir`; whether that is news to the
 /// network.
 fn keep(dir: &Path, address: Option<WebPushAddress>) -> Result<bool> {
@@ -53,7 +62,7 @@ fn keep(dir: &Path, address: Option<WebPushAddress>) -> Result<bool> {
     let mut saved = load(dir);
     if saved.address != address {
         saved.address = address;
-        files::write_json(dir, ADDRESS_FILE, &saved)?;
+        save(dir, &saved)?;
     }
     Ok(saved.address != saved.registered)
 }
@@ -73,7 +82,7 @@ fn given(dir: &Path, address: Option<WebPushAddress>) -> Result<bool> {
     let _alone = alone();
     let mut saved = load(dir);
     saved.registered = address;
-    files::write_json(dir, ADDRESS_FILE, &saved)?;
+    save(dir, &saved)?;
     Ok(saved.address != saved.registered)
 }
 
@@ -147,6 +156,14 @@ mod tests {
         // Another came while the network answered.
         assert!(keep(&dir, address("three")).unwrap());
         assert!(given(&dir, address("two")).unwrap());
-        std::fs::remove_dir_all(dir).unwrap();
+        // A save that fails leaves the old file.
+        let taken = dir.join(format!("{ADDRESS_FILE}.{}.tmp", std::process::id()));
+        std::fs::create_dir(taken).unwrap();
+        assert!(keep(&dir, address("four")).is_err());
+        assert_eq!(push_address(&dir), address("three"));
+        // The network answers when the account is gone.
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(given(&dir, address("three")).is_err());
+        assert!(!dir.exists());
     }
 }

@@ -144,6 +144,14 @@ impl Live {
 impl Accounts {
     /// Tells a chat that this account types, or stopped.
     pub async fn chat_action(&self, id: &str, chat_id: &str, typing: bool) -> Result<(), String> {
+        let telling = self.type_now(id, chat_id, typing);
+        self.ghosts
+            .during(id, chat_id, telling)
+            .await
+            .unwrap_or(Ok(()))
+    }
+
+    async fn type_now(&self, id: &str, chat_id: &str, typing: bool) -> Result<(), String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
         let told = live.client()?.tell_typing(chat, typing).await;

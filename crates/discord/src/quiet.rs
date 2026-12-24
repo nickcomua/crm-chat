@@ -6,7 +6,7 @@
 //! are changed as the web client does: `PATCH /users/@me/guilds/settings`
 //! for servers and their channels, `/users/@me/guilds/@me/settings` for DMs.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crm_chat_core::NoticeLevel;
 use http::Method;
@@ -71,6 +71,17 @@ pub struct Quiet {
     channels: HashMap<String, Rule>,
     /// What a server's owner set for those who set nothing.
     usual: HashMap<String, NoticeLevel>,
+    /// The servers whose mentions of everyone, and of roles, do not count.
+    no_everyone: HashSet<String>,
+    no_roles: HashSet<String>,
+}
+
+fn put(set: &mut HashSet<String>, server: &str, there: bool) {
+    if there {
+        set.insert(server.to_owned());
+    } else {
+        set.remove(server);
+    }
 }
 
 fn now() -> i64 {
@@ -84,6 +95,8 @@ impl Quiet {
             let config = entry.mute_config.as_ref();
             let rule = Rule::of(entry.muted, config, entry.message_notifications);
             self.servers.insert(server.clone(), rule);
+            put(&mut self.no_everyone, server, entry.suppress_everyone);
+            put(&mut self.no_roles, server, entry.suppress_roles);
         }
         for channel in &entry.channel_overrides {
             let config = channel.mute_config.as_ref();
@@ -98,6 +111,14 @@ impl Quiet {
             _ => NoticeLevel::All,
         };
         self.usual.insert(server.to_owned(), level);
+    }
+
+    pub fn everyone_off(&self, server: &str) -> bool {
+        self.no_everyone.contains(server)
+    }
+
+    pub fn roles_off(&self, server: &str) -> bool {
+        self.no_roles.contains(server)
     }
 
     pub fn server_muted(&self, server: &str) -> bool {

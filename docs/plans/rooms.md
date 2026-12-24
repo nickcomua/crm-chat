@@ -17,6 +17,8 @@ are plain words any network can fill (`crates/core/src/rooms.rs`).
 | `related` | `Related` | groups shared with someone, channels like this one (a note about someone is `PersonNotes`, `personNotes`, on any network that keeps them) |
 | `newChannel` | `Joining::makes_channels` | make a channel |
 | `orderPins` | `PinChats::orders` | put pinned chats in another order |
+| `runForums` | `RunForums` | make a forum (Discord: a server), its topics and the groups they stand in, rename those groups, delete them; taking the forum down is `GroupAdmin::delete_group`, renaming a topic `Forums::edit_topic` |
+| `changeLinks` | `InviteLinks::changes_links` | a link is changed after it was made; Discord's are not |
 | `manageTopics` | `Forums::manages` | rename, close, pin and mute topics, and their icons |
 
 Told without being asked: `LiveEvent::Headcount` (how many are online),

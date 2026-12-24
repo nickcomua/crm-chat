@@ -413,20 +413,20 @@ with `String` errors changed to `Error`.
 
 ### Any emoji as a reaction: proven and assumed
 
-No live run has tried an emoji beyond the ones apps offer first: the
-scenarios react with 👍, ❤️ and 🔥 only. "A reacts with an emoji that is not
-among the usual ones" (`scenarios/reactions.feature`, needs `anyReaction`)
-does, with 🦔; it has not run live yet. Until it has, a "yes" below is what the
-client can send, not what the network was seen to take.
+Most scenarios react with 👍, ❤️ and 🔥 only. "A reacts with an emoji that is
+not among the usual ones" (`scenarios/reactions.feature`, needs
+`anyReaction`) does, with 🦔. It ran live on Signal, WhatsApp and Messenger on
+2026-12-23 and on Discord on 2026-12-24, once each, and B saw the reaction. Where it has not run, a "yes"
+below is what the client can send, not what the network was seen to take.
 
 | Network | `anyReaction` | Why | State |
 |---|---|---|---|
 | Telegram | no | TDLib says for each message which reactions it takes (`getMessageAvailableReactions`), and the menu lists them all | proven |
 | Slack | yes | a reaction is a name from Slack's own list (`crates/slack/src/emoji.tsv`), which has all 1903 emoji of the page's panel (compared 2026-12-23) | from Slack's list, not tried live |
-| WhatsApp | yes | the message carries the emoji as text; only 👍 sent live | assumed |
-| Discord | yes | the emoji is in the request's address, as Discord's API has it; only 👍 sent live | assumed |
-| Messenger | yes | the encrypted message carries the emoji as text; only 👍 sent live | assumed |
-| Signal | yes | the message carries the emoji as text; no live reaction on record | assumed |
+| WhatsApp | yes | the message carries the emoji as text; 🦔 went from A to B live on 2026-12-23 | proven |
+| Discord | yes | the emoji is in the request's address, as Discord's API has it; 🦔 went from A to B live in a direct chat on 2026-12-24, not tried in a server | proven there |
+| Messenger | yes | the encrypted message carries the emoji as text; 🦔 went from A to B live in an encrypted chat on 2026-12-23 | proven there |
+| Signal | yes | the message carries the emoji as text; 🦔 went from A to B live on 2026-12-23 | proven |
 | Instagram | yes | the call carries the emoji as text, and Instagram may answer that it does not accept it; no live reaction on record | assumed |
 | Google Messages | no | the client has a number for "any other emoji" (8) and sends it, so "no" may be too little | assumed |
 | Google Chat, LinkedIn, X | no | the call carries the emoji as text, so "no" may be too little | assumed |
@@ -434,6 +434,35 @@ client can send, not what the network was seen to take.
 
 A wrong "no" hides emoji a person could send; a wrong "yes" ends in an error
 as the reaction is given.
+
+A message can take fewer than its network: then its `MessageActions` has
+`only_listed_reactions`, and the menu offers its `reactions` and no others. A
+missing value means the old rule. WhatsApp's channels use it. Their facts say
+`all`, `basic` (the usual six), `none` or `blocklist`. We know these four from
+public libraries, not from a live answer. For `blocklist` and for a value not
+known the menu offers every emoji, and the server's answer decides.
+
+A reaction under a channel's post is shown as given only after the server
+took it. When no answer comes, the server's list of the account's own
+reactions is read. This is here because on 2026-12-24 a 🦔 was sent live
+without an error and the channel's maker did not see it. The change has not
+run live.
+
+### Late writes and a removed account
+
+What ends after its account was removed, or after a new login moved in,
+changes no file and does not bring the folder back: files are written through
+`crates/network/src/whole.rs`, and folders in an account are made with its
+`make_inside`. Telegram, WhatsApp, Instagram, Messenger, TikTok,
+Google Chat, Google Messages, `account-kit` and `web-session` each have a
+test that was seen to fail without this; Discord is not covered here. These
+places have the same guard, no own test:
+
+- Telegram: `backfill.rs`, `kept.rs`, the upload copy in `linked.rs`, and
+  the shown messages and the record of edits and deletions in `history.rs`.
+- Instagram: `keep_page` after `retire`, and the calls of `retire_client`.
+- Uploads and link media in Instagram, uploads in Messenger, WhatsApp and
+  `account-kit`.
 
 ### Peer
 
@@ -943,6 +972,16 @@ mock's app gave WebKitWebDriver no session within 300 s, first now and then,
 later every time. The same features as WhatsApp ran on the desktop shell that
 evening (dddceeaa, 147 scenarios, a shorter work folder) without it. If it
 comes back, look first at the processes under the waiting WebKitWebDriver.
+
+It came back on 2026-12-23, and now it is explained. Only WebKitWebDriver was
+left: the app had ended with code 0 one or two seconds after its start, and
+the driver waits for it for ever. Apps of earlier runs in the same work folder
+were still running. There is one app per data folder (`desktop/src/bus.rs`):
+the second start shows the first one's window and ends. So a run that was
+stopped halfway leaves an app behind, and the next run in that folder gets no
+session. Look for such apps with `busctl --user list | grep crmchat`; the
+folder is `XDG_DATA_HOME` in the process's environment. End your own, or use
+another `CRM_CHAT_UI_WORK`.
 
 No port is opened, and the page needs no test flag for it. What this tests is
 the page in that browser's engine, size and input. What it does not test is

@@ -136,6 +136,8 @@ pub(crate) fn topic_info_of(info: &types::ForumTopicInfo) -> TopicInfo {
         closed: info.is_closed,
         hidden: info.is_hidden,
         posts: false,
+        voice: false,
+        group: String::new(),
     }
 }
 
@@ -146,6 +148,8 @@ pub(crate) fn topic_state_of(update: &types::UpdateForumTopic) -> TopicState {
         read_inbox: update.last_read_inbox_message_id.to_string(),
         mentions: update.unread_mention_count.max(0),
         muted: update.notification_settings.mute_for > 0,
+        unread: None,
+        unread_at_least: false,
     }
 }
 
@@ -346,12 +350,14 @@ fn topic_from_td(topic: types::ForumTopic) -> ForumTopic {
         info: topic_info_of(&topic.info),
         pinned: topic.is_pinned,
         unread: topic.unread_count.max(0),
+        unread_at_least: false,
         mentions: topic.unread_mention_count.max(0),
         order: topic.order.to_string(),
         last: topic
             .last_message
             .map(message_from_td)
             .map(|message| without_root_reply(message, thread)),
+        read_inbox: topic.last_read_inbox_message_id.to_string(),
         read_outbox: topic.last_read_outbox_message_id.to_string(),
         draft: topic.draft_message.map(draft_text).unwrap_or_default(),
         muted: topic.notification_settings.mute_for > 0,
@@ -927,7 +933,8 @@ mod tests {
             serde_json::json!({
                 "id": 4, "name": "Plans", "color": 7_322_096, "emoji": "5312536423851630001",
                 "closed": true, "pinned": true, "unread": 3, "mentions": 1,
-                "order": "9000000000000000001", "readOutbox": "5242880", "muted": false
+                "order": "9000000000000000001", "readInbox": "0",
+                "readOutbox": "5242880", "muted": false
             })
         );
     }
@@ -1044,6 +1051,8 @@ mod tests {
                 closed: false,
                 hidden: false,
                 posts: false,
+                voice: false,
+                group: String::new(),
             }),
             state: None,
         };
@@ -1061,6 +1070,8 @@ mod tests {
                 read_inbox: "5242880".into(),
                 mentions: 0,
                 muted: true,
+                unread: None,
+                unread_at_least: false,
             }),
         };
         assert_eq!(

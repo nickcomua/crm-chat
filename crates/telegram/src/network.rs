@@ -470,7 +470,12 @@ impl Network for Telegram {
         true
     }
 
+    fn ghosts(&self) -> Option<&crm_chat_network::Ghosts> {
+        Some(self.client.ghosts())
+    }
+
     async fn set_ghost(&self, id: &str, on: bool) -> Result<()> {
+        self.ghost_rules(id, Arc::new(move |_| on));
         {
             let mut ghost = self.ghost.lock().expect("ghost");
             if on {

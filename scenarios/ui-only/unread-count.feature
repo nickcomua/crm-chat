@@ -1,0 +1,47 @@
+Feature: Unread messages the network does not count to the end
+  Discord says of a server's channels only that something is unread, and of a
+  chat with very many nobody counts them all. The row says so, and gives no
+  number that would be too low.
+
+  Background:
+    Given A has a chat with B
+    And A is online
+
+  Scenario: A count that stops says that there are more
+    Given A has the chat with B open
+    And B sends "read before"
+    When A goes back to the chats
+    And the network counts what is unread in the chat with B no further than 3
+    And B sends 3 numbered messages "new"
+    Then the chat with B shows 3 unread
+    When B sends "one more"
+    Then the row of the chat with B says "3+ unread"
+    When A has the chat with B open
+    Then the unread messages are marked above "new 1", at the end
+
+  Scenario: Unread messages nobody counted have a mark and no number
+    Given A has the chat with B open
+    And B sends "read before"
+    When A goes back to the chats
+    And the network counts what is unread in the chat with B no further than 0
+    And B sends 2 numbered messages "new"
+    Then the row of the chat with B says "Unread", without a number
+    When A has the chat with B open
+    Then the unread messages are marked above "new 1", at the end
+
+  @needs:forums
+  Scenario: A topic opens at its first unread message, after a restart
+    Given A and B are in the forum "Test forum"
+    When A opens the forum "Test forum"
+    And A opens the topic "Test topic"
+    And B sends "read before" in the topic "Test topic" of the forum "Test forum"
+    Then A sees "read before" in the open thread
+    When A goes back
+    And the network counts what is unread in the group "Test forum" no further than 0
+    And B sends "first here" in the topic "Test topic" of the forum "Test forum"
+    And B sends "second here" in the topic "Test topic" of the forum "Test forum"
+    And A restarts the app
+    And A opens the forum "Test forum"
+    Then the topic "Test topic" in the list says "Unread", without a number
+    When A opens the topic "Test topic"
+    Then the unread messages are marked above "first here", at the end

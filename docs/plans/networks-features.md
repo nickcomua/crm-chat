@@ -37,18 +37,20 @@ only the next login shows. Every "yes" in its rows is *unverified* until then
 | Discord | posts | no: Discord has none |
 | Discord | typing, edit, delete, forward, polls | yes (were there) |
 | Discord | presence | yes, checked live both ways; an account goes offline at once only after a normal close of the connection |
-| Signal | deleteChat | later: a linked device deletes through a sync message (DeleteForMe), not built yet |
-| Signal | archive, mute, pinChats, markUnread | later: kept in Signal's storage service, which presage does not write yet |
-| Signal | requests | later: message requests need the profile-sharing state presage does not expose |
-| Signal | groupAdmin | later: group changes (create, leave) need presage's group-change sending |
-| Signal | people | yes, partly: who someone is and finding them among the phone's contacts (by name or number), their chat. Finding a number not in the contacts (contact discovery) and blocking: later |
-| Signal | matchContacts | later: Signal's contact discovery (CDSI) is not wired |
-| Signal | profilePhotos | yes: the profile picture (one; Signal keeps no older ones) |
-| Signal | stories | later: presage keeps received stories, but showing them needs care that no viewed receipt is ever sent |
+| Signal | (live runs) | on 2026-12-23, two test accounts that were linked before: what is "live" below passed on the real network. Linking a new device was not repeated; the QR code and its change every 45 seconds are live |
+| Signal | deleteChat | live (2026-12-24): for A only (`DeleteForMe`); B keeps the chat |
+| Signal | archive, mute, pinChats, markUnread, folders, personNotes | live, in Signal's storage service. A group made seconds before is shown muted at once and stays so over a restart; the change waits and is written to the account when the phone has made its record of the group. That later write is not seen live: the phone made no such record while the tests ran, probably for the same reason as the profile key under "people" |
+| Signal | requests | live: accepting, when the two test accounts first met. Refusing one was not tried live |
+| Signal | groupAdmin | live: make, rename, leave (an only admin names another first), description, picture, admins and members, removing, one invite link that can ask first, only admins write, folders with groups. A group's name has 32 characters at most |
+| Signal | people | live: who someone is, their "about", name and picture, read again when looked at; shared groups. Finding a number not in the contacts: no, the library has no such lookup here. Blocking: live (2026-12-24), blocking, unblocking and the list of the blocked. An hour after a block Signal gave this device no credential for the account any more, and no group could be made (seen live). By the public sources the phone makes a new profile key at a block, and only the current one gets a credential. Signal's Android app shares it when it is opened, or in the background at most once in 6 hours (not seen live) |
+| Signal | matchContacts | the contacts the phone shared; Signal's contact discovery (CDSI) is not wired. Not tried live: neither test account is in the other phone's contacts |
+| Signal | profilePhotos, ownPhotos, ownBio, own name | live, both ways (one picture; Signal keeps no older ones) |
+| Signal | stories | seeing, answering and reacting are written, not tried live; posting one: no, the library cannot |
+| Signal | stickers | sending one by its pack's link and receiving it: live. Adding and removing a pack is written, not tried live |
 | Signal | posts | no: Signal has none |
-| Signal | typing, edit, delete | yes (were there) |
+| Signal | typing, edit, delete, receipts, ghost mode, view once, pinned messages, contacts, formatting, mentions | live |
 | Signal | presence | no: Signal shows none |
-| Signal | forward, polls | later: the kit has no forward or polls yet |
+| Signal | forward, polls, albums, files up to 70 MB both ways, GIF, voice, timers | live; also a link's card and a sticker of a pack that was not added. Upload progress: no, the library does not tell |
 | TikTok | deleteChat, mute, pinChats, markUnread, archive | later: TikTok's IM commands for these are unknown here and cannot be tried (no live runs on TikTok) |
 | TikTok | requests | later: TikTok's message-request inbox (`inbox_type`) is not listed yet |
 | TikTok | groupAdmin | yes (was there), *unverified* |
@@ -129,9 +131,9 @@ only the next login shows. Every "yes" in its rows is *unverified* until then
 | X | typing, delete | yes (were there) |
 | X | edit | no: X DMs edit only in X Premium |
 
-Kit networks (Google Messages, Google Chat, Slack, LinkedIn, X, Signal): the
-account kit has no forward, polls or presence yet, so none of them can offer
-those until the kit does.
+The account kit (Google Messages, Google Chat, Slack, LinkedIn, X, Signal) has
+forwarding and polls now, and Signal uses both. It has no presence, so none of
+them can offer that until the kit does.
 
 ## The mock, in the wide form
 
@@ -179,7 +181,7 @@ call whose shape itself comes from no client's own code here.
 | Telegram | yes (`getUserFullInfo`) | yes (the full info's description) | yes: `setBio`, one line, `bio_length_max` characters (70, 140 with Premium). TDLib sends no text its stored copy already has, so a change first brings that copy up to date, and is read again after |
 | WhatsApp | yes: the text status (emoji and words, `WAWebMexFetchTextStatusListJobQuery`), else the older "about", kept a minute | yes: the group's description | yes: the text status, one line of 139 characters (the length is from memory, *unverified*: the app refuses a longer one itself). Removing it takes the text status away; an older "about" set before may then show again. The app sets the text status because phones no longer read the older one's update |
 | Discord | live (2026-12-22): the profile popout's "About me", kept a minute | no: a group DM has none; a server's description is not shown yet | live (2026-12-22): `PATCH /users/@me/profile`, any lines (one line tried live), 190 characters as the web client's form has it (the app refuses a longer one itself; Discord was not sent one) |
-| Signal | yes: the profile's emoji and "about", which presage asks for at most once a day, so a change can take a day to show | yes: the group's description | yes: one line of 140 characters (from memory, *unverified*); the name, picture and emoji stay |
+| Signal | yes: the profile's emoji and "about", asked again when looked at; live both ways (2026-12-23) | yes: the group's description | yes: one line of 140 characters (from memory, *unverified*); the name, picture and emoji stay |
 | Instagram | yes: the profile page's own query (`PolarisProfilePageContentQuery`), kept five minutes; the hover card has no bio. Live (2026-12-22) it answered for both spare accounts, whose bios are empty; one with words in it is *unverified* | no: Instagram's groups have none | no: the call that changes it is in no part of the web client seen here, and a guessed one on an account is not worth its risk |
 | Slack | yes: the "title" (what someone does), its marks as words | yes: a channel's purpose and topic | yes: `users.profile.set` with `title`, one line; Slack documents no length. Needs the scope `users.profile:write`, which `web/src/slackManifest.json` now asks for: a login made before says `missing_scope` until the Slack app is updated and logged in again |
 | X | yes, its links written out | no: X's groups have none | yes, *unverified*: `account/update_profile` with `description`, 160 characters, any lines |
@@ -489,9 +491,11 @@ captcha and no refused login. What the live runs found in the app, all mended:
 - Discord finds a new message late, by half a minute or more, and refuses
   searches that come too often.
 
-Not tried, as the test accounts share no server and none is to be made: a
-server's rules, moderation, invites, nicknames, emoji and threads. No scenario
-covers bots' buttons and commands, message requests or server events.
+Not tried yet: a server's rules, moderation, invites, nicknames, emoji and threads. The owner has
+since allowed a server made through the app itself:
+`scenarios/run-forums.feature` and `scenarios/live-only/run-forums.feature`
+try them there, in one server the run makes and deletes. No scenario covers
+bots' buttons and commands, message requests or server events.
 
 Later that day the 41 scenarios that the new features made possible were
 started in blocks. No security check. What failed was mended and run again,
