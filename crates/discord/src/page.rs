@@ -3870,7 +3870,7 @@ impl Accounts {
     }
 
     /// The channel of a group DM of the account's.
-    pub(super) async fn group_channel(
+    async fn group_channel(
         &self,
         rt: &Arc<AccountRuntime>,
         id: &str,
