@@ -750,6 +750,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Remove from group | Видалити з групи |
 | People to add | Кого додати |
 | Send an invite | Надіслати запрошення |
+| Name *(chat)* | Назва |
 | Public address (empty: private) | Публічна адреса (порожньо: приватний чат) |
 | Slow mode: between two messages of one | Повільний режим: час між двома повідомленнями однієї людини |
 | the lasting link | постійне посилання |

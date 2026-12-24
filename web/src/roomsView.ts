@@ -525,7 +525,7 @@ const editView = (
 ): ReadonlyArray<Child> => {
   const rule = editRule(model, panel.chatId)
   return [
-    text(panel, 'title', t('Name'), h, { off: rule?.title !== true }),
+    text(panel, 'title', t('Name##chat'), h, { off: rule?.title !== true }),
     rule?.description === true
       ? longText(panel, 'description', t('Description'), h)
       : null,
