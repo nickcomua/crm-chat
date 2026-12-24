@@ -83,9 +83,9 @@ pub async fn set(hub: &dyn Hub, told: Told) -> Result<()> {
     let setting = SETTING.lock().await;
     let path = hub.ghost()?;
     let rules = told.rules.clone();
-    aside(move || keep(&path, &rules)).await?;
-    let rules = told.rules.clone();
-    let rules: GhostRules = Arc::new(move |chat| rules.hold(chat));
+    // Not kept is no reason to go on telling: the switch is on in the page.
+    let kept = aside(move || keep(&path, &rules)).await;
+    let rules = told.rules.clone().shared();
     // One that is not open now is told when the page starts with it.
     for At {
         network, account, ..
@@ -105,7 +105,7 @@ pub async fn set(hub: &dyn Hub, told: Told) -> Result<()> {
             let _ = network.stay_hidden(account, told.rules.everywhere).await;
         }
     }
-    Ok(())
+    kept
 }
 
 /// Written whole or not at all: a half-written file would hide everything.
