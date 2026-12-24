@@ -58,6 +58,7 @@ import type { Poll } from './poll'
 import { pollView } from './pollView'
 import { customEmojiView, emojiText, richText } from './richText'
 import { withLinks } from './textLinks'
+import { WatchThread } from './threadWatch'
 import { commentsBar } from './topicsView'
 import { unseenButtons, unseenIds } from './unseen'
 import type { Shown } from './unseenSchema'
@@ -1362,9 +1363,11 @@ export const threadView = (
       view: virtualList =>
         virtualList
           .viewport(
-            h.div.class(
-              `${scrollClass} flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-3 md:px-4`,
-            ),
+            h.div
+              .class(
+                `${scrollClass} flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-3 md:px-4`,
+              )
+              .onMount(WatchThread({ first: rows[0]?.key ?? '' })),
           )
           .children(
             virtualList
