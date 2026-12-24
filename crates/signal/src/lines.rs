@@ -111,6 +111,19 @@ pub struct Seen {
     pub version: u32,
     title: String,
     members: BTreeSet<Uuid>,
+    /// `None` where an older build kept this: nothing is told of it then.
+    #[serde(default)]
+    more: Option<More>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct More {
+    admins: BTreeSet<Uuid>,
+    /// In seconds; 0: none.
+    timer: u32,
+    description: String,
+    /// The picture's path; "": none.
+    picture: String,
 }
 
 impl From<&Group> for Seen {
@@ -119,6 +132,20 @@ impl From<&Group> for Seen {
             version: group.revision,
             title: group.title.clone(),
             members: group.members.iter().map(|one| one.aci.into()).collect(),
+            more: Some(More {
+                admins: group
+                    .members
+                    .iter()
+                    .filter(|one| one.role == Role::Administrator)
+                    .map(|one| one.aci.into())
+                    .collect(),
+                timer: group
+                    .disappearing_messages_timer
+                    .as_ref()
+                    .map_or(0, |timer| timer.duration),
+                description: group.description.clone().unwrap_or_default(),
+                picture: group.avatar.clone(),
+            }),
         }
     }
 }
@@ -126,8 +153,8 @@ impl From<&Group> for Seen {
 impl Seen {
     /// What `who` did to make `now` of this. Nothing when more than one
     /// change lies between: others may have made the rest.
-    pub fn until(&self, now: &Seen, who: Uuid) -> Vec<ServiceEvent> {
-        if now.version != self.version + 1 {
+    pub fn until(&self, now: &Seen, who: Uuid, name: &dyn Fn(Uuid) -> String) -> Vec<ServiceEvent> {
+        if !self.just_before(now) {
             return Vec::new();
         }
         let of = |some: &BTreeSet<Uuid>, others: &BTreeSet<Uuid>| {
@@ -159,8 +186,96 @@ impl Seen {
                 title: now.title.clone(),
             });
         }
+        if let (Some(before), Some(after)) = (&self.more, &now.more) {
+            // In the group before and after: who came or left is told above.
+            for one in self.members.intersection(&now.members) {
+                match (before.admins.contains(one), after.admins.contains(one)) {
+                    (false, true) => events.push(ranked(&name(*one), true)),
+                    (true, false) => events.push(ranked(&name(*one), false)),
+                    _ => {}
+                }
+            }
+            if before.timer != after.timer {
+                events.push(timed(after.timer));
+            }
+            if before.description != after.description {
+                events.push(described(!after.description.is_empty()));
+            }
+            if before.picture != after.picture {
+                events.push(pictured(&after.picture));
+            }
+        }
         events
     }
+
+    /// Whether one change made `now` of this.
+    pub fn just_before(&self, now: &Seen) -> bool {
+        now.version == self.version + 1
+    }
+}
+
+/// The line for how `me` came into the group, where `version` is the one that
+/// did it and `who` told of it. Whoever makes a version is the one to tell.
+pub fn let_in(group: &Group, version: u32, who: Uuid, me: Uuid) -> Option<ServiceEvent> {
+    let new = group
+        .members
+        .iter()
+        .filter(|one| one.joined_at_revision == version)
+        .map(|one| Uuid::from(one.aci))
+        .collect::<BTreeSet<_>>();
+    if !new.contains(&me) {
+        return None;
+    }
+    if who == me || new.contains(&who) {
+        return (who == me).then_some(ServiceEvent::Joined);
+    }
+    let who = new.into_iter().map(|one| Sender {
+        id: one.to_string(),
+        name: String::new(),
+    });
+    Some(ServiceEvent::Added { who: who.collect() })
+}
+
+fn did(text: &str) -> ServiceEvent {
+    ServiceEvent::Did {
+        text: text.to_owned(),
+    }
+}
+
+fn ranked(name: &str, admin: bool) -> ServiceEvent {
+    did(&if admin {
+        format!("made {name} an admin")
+    } else {
+        format!("made {name} no longer an admin")
+    })
+}
+
+fn timed(seconds: u32) -> ServiceEvent {
+    ServiceEvent::Timer {
+        seconds: i32::try_from(seconds).unwrap_or(i32::MAX),
+    }
+}
+
+fn described(some: bool) -> ServiceEvent {
+    let what = if some { "changed" } else { "removed" };
+    did(&format!("{what} the group's description"))
+}
+
+fn pictured(path: &str) -> ServiceEvent {
+    if path.is_empty() {
+        ServiceEvent::PhotoRemoved
+    } else {
+        ServiceEvent::PhotoChanged
+    }
+}
+
+/// Only admins write from now on, or everyone again.
+pub fn silenced(only_admins: bool) -> ServiceEvent {
+    did(if only_admins {
+        "let only admins write"
+    } else {
+        "let everyone write"
+    })
 }
 
 /// What a group's [`Seen`] is kept under.
@@ -234,9 +349,6 @@ fn events(changes: &GroupChanges, name: &dyn Fn(Uuid) -> String) -> Vec<ServiceE
         id: who.to_string(),
         name: String::new(),
     };
-    let did = |text: &str| ServiceEvent::Did {
-        text: text.to_owned(),
-    };
     let (mut added, mut removed, mut events) = (Vec::new(), Vec::new(), Vec::new());
     for change in &changes.changes {
         match change {
@@ -279,30 +391,20 @@ fn events(changes: &GroupChanges, name: &dyn Fn(Uuid) -> String) -> Vec<ServiceE
             }
             GroupChange::ModifyMemberRole { aci, role } => {
                 let who = name((*aci).into());
-                events.push(did(&match role {
-                    Role::Administrator => format!("made {who} an admin"),
-                    _ => format!("made {who} no longer an admin"),
-                }));
+                events.push(ranked(&who, *role == Role::Administrator));
             }
             GroupChange::Title(title) => events.push(ServiceEvent::Renamed {
                 title: title.clone(),
             }),
-            GroupChange::Avatar(path) if path.is_empty() => {
-                events.push(ServiceEvent::PhotoRemoved);
+            GroupChange::Avatar(path) => events.push(pictured(path)),
+            GroupChange::Timer(timer) => {
+                events.push(timed(timer.as_ref().map_or(0, |timer| timer.duration)));
             }
-            GroupChange::Avatar(_) => events.push(ServiceEvent::PhotoChanged),
-            GroupChange::Timer(timer) => events.push(ServiceEvent::Timer {
-                seconds: timer
-                    .as_ref()
-                    .map_or(0, |timer| i32::try_from(timer.duration).unwrap_or(i32::MAX)),
-            }),
             GroupChange::Description(text) => {
                 let some = text.as_ref().is_some_and(|text| !text.is_empty());
-                let what = if some { "changed" } else { "removed" };
-                events.push(did(&format!("{what} the group's description")));
+                events.push(described(some));
             }
-            GroupChange::AnnouncementOnly(true) => events.push(did("let only admins write")),
-            GroupChange::AnnouncementOnly(false) => events.push(did("let everyone write")),
+            GroupChange::AnnouncementOnly(on) => events.push(silenced(*on)),
             GroupChange::AttributeAccess(who) => {
                 let who = allowed(*who);
                 events.push(did(&format!("let {who} change what the group is called")));
@@ -389,7 +491,9 @@ mod tests {
             version,
             title: title.into(),
             members: members.iter().copied().collect(),
+            more: None,
         };
+        let name = |who| if who == BOB { "Bob" } else { "Ann" }.to_owned();
         let both = seen(3, "Team", &[ANN, BOB]);
         let alone = seen(4, "Team", &[ANN]);
         let bob = || {
@@ -398,23 +502,77 @@ mod tests {
                 name: String::new(),
             }]
         };
-        assert_eq!(both.until(&alone, BOB), [ServiceEvent::Left]);
+        assert_eq!(both.until(&alone, BOB, &name), [ServiceEvent::Left]);
         assert_eq!(
-            both.until(&alone, ANN),
+            both.until(&alone, ANN, &name),
             [ServiceEvent::Removed { who: bob() }]
         );
         let again = seen(5, "Crew", &[ANN, BOB]);
         let title = "Crew".to_owned();
         assert_eq!(
-            alone.until(&again, ANN),
+            alone.until(&again, ANN, &name),
             [
                 ServiceEvent::Added { who: bob() },
                 ServiceEvent::Renamed { title }
             ]
         );
-        assert_eq!(alone.until(&again, BOB)[0], ServiceEvent::Joined);
-        assert!(both.until(&again, ANN).is_empty(), "two changes");
-        assert!(again.until(&again, ANN).is_empty());
+        assert_eq!(alone.until(&again, BOB, &name)[0], ServiceEvent::Joined);
+        assert!(both.until(&again, ANN, &name).is_empty(), "two changes");
+        assert!(again.until(&again, ANN, &name).is_empty());
+    }
+
+    #[test]
+    fn what_else_is_new_in_a_version_is_told_too() {
+        let name = |who| if who == BOB { "Bob" } else { "Ann" }.to_owned();
+        let seen = |version, more: Option<More>| Seen {
+            version,
+            title: "Team".into(),
+            members: [ANN, BOB].into(),
+            more,
+        };
+        let plain = More {
+            admins: [ANN].into(),
+            ..More::default()
+        };
+        let told = |before: &More, after: &More| {
+            let before = seen(3, Some(before.clone()));
+            before.until(&seen(4, Some(after.clone())), ANN, &name)
+        };
+        let made = More {
+            admins: [ANN, BOB].into(),
+            ..plain.clone()
+        };
+        assert_eq!(told(&plain, &made), [did("made Bob an admin")]);
+        assert_eq!(told(&made, &plain), [did("made Bob no longer an admin")]);
+        let timer = More {
+            timer: 86_400,
+            ..plain.clone()
+        };
+        assert_eq!(
+            told(&plain, &timer),
+            [ServiceEvent::Timer { seconds: 86_400 }]
+        );
+        assert_eq!(told(&timer, &plain), [ServiceEvent::Timer { seconds: 0 }]);
+        let text = More {
+            description: "Where we meet".into(),
+            ..plain.clone()
+        };
+        assert_eq!(
+            told(&plain, &text),
+            [did("changed the group's description")]
+        );
+        let picture = More {
+            picture: "groups/x".into(),
+            ..plain.clone()
+        };
+        assert_eq!(told(&plain, &picture), [ServiceEvent::PhotoChanged]);
+        assert_eq!(told(&picture, &plain), [ServiceEvent::PhotoRemoved]);
+        assert!(told(&plain, &plain).is_empty());
+
+        // As an older build kept it.
+        let older = format!(r#"{{"version":3,"title":"Team","members":["{ANN}","{BOB}"]}}"#);
+        let older: Seen = serde_json::from_str(&older).expect("read");
+        assert!(older.until(&seen(4, Some(made)), ANN, &name).is_empty());
     }
 
     #[test]
