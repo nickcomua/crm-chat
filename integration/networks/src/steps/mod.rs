@@ -1981,7 +1981,7 @@ fn table() -> Vec<Binding> {
         bind!("A has the forum {text} made in the app", run_forums::made),
         bind!("A makes the topic {text} for messages in the forum {text}", run_forums::makes, TopicKind::Text),
         bind!("A makes the topic {text} for posts in the forum {text}", run_forums::makes, TopicKind::Posts),
-        bind!("A deletes the topic {text} of the forum {text}", run_forums::deletes),
+        bind!("A deletes the topic {text} in the forum {text}", run_forums::deletes),
         bind!("the forum {text} has no topic {text}", run_forums::has_no),
         bind!("A makes the group of topics {text} in the forum {text}", run_forums::makes_group),
         bind!("A deletes the group of topics {text} of the forum {text}", run_forums::deletes_group),

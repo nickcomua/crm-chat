@@ -17,7 +17,7 @@ Feature: Forums made and run from the app
     And the forum "Den" has the topic "ideas"
     When A renames the topic "chatter" in the forum "Den" to "evenings"
     Then the forum "Den" has the topic "evenings"
-    When A deletes the topic "evenings" of the forum "Den"
+    When A deletes the topic "evenings" in the forum "Den"
     Then the forum "Den" has no topic "evenings"
 
   @needs:runForums

@@ -56,7 +56,7 @@ export const runForumSteps = [
   ['A makes the topic {text} for messages in the forum {text}', make('text')],
   ['A makes the topic {text} for posts in the forum {text}', make('posts')],
   [
-    'A deletes the topic {text} of the forum {text}',
+    'A deletes the topic {text} in the forum {text}',
     async (w, a) => {
       await press(await topicNamed(w, a.text(1), a.text(0)), 'Delete topic')
       const dialog = await settled(w, 'Delete topic')
