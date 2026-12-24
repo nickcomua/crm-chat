@@ -2013,6 +2013,7 @@ fn table() -> Vec<Binding> {
         live!("channels like that channel are named", live_rooms::similar_named),
         live!("A gives the newest post of the channel {text} the reaction {text}", live_rooms::reacts_to_post),
         live!("the newest post of the channel {text} has the reaction {text} for A and B", live_rooms::post_has_reaction),
+        live!("A has the group {text} of its own that B was never in", rooms::without_b),
         live!("the group {text} says how many are online, B among them", live_rooms::says_online),
         live!("B reads {text} in the profile of the group {text}", live_rooms::b_reads_description),
         live!("A lets B write nothing in the group {text}", live_rooms::silences),

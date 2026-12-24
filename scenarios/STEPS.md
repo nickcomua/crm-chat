@@ -769,6 +769,7 @@ has on its page: such a scenario runs only while the mock poses as it.
 | `A looks at the public channel {text}` / `that channel has the badge {text}` / `channels like that channel are named` | `Joining::open_link`; `ChatProfile::badge`; `Related::similar_channels`. A does not join |
 | `A gives the newest post of the channel {text} the reaction {text}` | `react` to the newest post in the channel A joined |
 | `the newest post of the channel {text} has the reaction {text} for A and B` | the newest post's `reactions` in A's and B's account, with a count |
+| `A has the group {text} of its own that B was never in` | `Joining::create_chat` with nobody else in it; taken down at the run's end |
 | `the group {text} says how many are online, B among them` | `Profiles::count_online` for the time of the check; `ChatProfile::online` is the number of members who are online, and a `LiveEvent::Headcount` said the same |
 | `B reads {text} in the profile of the group {text}` | B's `chat_profile` |
 | `A lets B write nothing in the group {text}` / `A bans B from the group {text}` / `A lifts B's ban from the group {text}` | `Moderation::set_role`: `Restricted`, `Banned`, and `Member` as the page sends it |
