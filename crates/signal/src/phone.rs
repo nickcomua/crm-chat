@@ -86,9 +86,31 @@ pub struct Known {
     /// The groups made on this device: they never ask to be let in, also
     /// while the phone does not share them yet, or not as accepted.
     made: BTreeSet<String>,
+    /// What was changed in chats the phone does not share yet: here already,
+    /// and written once their record is there.
+    waiting: Vec<(String, Change)>,
 }
 
 impl Known {
+    /// Keeps the changes that wait in `old`, over what the records say.
+    fn keep_waiting(&mut self, old: &Known) {
+        self.waiting.clone_from(&old.waiting);
+        for (chat, change) in &self.waiting {
+            self.chats.entry(chat.clone()).or_default().change(*change);
+        }
+    }
+
+    /// No longer waits: something newer of the kind was decided.
+    fn forget_waiting(&mut self, chat: &str, change: Change) {
+        self.waiting
+            .retain(|(of, waits)| of != chat || !waits.same_kind(change));
+    }
+
+    /// Whether the phone shares its list, and this chat is not in it yet.
+    fn lacks(&self, chat: &str) -> bool {
+        self.version.is_some() && !self.ids.contains_key(chat)
+    }
+
     /// Lets in the groups made on this device, as `old` had them.
     fn keep_made(&mut self, old: &Known) {
         self.made.clone_from(&old.made);
@@ -189,7 +211,7 @@ fn not_shared() -> Error {
 }
 
 /// A change to what the devices share of a chat.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Change {
     Archived(bool),
     Unread(bool),
@@ -197,6 +219,18 @@ pub enum Change {
     Blocked(bool),
     Accepted,
     Pinned(bool),
+}
+
+impl Change {
+    /// Whether it can wait for the phone to share the chat. Blocking cannot:
+    /// it would look done while the person still gets through.
+    fn waits(self) -> bool {
+        matches!(self, Self::Archived(_) | Self::Unread(_) | Self::Muted(_))
+    }
+
+    fn same_kind(self, other: Self) -> bool {
+        std::mem::discriminant(&self) == std::mem::discriminant(&other)
+    }
 }
 
 /// The fields of a kind of record, by their numbers.
@@ -487,6 +521,7 @@ impl Worker {
         new.version = Some(manifest.read.version);
         let old = known(&self.hub);
         new.keep_made(&old);
+        new.keep_waiting(&old);
         let named = old.nicknames != new.nicknames || old.systems != new.systems;
         keep(&self.hub, &new)?;
         // A person is known by their chat's id.
@@ -527,9 +562,52 @@ impl Worker {
             Change::Pinned(_) => ACCOUNT,
             _ => chat,
         };
-        self.rewrite(of, &|record| changed(record, &thread, change))
-            .await?;
+        let mut before = known(&self.hub);
+        before.forget_waiting(chat, change);
+        keep(&self.hub, &before)?;
+        let written = self
+            .rewrite(of, &|record| changed(record, &thread, change))
+            .await;
+        if let Err(error) = written {
+            // A new chat, whose record the phone makes in its own time.
+            let mut known = known(&self.hub);
+            if !(change.waits() && known.lacks(of)) {
+                return Err(error);
+            }
+            known.waiting.push((chat.to_owned(), change));
+            keep(&self.hub, &known)?;
+        }
         self.note(chat, change)
+    }
+
+    /// Writes the changes that waited for their chat's record.
+    pub(crate) async fn write_waiting(&self) -> Result<()> {
+        let now = known(&self.hub);
+        for (chat, change) in now.waiting.iter().filter(|(chat, _)| !now.lacks(chat)) {
+            // A chat deleted here meanwhile stays as it is on the phone.
+            let Ok(thread) = self.thread(chat) else {
+                continue;
+            };
+            let waits = || {
+                let waiting = known(&self.hub).waiting;
+                waiting.iter().any(|(of, one)| of == chat && one == change)
+            };
+            self.rewrite(chat, &|record| {
+                // Something newer may have been decided meanwhile.
+                if waits() {
+                    changed(record, &thread, *change)
+                } else {
+                    Ok(record.to_vec())
+                }
+            })
+            .await?;
+            if waits() {
+                let mut known = known(&self.hub);
+                known.forget_waiting(chat, *change);
+                keep(&self.hub, &known)?;
+            }
+        }
+        Ok(())
     }
 
     /// Changes one of the shared records, as `make` does with its bytes, and
@@ -588,6 +666,8 @@ impl Worker {
             let Some(version) = vault.write(&manifest, &changes, device).await? else {
                 continue;
             };
+            // Read again: a change may have been noted during the write.
+            let mut known = self::known(&self.hub);
             for (name, change) in names.into_iter().zip(&changes) {
                 let new = hex(&change.id);
                 if let Some(old) = change.old.as_deref().map(hex) {
@@ -858,6 +938,40 @@ mod tests {
         new.keep_made(&known(&worker.hub));
         assert!(!new.chats[&chat_id(&mine)].stranger());
         std::fs::remove_dir_all(&dir).expect("removed");
+    }
+
+    #[test]
+    fn a_change_in_a_chat_not_shared_yet_waits_for_its_record() {
+        let mine = chat_id(&Thread::Group([7; 32]));
+        let mut known = Known {
+            version: Some(1),
+            waiting: vec![(mine.clone(), Change::Muted(9))],
+            ..Known::default()
+        };
+        assert!(known.lacks(&mine));
+        let kept = serde_json::to_string(&known).expect("written");
+        assert_eq!(
+            serde_json::from_str::<Known>(&kept).expect("read").waiting,
+            known.waiting
+        );
+        // The phone's record comes, without it.
+        let record = Record::GroupV2(GroupV2Record {
+            master_key: vec![7; 32],
+            archived: true,
+            ..Default::default()
+        });
+        let mut new = understood(ME, &[(vec![1; 16], bytes(record))]);
+        new.version = Some(2);
+        new.keep_waiting(&known);
+        assert!(!new.lacks(&mine));
+        let shared = &new.chats[&mine];
+        assert_eq!((shared.muted, shared.archived), (9, true));
+
+        known.forget_waiting(&mine, Change::Archived(true));
+        assert_eq!(known.waiting.len(), 1, "of another kind");
+        known.forget_waiting(&mine, Change::Muted(0));
+        assert!(known.waiting.is_empty());
+        assert!(!Change::Blocked(true).waits() && !Known::default().lacks(&mine));
     }
 
     #[test]
