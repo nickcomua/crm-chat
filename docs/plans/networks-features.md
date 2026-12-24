@@ -468,8 +468,8 @@ One full run between the spare accounts, then only the failed scenarios again,
 each after its fix. No security check.
 
 - 77 passed in the full run; every one that failed passed when run again.
-- Not tried: "A forum's topics are their own threads". The accounts share no
-  server with a forum.
+- Not tried that day: "A forum's topics are their own threads" (the next day,
+  below).
 - Discord never says that someone stopped typing: it goes ten seconds after the
   last word of it, as in its own client.
 - Discord changes one's picture only from a session that is connected to its
@@ -491,8 +491,8 @@ captcha and no refused login. What the live runs found in the app, all mended:
 - Discord finds a new message late, by half a minute or more, and refuses
   searches that come too often.
 
-Not tried, as the test accounts share no server and none is to be made: a
-server's rules, moderation, invites, nicknames, emoji and threads. No scenario
+Not tried that day, as the test accounts shared no server: a server's rules,
+moderation, invites, nicknames, emoji and threads (all but the emoji: below). No scenario
 covers bots' buttons and commands, message requests or server events.
 
 Later that day the 41 scenarios that the new features made possible were
@@ -505,6 +505,27 @@ and passed, except:
 
 What stays on the mock only, and why: `other-networks-gaps.md`, "Discord: on
 the mock only".
+
+### Discord's servers, live on 2026-12-24
+
+In one server that the run made through the app (`runForums`), with the spare
+accounts A and B in it, and deleted at the end. No security check. All 16
+scenarios passed: making the server, its channels and categories, an invite
+made, joined by and ended, threads, posts and answers, the first unread
+message, closing a channel to members, slow mode, notification levels, pins,
+the log, search, an event, one's own name there, and an emoji reaction that is
+not among the usual ones (in the DM).
+
+- Discord names the first channels of a new server in the account's language
+  ("загальний"), so no scenario may count on "general".
+- It goes on naming a deleted message as a channel's last one. A channel whose
+  unread message was deleted stayed unread for good; it is now read up to what
+  Discord names. Seen live in a channel, not in a DM.
+- It limits asking for a server's events (twice, 9 seconds each).
+- An invite for one person is gone once used, so there is nothing to end.
+
+Not tried: where someone else's invite leads (it needs one more invite), and
+giving a server, a group DM or a category another name.
 
 ### Messenger, live on 2026-12-23
 
