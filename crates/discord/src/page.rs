@@ -4096,14 +4096,12 @@ impl Accounts {
                 .marked
                 .remove(channel);
         }
-        let Some(newest_id) = newest else {
-            return Ok(());
-        };
-        rt.connected()
-            .await?
-            .ack(&target.discord_target, newest_id)
-            .await
-            .map_err(|err| err.to_string())
+        let client = rt.connected().await?;
+        match newest {
+            Some(newest) => client.ack(&target.discord_target, newest).await,
+            None => client.ack_deleted(&target.discord_target).await,
+        }
+        .map_err(|err| err.to_string())
     }
 
     /// Keeps the composer's text with the chat, on this device

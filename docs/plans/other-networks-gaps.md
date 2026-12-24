@@ -338,8 +338,9 @@ the mentions with a number. So here:
 A channel opens at its first unread message, as a DM does. This is proven
 against the pretended server, on the mock and live, 2026-12-24. A channel whose
 newest unread message was deleted is read to its end: seen live in a server only,
-not in a DM or a group DM. One with only this account's own messages left stays
-unread.
+not in a DM or a group DM. One with only this account's own messages left is
+read when it is opened (against the pretended server only). In ghost mode
+neither is told to Discord.
 
 ### Discord: on the mock only
 

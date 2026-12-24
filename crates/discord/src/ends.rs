@@ -23,6 +23,8 @@ pub struct End {
     /// The newest message of this account's own, 0 for none. Writing it read
     /// the chat up to it.
     own: u64,
+    /// Nothing is there before what this has.
+    whole: bool,
 }
 
 impl End {
@@ -35,6 +37,7 @@ impl End {
         self.theirs.insert(message);
         if self.theirs.len() > KEPT {
             self.theirs.pop_first();
+            self.whole = false;
         }
     }
 
@@ -44,7 +47,7 @@ impl End {
             Some(newest) => read.max(self.own) >= *newest,
             // All that was known of theirs is deleted: older ones may be left,
             // unless this account wrote after them.
-            None => self.own > 0,
+            None => self.own > 0 || self.whole,
         }
     }
 }
@@ -67,15 +70,18 @@ impl ClientStateCache {
 
     /// The newest page of a chat's history came: each message, and whether it
     /// is this account's own. `last` is what Discord named before it was asked
-    /// for: one named since may be missing in it.
+    /// for: one named since may be missing in it. `whole`: the chat has no
+    /// more than this page.
     pub fn end_loaded<'a>(
         &mut self,
         channel: &str,
         last: Option<&str>,
         page: impl Iterator<Item = (&'a str, bool)>,
+        whole: bool,
     ) {
         let mut end = End {
             upto: last.and_then(number).unwrap_or(0),
+            whole,
             ..End::default()
         };
         for (message, own) in page {
@@ -122,6 +128,22 @@ impl ClientStateCache {
     }
 }
 
+impl ClientStateCache {
+    /// What to mark a chat read up to that was opened and shows nothing of
+    /// the others': the deleted message Discord still counts as unread, if
+    /// there is one and nothing else is unread.
+    pub fn unread_deleted(&self, channel: &str) -> Option<String> {
+        let last = number(self.last_named(channel)?)?;
+        let read = self.read_states.get(channel);
+        let read = read.and_then(|state| number(state.last_read_message_id.as_deref()?));
+        let read = read.unwrap_or(0);
+        let end = self.ends.get(channel)?;
+        // Its own message is no deleted one, and read by being written.
+        let deleted = last > read && last > end.own && end.upto >= last;
+        (deleted && end.is_read_by(read)).then(|| last.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,7 +174,7 @@ mod tests {
             // Not known yet whether 905 is there.
             assert_eq!(state.read_to(channel, "903"), "903");
             let page = [("903", false), ("902", false), ("899", false)];
-            state.end_loaded(channel, Some("905"), page.into_iter());
+            state.end_loaded(channel, Some("905"), page.into_iter(), false);
             assert_eq!(state.read_to(channel, "903"), "905");
             assert_eq!(state.read_to(channel, "902"), "902");
         }
@@ -166,6 +188,7 @@ mod tests {
             "7",
             Some("903"),
             [("903", false), ("899", false)].into_iter(),
+            false,
         );
         assert_eq!(state.read_to("7", "903"), "903");
 
@@ -173,6 +196,7 @@ mod tests {
             "7",
             Some("905"),
             [("905", false), ("903", false)].into_iter(),
+            false,
         );
         assert_eq!(state.read_to("7", "903"), "903");
         state.end_deleted("7", &["905".to_owned()]);
@@ -183,30 +207,52 @@ mod tests {
     fn this_accounts_own_messages_are_not_waited_for() {
         let mut state = state();
         let page = [("904", true), ("902", false)];
-        state.end_loaded("7", Some("905"), page.into_iter());
+        state.end_loaded("7", Some("905"), page.into_iter(), false);
         assert_eq!(state.read_to("7", "902"), "905");
         // One of theirs came after it.
         let page = [("904", false), ("903", true), ("902", false)];
-        state.end_loaded("7", Some("905"), page.into_iter());
+        state.end_loaded("7", Some("905"), page.into_iter(), false);
         assert_eq!(state.read_to("7", "902"), "902");
         // Nothing of theirs is left of what is known, or there may be older.
         state.end_deleted("7", &["904".to_owned(), "902".to_owned()]);
         assert_eq!(state.read_to("7", "901"), "905");
-        state.end_loaded("7", Some("905"), [("905", false)].into_iter());
+        state.end_loaded("7", Some("905"), [("905", false)].into_iter(), false);
         state.end_deleted("7", &["905".to_owned()]);
         assert_eq!(state.read_to("7", "901"), "901");
     }
 
     #[test]
+    fn only_own_messages_left_leave_a_deleted_one_to_read() {
+        let mut state = state();
+        assert_eq!(state.unread_deleted("7"), None);
+        let own = [("903", true)];
+        state.end_loaded("7", Some("905"), own.into_iter(), false);
+        assert_eq!(state.unread_deleted("7").as_deref(), Some("905"));
+        // One of theirs is there, unread.
+        let page = [("904", false), ("903", true)];
+        state.end_loaded("7", Some("905"), page.into_iter(), true);
+        assert_eq!(state.unread_deleted("7"), None);
+        state.end_deleted("7", &["904".to_owned()]);
+        assert_eq!(state.unread_deleted("7").as_deref(), Some("905"));
+        // Nothing is left at all.
+        state.end_loaded("7", Some("905"), std::iter::empty(), true);
+        assert_eq!(state.unread_deleted("7").as_deref(), Some("905"));
+        // Read already.
+        let read = state.read_states.entry("7".into()).or_default();
+        read.last_read_message_id = Some("905".into());
+        assert_eq!(state.unread_deleted("7"), None);
+    }
+
+    #[test]
     fn an_end_is_kept_by_what_is_heard_and_given_up_after_a_gap() {
         let mut state = state();
-        state.end_loaded("7", Some("903"), [("903", false)].into_iter());
+        state.end_loaded("7", Some("903"), [("903", false)].into_iter(), false);
         state.end_heard("7", Some("903"), "905", false);
         assert_eq!(state.read_to("7", "903"), "903");
         state.end_deleted("7", &["905".to_owned()]);
         assert_eq!(state.read_to("7", "903"), "905");
 
-        state.end_loaded("7", Some("903"), [("903", false)].into_iter());
+        state.end_loaded("7", Some("903"), [("903", false)].into_iter(), false);
         state.end_heard("7", Some("904"), "905", false);
         state.end_deleted("7", &["905".to_owned()]);
         assert_eq!(state.read_to("7", "903"), "903");
