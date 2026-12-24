@@ -62,6 +62,7 @@ import { WatchThread } from './threadWatch'
 import { commentsBar } from './topicsView'
 import { unseenButtons, unseenIds } from './unseen'
 import type { Shown } from './unseenSchema'
+import { t, tCount, told } from './words'
 
 /** One row of the thread: a message, or an album sent together. */
 export type Row = {
@@ -254,7 +255,7 @@ const deliveryMark = (
       .class(
         'tg-delivery ml-1 inline-block size-[11px] animate-spin rounded-full border-[1.5px] border-current border-t-transparent align-[-1px]',
       )
-      .attrs({ role: 'img', 'aria-label': 'Sending' })
+      .attrs({ role: 'img', 'aria-label': t('Sending') })
   }
   const face = faceFor(model.faces, chatId)
   const read = isRead(face.readOutbox, line)
@@ -269,7 +270,7 @@ const deliveryMark = (
     )
     .attrs({
       role: 'img',
-      'aria-label': read ? 'Read' : delivered ? 'Delivered' : 'Sent',
+      'aria-label': read ? t('Read') : delivered ? t('Delivered') : t('Sent'),
     })
     .children(read || delivered ? checksIcon(h) : checkIcon(h))
 }
@@ -288,20 +289,20 @@ const timeOf = (
       line.expired === true
         ? h.span
             .class('tg-expired-mark mr-1')
-            .attr('title', 'Its disappearing timer ran out; kept here')
-            .children('expired')
+            .attr('title', t('Its disappearing timer ran out; kept here'))
+            .children(t('expired'))
         : null,
       line.deleted === true && line.expired !== true
         ? h.span
             .class('tg-deleted-mark mr-1 text-tg-danger')
-            .children('deleted')
+            .children(t('deleted'))
         : null,
       line.pinned === true
         ? h.span
             .class(
               'tg-pinned-mark mr-1 inline-flex align-[-2px] [&_svg]:size-3',
             )
-            .attrs({ role: 'img', 'aria-label': 'Pinned' })
+            .attrs({ role: 'img', 'aria-label': t('Pinned') })
             .children(pinIcon(h))
         : null,
       line.extras?.starred === true
@@ -309,11 +310,11 @@ const timeOf = (
             .class(
               'tg-starred-mark mr-1 inline-flex align-[-2px] [&_svg]:size-3',
             )
-            .attrs({ role: 'img', 'aria-label': 'Starred' })
+            .attrs({ role: 'img', 'aria-label': t('Starred') })
             .children(starIcon(h))
         : null,
       line.edited === true
-        ? h.span.class('tg-edited-mark mr-1').children('edited')
+        ? h.span.class('tg-edited-mark mr-1').children(t('edited'))
         : null,
       // A channel's post: how many saw it, and who wrote it.
       line.views === undefined || line.views === 0
@@ -324,7 +325,7 @@ const timeOf = (
             )
             .attrs({
               role: 'img',
-              'aria-label': `${line.views} view${line.views === 1 ? '' : 's'}`,
+              'aria-label': tCount(line.views, '{count} view', '{count} views'),
             })
             .children(eyeIcon(h), shortCount(line.views)),
       line.author === undefined || line.author === ''
@@ -359,21 +360,21 @@ const forwardedFrom = (line: ChatLine, h: Html.H<Message>) => {
       .class(
         'tg-forwarded flex items-center gap-1 px-0.5 pb-1 text-[13.5px] leading-[1.2] text-tg-muted group-[.bubble-out]/bubble:text-tg-bubble-meta group-[.tg-bubble-visual]/bubble:px-[0.625rem] group-[.tg-bubble-visual]/bubble:pt-[0.375rem]',
       )
-      .children(forwardIcon(h), 'Forwarded')
+      .children(forwardIcon(h), t('Forwarded'))
   }
-  const name = forward.from || 'a hidden user'
+  const name = forward.from || t('a hidden user')
   return h.button
     .class(
       'tg-forwarded flex w-full min-w-0 cursor-pointer items-center gap-1 border-0 bg-transparent px-0.5 pb-1 text-left text-[13.5px] leading-[1.2] text-tg-primary group-[.bubble-out]/bubble:text-tg-bubble-meta group-[.tg-bubble-visual]/bubble:px-[0.625rem] group-[.tg-bubble-visual]/bubble:pt-[0.375rem]',
     )
     .attrs({
       type: 'button',
-      'aria-label': `Go to the original message from ${name}`,
+      'aria-label': t('Go to the original message from {name}', { name }),
     })
     .on('click', Message.ClickedForwardedFrom({ forward }))
     .children(
       forwardIcon(h),
-      h.span.class('truncate').children(`Forwarded from ${name}`),
+      h.span.class('truncate').children(t('Forwarded from {name}', { name })),
     )
 }
 
@@ -383,6 +384,8 @@ const replyQuote = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
   if (reply === undefined) {
     return null
   }
+  // The clients call this account so.
+  const sender = reply.sender === 'You' ? t('You') : reply.sender
   // A message of another chat opens there, as "Forwarded from" does: the
   // client says where, or why it cannot.
   const target =
@@ -401,7 +404,10 @@ const replyQuote = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
     )
     .attrs({
       type: 'button',
-      'aria-label': `Reply to ${reply.sender || 'a message'}: ${reply.text}`,
+      'aria-label': t('Reply to {name}: {text}', {
+        name: sender || t('a message'),
+        text: reply.text,
+      }),
     })
     .on('click', target)
     .children(
@@ -409,14 +415,14 @@ const replyQuote = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
         .class(
           'truncate text-[13.5px] font-semibold leading-[1.25] text-tg-primary group-[.bubble-out]/bubble:text-tg-bubble-meta',
         )
-        .children(reply.sender || 'Message'),
+        .children(sender || t('Message')),
       h.span
         .class(
           reply.quoted === true
             ? 'line-clamp-3 text-[13.5px] leading-[1.25] italic text-tg-bubble-text'
             : 'truncate text-[13.5px] leading-[1.25] text-tg-bubble-text',
         )
-        .children(...emojiText(reply.text || 'Message', h)),
+        .children(...emojiText(reply.text || t('Message'), h)),
     )
 }
 
@@ -444,13 +450,19 @@ const earlierTexts = (
         .on('click', Message.ClickedShowEarlier({ key }))
         .children(
           shown
-            ? 'Hide earlier versions'
-            : `Edited · show ${earlier.length === 1 ? 'the original' : `${earlier.length} earlier versions`}`,
+            ? t('Hide earlier versions')
+            : earlier.length === 1
+              ? t('Edited · show the original')
+              : tCount(
+                  earlier.length,
+                  'Edited · show {count} earlier version',
+                  'Edited · show {count} earlier versions',
+                ),
         ),
       shown
         ? h.ol
             .class('m-0 mt-0.5 list-none p-0')
-            .attrs({ 'aria-label': 'Earlier versions' })
+            .attrs({ 'aria-label': t('Earlier versions') })
             .children(
               ...earlier.map(text =>
                 h.li
@@ -480,14 +492,14 @@ const translation = (
     .class(
       'tg-translation mt-1 border-t border-[color-mix(in_srgb,var(--tg-bubble-meta)_35%,transparent)] pt-1 text-[15px] italic whitespace-pre-wrap group-[.tg-bubble-visual]/bubble:px-[0.625rem]',
     )
-    .attrs({ role: 'note', 'aria-label': 'Translation' })
+    .attrs({ role: 'note', 'aria-label': t('Translation') })
     .children(
       ...(text === ''
-        ? ['Translating…']
+        ? [t('Translating…')]
         : text === 'failed'
-          ? ['This message could not be translated.']
+          ? [t('This message could not be translated.')]
           : text.trim() === line.text.trim()
-            ? ['There is nothing to translate here.']
+            ? [t('There is nothing to translate here.')]
             : emojiText(text, h)),
     )
 }
@@ -515,7 +527,7 @@ const reactionsRow = (
     .class(
       'tg-reactions mt-1 flex flex-wrap gap-1 group-[.tg-bubble-visual]/bubble:w-0 group-[.tg-bubble-visual]/bubble:min-w-full group-[.tg-bubble-visual]/bubble:px-[0.5rem] group-[.tg-bubble-visual]/bubble:pb-[0.375rem] group-[.tg-bare]/bubble:mt-1',
     )
-    .attrs({ role: 'group', 'aria-label': 'Reactions' })
+    .attrs({ role: 'group', 'aria-label': t('Reactions') })
     .children(
       ...reactions.map(reaction =>
         h.button
@@ -532,7 +544,7 @@ const reactionsRow = (
             // A right click or a long press: who (reactions.ts).
             ...(who ? { 'data-reaction': reaction.emoji } : {}),
             'aria-pressed': reaction.chosen ? 'true' : 'false',
-            'aria-label': `${reaction.custom === undefined ? reaction.emoji : 'Custom emoji'} ${reaction.count}`,
+            'aria-label': `${reaction.custom === undefined ? reaction.emoji : t('Custom emoji')} ${reaction.count}`,
           })
           .on(
             'click',
@@ -620,7 +632,7 @@ export const reactionEmoji = (
   const shown = customEmojiShown(model)(reaction.custom)
   return shown === undefined
     ? [h.span.class(`${REACTION_EMOJI} rounded-full bg-current/20`)]
-    : [customEmojiView(shown, 'Custom emoji', h, REACTION_EMOJI)]
+    : [customEmojiView(shown, t('Custom emoji'), h, REACTION_EMOJI)]
 }
 
 /**
@@ -741,7 +753,9 @@ const textBubble = (
     ? null
     : h.div
         .class('tg-unshown text-tg-bubble-meta italic')
-        .children(`${line.unshown} (not shown in this app yet)`),
+        .children(
+          t('{what} (not shown in this app yet)', { what: line.unshown }),
+        ),
   line.linkPreview?.aboveText === true
     ? linkPreviewCard(model, chat.id, line, h)
     : null,
@@ -826,7 +840,10 @@ const albumBubble = (
     ...headerOf(chat, head, first, h),
     h.div
       .class('tg-album flex w-[min(22.5rem,75vw)] flex-col gap-[2px]')
-      .attrs({ role: 'group', 'aria-label': `Album of ${lines.length}` })
+      .attrs({
+        role: 'group',
+        'aria-label': t('Album of {count}', { count: lines.length }),
+      })
       .children(...grid),
     caption === undefined
       ? h.span
@@ -895,22 +912,22 @@ const failedRow = (
         .children('!'),
       h.span.children(
         reason === undefined || reason === ''
-          ? 'Not sent'
-          : `Not sent: ${reason}.`,
+          ? t('Not sent')
+          : t('Not sent: {reason}.', { reason: told(reason) }),
       ),
       line.failed?.retry === true &&
         (isOutgoing(messageId) || canInChat(model, chatId, 'resend'))
         ? h.button
             .class(failedActionClass)
-            .attrs({ type: 'button', 'aria-label': 'Retry sending' })
+            .attrs({ type: 'button', 'aria-label': t('Retry sending') })
             .on('click', Message.ClickedRetrySend({ chatId, messageId }))
-            .children('Retry')
+            .children(t('Retry'))
         : null,
       h.button
         .class(failedActionClass)
-        .attrs({ type: 'button', 'aria-label': 'Delete unsent message' })
+        .attrs({ type: 'button', 'aria-label': t('Delete unsent message') })
         .on('click', Message.ClickedDeleteFailed({ chatId, messageId }))
-        .children('Delete'),
+        .children(t('Delete')),
     )
 }
 
@@ -1106,8 +1123,8 @@ const rowView = (
           .class(
             'tg-unread-mark -mx-3 mt-1 mb-2 bg-tg-pill py-1 text-center text-[14px] font-medium text-white md:-mx-4',
           )
-          .attrs({ role: 'separator', 'aria-label': 'Unread messages' })
-          .children('Unread messages')
+          .attrs({ role: 'separator', 'aria-label': t('Unread messages') })
+          .children(t('Unread messages'))
       : null,
     turn === ''
       ? null
@@ -1128,7 +1145,9 @@ const rowView = (
             )
             .attrs({
               type: 'button',
-              'aria-label': selected ? 'Deselect message' : 'Select message',
+              'aria-label': selected
+                ? t('Deselect message')
+                : t('Select message'),
             })
             .on('click', Message.ToggledSelected({ messageId })),
       bubble,
@@ -1149,7 +1168,7 @@ const loadingBubbles = (h: Html.H<Message>) =>
     .class(
       'flex min-h-0 flex-1 flex-col justify-end gap-2 overflow-hidden px-3 py-3 md:px-4',
     )
-    .attrs({ role: 'status', 'aria-label': 'Loading messages' })
+    .attrs({ role: 'status', 'aria-label': t('Loading messages') })
     .children(
       ...[
         [false, 58],
@@ -1176,7 +1195,7 @@ const loadingBubbles = (h: Html.H<Message>) =>
       ),
       h.p
         .class(`${statePill} mx-auto mt-2 w-fit`)
-        .children('Loading messages…'),
+        .children(t('Loading messages…')),
     )
 
 /**
@@ -1243,7 +1262,9 @@ export const threadView = (
             .class(`${statePill} max-w-80 text-center`)
             .attr('role', 'status')
             .children(
-              'This group is end-to-end encrypted. The app cannot read such groups yet.',
+              t(
+                'This group is end-to-end encrypted. The app cannot read such groups yet.',
+              ),
             ),
         )
     }
@@ -1255,19 +1276,19 @@ export const threadView = (
         .class('flex min-h-0 flex-1 flex-col items-center justify-center gap-3')
         .attrs({ role: 'alert', style: chatStyle(model, chat.id) })
         .children(
-          h.p.class(statePill).children('Could not load messages'),
+          h.p.class(statePill).children(t('Could not load messages')),
           face.historyError === undefined || face.historyError === ''
             ? null
             : h.p
                 .class(`${statePill} max-w-80 text-center`)
-                .children(face.historyError),
+                .children(told(face.historyError)),
           h.button
             .class(
               'cursor-pointer rounded-full border-0 bg-tg-primary px-4 py-2 text-[14px] font-semibold text-tg-primary-text',
             )
             .attrs({ type: 'button' })
             .on('click', Message.ClickedRetryHistory({ id: chat.id }))
-            .children('Retry'),
+            .children(t('Retry')),
         )
     }
     return h.div
@@ -1279,10 +1300,12 @@ export const threadView = (
           .attr('role', 'status')
           .children(
             encrypted === 'Dialog' && face.history === 'Loaded'
-              ? 'This chat is end-to-end encrypted. Its earlier messages are not on this device; new ones show here.'
+              ? t(
+                  'This chat is end-to-end encrypted. Its earlier messages are not on this device; new ones show here.',
+                )
               : face.history === 'Loaded'
-                ? 'No messages here yet'
-                : 'No messages yet',
+                ? t('No messages here yet')
+                : t('No messages yet'),
           ),
         aboutBot(model, chat.id, h),
         restoreOffer(model, chat.id, face, h),
@@ -1425,8 +1448,8 @@ export const threadView = (
                     .class(FLOAT_BUTTON)
                     .attrs({
                       type: 'button',
-                      'aria-label': 'Go to first message',
-                      title: 'Go to first message',
+                      'aria-label': t('Go to first message'),
+                      title: t('Go to first message'),
                     })
                     .on('click', Message.ClickedFirstMessage())
                     .children(firstIcon(h)),
@@ -1434,7 +1457,7 @@ export const threadView = (
                     .class(FLOAT_BUTTON)
                     .attrs({
                       type: 'button',
-                      'aria-label': 'Scroll to newest messages',
+                      'aria-label': t('Scroll to newest messages'),
                     })
                     .on('click', Message.ClickedScrollDown())
                     .children(downIcon(h)),
@@ -1448,7 +1471,7 @@ export const threadView = (
             'pointer-events-none absolute bottom-3 left-1/2 z-5 -translate-x-1/2 rounded-full bg-black/45 px-3 py-1 text-[0.8125rem] text-white',
           )
           .attr('role', 'status')
-          .children('Loading newer messages…')
+          .children(t('Loading newer messages…'))
       : null,
   )
 }

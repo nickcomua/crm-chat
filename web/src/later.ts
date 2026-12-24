@@ -53,6 +53,7 @@ import {
 import { switchRow } from './switchRow'
 import { desktopFailure } from './telegram'
 import { baseChatId } from './topics'
+import { t, tCount } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -244,13 +245,13 @@ const at = (now: Date, days: number, hour: number): number =>
 export const readyTimes = (
   now: Date,
 ): ReadonlyArray<{ readonly label: string; readonly at: number }> => [
-  { label: 'In 1 hour', at: Math.floor(now.getTime() / 1000) + 3600 },
+  { label: t('In 1 hour'), at: Math.floor(now.getTime() / 1000) + 3600 },
   ...(now.getHours() < 17
-    ? [{ label: 'This evening', at: at(now, 0, 18) }]
+    ? [{ label: t('This evening'), at: at(now, 0, 18) }]
     : []),
-  { label: 'Tomorrow morning', at: at(now, 1, 9) },
+  { label: t('Tomorrow morning'), at: at(now, 1, 9) },
   // Monday, a week on when today is one.
-  { label: 'Next week', at: at(now, (8 - now.getDay()) % 7 || 7, 9) },
+  { label: t('Next week'), at: at(now, (8 - now.getDay()) % 7 || 7, 9) },
 ]
 
 const titleOf = (model: Model, chatId: string): string => {
@@ -259,7 +260,7 @@ const titleOf = (model: Model, chatId: string): string => {
     accountOfChat(model.accounts, base)?.chats.find(chat => chat.id === base)
       ?.title ??
     model.faces.find(face => face.id === base)?.title ??
-    'Chat'
+    t('Chat')
   )
 }
 
@@ -324,7 +325,9 @@ const putOff = ($: Step, when: number | undefined): Step => {
                   ? { ...face, draft: '' }
                   : face,
               ),
-            notice: `Goes ${atLabel(when, now)}, if the app is running then`,
+            notice: t('Goes {at}, if the app is running then', {
+              at: atLabel(when, now),
+            }),
           })
           .run(
             ChangeLater.make({
@@ -343,27 +346,36 @@ const putOff = ($: Step, when: number | undefined): Step => {
   if (kind === 'Remind') {
     return when === undefined
       ? $
-      : closed.evolve({ notice: `Reminder set for ${atLabel(when, now)}` }).run(
-          ChangeLater.make({
-            change: {
-              _tag: 'Remind',
-              account,
-              chatId,
-              ...(messageId === undefined ? {} : { messageId }),
-              title,
-              text:
-                messageId === undefined ? '' : textOf(model, chatId, messageId),
-              at: when,
-            },
-          }),
-        )
+      : closed
+          .evolve({
+            notice: t('Reminder set for {at}', { at: atLabel(when, now) }),
+          })
+          .run(
+            ChangeLater.make({
+              change: {
+                _tag: 'Remind',
+                account,
+                chatId,
+                ...(messageId === undefined ? {} : { messageId }),
+                title,
+                text:
+                  messageId === undefined
+                    ? ''
+                    : textOf(model, chatId, messageId),
+                at: when,
+              },
+            }),
+          )
   }
   return closed
     .evolve({
       notice:
         when === undefined
-          ? `${title} is snoozed until a new message`
-          : `${title} is snoozed until ${atLabel(when, now)}, or a new message`,
+          ? t('{title} is snoozed until a new message', { title })
+          : t('{title} is snoozed until {at}, or a new message', {
+              title,
+              at: atLabel(when, now),
+            }),
     })
     .run(
       ChangeLater.make({
@@ -406,7 +418,9 @@ const openReminder = ($: Step, id: string): Step => {
       chat => chat.id === baseChatId(chatId),
     ) !== true
   ) {
-    return $.evolve({ notice: `${reminder.title} is not in your chats now` })
+    return $.evolve({
+      notice: t('{chat} is not in your chats now', { chat: reminder.title }),
+    })
   }
   const opened = openMessage(
     evolveLater($, () => ({ listOpen: false })),
@@ -456,7 +470,7 @@ export const laterUpdates = {
         first !== undefined
           ? `Reminder: ${first.title}`
           : back[0] !== undefined
-            ? `${back[0].title} is back in your chats`
+            ? t('{title} is back in your chats', { title: back[0].title })
             : notice,
     })
     return afterArrivals(
@@ -624,22 +638,38 @@ export const laterPicker = (model: Model, h: Html.H<Message>) => {
   const now = new Date()
   const snoozing = picker.kind === 'Snooze'
   const sending = picker.kind === 'Send'
-  const label = snoozing ? 'Snooze chat' : sending ? 'Send later' : 'Remind me'
+  const label = snoozing
+    ? t('Snooze chat')
+    : sending
+      ? t('Send later')
+      : t('Remind me')
   return h.div.class(dialogBackdrop).children(
     h.div
       .class(dialogClass)
       .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': label })
       .children(
         h.h2.class('m-0 text-[18px] font-semibold').children(label),
-        h.p
-          .class('m-0 mt-1 mb-2 text-[13px] text-tg-muted')
-          .children(
-            snoozing
-              ? `${titleOf(model, picker.chatId)} leaves the chat list until then, or until a new message.`
-              : sending
-                ? `${networkName[networkOfChat(model, picker.chatId)]} cannot schedule this, so the app sends it itself: it has to be running and connected at that time.`
-                : `About ${picker.messageId === undefined ? '' : 'a message in '}${titleOf(model, picker.chatId)}. Kept on this device only.`,
-          ),
+        h.p.class('m-0 mt-1 mb-2 text-[13px] text-tg-muted').children(
+          snoozing
+            ? t(
+                '{title} leaves the chat list until then, or until a new message.',
+                { title: titleOf(model, picker.chatId) },
+              )
+            : sending
+              ? t(
+                  '{network} cannot schedule this, so the app sends it itself: it has to be running and connected at that time.',
+                  {
+                    network: networkName[networkOfChat(model, picker.chatId)],
+                  },
+                )
+              : picker.messageId === undefined
+                ? t('About {chat}. Kept on this device only.', {
+                    chat: titleOf(model, picker.chatId),
+                  })
+                : t('About a message in {chat}. Kept on this device only.', {
+                    chat: titleOf(model, picker.chatId),
+                  }),
+        ),
         h.div.class('-mx-1 mb-2 flex flex-col').children(
           ...readyTimes(now).map(ready =>
             h.button
@@ -660,7 +690,7 @@ export const laterPicker = (model: Model, h: Html.H<Message>) => {
                 .class(choiceClass)
                 .attrs({ type: 'button' })
                 .on('click', Message.ChoseLater({}))
-                .children('Until a new message')
+                .children(t('Until a new message'))
             : null,
         ),
         h.div.class(dateTimeRow).children(
@@ -668,7 +698,7 @@ export const laterPicker = (model: Model, h: Html.H<Message>) => {
             .class(dateField)
             .attrs({
               type: 'date',
-              'aria-label': 'Date',
+              'aria-label': t('Date'),
               min: dateValue(now),
               max: dateValue(new Date(now.getTime() + 365 * 86_400_000)),
             })
@@ -676,7 +706,7 @@ export const laterPicker = (model: Model, h: Html.H<Message>) => {
             .on('input', ({ value }) => Message.UpdatedLaterDate({ value })),
           h.input
             .class(timeField)
-            .attrs({ type: 'time', 'aria-label': 'Time' })
+            .attrs({ type: 'time', 'aria-label': t('Time') })
             .value(picker.time)
             .on('input', ({ value }) => Message.UpdatedLaterTime({ value })),
         ),
@@ -695,13 +725,17 @@ export const laterPicker = (model: Model, h: Html.H<Message>) => {
               .class(textButton)
               .attrs({ type: 'button' })
               .on('click', Message.ClosedLaterPicker())
-              .children('Cancel'),
+              .children(t('Cancel')),
             h.button
               .class(textButton)
               .attrs({ type: 'button' })
               .on('click', Message.ConfirmedLater())
               .children(
-                snoozing ? 'Snooze' : sending ? 'Send then' : 'Set reminder',
+                snoozing
+                  ? t('Snooze')
+                  : sending
+                    ? t('Send then')
+                    : t('Set reminder'),
               ),
           ),
       ),
@@ -729,8 +763,12 @@ export const dueRow = (model: Model, h: Html.H<Message>) => {
           .class('flex-1 text-[15px] font-medium')
           .children(
             unsent === 1
-              ? 'A message was not sent'
-              : `${unsent} messages were not sent`,
+              ? t('A message was not sent')
+              : tCount(
+                  unsent,
+                  '{count} message was not sent',
+                  '{count} messages were not sent',
+                ),
           ),
       )
   }
@@ -742,14 +780,17 @@ export const dueRow = (model: Model, h: Html.H<Message>) => {
         )
         .attrs({
           type: 'button',
-          'aria-label': count === 1 ? 'Reminder due' : `${count} reminders due`,
+          'aria-label':
+            count === 1
+              ? t('Reminder due')
+              : tCount(count, '{count} reminder due', '{count} reminders due'),
         })
         .on('click', Message.ClickedLaterList())
         .children(
           h.span.class('flex text-tg-primary').children(timerIcon(h)),
           h.span
             .class('flex-1 text-[15px] font-medium')
-            .children(count === 1 ? 'Reminder due' : 'Reminders due'),
+            .children(count === 1 ? t('Reminder due') : t('Reminders due')),
           h.span
             .class(
               'min-w-[1.4rem] rounded-full bg-tg-primary px-[0.4rem] text-center text-[12.5px] leading-[1.4rem] text-tg-primary-text',
@@ -820,34 +861,34 @@ export const laterList = (model: Model, h: Html.H<Message>) => {
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
-        'aria-label': 'Reminders and snoozed chats',
+        'aria-label': t('Reminders and snoozed chats'),
       })
       .children(
-        h.div
-          .class('mb-1 flex items-center gap-2')
-          .children(
-            h.h2
-              .class('m-0 flex-1 text-[18px] font-semibold')
-              .children('Reminders and snoozed chats'),
-            h.button
-              .class(
-                'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-              )
-              .attrs({ type: 'button', 'aria-label': 'Close' })
-              .on('click', Message.ClosedLaterList())
-              .children(closeIcon(h)),
-          ),
+        h.div.class('mb-1 flex items-center gap-2').children(
+          h.h2
+            .class('m-0 flex-1 text-[18px] font-semibold')
+            .children(t('Reminders and snoozed chats')),
+          h.button
+            .class(
+              'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+            )
+            .attrs({ type: 'button', 'aria-label': t('Close') })
+            .on('click', Message.ClosedLaterList())
+            .children(closeIcon(h)),
+        ),
         h.div.class('overflow-y-auto').children(
-          h.h3.class(headingClass).children('Reminders'),
+          h.h3.class(headingClass).children(t('Reminders')),
           reminders.length === 0
             ? h.p
                 .class('m-0 text-[14px] text-tg-muted')
                 .children(
-                  'None. Choose Remind me in the menu of a message or a chat.',
+                  t(
+                    'None. Choose Remind me in the menu of a message or a chat.',
+                  ),
                 )
             : h.ul
                 .class(listClass)
-                .attr('aria-label', 'Reminders')
+                .attr('aria-label', t('Reminders'))
                 .children(
                   ...reminders.map(reminder => {
                     const due = isDue(reminder, readAt)
@@ -857,11 +898,11 @@ export const laterList = (model: Model, h: Html.H<Message>) => {
                       `Reminder: ${reminder.title}`,
                       reminder.title,
                       reminder.text,
-                      due ? `Due ${when}` : capital(when),
+                      due ? t('Due {when}', { when }) : capital(when),
                       due,
                       Message.ClickedReminder({ id: reminder.id }),
                       {
-                        label: due ? 'Done' : 'Cancel reminder',
+                        label: due ? t('Done') : t('Cancel reminder'),
                         message: Message.ClickedForgetReminder({
                           id: reminder.id,
                         }),
@@ -873,57 +914,61 @@ export const laterList = (model: Model, h: Html.H<Message>) => {
           sends.length === 0
             ? null
             : h.div.key('sends').children(
-                h.h3.class(headingClass).children('Messages to send'),
+                h.h3.class(headingClass).children(t('Messages to send')),
                 h.ul
                   .class(listClass)
-                  .attr('aria-label', 'Messages to send')
+                  .attr('aria-label', t('Messages to send'))
                   .children(
                     ...sends.map(send => {
                       const problem = send.problem ?? ''
                       return kept(
                         send.id,
-                        `To send: ${send.title}`,
+                        t('To send: {chat}', { chat: send.title }),
                         send.title,
                         send.text,
                         problem !== ''
                           ? problem
                           : send.tried
-                            ? 'Being sent'
-                            : `${capital(atLabel(send.at, now))}, if the app is running`,
+                            ? t('Being sent')
+                            : t('{when}, if the app is running', {
+                                when: capital(atLabel(send.at, now)),
+                              }),
                         problem !== '',
                         Message.ClickedSendNow({ id: send.id }),
                         {
-                          label: 'Delete',
+                          label: t('Delete'),
                           message: Message.ClickedDropSend({ id: send.id }),
                         },
                         h,
-                        'Send now',
+                        t('Send now'),
                       )
                     }),
                   ),
               ),
-          h.h3.class(headingClass).children('Snoozed chats'),
+          h.h3.class(headingClass).children(t('Snoozed chats')),
           snoozes.length === 0
             ? h.p
                 .class('m-0 text-[14px] text-tg-muted')
-                .children('None. Choose Snooze in the menu of a chat.')
+                .children(t('None. Choose Snooze in the menu of a chat.'))
             : h.ul
                 .class(listClass)
-                .attr('aria-label', 'Snoozed chats')
+                .attr('aria-label', t('Snoozed chats'))
                 .children(
                   ...snoozes.map(snooze =>
                     kept(
                       snooze.chatId,
-                      `Snoozed: ${snooze.title}`,
+                      t('Snoozed: {chat}', { chat: snooze.title }),
                       snooze.title,
                       '',
                       snooze.until === undefined
-                        ? 'Until a new message'
-                        : `Until ${atLabel(snooze.until, now)}, or a new message`,
+                        ? t('Until a new message')
+                        : t('Until {at}, or a new message', {
+                            at: atLabel(snooze.until, now),
+                          }),
                       false,
                       Message.ClickedSnoozedChat({ chatId: snooze.chatId }),
                       {
-                        label: 'Unsnooze',
+                        label: t('Unsnooze'),
                         message: Message.ClickedUnsnooze({
                           chatId: snooze.chatId,
                         }),
@@ -948,26 +993,30 @@ export const desktopSection = (model: Model, h: Html.H<Message>) => {
     .children(
       switchRow(
         bellIcon(h),
-        'Notifications',
-        'Shows new messages, but not those of muted and snoozed chats or of the chat you are reading.',
+        t('Notifications'),
+        t(
+          'Shows new messages, but not those of muted and snoozed chats or of the chat you are reading.',
+        ),
         model.settings.notices !== false,
         Message.ToggledNotices(),
         h,
       ),
       switchRow(
         closeIcon(h),
-        'Keep running when closed',
+        t('Keep running when closed'),
         settings.tray
-          ? 'Closing the window hides it; the tray icon opens it again, or quits.'
-          : 'This desktop shows no tray icons, so closing the window quits.',
+          ? t(
+              'Closing the window hides it; the tray icon opens it again, or quits.',
+            )
+          : t('This desktop shows no tray icons, so closing the window quits.'),
         settings.closeToTray,
         Message.ToggledCloseToTray(),
         h,
       ),
       switchRow(
         upIcon(h),
-        'Open at login',
-        'Starts crm-chat when you log in to this computer.',
+        t('Open at login'),
+        t('Starts crm-chat when you log in to this computer.'),
         settings.openAtLogin,
         Message.ToggledOpenAtLogin(),
         h,

@@ -65,6 +65,7 @@ import {
   stopPoll,
   vote,
 } from './telegram'
+import { english, t, tCount } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -597,7 +598,7 @@ const pollPicture = (
     .class(
       `tg-poll-picture shrink-0 cursor-pointer overflow-hidden rounded-lg border-0 bg-black/10 p-0 *:pointer-events-none ${wide ? 'mb-1 aspect-video w-full' : 'size-10'}`,
     )
-    .attrs({ type: 'button', 'aria-label': 'View picture' })
+    .attrs({ type: 'button', 'aria-label': t('View picture') })
     .on(
       'click',
       Message.ClickedPollPicture({
@@ -674,8 +675,8 @@ const resultOption = (
   const tone = right === true ? RIGHT : wrong ? 'text-tg-danger' : ACCENT
   const label = [
     `${option.text}: ${option.percent}%`,
-    chosen ? 'your vote' : '',
-    right === true ? 'correct answer' : wrong ? 'wrong answer' : '',
+    chosen ? t('your vote') : '',
+    right === true ? t('correct answer') : wrong ? t('wrong answer') : '',
   ]
     .filter(part => part !== '')
     .join(', ')
@@ -740,7 +741,10 @@ const waitingOption = (model: Model, option: PollOption, h: Html.H<Message>) =>
     )
     .attrs({
       role: 'listitem',
-      'aria-label': `${option.text}${option.chosen || option.pending === true ? ', your vote' : ''}`,
+      'aria-label':
+        option.chosen || option.pending === true
+          ? `${option.text}, ${t('your vote')}`
+          : option.text,
       ...(option.pending === true ? { 'aria-busy': 'true' } : {}),
     })
     .children(
@@ -788,7 +792,7 @@ const addOption = (
         )
         .attrs({ type: 'button' })
         .on('click', Message.ClickedAddOption({ chatId, messageId }))
-        .children('+ Add an option')
+        .children(t('+ Add an option'))
     : h.input
         .key('adding')
         .class(
@@ -796,8 +800,8 @@ const addOption = (
         )
         .attrs({
           type: 'text',
-          placeholder: 'Your option, then Enter',
-          'aria-label': 'New option',
+          placeholder: t('Your option, then Enter'),
+          'aria-label': t('New option'),
           autofocus: '',
           maxlength: '100',
         })
@@ -835,7 +839,10 @@ export const pollView = (
   const explanation = poll.explanation ?? ''
   return h.div
     .class('tg-poll flex w-[min(18rem,68vw)] flex-col gap-0.5 px-0.5 pt-0.5')
-    .attrs({ role: 'group', 'aria-label': `Poll: ${poll.question}` })
+    .attrs({
+      role: 'group',
+      'aria-label': t('Poll: {question}', { question: poll.question }),
+    })
     .children(
       poll.media === undefined
         ? null
@@ -871,9 +878,12 @@ export const pollView = (
           open
             ? {
                 role: poll.multiple ? 'group' : 'radiogroup',
-                'aria-label': 'Options',
+                'aria-label': t('Options'),
               }
-            : { role: 'list', 'aria-label': awaited ? 'Options' : 'Results' },
+            : {
+                role: 'list',
+                'aria-label': awaited ? t('Options') : t('Results'),
+              },
         )
         .children(
           ...poll.options.map(option => {
@@ -912,7 +922,10 @@ export const pollView = (
                             .key('by')
                             .class('pl-12 text-[13px] text-tg-muted')
                             .children(
-                              ...emojiText(`Added by ${option.by.name}`, h),
+                              ...emojiText(
+                                t('Added by {name}', { name: option.by.name }),
+                                h,
+                              ),
                             ),
                     ),
                     option.media === undefined
@@ -933,7 +946,9 @@ export const pollView = (
                           )
                           .attrs({
                             type: 'button',
-                            'aria-label': `Who voted for ${option.text}`,
+                            'aria-label': t('Who voted for {option}', {
+                              option: option.text,
+                            }),
                           })
                           .on(
                             'click',
@@ -960,7 +975,7 @@ export const pollView = (
             .class(
               'tg-poll-explanation mt-1 rounded-lg bg-tg-hover px-2 py-1.5 text-[14px] leading-[1.3] whitespace-pre-wrap [overflow-wrap:anywhere]',
             )
-            .attrs({ role: 'note', 'aria-label': 'Explanation' })
+            .attrs({ role: 'note', 'aria-label': t('Explanation') })
             .children(
               ...richText(
                 explanation,
@@ -985,7 +1000,7 @@ export const pollView = (
             .attrs({ type: 'button' })
             .disabled(ticked.length === 0)
             .on('click', Message.ClickedPollVote({ chatId, messageId }))
-            .children('Vote')
+            .children(t('Vote'))
         : h.div
             .key('total')
             .class(
@@ -993,12 +1008,14 @@ export const pollView = (
             )
             .children(
               awaited
-                ? 'You can vote once it is sent'
+                ? t('You can vote once it is sent')
                 : voted(poll) &&
                     !results &&
                     !poll.closed &&
                     poll.hiddenResults === true
-                  ? `${votersLabel(poll)} · Results after the poll closes`
+                  ? t('{voters} · Results after the poll closes', {
+                      voters: votersLabel(poll),
+                    })
                   : votersLabel(poll),
             ),
     )
@@ -1049,10 +1066,10 @@ const settingRow = (
     )
 
 const SETTING_LABEL = {
-  anonymous: 'Anonymous voting',
-  multiple: 'Multiple answers',
-  quiz: 'Quiz mode',
-  open: 'Others may add options',
+  anonymous: english('Anonymous voting'),
+  multiple: english('Multiple answers'),
+  quiz: english('Quiz mode'),
+  open: english('Others may add options'),
 } as const
 
 /** A picture for the poll or an option: picks one, or takes it away. */
@@ -1083,7 +1100,7 @@ const photoPick = (
         .attrs({
           type: 'button',
           title: file.name,
-          'aria-label': `Remove: ${label}`,
+          'aria-label': t('Remove: {what}', { what: label }),
         })
         .on('click', Message.ChosePollPhoto({ index, files: [] }))
         .children(icon(h, 'M4 6h16v13H4zM8 12.5l3 3 5-5'))
@@ -1110,18 +1127,18 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
-        'aria-label': draft.quiz ? 'New quiz' : 'New poll',
+        'aria-label': draft.quiz ? t('New quiz') : t('New poll'),
       })
       .children(
         h.h2
           .class('m-0 mb-3 text-[18px] font-semibold')
-          .children(draft.quiz ? 'New quiz' : 'New poll'),
+          .children(draft.quiz ? t('New quiz') : t('New poll')),
         h.input
           .class(fieldClass)
           .attrs({
             type: 'text',
-            placeholder: 'Ask a question',
-            'aria-label': 'Question',
+            placeholder: t('Ask a question'),
+            'aria-label': t('Question'),
             maxlength: String(rules.question),
           })
           .value(draft.question)
@@ -1135,20 +1152,20 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
                   .class(fieldClass)
                   .attrs({
                     type: 'text',
-                    placeholder: 'More about it (optional)',
-                    'aria-label': 'About the poll',
+                    placeholder: t('More about it (optional)'),
+                    'aria-label': t('About the poll'),
                     maxlength: '1024',
                   })
                   .value(draft.about)
                   .on('input', ({ value }) =>
                     Message.UpdatedPollAbout({ value }),
                   ),
-                photoPick('Picture for the poll', -1, draft.photo, h),
+                photoPick(t('Picture for the poll'), -1, draft.photo, h),
               )
           : null,
         h.div
           .class('mt-3 mb-1 text-[14px] font-semibold text-tg-primary')
-          .children('Options'),
+          .children(t('Options')),
         h.div.class('flex flex-col gap-1.5').children(
           ...draft.options.map((option, index) =>
             h.div
@@ -1165,7 +1182,9 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
                         role: 'radio',
                         'aria-checked':
                           draft.correct === index ? 'true' : 'false',
-                        'aria-label': `Correct answer: option ${index + 1}`,
+                        'aria-label': t('Correct answer: option {number}', {
+                          number: index + 1,
+                        }),
                       })
                       .on('click', Message.ChoseQuizAnswer({ index }))
                       .children(draft.correct === index ? tick(h) : null)
@@ -1174,8 +1193,8 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
                   .class(fieldClass)
                   .attrs({
                     type: 'text',
-                    placeholder: 'Add an option',
-                    'aria-label': `Option ${index + 1}`,
+                    placeholder: t('Add an option'),
+                    'aria-label': t('Option {number}', { number: index + 1 }),
                     maxlength: String(rules.option),
                   })
                   .value(option)
@@ -1184,7 +1203,7 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
                   ),
                 pictures && option.trim() !== ''
                   ? photoPick(
-                      `Picture for option ${index + 1}`,
+                      t('Picture for option {number}', { number: index + 1 }),
                       index,
                       draft.photos[index] ?? undefined,
                       h,
@@ -1197,7 +1216,9 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
                       )
                       .attrs({
                         type: 'button',
-                        'aria-label': `Remove option ${index + 1}`,
+                        'aria-label': t('Remove option {number}', {
+                          number: index + 1,
+                        }),
                       })
                       .on('click', Message.ClickedRemovePollOption({ index }))
                       .children(cross(h, 'size-4'))
@@ -1209,15 +1230,19 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
           .class('mt-1 text-[13px] text-tg-muted')
           .children(
             left <= 0
-              ? 'You have added the most options.'
-              : `You can add ${left} more option${left === 1 ? '' : 's'}.`,
+              ? t('You have added the most options.')
+              : tCount(
+                  left,
+                  'You can add {count} more option.',
+                  'You can add {count} more options.',
+                ),
           ),
         h.div.class('mt-3 flex flex-col').children(
           ...rules.settings
             .filter(setting => setting !== 'open' || opens)
             .map(setting =>
               settingRow(
-                SETTING_LABEL[setting],
+                t(SETTING_LABEL[setting]),
                 draft[setting],
                 (setting === 'multiple' || setting === 'open') && draft.quiz,
                 Message.ToggledPollSetting({ setting }),
@@ -1230,12 +1255,12 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
                 .key('duration')
                 .class('flex items-center gap-3 px-1 py-2 text-[15px]')
                 .children(
-                  h.span.class('min-w-0 flex-1').children('Ends after'),
+                  h.span.class('min-w-0 flex-1').children(t('Ends after')),
                   h.select
                     .class(
                       'rounded-lg border-2 border-tg-border bg-tg-panel px-2 py-1.5 text-[15px] text-tg-text outline-none focus:border-tg-primary',
                     )
-                    .attr('aria-label', 'Ends after')
+                    .attr('aria-label', t('Ends after'))
                     .value(String(draft.duration))
                     .on('change', ({ value }) =>
                       Message.ChosePollDuration({ seconds: Number(value) }),
@@ -1257,14 +1282,14 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
               .children(
                 h.div
                   .class('text-[13px] text-tg-muted')
-                  .children('Tap the circle by the correct answer.'),
+                  .children(t('Tap the circle by the correct answer.')),
                 rules.explains
                   ? h.input
                       .class(fieldClass)
                       .attrs({
                         type: 'text',
-                        placeholder: 'Explanation (optional)',
-                        'aria-label': 'Explanation',
+                        placeholder: t('Explanation (optional)'),
+                        'aria-label': t('Explanation'),
                         maxlength: String(EXPLANATION_MAX),
                       })
                       .value(draft.explanation)
@@ -1289,12 +1314,12 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
               .class(textButton)
               .attrs({ type: 'button' })
               .on('click', Message.ClosedPollDialog())
-              .children('Cancel'),
+              .children(t('Cancel')),
             h.button
               .class(textButton)
               .attrs({ type: 'button' })
               .on('click', Message.SubmittedPoll())
-              .children('Create'),
+              .children(t('Create')),
           ),
       ),
   )
@@ -1310,16 +1335,18 @@ export const stopPollDialog = (model: Model, h: Html.H<Message>) =>
           .attrs({
             role: 'dialog',
             'aria-modal': 'true',
-            'aria-label': 'Stop poll',
+            'aria-label': t('Stop poll'),
           })
           .children(
             h.h2
               .class('m-0 mb-2 text-[18px] font-semibold')
-              .children('Stop poll'),
+              .children(t('Stop poll')),
             h.p
               .class('m-0 mb-3 text-[15px]')
               .children(
-                'If you stop this poll now, nobody will be able to vote in it anymore. This cannot be undone.',
+                t(
+                  'If you stop this poll now, nobody will be able to vote in it anymore. This cannot be undone.',
+                ),
               ),
             h.div
               .class('flex justify-end gap-1')
@@ -1328,12 +1355,12 @@ export const stopPollDialog = (model: Model, h: Html.H<Message>) =>
                   .class(textButton)
                   .attrs({ type: 'button' })
                   .on('click', Message.ClosedStopPoll())
-                  .children('Cancel'),
+                  .children(t('Cancel')),
                 h.button
                   .class(`${textButton} text-tg-danger`)
                   .attrs({ type: 'button' })
                   .on('click', Message.ConfirmedStopPoll())
-                  .children('Stop'),
+                  .children(t('Stop')),
               ),
           ),
       )

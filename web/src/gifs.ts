@@ -33,6 +33,7 @@ import {
   lineFrom,
   messageOrFail,
 } from './telegram'
+import { t } from './words'
 import { mustWait, refusal, takes } from './writing'
 
 type Step = Component.Step<Model, Message, never>
@@ -115,7 +116,7 @@ export const SaveGif = Command.make(
     ).pipe(
       Effect.match({
         onSuccess: () =>
-          Message.ChangedGifs({ accountId, notice: 'GIF saved' }),
+          Message.ChangedGifs({ accountId, notice: t('GIF saved') }),
         onFailure: error =>
           Message.FailedAction({ error: desktopFailure(error.cause) }),
       }),
@@ -419,7 +420,10 @@ const tile = (
     .children(
       h.button
         .class('block size-full cursor-pointer border-0 bg-transparent p-0')
-        .attrs({ type: 'button', 'aria-label': `Send GIF ${index + 1}` })
+        .attrs({
+          type: 'button',
+          'aria-label': t('Send GIF {number}', { number: index + 1 }),
+        })
         .on('pointerenter', Message.PointedGif({ id: gif.id }))
         .on('pointerleave', Message.PointedGif({ id: '' }))
         .on('focus', Message.PointedGif({ id: gif.id }))
@@ -430,7 +434,10 @@ const tile = (
             .class(
               'absolute top-1 right-1 flex size-6 cursor-pointer items-center justify-center rounded-full border-0 bg-black/50 p-0 text-white [&_svg]:size-3.5',
             )
-            .attrs({ type: 'button', 'aria-label': `Remove GIF ${index + 1}` })
+            .attrs({
+              type: 'button',
+              'aria-label': t('Remove GIF {number}', { number: index + 1 }),
+            })
             .on('click', Message.ClickedUnsaveGif({ gif }))
             .children(closeIcon(h))
         : null,
@@ -444,7 +451,7 @@ const grid = (
 ) =>
   h.ul
     .class('m-0 flex list-none flex-wrap gap-1 p-1.5')
-    .attr('aria-label', saved ? 'Saved GIFs' : 'GIFs found')
+    .attr('aria-label', saved ? t('Saved GIFs') : t('GIFs found'))
     .children(...gifs.map((gif, index) => tile(model, gif, saved, index, h)))
 
 const body = (model: Model, h: Html.H<Message>) => {
@@ -454,13 +461,13 @@ const body = (model: Model, h: Html.H<Message>) => {
       found.length === 0
         ? search === 'Loading'
           ? said(
-              query.trim() === '' ? 'Loading GIFs…' : 'Searching…',
+              query.trim() === '' ? t('Loading GIFs…') : t('Searching…'),
               'status',
               h,
             )
           : search === 'Failed'
-            ? said('Could not search GIFs', 'alert', h)
-            : said('No GIFs found', 'status', h)
+            ? said(t('Could not search GIFs'), 'alert', h)
+            : said(t('No GIFs found'), 'status', h)
         : grid(model, found, false, h),
       found.length > 0 && next !== undefined
         ? h.button
@@ -472,18 +479,20 @@ const body = (model: Model, h: Html.H<Message>) => {
               ...(search === 'Loading' ? { disabled: '' } : {}),
             })
             .on('click', Message.ClickedMoreGifs())
-            .children('More GIFs')
+            .children(t('More GIFs'))
         : null,
     ]
   }
   return [
     status === 'Loading'
-      ? said('Loading GIFs…', 'status', h)
+      ? said(t('Loading GIFs…'), 'status', h)
       : status === 'Failed'
-        ? said('Could not load GIFs', 'alert', h)
+        ? said(t('Could not load GIFs'), 'alert', h)
         : saved.length === 0
           ? said(
-              'No saved GIFs. Save one from the menu of a message with a GIF.',
+              t(
+                'No saved GIFs. Save one from the menu of a message with a GIF.',
+              ),
               'status',
               h,
             )
@@ -500,8 +509,8 @@ export const gifPanel = (model: Model, h: Html.H<Message>) =>
       )
       .attrs({
         type: 'search',
-        placeholder: 'Search GIFs',
-        'aria-label': 'Search GIFs',
+        placeholder: t('Search GIFs'),
+        'aria-label': t('Search GIFs'),
       })
       .value(model.gifs.query)
       .on('input', ({ value }) => Message.UpdatedGifQuery({ value })),

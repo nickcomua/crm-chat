@@ -38,6 +38,7 @@ import {
   type Suggestions,
 } from './suggestSchema'
 import { accountCall } from './telegram'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -413,11 +414,11 @@ export const suggestionList = (model: Model, h: Html.H<Message>) => {
   }
   const { kind } = shown.for
   const labels = {
-    people: 'People to mention',
-    hashtags: 'Hashtags',
-    emoji: 'Emoji',
-    stickers: 'Stickers',
-    replies: 'Quick replies',
+    people: t('People to mention'),
+    hashtags: t('Hashtags'),
+    emoji: t('Emoji'),
+    stickers: t('Stickers'),
+    replies: t('Quick replies'),
   }
   const choose = (index: number) => Message.ClickedSuggestion({ index })
   const options =
@@ -491,7 +492,7 @@ export const suggestionList = (model: Model, h: Html.H<Message>) => {
                 }))
               : shown.stickers.map(sticker => ({
                   key: String(sticker.fileId),
-                  label: `Sticker ${sticker.emoji}`,
+                  label: t('Sticker {emoji}', { emoji: sticker.emoji }),
                   size: 'size-16',
                   view: [stickerImage(model, sticker, h)],
                 }))

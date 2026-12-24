@@ -48,6 +48,7 @@ import { askingCount, askingList } from './peopleView'
 import { emojiText } from './richText'
 import { desktopFailure } from './telegram'
 import { baseChatId, isTopic } from './topics'
+import { english, t, tCount, told } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -69,7 +70,7 @@ export type JoinSteps = {
 }
 
 /** What Telegram's apps say once a join request has gone. */
-export const REQUEST_SENT = 'Request sent'
+export const REQUEST_SENT = english('Request sent')
 
 /** What a Telegram link opens, as the client says. */
 export const OpenNetworkLink = Command.make(
@@ -324,7 +325,7 @@ export const joinHandlers = (steps: JoinSteps) => ({
       case 'External':
         return $.run(OpenLink.make({ url }))
       case 'Notice':
-        return $.evolve({ notice: target.reason })
+        return $.evolve({ notice: told(target.reason) })
       case 'Invite':
         return steps.loadFiles(
           $.evolve({
@@ -469,7 +470,7 @@ export const joinHandlers = (steps: JoinSteps) => ({
             joined(undefined),
           )
         case 'Requested':
-          return closed.evolve({ notice: REQUEST_SENT })
+          return closed.evolve({ notice: t(REQUEST_SENT) })
         case 'Failed':
           return closed.evolve({ notice: result.error })
       }
@@ -488,7 +489,9 @@ export const joinHandlers = (steps: JoinSteps) => ({
           joined(before),
         )
       case 'Requested':
-        return withMembership($, chatId, idle).evolve({ notice: REQUEST_SENT })
+        return withMembership($, chatId, idle).evolve({
+          notice: t(REQUEST_SENT),
+        })
       case 'Failed':
         return withMembership($, chatId, idle).evolve({ notice: result.error })
     }
@@ -547,10 +550,10 @@ const cardClass =
 
 const joinLabel = (kind: string, request: boolean): string =>
   request
-    ? 'Request to join'
+    ? t('Request to join')
     : kind === 'Channel'
-      ? 'Join channel'
-      : 'Join group'
+      ? t('Join channel')
+      : t('Join group')
 
 /** Join in place of the composer, for a chat the account may join. */
 export const joinBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
@@ -585,13 +588,15 @@ export const requestsButton = (model: Model, h: Html.H<Message>) => {
         .class(`tg-requests ${requestsRow}`)
         .attrs({
           type: 'button',
-          'aria-label': `Message requests, ${String(count)}`,
+          'aria-label': t('Message requests, {count}', {
+            count: String(count),
+          }),
         })
         .on('click', Message.ClickedRequests())
         .children(
           h.span
             .class('flex-1 text-[15px] font-medium')
-            .children('Message requests'),
+            .children(t('Message requests')),
           h.span
             .class(
               'min-w-[1.4rem] rounded-full bg-tg-primary px-[0.4rem] text-center text-[12.5px] leading-[1.4rem] text-tg-primary-text',
@@ -608,22 +613,20 @@ export const requestsButton = (model: Model, h: Html.H<Message>) => {
 export const requestsList = (model: Model, h: Html.H<Message>) =>
   h.div
     .class('tg-requests-list min-h-0 flex-1 overflow-y-auto px-2 py-2')
-    .attrs({ role: 'region', 'aria-label': 'Message requests' })
+    .attrs({ role: 'region', 'aria-label': t('Message requests') })
     .children(
-      h.div
-        .class('flex items-center gap-2 px-1 pb-2')
-        .children(
-          h.button
-            .class(
-              'flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-[20px] text-tg-muted hover:bg-tg-hover',
-            )
-            .attrs({ type: 'button', 'aria-label': 'Back to chats' })
-            .on('click', Message.ClickedRequests())
-            .children('←'),
-          h.h2
-            .class('m-0 flex-1 text-[18px] font-semibold')
-            .children('Message requests'),
-        ),
+      h.div.class('flex items-center gap-2 px-1 pb-2').children(
+        h.button
+          .class(
+            'flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-[20px] text-tg-muted hover:bg-tg-hover',
+          )
+          .attrs({ type: 'button', 'aria-label': t('Back to chats') })
+          .on('click', Message.ClickedRequests())
+          .children('←'),
+        h.h2
+          .class('m-0 flex-1 text-[18px] font-semibold')
+          .children(t('Message requests')),
+      ),
       h.ul.class('m-0 list-none p-0').children(
         model.requests.faces.map(face => {
           const title = face.title ?? ''
@@ -655,7 +658,7 @@ export const requestsList = (model: Model, h: Html.H<Message>) =>
                       'click',
                       Message.ClickedAcceptRequest({ chatId: face.id }),
                     )
-                    .children('Accept'),
+                    .children(t('Accept')),
                   h.button
                     .class(`${primaryButton} text-tg-danger`)
                     .attrs({ type: 'button' })
@@ -663,7 +666,7 @@ export const requestsList = (model: Model, h: Html.H<Message>) =>
                       'click',
                       Message.AskedDeleteRequest({ chatId: face.id }),
                     )
-                    .children('Delete'),
+                    .children(t('Delete')),
                 ),
               ),
             )
@@ -675,7 +678,7 @@ export const requestsList = (model: Model, h: Html.H<Message>) =>
             .key('none')
             .class('m-0 px-3 py-6 text-center text-[14px] text-tg-muted')
             .attr('role', 'status')
-            .children('No message requests')
+            .children(t('No message requests'))
         : null,
     )
 
@@ -688,7 +691,9 @@ const primaryButton =
 
 /** "12 subscribers", "1 member". */
 export const memberCount = (members: number, channel: boolean): string =>
-  `${members} ${channel ? 'subscriber' : 'member'}${members === 1 ? '' : 's'}`
+  channel
+    ? tCount(members, '{count} subscriber', '{count} subscribers')
+    : tCount(members, '{count} member', '{count} members')
 
 const photoOf = (model: Model, invite: InviteDialog): string | undefined => {
   const { photo, mini } = invite.info
@@ -721,7 +726,7 @@ export const inviteDialog = (model: Model, h: Html.H<Message>) =>
           .attrs({
             role: 'dialog',
             'aria-modal': 'true',
-            'aria-label': 'Invite link',
+            'aria-label': t('Invite link'),
           })
           .children(
             h.div
@@ -741,7 +746,7 @@ export const inviteDialog = (model: Model, h: Html.H<Message>) =>
             h.p
               .class('m-0 mt-1 text-[14px] text-tg-muted')
               .children(
-                `${channel ? 'Channel' : 'Group'} · ${memberCount(info.members, channel)}`,
+                `${channel ? t('Channel') : t('Group')} · ${memberCount(info.members, channel)}`,
               ),
             info.description === ''
               ? null
@@ -752,7 +757,9 @@ export const inviteDialog = (model: Model, h: Html.H<Message>) =>
               ? h.p
                   .class('m-0 mt-3 text-[14px] text-tg-muted')
                   .children(
-                    `The ${channel ? 'channel' : 'group'}'s admins must approve your request.`,
+                    channel
+                      ? t("The channel's admins must approve your request.")
+                      : t("The group's admins must approve your request."),
                   )
               : null,
             h.div.class('mt-4 flex w-full justify-end gap-1').children(
@@ -761,7 +768,7 @@ export const inviteDialog = (model: Model, h: Html.H<Message>) =>
                 .attrs({ type: 'button' })
                 .disabled(busy)
                 .on('click', Message.ClosedInvite())
-                .children('Cancel'),
+                .children(t('Cancel')),
               h.button
                 .class(primaryButton)
                 .attrs({ type: 'button' })
@@ -774,9 +781,9 @@ export const inviteDialog = (model: Model, h: Html.H<Message>) =>
                 )
                 .children(
                   info.member
-                    ? 'Open'
+                    ? t('Open')
                     : busy
-                      ? 'Joining…'
+                      ? t('Joining…')
                       : joinLabel(info.kind, info.request),
                 ),
             ),

@@ -31,6 +31,7 @@ import { emojiText } from './richText'
 import { SIDE_SCROLL } from './sideScroll'
 import { accountCall, desktopFailure } from './telegram'
 import { reactionEmoji } from './threadView'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -79,7 +80,7 @@ export const LoadReactors = Command.make(
       catch: reason,
     }).pipe(
       Effect.flatMap(value =>
-        pageOf(value).pipe(Effect.mapError(() => 'Could not read the list')),
+        pageOf(value).pipe(Effect.mapError(() => t('Could not read the list'))),
       ),
       Effect.match({
         onSuccess: page =>
@@ -381,7 +382,7 @@ export const reactorsDialog = (model: Model, h: Html.H<Message>) => {
     .children(
       h.button
         .class('fixed inset-0 cursor-default border-0 bg-transparent')
-        .attrs({ type: 'button', 'aria-label': 'Close', tabindex: '-1' })
+        .attrs({ type: 'button', 'aria-label': t('Close'), tabindex: '-1' })
         .on('click', Message.ClosedReactors()),
       h.div
         .class(
@@ -390,7 +391,7 @@ export const reactorsDialog = (model: Model, h: Html.H<Message>) => {
         .attrs({
           role: 'dialog',
           'aria-modal': 'true',
-          'aria-label': 'Reactions',
+          'aria-label': t('Reactions'),
         })
         .children(
           h.div
@@ -400,8 +401,8 @@ export const reactorsDialog = (model: Model, h: Html.H<Message>) => {
             .attrs({ role: 'tablist' })
             .children(
               tab(
-                [`All ${total}`],
-                'All reactions',
+                [t('All {total}', { total })],
+                t('All reactions'),
                 emoji === '',
                 Message.OpenedReactors({ chatId, messageId, emoji: '' }),
                 h,
@@ -418,7 +419,7 @@ export const reactorsDialog = (model: Model, h: Html.H<Message>) => {
                           ),
                           String(reaction.count),
                         ],
-                        `${reaction.emoji} reactions`,
+                        t('{emoji} reactions', { emoji: reaction.emoji }),
                         emoji === reaction.emoji,
                         Message.OpenedReactors({
                           chatId,
@@ -434,7 +435,7 @@ export const reactorsDialog = (model: Model, h: Html.H<Message>) => {
           h.ul
             .class('m-0 min-h-0 flex-1 list-none overflow-y-auto p-0')
             .attrs({
-              'aria-label': 'Who reacted',
+              'aria-label': t('Who reacted'),
               'aria-busy': status === 'Loading' ? 'true' : 'false',
             })
             .children(
@@ -482,10 +483,10 @@ export const reactorsDialog = (model: Model, h: Html.H<Message>) => {
                     .attrs({ role: status === 'Failed' ? 'alert' : 'status' })
                     .children(
                       status === 'Loading'
-                        ? 'Loading…'
+                        ? t('Loading…')
                         : status === 'Failed'
                           ? error
-                          : 'Nobody',
+                          : t('Nobody'),
                     ),
             ),
           next !== undefined && status !== 'Loading'
@@ -495,7 +496,7 @@ export const reactorsDialog = (model: Model, h: Html.H<Message>) => {
                 )
                 .attr('type', 'button')
                 .on('click', Message.ClickedMoreReactors())
-                .children('Show more')
+                .children(t('Show more'))
             : null,
         ),
     )
@@ -509,15 +510,17 @@ export const quickReactionSetting = (model: Model, h: Html.H<Message>) => {
   ]
   return h.div
     .class('px-3 py-2')
-    .attrs({ role: 'radiogroup', 'aria-label': 'Double tap reaction' })
+    .attrs({ role: 'radiogroup', 'aria-label': t('Double tap reaction') })
     .children(
-      h.p.class('m-0 text-[15px] font-medium').children('Double tap reaction'),
+      h.p
+        .class('m-0 text-[15px] font-medium')
+        .children(t('Double tap reaction')),
       h.p
         .class('m-0 mb-1 text-[13px] text-tg-muted')
         .children(
           keepsQuick(model)
-            ? 'A double tap on a message adds it. Kept with the account.'
-            : 'A double tap on a message adds it. Kept on this device.',
+            ? t('A double tap on a message adds it. Kept with the account.')
+            : t('A double tap on a message adds it. Kept on this device.'),
         ),
       h.div.class('flex flex-wrap gap-0.5').children(
         ...choices.map(emoji =>

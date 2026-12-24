@@ -4,6 +4,8 @@
  */
 import names, { categories, words } from 'virtual:apple-emoji'
 
+import { english } from './words'
+
 // An image's name is its code points in hex, at least four digits, joined
 // with '-' ("1f44d-1f3fb", "0031-fe0f-20e3"). Looked up without U+FE0F, the emoji presentation
 // selector, which a text may have or leave out ("❤" and "❤️").
@@ -146,14 +148,14 @@ export type EmojiSection = {
 
 // Each section's tab, by name.
 const ICONS: Readonly<Record<string, string>> = {
-  'Smileys & People': '😀',
-  'Animals & Nature': '🐻',
-  'Food & Drink': '🍔',
-  Activity: '⚽',
-  'Travel & Places': '🚗',
-  Objects: '💡',
-  Symbols: '💕',
-  Flags: '🏳️',
+  [english('Smileys & People')]: '😀',
+  [english('Animals & Nature')]: '🐻',
+  [english('Food & Drink')]: '🍔',
+  [english('Activity')]: '⚽',
+  [english('Travel & Places')]: '🚗',
+  [english('Objects')]: '💡',
+  [english('Symbols')]: '💕',
+  [english('Flags')]: '🏳️',
 }
 
 /** The emoji panel's sections, all of Apple's emoji in Unicode's order. */

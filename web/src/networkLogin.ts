@@ -19,6 +19,7 @@ import { Message } from './message'
 import { NETWORKS, type Network, isExperimental, networkName } from './networks'
 import { isPasting, pasteLink, pasteLogin } from './pasteLogin'
 import { slackLogin } from './slackLogin'
+import { english, t } from './words'
 
 type OtherNetwork = Exclude<Network, 'telegram'>
 
@@ -44,29 +45,32 @@ const codeLogin =
   }): LoginView =>
   (model, h) => {
     const image = model.login._tag === 'Network' ? model.login.image : undefined
-    return h.div
-      .class('flex w-full flex-col items-center gap-4')
-      .children(
-        image === undefined
-          ? h.p
-              .class(noteClass)
-              .attr('role', 'status')
-              .children(`Getting a code from ${way.app}…`)
-          : h.img
-              .class('w-64 rounded-2xl bg-[#f4f8fb] p-3')
-              .attrs({ src: image, alt: `${way.app} login QR code` }),
-        h.p
-          .class(noteClass)
-          .children(`Scan with ${way.app} on your phone to link this app.`),
-        h.ol
-          .class(
-            'm-0 flex w-full list-none flex-col gap-[0.55rem] p-0 text-[15px] leading-[1.35] text-tg-text [counter-reset:step]',
-          )
-          .children(
-            way.steps.map(step => h.li.class(stepClass).children(step)),
-          ),
-        way.note === undefined ? null : h.p.class(noteClass).children(way.note),
-      )
+    return h.div.class('flex w-full flex-col items-center gap-4').children(
+      image === undefined
+        ? h.p
+            .class(noteClass)
+            .attr('role', 'status')
+            .children(t('Getting a code from {app}…', { app: way.app }))
+        : h.img.class('w-64 rounded-2xl bg-[#f4f8fb] p-3').attrs({
+            src: image,
+            alt: t('{app} login QR code', { app: way.app }),
+          }),
+      h.p.class(noteClass).children(
+        t('Scan with {app} on your phone to link this app.', {
+          app: way.app,
+        }),
+      ),
+      h.ol
+        .class(
+          'm-0 flex w-full list-none flex-col gap-[0.55rem] p-0 text-[15px] leading-[1.35] text-tg-text [counter-reset:step]',
+        )
+        .children(
+          way.steps.map(step => h.li.class(stepClass).children(t(step))),
+        ),
+      way.note === undefined
+        ? null
+        : h.p.class(noteClass).children(t(way.note)),
+    )
   }
 
 /**
@@ -77,9 +81,9 @@ const codeLogin =
 const whatsappQr = codeLogin({
   app: 'WhatsApp',
   steps: [
-    'Open WhatsApp on your phone',
-    'Go to Settings → Linked devices → Link a device',
-    'Point your phone at this screen to scan the code',
+    english('Open WhatsApp on your phone'),
+    english('Go to Settings → Linked devices → Link a device'),
+    english('Point your phone at this screen to scan the code'),
   ],
 })
 
@@ -98,7 +102,9 @@ const whatsappNumber: LoginView = (model, h) =>
       h.p
         .class(noteClass)
         .children(
-          'Enter the phone number of your WhatsApp. You get a code to type in WhatsApp there, also when it is on this same phone.',
+          t(
+            'Enter the phone number of your WhatsApp. You get a code to type in WhatsApp there, also when it is on this same phone.',
+          ),
         ),
       countryPicker(model, h),
       phoneRow(model, Message.ClickedPhoneLogin(), h),
@@ -107,7 +113,7 @@ const whatsappNumber: LoginView = (model, h) =>
         .attrs({ type: 'button' })
         .disabled(model.status === 'Busy')
         .on('click', Message.ClickedPhoneLogin())
-        .children('Next'),
+        .children(t('Next')),
     )
 
 const whatsappCode = (code: string, h: Html.H<Message>) =>
@@ -119,7 +125,10 @@ const whatsappCode = (code: string, h: Html.H<Message>) =>
         .class(
           'm-0 font-mono text-[2rem] font-semibold tracking-[0.12em] select-all',
         )
-        .attrs({ role: 'status', 'aria-label': `Code ${spelledCode(code)}` })
+        .attrs({
+          role: 'status',
+          'aria-label': t('Code {code}', { code: spelledCode(code) }),
+        })
         .children(spelledCode(code)),
       h.ol
         .class(
@@ -129,19 +138,25 @@ const whatsappCode = (code: string, h: Html.H<Message>) =>
           h.li
             .class(stepClass)
             .children(
-              'Open WhatsApp on your phone. It may show a notification that asks for the code: tap it, and skip the next step',
+              t(
+                'Open WhatsApp on your phone. It may show a notification that asks for the code: tap it, and skip the next step',
+              ),
             ),
           h.li
             .class(stepClass)
             .children(
-              'Go to Settings → Linked devices → Link a device → Link with phone number instead',
+              t(
+                'Go to Settings → Linked devices → Link a device → Link with phone number instead',
+              ),
             ),
-          h.li.class(stepClass).children('Type this code there'),
+          h.li.class(stepClass).children(t('Type this code there')),
         ),
       h.p
         .class(noteClass)
         .children(
-          'A code lasts about three minutes, then a new one comes by itself.',
+          t(
+            'A code lasts about three minutes, then a new one comes by itself.',
+          ),
         ),
     )
 
@@ -172,7 +187,7 @@ const whatsappLogin: LoginView = (model, h) => {
                   method: 'Phone',
                 }),
               )
-              .children('Try again')
+              .children(t('Try again'))
           : whatsappCode(code ?? '', h),
     h.button
       .class(linkClass)
@@ -186,7 +201,9 @@ const whatsappLogin: LoginView = (model, h) => {
         }),
       )
       .children(
-        byNumber ? 'Use a QR code instead' : 'Link with a phone number instead',
+        byNumber
+          ? t('Use a QR code instead')
+          : t('Link with a phone number instead'),
       ),
   )
 }
@@ -195,11 +212,15 @@ const whatsappLogin: LoginView = (model, h) => {
 const signalCode = codeLogin({
   app: 'Signal',
   steps: [
-    'Open Signal on your phone',
-    'Go to Settings → Linked devices → Link a new device',
-    'Point your phone at this screen, and choose not to transfer messages',
+    english('Open Signal on your phone'),
+    english('Go to Settings → Linked devices → Link a new device'),
+    english(
+      'Point your phone at this screen, and choose not to transfer messages',
+    ),
   ],
-  note: 'Older messages stay on your phone: only new ones appear here. A code lasts 90 seconds, then a new one comes by itself.',
+  note: english(
+    'Older messages stay on your phone: only new ones appear here. A code lasts 90 seconds, then a new one comes by itself.',
+  ),
 })
 
 /**
@@ -211,13 +232,23 @@ const signalCode = codeLogin({
 const signalCodeOnPhone = codeLogin({
   app: 'Signal',
   steps: [
-    'If Signal is on another phone, scan this code there: Settings → Linked devices → Link a new device',
-    'If it is on this phone, take a second device with a camera: a phone, a tablet or a laptop',
-    'Find Link a new device in Signal first, then come back here for a fresh code',
-    'Photograph this code with the second device, and scan that photo with Signal within 90 seconds',
-    'Choose not to transfer messages, and come straight back here',
+    english(
+      'If Signal is on another phone, scan this code there: Settings → Linked devices → Link a new device',
+    ),
+    english(
+      'If it is on this phone, take a second device with a camera: a phone, a tablet or a laptop',
+    ),
+    english(
+      'Find Link a new device in Signal first, then come back here for a fresh code',
+    ),
+    english(
+      'Photograph this code with the second device, and scan that photo with Signal within 90 seconds',
+    ),
+    english('Choose not to transfer messages, and come straight back here'),
   ],
-  note: 'Signal cannot scan the screen it is on, and takes no link or saved picture. Older messages stay on your phone: only new ones appear here.',
+  note: english(
+    'Signal cannot scan the screen it is on, and takes no link or saved picture. Older messages stay on your phone: only new ones appear here.',
+  ),
 })
 
 /** Signal's code; once linking has failed, a way to begin again. */
@@ -229,7 +260,7 @@ const signalLogin: LoginView = (model, h) =>
         .attrs({ type: 'button' })
         .disabled(model.status === 'Busy')
         .on('click', Message.ClickedNetwork({ network: 'signal' }))
-        .children('Try again')
+        .children(t('Try again'))
 
 const primaryClass =
   'w-full rounded-xl bg-tg-primary px-4 py-[0.8rem] text-[15px] font-semibold uppercase tracking-[0.04em] text-tg-primary-text disabled:opacity-50'
@@ -256,14 +287,17 @@ const windowLogin =
         .attr('role', 'status')
         .children(
           model.login._tag === 'Network' && model.login.id !== undefined
-            ? `Log in to ${site} in the window that opened.`
-            : `Opening ${site}’s login page…`,
+            ? t('Log in to {site} in the window that opened.', { site })
+            : t('Opening {site}’s login page…', { site }),
         ),
-      how === undefined ? null : h.p.class(noteClass).children(how),
+      how === undefined ? null : h.p.class(noteClass).children(t(how)),
       h.p
         .class(noteClass)
         .children(
-          `You give your password to ${site} only. The window closes once you are in, and your chats load here: that can take a minute.`,
+          t(
+            'You give your password to {site} only. The window closes once you are in, and your chats load here: that can take a minute.',
+            { site },
+          ),
         ),
     )
 
@@ -280,25 +314,25 @@ const discordQr: LoginView = (model, h) => {
           .attr('role', 'status')
           .children(
             model.status === 'Busy'
-              ? 'Getting a code from Discord…'
-              : 'Scan a QR code with Discord on your phone.',
+              ? t('Getting a code from Discord…')
+              : t('Scan a QR code with Discord on your phone.'),
           )
       : h.img
           .class('w-64 rounded-2xl bg-[#f4f8fb] p-3')
-          .attrs({ src: image, alt: 'Discord login QR code' }),
+          .attrs({ src: image, alt: t('Discord login QR code') }),
     h.p
       .class(noteClass)
-      .children('Scan with Discord on your phone to log in here.'),
+      .children(t('Scan with Discord on your phone to log in here.')),
     h.ol
       .class(
         'm-0 flex w-full list-none flex-col gap-[0.55rem] p-0 text-[15px] leading-[1.35] text-tg-text [counter-reset:step]',
       )
       .children(
-        h.li.class(stepClass).children('Open Discord on your phone'),
-        h.li.class(stepClass).children('Go to Settings → Scan QR Code'),
+        h.li.class(stepClass).children(t('Open Discord on your phone')),
+        h.li.class(stepClass).children(t('Go to Settings → Scan QR Code')),
         h.li
           .class(stepClass)
-          .children('Point your phone at this screen and confirm the login'),
+          .children(t('Point your phone at this screen and confirm the login')),
       ),
   )
 }
@@ -309,7 +343,9 @@ const discordQr: LoginView = (model, h) => {
  */
 const discordWindow = windowLogin(
   'Discord',
-  'Discord’s own checks, such as a code from your authenticator app or a captcha, appear in that window.',
+  english(
+    'Discord’s own checks, such as a code from your authenticator app or a captcha, appear in that window.',
+  ),
 )
 
 /**
@@ -335,7 +371,7 @@ const discordLogin: LoginView = (model, h) => {
               ...(method === undefined ? {} : { method }),
             }),
           )
-          .children('Try again'),
+          .children(t('Try again')),
     h.button
       .class(linkClass)
       .attrs({ type: 'button' })
@@ -349,8 +385,8 @@ const discordLogin: LoginView = (model, h) => {
       )
       .children(
         inWindow
-          ? 'Use a QR code instead'
-          : 'Log in with email or phone instead',
+          ? t('Use a QR code instead')
+          : t('Log in with email or phone instead'),
       ),
   )
 }
@@ -367,10 +403,10 @@ const googleMessagesWindow = (
       .attr('role', 'status')
       .children(
         failed
-          ? 'The login did not finish.'
+          ? t('The login did not finish.')
           : login.id === undefined
-            ? 'Opening Google’s login page…'
-            : 'Log in to Google in the window that opened.',
+            ? t('Opening Google’s login page…')
+            : t('Log in to Google in the window that opened.'),
       ),
     h.ol
       .class(
@@ -380,24 +416,32 @@ const googleMessagesWindow = (
         h.li
           .class(stepClass)
           .children(
-            'On your Android phone, open Google Messages, tap your picture, then Device pairing, and choose your Google account',
+            t(
+              'On your Android phone, open Google Messages, tap your picture, then Device pairing, and choose your Google account',
+            ),
           ),
-        h.li
-          .class(stepClass)
-          .children('Log in to that same account, and no other, in the window'),
         h.li
           .class(stepClass)
           .children(
-            'Google then opens its Messages page and checks that a person is there. If the window asks for it, click once on an empty place in that page, and pair nothing in it',
+            t('Log in to that same account, and no other, in the window'),
           ),
         h.li
           .class(stepClass)
-          .children('Pick on your phone the emoji that appears here'),
+          .children(
+            t(
+              'Google then opens its Messages page and checks that a person is there. If the window asks for it, click once on an empty place in that page, and pair nothing in it',
+            ),
+          ),
+        h.li
+          .class(stepClass)
+          .children(t('Pick on your phone the emoji that appears here')),
       ),
     h.p
       .class(noteClass)
       .children(
-        'You give your password to Google only. This app keeps the login, which opens your whole Google account, on this device. If Google says that this browser or app may not be secure, it does not allow the login here.',
+        t(
+          'You give your password to Google only. This app keeps the login, which opens your whole Google account, on this device. If Google says that this browser or app may not be secure, it does not allow the login here.',
+        ),
       ),
   )
 
@@ -413,18 +457,20 @@ const googleMessagesEmoji = (emoji: string, h: Html.H<Message>) => {
             h.p
               .class(noteClass)
               .children(
-                'If Google’s window is still open, click once on an empty place in its page. Google checks there that a person is logging in, and the window then closes by itself.',
+                t(
+                  'If Google’s window is still open, click once on an empty place in its page. Google checks there that a person is logging in, and the window then closes by itself.',
+                ),
               ),
-            h.p.class(noteClass).children('Waiting for your phone…'),
+            h.p.class(noteClass).children(t('Waiting for your phone…')),
             h.p
               .class(noteClass)
               .children(
-                'Keep it on and connected, and open Google Messages on it.',
+                t('Keep it on and connected, and open Google Messages on it.'),
               ),
             h.p
               .class(noteClass)
               .children(
-                'If it is this same phone, wait here for the emoji first.',
+                t('If it is this same phone, wait here for the emoji first.'),
               ),
           ]
         : [
@@ -434,12 +480,14 @@ const googleMessagesEmoji = (emoji: string, h: Html.H<Message>) => {
             h.p
               .class('text-center text-[17px] leading-6 text-tg-text')
               .children(
-                'Open Google Messages on your phone and tap this emoji.',
+                t('Open Google Messages on your phone and tap this emoji.'),
               ),
             h.p
               .class(noteClass)
               .children(
-                'If it is this same phone, remember the emoji, switch to Google Messages, tap it there, and come back here. You have five minutes.',
+                t(
+                  'If it is this same phone, remember the emoji, switch to Google Messages, tap it there, and come back here. You have five minutes.',
+                ),
               ),
           ]),
     )
@@ -460,7 +508,9 @@ const besideWeb = (
       ? h.p
           .class(noteClass)
           .children(
-            'Your phone will list this app as a tablet, so Messages for web can stay open beside it. Not yet tried with a real phone.',
+            t(
+              'Your phone will list this app as a tablet, so Messages for web can stay open beside it. Not yet tried with a real phone.',
+            ),
           )
       : null,
     h.button
@@ -477,8 +527,8 @@ const besideWeb = (
       )
       .children(
         beside
-          ? 'Log in as a website instead'
-          : 'I also use Messages for web: log in as a tablet instead',
+          ? t('Log in as a website instead')
+          : t('I also use Messages for web: log in as a tablet instead'),
       ),
   )
 }
@@ -511,7 +561,7 @@ const googleMessagesLogin: LoginView = (model, h) => {
               method: 'Window',
             }),
           )
-          .children('Try again')
+          .children(t('Try again'))
       : null,
     login.emoji === undefined || failed ? besideWeb(model, login, h) : null,
   )
@@ -527,35 +577,43 @@ const loginViews: { readonly [N in OtherNetwork]?: LoginView } = {
   slack: slackLogin,
   linkedin: windowLogin(
     'LinkedIn',
-    'Use your email or phone and password. Continuing with Google, Microsoft or Apple does not work here.',
+    english(
+      'Use your email or phone and password. Continuing with Google, Microsoft or Apple does not work here.',
+    ),
   ),
   x: windowLogin(
     'X',
-    'Use your email, phone or username and password. Continuing with Google or Apple does not work here.',
+    english(
+      'Use your email, phone or username and password. Continuing with Google or Apple does not work here.',
+    ),
   ),
   messenger: windowLogin('Facebook'),
   instagram: windowLogin('Instagram'),
   tiktok: windowLogin(
     'TikTok',
-    'Use a QR code, or your phone, email or username. Continuing with Google, Facebook or Apple does not work here.',
+    english(
+      'Use a QR code, or your phone, email or username. Continuing with Google, Facebook or Apple does not work here.',
+    ),
   ),
 }
 
 /** What the web shell says of every network but Telegram. */
-export const IN_THE_APPS = 'Available in the desktop and Android apps'
+export const IN_THE_APPS = english('Available in the desktop and Android apps')
 
 /** Why a network cannot be logged in to here, or undefined when it can. */
 const unavailable = (model: Model, network: Network): string | undefined =>
   network === 'telegram'
     ? undefined
     : !model.inApp
-      ? IN_THE_APPS
+      ? t(IN_THE_APPS)
       : model.networks.includes(network) && loginViews[network] !== undefined
         ? undefined
-        : `The ${networkName[network]} login arrives with its client.`
+        : t('The {network} login arrives with its client.', {
+            network: networkName[network],
+          })
 
 /** What Add account and the login say of a network nobody has tried yet. */
-const UNTRIED = 'Experimental: not yet tested with a real account'
+const UNTRIED = english('Experimental: not yet tested with a real account')
 
 /** Whether Add account lists a network: an experimental one only where the shell has its client. */
 const listed = (model: Model, network: Network): boolean =>
@@ -579,21 +637,21 @@ export const otherNetworks = (model: Model, h: Html.H<Message>) =>
     .attrs({ type: 'button' })
     .disabled(model.status === 'Busy')
     .on('click', Message.ClickedAddAccount())
-    .children('Other networks')
+    .children(t('Other networks'))
 
 /** Add account's list: every network, each with its mark. */
 export const networkChooser = (model: Model, h: Html.H<Message>) =>
   h.div.class('flex w-full flex-col items-center gap-4').children(
-    h.h1.class(titleClass).children('Add account'),
-    h.p.class(noteClass).children('Choose the network of the account.'),
+    h.h1.class(titleClass).children(t('Add account')),
+    h.p.class(noteClass).children(t('Choose the network of the account.')),
     h.ul
       .class('m-0 flex w-full list-none flex-col gap-1 p-0')
-      .attr('aria-label', 'Networks')
+      .attr('aria-label', t('Networks'))
       .children(
         NETWORKS.filter(network => listed(model, network)).map(network => {
           // In the browser only Telegram logs in; the list says so.
           const note = isExperimental(network)
-            ? UNTRIED
+            ? t(UNTRIED)
             : model.inApp
               ? undefined
               : unavailable(model, network)
@@ -646,7 +704,7 @@ export const networkLogin = (
           .children(networkIcon(h, network, 'size-[3.25rem]')),
     h.h1.class(titleClass).children(networkName[network]),
     isExperimental(network)
-      ? h.p.class('text-tg-muted text-center text-[14px]').children(UNTRIED)
+      ? h.p.class('text-tg-muted text-center text-[14px]').children(t(UNTRIED))
       : null,
     note === undefined && view !== undefined
       ? view(model, h)

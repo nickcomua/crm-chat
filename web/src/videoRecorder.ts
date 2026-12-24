@@ -6,6 +6,7 @@ import { Mount } from 'effect/ui'
 
 import { diag, since } from './diag'
 import { onWebKitGtk, setSilent, stopTracks } from './webKitGtk'
+import { t } from './words'
 
 /*
  * Round video messages, recorded as Telegram's apps make them: a square
@@ -158,10 +159,10 @@ export type VideoRecordEvent =
 const failure = (error: unknown): string => {
   const name = error instanceof DOMException ? error.name : ''
   return name === 'NotAllowedError'
-    ? 'Allow the camera and microphone to record a video message.'
+    ? t('Allow the camera and microphone to record a video message.')
     : name === 'NotFoundError' || name === 'OverconstrainedError'
-      ? 'No camera to record a video message with.'
-      : 'Could not record a video message here.'
+      ? t('No camera to record a video message with.')
+      : t('Could not record a video message here.')
 }
 
 /**
@@ -267,7 +268,7 @@ export const RecordVideo = Mount.makeStream(
           if (!finished || chunks.length === 0) {
             Queue.offerUnsafe(queue, {
               kind: 'failed',
-              error: 'Could not record a video message here.',
+              error: t('Could not record a video message here.'),
             })
             return
           }
@@ -433,7 +434,7 @@ export const RecordVideo = Mount.makeStream(
           if (opened === undefined) {
             Queue.offerUnsafe(queue, {
               kind: 'failed',
-              error: 'The camera stopped.',
+              error: t('The camera stopped.'),
             })
             return
           }

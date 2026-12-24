@@ -23,6 +23,7 @@ import { accountOfChat, can, canInChat } from './networks'
 import { OwnPhotoChange, type OwnPhotosPanel } from './ownPhotosSchema'
 import { TdMessage, accountCall, desktopFailure, lineFrom } from './telegram'
 import { readBase64 } from './upload'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -45,7 +46,7 @@ const PhotoPage = Schema.Struct({ photos: Schema.Array(TdMessage) })
 
 const page = (value: unknown): ReadonlyArray<ChatLine> =>
   Option.getOrThrowWith(Schema.decodeUnknownOption(PhotoPage)(value), () =>
-    Error('The network answered something unexpected.'),
+    Error(t('The network answered something unexpected.')),
   ).photos.map(lineFrom)
 
 /** The account's own user, as its network names it to `profile_photos`. */
@@ -54,7 +55,7 @@ const ownUser = async (accountId: string): Promise<string> =>
     Schema.decodeUnknownOption(Schema.String)(
       await accountCall(accountId, 'own_user_id'),
     ),
-    () => Error('The network does not say who this account is.'),
+    () => Error(t('The network does not say who this account is.')),
   )
 
 const photosOf = async (
@@ -82,7 +83,7 @@ export const squareJpeg = async (file: File): Promise<string> => {
   const context = canvas.getContext('2d')
   if (context === null || side === 0) {
     bitmap.close()
-    throw Error('This picture could not be read.')
+    throw Error(t('This picture could not be read.'))
   }
   context.drawImage(
     bitmap,
@@ -100,7 +101,7 @@ export const squareJpeg = async (file: File): Promise<string> => {
     canvas.toBlob(resolve, 'image/jpeg', 0.9),
   )
   if (blob === null) {
-    throw Error('This picture could not be read.')
+    throw Error(t('This picture could not be read.'))
   }
   return readBase64(blob)
 }
@@ -352,7 +353,10 @@ const photoCell = (
       ? undefined
       : model.files[fileKey(panel.accountId, media.thumbFileId ?? media.fileId)]
   const busy = panel.status !== 'Loaded'
-  const label = index === 0 ? 'Current photo' : `Photo ${index + 1}`
+  const label =
+    index === 0
+      ? t('Current photo')
+      : t('Photo {number}', { number: index + 1 })
   return h.li
     .key(id)
     .class('tg-own-photo flex flex-col items-center gap-1')
@@ -370,26 +374,31 @@ const photoCell = (
                 .attrs({ src: url, alt: '', draggable: 'false' }),
         ),
       index === 0
-        ? h.span.class('text-[13px] text-tg-muted').children('Current')
+        ? h.span.class('text-[13px] text-tg-muted').children(t('Current'))
         : // A group keeps no older photo to make current again.
           panel.chatId !== undefined
           ? null
           : h.button
               .class(`${buttonClass} text-tg-primary`)
-              .attrs({ type: 'button', 'aria-label': `Set photo ${index + 1}` })
+              .attrs({
+                type: 'button',
+                'aria-label': t('Set photo {number}', { number: index + 1 }),
+              })
               .disabled(busy)
               .on('click', Message.ClickedSetOwnPhoto({ photo: id }))
-              .children('Set photo'),
+              .children(t('Set photo')),
       h.button
         .class(`${buttonClass} text-tg-danger`)
         .attrs({
           type: 'button',
           'aria-label':
-            index === 0 ? 'Delete current photo' : `Delete photo ${index + 1}`,
+            index === 0
+              ? t('Delete current photo')
+              : t('Delete photo {number}', { number: index + 1 }),
         })
         .disabled(busy)
         .on('click', Message.ClickedDeleteOwnPhoto({ photo: id }))
-        .children('Delete'),
+        .children(t('Delete')),
     )
 }
 
@@ -401,7 +410,9 @@ export const ownPhotosDialog = (model: Model, h: Html.H<Message>) => {
   }
   const busy = panel.status !== 'Loaded'
   const title =
-    panel.chatId === undefined ? 'Your photos' : `Photos of ${panel.title}`
+    panel.chatId === undefined
+      ? t('Your photos')
+      : t('Photos of {panel}', { panel: panel.title })
   return h.div
     .class(
       'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4',
@@ -414,37 +425,35 @@ export const ownPhotosDialog = (model: Model, h: Html.H<Message>) => {
         .attrs({
           role: 'dialog',
           'aria-modal': 'true',
-          'aria-label': 'Photos',
+          'aria-label': t('Photos'),
           'aria-busy': busy ? 'true' : 'false',
         })
         .children(
-          h.div
-            .class('flex items-center gap-2')
-            .children(
-              h.h2
-                .class('m-0 min-w-0 flex-1 truncate text-[18px] font-semibold')
-                .children(title),
-              h.button
-                .class(
-                  'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-                )
-                .attrs({ type: 'button', 'aria-label': 'Close photos' })
-                .on('click', Message.ClosedOwnPhotos())
-                .children(closeIcon(h)),
-            ),
+          h.div.class('flex items-center gap-2').children(
+            h.h2
+              .class('m-0 min-w-0 flex-1 truncate text-[18px] font-semibold')
+              .children(title),
+            h.button
+              .class(
+                'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+              )
+              .attrs({ type: 'button', 'aria-label': t('Close photos') })
+              .on('click', Message.ClosedOwnPhotos())
+              .children(closeIcon(h)),
+          ),
           // A label around a hidden file input opens the shell's picker.
           h.label
             .class(
               `${buttonClass} self-start text-tg-primary ${busy ? 'pointer-events-none opacity-50' : ''}`,
             )
             .children(
-              'Add photo',
+              t('Add photo'),
               h.input
                 .class('sr-only')
                 .attrs({
                   type: 'file',
                   accept: 'image/*',
-                  'aria-label': 'Add photo',
+                  'aria-label': t('Add photo'),
                 })
                 .disabled(busy)
                 .on('change', ({ files }) => Message.ChoseOwnPhoto({ files })),
@@ -456,12 +465,14 @@ export const ownPhotosDialog = (model: Model, h: Html.H<Message>) => {
                 .attr('role', 'alert')
                 .children(panel.note),
           panel.status === 'Loading'
-            ? h.p.class('m-0 text-[14px] text-tg-muted').children('Loading…')
+            ? h.p.class('m-0 text-[14px] text-tg-muted').children(t('Loading…'))
             : panel.photos.length === 0
-              ? h.p.class('m-0 text-[14px] text-tg-muted').children('No photo')
+              ? h.p
+                  .class('m-0 text-[14px] text-tg-muted')
+                  .children(t('No photo'))
               : h.ul
                   .class('m-0 grid list-none grid-cols-3 gap-3 p-0')
-                  .attr('aria-label', 'Photos')
+                  .attr('aria-label', t('Photos'))
                   .children(
                     ...panel.photos.map((line, index) =>
                       photoCell(model, panel, line, index, h),

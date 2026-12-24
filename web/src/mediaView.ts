@@ -50,6 +50,7 @@ import {
 } from './viewerVideo'
 import { ZoomPhoto } from './viewerZoom'
 import { looping, silent } from './webKitGtk'
+import { t } from './words'
 
 /** A downloaded file's object URL; undefined while loading or missing. */
 export const loaded = (
@@ -204,7 +205,7 @@ const transfer = (
       .class(box)
       .attrs({
         role: 'status',
-        'aria-label': isPicked(fileId) ? 'Preparing' : 'Loading',
+        'aria-label': isPicked(fileId) ? t('Preparing') : t('Loading'),
       })
       .children(
         h.svg
@@ -233,7 +234,7 @@ const transfer = (
     .class(box)
     .attrs({
       role: 'progressbar',
-      'aria-label': moving.upload ? 'Uploading' : 'Downloading',
+      'aria-label': moving.upload ? t('Uploading') : t('Downloading'),
       'aria-valuemin': '0',
       'aria-valuemax': '100',
       'aria-valuenow': String(percent),
@@ -313,7 +314,7 @@ const secretPill = (
   if (media.destroyed === true) {
     return h.span
       .class(`tg-destroyed ${SECRET} bg-[rgba(0,0,0,0.55)] text-white`)
-      .children(...emojiText('🔥 Deleted in Telegram · kept here', h))
+      .children(...emojiText(t('🔥 Deleted in Telegram · kept here'), h))
   }
   // Only Telegram has a timer to start. Elsewhere it says what it is.
   if (
@@ -322,19 +323,26 @@ const secretPill = (
   ) {
     return h.span
       .class(`${SECRET} bg-[rgba(0,0,0,0.55)] text-white`)
-      .children(...emojiText('🔥 View once · kept here', h))
+      .children(...emojiText(t('🔥 View once · kept here'), h))
   }
   const left = secondsLeft(model, chatId, messageId)
   if (left !== undefined) {
     return h.span
       .class(`${SECRET} bg-[rgba(232,83,42,0.9)] text-white tabular-nums`)
       .attr('role', 'timer')
-      .children(...emojiText(left > 0 ? `🔥 ${left}s` : '🔥 Destroying…', h))
+      .children(
+        ...emojiText(
+          left > 0
+            ? t('🔥 {seconds}s', { seconds: left })
+            : t('🔥 Destroying…'),
+          h,
+        ),
+      )
   }
   if ((media.destruct?.left ?? 0) > 0) {
     return h.span
       .class(`${SECRET} bg-[rgba(232,83,42,0.9)] text-white tabular-nums`)
-      .children(...emojiText('🔥 Timer running', h))
+      .children(...emojiText(t('🔥 Timer running'), h))
   }
   const after = media.destruct?.after ?? 0
   return h.button
@@ -343,12 +351,14 @@ const secretPill = (
     )
     .attrs({
       type: 'button',
-      title: 'Opens it in Telegram, which starts its self-destruct timer',
+      title: t('Opens it in Telegram, which starts its self-destruct timer'),
     })
     .on('click', Message.ClickedOpenSecret({ chatId, messageId }))
     .children(
       ...emojiText(
-        after > 0 ? `🔥 Open · ${after}s timer` : '🔥 Open · view once',
+        after > 0
+          ? t('🔥 Open · {seconds}s timer', { seconds: after })
+          : t('🔥 Open · view once'),
         h,
       ),
     )
@@ -513,10 +523,10 @@ const visual = (
           tabindex: '0',
           'aria-label':
             media.kind === 'video'
-              ? 'Play video'
+              ? t('Play video')
               : media.kind === 'animation'
-                ? 'Open GIF'
-                : 'Open photo',
+                ? t('Open GIF')
+                : t('Open photo'),
         })
         .on('click', Message.ClickedViewMedia({ chatId, messageId }))
         .children(
@@ -524,7 +534,7 @@ const visual = (
           line.sending === true
             ? h.div
                 .class(CENTER)
-                .attrs({ role: 'status', 'aria-label': 'Sending' })
+                .attrs({ role: 'status', 'aria-label': t('Sending') })
                 .children(transfer(model, media.fileId, 'media', h))
             : media.kind === 'video'
               ? h.div
@@ -543,7 +553,7 @@ const visual = (
                 .class(`${BADGE} top-[8px] left-[8px]`)
                 .children(
                   media.kind === 'animation'
-                    ? 'GIF'
+                    ? t('GIF')
                     : durationLabel(media.duration),
                 )
             : null,
@@ -621,7 +631,9 @@ const roundCircle = (
       .attrs({
         role: 'button',
         tabindex: '0',
-        'aria-label': playing ? 'Pause video message' : 'Play video message',
+        'aria-label': playing
+          ? t('Pause video message')
+          : t('Play video message'),
         'data-playing': playing ? 'true' : 'false',
         'data-time': time.toFixed(1),
       })
@@ -651,7 +663,7 @@ const roundCircle = (
       )
       .children(
         src === ''
-          ? stillImage(image, blurred, 'Video message', 'round', h)
+          ? stillImage(image, blurred, t('Video message'), 'round', h)
           : h.video
               .key(`video:${src}`)
               .class(FILL.round)
@@ -754,7 +766,7 @@ const roundViewer = (
         'tg-viewer-round-controls flex w-[min(80vw,62dvh)] items-center gap-3 rounded-full bg-[rgba(0,0,0,0.45)] px-2 py-1',
       )
       .attr('role', 'group')
-      .attr('aria-label', 'Video message controls')
+      .attr('aria-label', t('Video message controls'))
       .children(
         h.button
           .class(
@@ -762,7 +774,7 @@ const roundViewer = (
           )
           .attrs({
             type: 'button',
-            'aria-label': playing ? 'Pause' : 'Play',
+            'aria-label': playing ? t('Pause') : t('Play'),
           })
           .on('click', Message.TappedRoundVideo({ track }))
           .children(playing ? pauseIcon(h) : playBarIcon(h)),
@@ -776,7 +788,7 @@ const roundViewer = (
             min: '0',
             max: String(SEEK_STEPS),
             step: '1',
-            'aria-label': 'Seek',
+            'aria-label': t('Seek'),
           })
           .prop('value', String(Math.round(progress * SEEK_STEPS)))
           .on('input', ({ value }) =>
@@ -814,13 +826,15 @@ const sticker = (model: Model, media: Media, h: Html.H<Message>) => {
           .attrs({
             role: 'button',
             tabindex: '0',
-            'aria-label': `Sticker ${media.name}: open its pack`,
+            'aria-label': t('Sticker {sticker}: open its pack', {
+              sticker: media.name,
+            }),
           })
           .on('click', Message.ClickedOpenPack({ setId: media.setId }))
   ).children(
     media.mime === 'video/webm' && full !== undefined
       ? loopVideo(full, 'contain', h)
-      : stillImage(image, blurred, media.name || 'Sticker', 'contain', h),
+      : stillImage(image, blurred, media.name || t('Sticker'), 'contain', h),
     animatedSticker(model, media, h),
   )
 }
@@ -914,7 +928,7 @@ const unplayedDot = (line: ChatLine, media: Media, h: Html.H<Message>) =>
         .class(
           'tg-unplayed ml-1.5 inline-block size-[6px] rounded-full bg-(--listen-accent,var(--tg-primary)) align-middle',
         )
-        .attrs({ role: 'img', 'aria-label': 'Not played yet' })
+        .attrs({ role: 'img', 'aria-label': t('Not played yet') })
     : null
 
 /**
@@ -968,11 +982,11 @@ export const listen = (
           type: 'button',
           'aria-label': playing
             ? voice
-              ? 'Pause voice message'
-              : 'Pause audio'
+              ? t('Pause voice message')
+              : t('Pause audio')
             : voice
-              ? 'Play voice message'
-              : 'Play audio',
+              ? t('Play voice message')
+              : t('Play audio'),
         })
         .style(
           cover !== undefined && !voice
@@ -992,13 +1006,13 @@ export const listen = (
           ? null
           : h.div
               .class('truncate text-[14.5px] font-semibold')
-              .children(media.name || 'Audio'),
+              .children(media.name || t('Audio')),
         voice
           ? h.div
               .class('flex h-[24px] cursor-pointer items-end gap-[2px]')
               .attrs({
                 role: 'slider',
-                'aria-label': 'Voice message position',
+                'aria-label': t('Voice message position'),
                 'aria-valuemin': '0',
                 'aria-valuemax': String(Math.round(duration)),
                 'aria-valuenow': String(Math.round(time)),
@@ -1024,7 +1038,7 @@ export const listen = (
               .class(
                 'relative mt-[6px] mb-[4px] h-[4px] cursor-pointer rounded-[2px] [background-color:var(--listen-bar)]',
               )
-              .attrs({ role: 'slider', 'aria-label': 'Audio position' })
+              .attrs({ role: 'slider', 'aria-label': t('Audio position') })
               .children(
                 h.span
                   .class(
@@ -1043,7 +1057,7 @@ export const listen = (
           .class(META)
           .children(
             line.sending === true
-              ? 'Sending…'
+              ? t('Sending…')
               : active === undefined
                 ? [
                     durationLabel(duration),
@@ -1085,10 +1099,10 @@ export const file = (
         .attrs({
           type: 'button',
           'aria-label': isPicked(media.fileId)
-            ? media.name || 'File'
+            ? media.name || t('File')
             : full === undefined
-              ? `Download ${media.name}`
-              : `Save ${media.name}`,
+              ? t('Download {file}', { file: media.name })
+              : t('Save {file}', { file: media.name }),
         })
         .on(
           'click',
@@ -1108,31 +1122,28 @@ export const file = (
               ? transfer(model, media.fileId, 'button', h)
               : full === undefined && !isPicked(media.fileId)
                 ? '↓'
-                : extension.toUpperCase() || 'FILE'
+                : extension.toUpperCase() || t('FILE')
             : h.img
                 .class('size-full rounded-lg object-cover')
                 .attrs({ src: thumb, alt: '' }),
         ),
-      h.div
-        .class('min-w-0 flex-1')
-        .children(
-          h.div
-            .class('truncate text-[14px] font-medium')
-            .children(media.name || 'File'),
-          h.div
-            .class(META)
-            .children(
-              sending
-                ? (transferLabel(model, media.fileId) ??
-                    `${sizeLabel(media.size)} · ${isPicked(media.fileId) ? 'Preparing…' : 'Sending…'}`)
-                : failed(model, media.fileId)
-                  ? 'Download failed · tap to retry'
-                  : full === undefined
-                    ? (transferLabel(model, media.fileId) ??
-                      sizeLabel(media.size))
-                    : `${sizeLabel(media.size)} · tap to save`,
-            ),
+      h.div.class('min-w-0 flex-1').children(
+        h.div
+          .class('truncate text-[14px] font-medium')
+          .children(media.name || t('File')),
+        h.div.class(META).children(
+          sending
+            ? (transferLabel(model, media.fileId) ??
+                `${sizeLabel(media.size)} · ${isPicked(media.fileId) ? t('Preparing…') : t('Sending…')}`)
+            : failed(model, media.fileId)
+              ? t('Download failed · tap to retry')
+              : full === undefined
+                ? (transferLabel(model, media.fileId) ?? sizeLabel(media.size))
+                : t('{size} · tap to save', {
+                    size: sizeLabel(media.size),
+                  }),
         ),
+      ),
     )
 }
 
@@ -1385,7 +1396,7 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
             )
             .attrs({
               src: full ?? image ?? '',
-              alt: media.caption || 'Photo',
+              alt: media.caption || t('Photo'),
               draggable: 'false',
             })
         : full !== undefined
@@ -1433,7 +1444,7 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
                 )
                 .attrs({
                   src: image,
-                  alt: media.caption || 'Video',
+                  alt: media.caption || t('Video'),
                   draggable: 'false',
                 })
                 // The preview is small; shown at the video's own size it
@@ -1465,33 +1476,40 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
     .attrs({
       role: 'dialog',
       'aria-modal': 'true',
-      'aria-label': 'Media viewer',
+      'aria-label': t('Media viewer'),
     })
     .children(
       h.button
         .class('absolute inset-0 cursor-default border-0 bg-transparent')
-        .attrs({ type: 'button', 'aria-label': 'Close viewer', tabindex: '-1' })
+        .attrs({
+          type: 'button',
+          'aria-label': t('Close viewer'),
+          tabindex: '-1',
+        })
         .on('click', Message.ClosedViewer()),
       h.div
         .class(
           'absolute inset-x-0 top-0 z-2 flex items-center gap-[4px] bg-[linear-gradient(rgba(0,0,0,0.55),transparent)] px-[14px] py-[10px]',
         )
         .children(
-          h.span
-            .class('tg-viewer-count text-[14px] opacity-85')
-            .children(`${index + 1} of ${items.length}`),
+          h.span.class('tg-viewer-count text-[14px] opacity-85').children(
+            t('{number} of {count}', {
+              number: index + 1,
+              count: items.length,
+            }),
+          ),
           h.span.class('flex-1'),
           sizeButtons(sizes, fileId, h),
           full === undefined
             ? null
-            : viewerButton('Save', downloadIcon(h), save, 'top', h),
+            : viewerButton(t('Save'), downloadIcon(h), save, 'top', h),
           // Where it was sent: the chat, at its message (from the chat's
           // profile too), as Telegram's "Show in chat". A profile photo or
           // a post is in no chat; a post's link can be sent to one.
           gallery
             ? null
             : viewerButton(
-                'Show in chat',
+                t('Show in chat'),
                 showInChatIcon(h),
                 Message.ClickedFoundMessage({ chatId, messageId }),
                 'top',
@@ -1500,13 +1518,19 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
           link === undefined
             ? null
             : viewerButton(
-                'Send to chat',
+                t('Send to chat'),
                 forwardIcon(h),
                 Message.ClickedSendLink(),
                 'top',
                 h,
               ),
-          viewerButton('Close', closeIcon(h), Message.ClosedViewer(), 'top', h),
+          viewerButton(
+            t('Close'),
+            closeIcon(h),
+            Message.ClosedViewer(),
+            'top',
+            h,
+          ),
         ),
       stage.children(
         content,
@@ -1521,12 +1545,12 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
             .class(`${NOTE} z-2`)
             .attrs({ role: 'alert' })
             .children(
-              h.span.children(NOTE_WORDS),
+              h.span.children(t(NOTE_WORDS)),
               h.button
                 .class(NOTE_BUTTON)
                 .attrs({ type: 'button' })
                 .on('click', save)
-                .children(NOTE_SAVE),
+                .children(t(NOTE_SAVE)),
             )
         : null,
       index > 0
@@ -1534,7 +1558,7 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
             .class(`${VIEWER_SIDE} left-[12px]`)
             .children(
               viewerButton(
-                'Previous',
+                t('Previous'),
                 previousIcon(h),
                 Message.SteppedViewer({ step: -1 }),
                 'side',
@@ -1547,7 +1571,7 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
             .class(`${VIEWER_SIDE} right-[12px]`)
             .children(
               viewerButton(
-                'Next',
+                t('Next##picture'),
                 nextIcon(h),
                 Message.SteppedViewer({ step: 1 }),
                 'side',
@@ -1584,12 +1608,16 @@ const galleryText = (
     .attrs({
       role: 'dialog',
       'aria-modal': 'true',
-      'aria-label': 'Media viewer',
+      'aria-label': t('Media viewer'),
     })
     .children(
       h.button
         .class('absolute inset-0 cursor-default border-0 bg-transparent')
-        .attrs({ type: 'button', 'aria-label': 'Close viewer', tabindex: '-1' })
+        .attrs({
+          type: 'button',
+          'aria-label': t('Close viewer'),
+          tabindex: '-1',
+        })
         .on('click', Message.ClosedViewer()),
       h.div
         .class(
@@ -1598,18 +1626,24 @@ const galleryText = (
         .children(
           h.span
             .class('tg-viewer-count text-[14px] opacity-85')
-            .children(`${index + 1} of ${count}`),
+            .children(t('{number} of {count}', { number: index + 1, count })),
           h.span.class('flex-1'),
           link === undefined
             ? null
             : viewerButton(
-                'Send to chat',
+                t('Send to chat'),
                 forwardIcon(h),
                 Message.ClickedSendLink(),
                 'top',
                 h,
               ),
-          viewerButton('Close', closeIcon(h), Message.ClosedViewer(), 'top', h),
+          viewerButton(
+            t('Close'),
+            closeIcon(h),
+            Message.ClosedViewer(),
+            'top',
+            h,
+          ),
         ),
       h.div
         .class(
@@ -1621,7 +1655,7 @@ const galleryText = (
             .class(`${VIEWER_SIDE} left-[12px]`)
             .children(
               viewerButton(
-                'Previous',
+                t('Previous'),
                 previousIcon(h),
                 Message.SteppedViewer({ step: -1 }),
                 'side',
@@ -1634,7 +1668,7 @@ const galleryText = (
             .class(`${VIEWER_SIDE} right-[12px]`)
             .children(
               viewerButton(
-                'Next',
+                t('Next##picture'),
                 nextIcon(h),
                 Message.SteppedViewer({ step: 1 }),
                 'side',

@@ -16,6 +16,7 @@ import {
 } from './pushNotice'
 import pushWorkerUrl from './pushWorker.ts?worker&url'
 import { type PushAddress, inApp, setPushAddress } from './telegram'
+import { t } from './words'
 
 /** Why notifications could not be turned on, as the page says it. */
 export class PushUnavailable extends Error {}
@@ -89,7 +90,7 @@ const activated = (
       if (installing.state === 'activated') {
         resolve(registration)
       } else if (installing.state === 'redundant') {
-        reject(new PushUnavailable('The notification worker did not start.'))
+        reject(new PushUnavailable(t('The notification worker did not start.')))
       }
     })
   })
@@ -141,12 +142,14 @@ export const enablePush = async (
   accounts: ReadonlyArray<string>,
 ): Promise<void> => {
   if (!pushSupported()) {
-    throw new PushUnavailable('This browser cannot show notifications.')
+    throw new PushUnavailable(t('This browser cannot show notifications.'))
   }
   const permission = await Notification.requestPermission()
   if (permission !== 'granted') {
     throw new PushUnavailable(
-      'Notifications are blocked for this site. Allow them in the browser’s site settings.',
+      t(
+        'Notifications are blocked for this site. Allow them in the browser’s site settings.',
+      ),
     )
   }
   for (const account of accounts) {

@@ -15,6 +15,7 @@ import type { Login } from './login'
 import type { Model } from './main'
 import { Message } from './message'
 import type { Network } from './networks'
+import { english, t } from './words'
 
 type NetworkLogin = Login & { readonly _tag: 'Network' }
 
@@ -34,7 +35,9 @@ const COOKIES: { readonly [N in Network]?: Source } = {
   tiktok: {
     site: 'TikTok',
     host: 'www.tiktok.com',
-    note: 'TikTok’s key for sending is not in the cookies: it may refuse messages you send from here.',
+    note: english(
+      'TikTok’s key for sending is not in the cookies: it may refuse messages you send from here.',
+    ),
   },
   googlechat: { site: 'Google Chat', host: 'chat.google.com' },
   linkedin: { site: 'LinkedIn', host: 'www.linkedin.com' },
@@ -70,21 +73,28 @@ const steps = (
   return source === undefined
     ? {
         computer: [
-          'Open discord.com in your browser, logged in',
-          'Press F12, choose Network, then open any chat in Discord',
-          'Click the request called messages. Under Request Headers, copy the value of authorization',
+          t('Open discord.com in your browser, logged in'),
+          t('Press F12, choose Network, then open any chat in Discord'),
+          t(
+            'Click the request called messages. Under Request Headers, copy the value of authorization',
+          ),
         ],
-        phone:
+        phone: t(
           'Discord’s phone app does not show its token: copy it on a computer.',
+        ),
       }
     : {
         computer: [
-          `Open ${source.host} in your browser, logged in`,
-          'Press F12, choose Network, then reload the page',
-          `Right-click the first request to ${source.host} and choose Copy → Copy as cURL`,
+          t('Open {host} in your browser, logged in', { host: source.host }),
+          t('Press F12, choose Network, then reload the page'),
+          t(
+            'Right-click the first request to {host} and choose Copy → Copy as cURL',
+            { host: source.host },
+          ),
         ],
-        phone:
+        phone: t(
           'Phone browsers do not show this. Copy it on a computer, or use Firefox with a cookie extension you trust and export the site’s cookies as JSON.',
+        ),
       }
 }
 
@@ -100,7 +110,7 @@ export const pasteLink = (
         .attrs({ type: 'button' })
         .disabled(model.status === 'Busy')
         .on('click', Message.ClickedNetwork({ network, method: 'Keys' }))
-        .children('Paste a session')
+        .children(t('Paste a session'))
     : null
 
 export const pasteLogin = (
@@ -115,14 +125,16 @@ export const pasteLogin = (
   const busy = model.status === 'Busy'
   const key = login.keys?.[0]
   const label =
-    network === 'discord' ? 'Discord token' : 'Cookies or copied request'
+    network === 'discord' ? t('Discord token') : t('Cookies or copied request')
   const { computer, phone } = steps(network)
   const note = COOKIES[network]?.note
   return h.div.class('flex w-full flex-col gap-4').children(
     h.p
       .class('text-center text-[15px] font-medium leading-6 text-tg-text')
       .attr('role', 'note')
-      .children('This gives full access to your account. Paste only your own.'),
+      .children(
+        t('This gives full access to your account. Paste only your own.'),
+      ),
     h.form
       .class('flex w-full flex-col gap-3')
       .on('submit', Message.SubmittedLoginKeys(), { preventDefault: true })
@@ -150,9 +162,9 @@ export const pasteLogin = (
           )
           .attrs({ type: 'submit' })
           .disabled(busy || !hasPaste(login))
-          .children(busy ? 'Checking…' : 'Log in'),
+          .children(busy ? t('Checking…') : t('Log in')),
       ),
-    h.h2.class(headingClass).children('On a computer'),
+    h.h2.class(headingClass).children(t('On a computer')),
     h.ol
       .class(
         'm-0 flex w-full list-decimal flex-col gap-[0.55rem] pl-5 text-[15px] leading-[1.35] text-tg-text',
@@ -163,16 +175,20 @@ export const pasteLogin = (
       : h.p
           .class('text-[15px] leading-[1.35] text-tg-muted')
           .children(
-            'The site’s cookies as JSON or a Cookie header work too. Only what this app needs is kept.',
+            t(
+              'The site’s cookies as JSON or a Cookie header work too. Only what this app needs is kept.',
+            ),
           ),
-    h.h2.class(headingClass).children('On a phone'),
+    h.h2.class(headingClass).children(t('On a phone')),
     h.p.class('text-[15px] leading-[1.35] text-tg-text').children(phone),
     h.p
       .class(noteClass)
       .children(
-        'That browser and this app then share one session. Do not log out there: it ends here too.',
+        t(
+          'That browser and this app then share one session. Do not log out there: it ends here too.',
+        ),
       ),
-    note === undefined ? null : h.p.class(noteClass).children(note),
+    note === undefined ? null : h.p.class(noteClass).children(t(note)),
     h.button
       .class(`${linkClass} self-center`)
       .attrs({ type: 'button' })
@@ -186,8 +202,10 @@ export const pasteLogin = (
       )
       .children(
         network === 'discord'
-          ? 'Use a QR code instead'
-          : `Log in on ${COOKIES[network]?.site ?? ''}’s page instead`,
+          ? t('Use a QR code instead')
+          : t('Log in on {site}’s page instead', {
+              site: COOKIES[network]?.site ?? '',
+            }),
       ),
   )
 }

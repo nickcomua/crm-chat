@@ -14,6 +14,7 @@ import { downloadableLink, siteName } from './linkMedia'
 import type { Model } from './main'
 import { stillOf } from './mediaView'
 import { Message } from './message'
+import { t } from './words'
 
 // The card's colour follows the link colour (richText.ts): the accent, in
 // an outgoing bubble that one's.
@@ -151,7 +152,9 @@ export const linkPreviewCard = (
         ? {}
         : {
             role: 'button',
-            'aria-label': `Play ${siteName[play.site]} link here`,
+            'aria-label': t('Play {site} link here', {
+              site: siteName[play.site],
+            }),
           }),
     })
     .on('click', play?.message ?? Message.ClickedLink({ url: preview.url }), {

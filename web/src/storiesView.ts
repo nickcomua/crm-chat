@@ -30,6 +30,7 @@ import { storyAccounts } from './ownStories'
 import { emojiText } from './richText'
 import { SIDE_SCROLL } from './sideScroll'
 import { type StoryAuthor, type StoryItem, isOwn, watched } from './storySchema'
+import { t } from './words'
 
 /** A file of an account's, once it is here. */
 const fileUrl = (
@@ -84,7 +85,7 @@ const addStory = (h: Html.H<Message>) =>
     .class(
       'tg-story-add flex w-[4.25rem] shrink-0 cursor-pointer flex-col items-center gap-1 border-0 bg-transparent p-0 text-tg-text',
     )
-    .attrs({ type: 'button', 'aria-label': 'Add a story' })
+    .attrs({ type: 'button', 'aria-label': t('Add a story') })
     .on('click', Message.ClickedAddStory())
     .children(
       h.span
@@ -94,7 +95,7 @@ const addStory = (h: Html.H<Message>) =>
         .children(plusIcon(h)),
       h.span
         .class('w-full truncate text-center text-[12px]')
-        .children('Add a story'),
+        .children(t('Add a story')),
     )
 
 /**
@@ -111,7 +112,7 @@ export const storyRow = (model: Model, h: Html.H<Message>) => {
     .class(
       `tg-story-row flex shrink-0 gap-3 overflow-x-auto px-3 pt-1 pb-2 ${SIDE_SCROLL}`,
     )
-    .attrs({ role: 'group', 'aria-label': 'Stories' })
+    .attrs({ role: 'group', 'aria-label': t('Stories') })
     .children(
       storyAccounts(model).length > 0 ? addStory(h) : null,
       ...authors.map(author => {
@@ -124,8 +125,8 @@ export const storyRow = (model: Model, h: Html.H<Message>) => {
           .attrs({
             type: 'button',
             'aria-label': isOwn(author)
-              ? 'Your stories'
-              : `Stories of ${author.person.name}`,
+              ? t('Your stories')
+              : t('Stories of {person}', { person: author.person.name }),
             'data-seen': seen ? 'true' : 'false',
           })
           .on(
@@ -149,7 +150,7 @@ export const storyRow = (model: Model, h: Html.H<Message>) => {
               .class('w-full truncate text-center text-[12px]')
               .children(
                 ...emojiText(
-                  isOwn(author) ? 'Your stories' : author.person.name,
+                  isOwn(author) ? t('Your stories') : author.person.name,
                   h,
                 ),
               ),
@@ -299,12 +300,12 @@ const storyContent = (
         .class('tg-story-media block max-h-full max-w-full object-contain')
         .attrs({ src: full, autoplay: '', playsinline: '' })
     : (media.kind === 'photo' ? full : still) === undefined
-      ? h.span.class('text-[14px] opacity-70').children('Loading…')
+      ? h.span.class('text-[14px] opacity-70').children(t('Loading…'))
       : h.img
           .class('tg-story-media block max-h-full max-w-full object-contain')
           .attrs({
             src: (media.kind === 'photo' ? full : still) ?? '',
-            alt: text === '' ? 'Story' : text,
+            alt: text === '' ? t('Story') : text,
             draggable: 'false',
           })
 }
@@ -326,8 +327,11 @@ const ownBar = (story: StoryItem, busy: boolean, h: Html.H<Message>) => {
               : seen.refusal !== ''
                 ? seen.refusal
                 : names.length === 0
-                  ? 'Nobody saw it yet'
-                  : `Seen by ${names.length}: ${names.join(', ')}`,
+                  ? t('Nobody saw it yet')
+                  : t('Seen by {count}: {names}', {
+                      count: names.length,
+                      names: names.join(', '),
+                    }),
             h,
           ),
         ),
@@ -336,10 +340,10 @@ const ownBar = (story: StoryItem, busy: boolean, h: Html.H<Message>) => {
             .class(
               'cursor-pointer rounded-full border-0 bg-white/15 px-4 py-2 text-[14px] font-medium text-white disabled:opacity-50',
             )
-            .attrs({ type: 'button', 'aria-label': 'Delete story' })
+            .attrs({ type: 'button', 'aria-label': t('Delete story') })
             .disabled(busy)
             .on('click', Message.ClickedDeleteStory())
-            .children('Delete')
+            .children(t('Delete'))
         : null,
     )
 }
@@ -360,7 +364,7 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
     author === undefined
       ? ''
       : isOwn(author)
-        ? 'Your stories'
+        ? t('Your stories')
         : author.person.name
   return h.div
     .class(
@@ -369,7 +373,7 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
     .attrs({
       role: 'dialog',
       'aria-modal': 'true',
-      'aria-label': 'Stories',
+      'aria-label': t('Stories'),
       'data-paused': viewer.paused ? 'true' : 'false',
       'data-story': story?.line.id ?? '',
       'data-no-swipe': '',
@@ -380,7 +384,7 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
             .class('absolute top-1/2 left-2 z-2 -translate-y-1/2')
             .children(
               roundButton(
-                'Previous person',
+                t('Previous person'),
                 previousIcon(h, 'size-6'),
                 Message.SteppedStoryPerson({ step: -1 }),
                 h,
@@ -392,7 +396,7 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
             .class('absolute top-1/2 right-2 z-2 -translate-y-1/2')
             .children(
               roundButton(
-                'Next person',
+                t('Next person'),
                 nextIcon(h, 'size-6'),
                 Message.SteppedStoryPerson({ step: 1 }),
                 h,
@@ -437,13 +441,13 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
                     .children(story?.line.time ?? ''),
                 ),
               roundButton(
-                viewer.paused ? 'Play' : 'Pause',
+                viewer.paused ? t('Play') : t('Pause'),
                 viewer.paused ? playIcon(h) : pauseIcon(h),
                 Message.HeldStory({ held: !viewer.paused }),
                 h,
               ),
               roundButton(
-                'Close stories',
+                t('Close stories'),
                 closeIcon(h),
                 Message.ClosedStories(),
                 h,
@@ -472,8 +476,8 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
                     .attr('role', 'status')
                     .children(
                       viewer.status === 'Failed'
-                        ? viewer.note || 'Could not load the stories'
-                        : 'Loading…',
+                        ? viewer.note || t('Could not load the stories')
+                        : t('Loading…'),
                     )
                 : storyContent(model, place.accountId, story, h),
               story === undefined ||
@@ -490,7 +494,7 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
             .class('absolute top-1/2 left-1 z-2 -translate-y-1/2')
             .children(
               roundButton(
-                'Previous story',
+                t('Previous story'),
                 previousIcon(h, 'size-6'),
                 Message.SteppedStory({ step: -1 }),
                 h,
@@ -500,7 +504,7 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
             .class('absolute top-1/2 right-1 z-2 -translate-y-1/2')
             .children(
               roundButton(
-                'Next story',
+                t('Next story'),
                 nextIcon(h, 'size-6'),
                 Message.SteppedStory({ step: 1 }),
                 h,
@@ -528,8 +532,8 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
                         )
                         .attrs({
                           type: 'text',
-                          placeholder: 'Reply…',
-                          'aria-label': 'Reply to story',
+                          placeholder: t('Reply…'),
+                          'aria-label': t('Reply to story'),
                           enterkeyhint: 'send',
                         })
                         .value(viewer.reply)
@@ -544,10 +548,10 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
                         )
                         .attrs({
                           type: 'submit',
-                          'aria-label': 'Send reply',
+                          'aria-label': t('Send reply'),
                           ...(viewer.sending ? { disabled: '' } : {}),
                         })
-                        .children('Send')
+                        .children(t('Send'))
                     : null,
                   ...(story.canReact
                     ? (story.reactions ?? REACTIONS).map(emoji =>
@@ -562,7 +566,7 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
                           )
                           .attrs({
                             type: 'button',
-                            'aria-label': `React ${emoji}`,
+                            'aria-label': t('React {emoji}', { emoji }),
                             'aria-pressed':
                               story.reaction === emoji ? 'true' : 'false',
                           })
@@ -597,12 +601,12 @@ const postCell = (
   const words = lines.find(line => line.text !== '')?.text ?? ''
   const what =
     lines.length > 1
-      ? `Album of ${lines.length}`
+      ? t('Album of {count}', { count: lines.length })
       : media?.kind === 'video'
-        ? `Video ${durationLabel(media.duration)}`
+        ? t('Video {duration}', { duration: durationLabel(media.duration) })
         : media === undefined
-          ? 'Text'
-          : 'Photo'
+          ? t('Text')
+          : t('Photo')
   return h.button
     .key(first.id ?? String(index))
     .class(
@@ -610,7 +614,7 @@ const postCell = (
     )
     .attrs({
       type: 'button',
-      'aria-label': words === '' ? `Post: ${what}` : `Post: ${words}`,
+      'aria-label': t('Post: {post}', { post: words === '' ? what : words }),
       'data-kind': what,
     })
     .on('click', Message.ClickedPost({ index }))
@@ -655,15 +659,15 @@ export const postsGrid = (
       .class('m-0 px-4 py-8 text-center text-[14px] text-tg-muted')
       .children(
         shown === undefined || shown.status === 'Loading'
-          ? 'Loading…'
+          ? t('Loading…')
           : shown.status === 'Failed'
-            ? 'Could not load the posts'
-            : 'No posts yet',
+            ? t('Could not load the posts')
+            : t('No posts yet'),
       )
   }
   return h.div
     .class('grid grid-cols-3 gap-[2px]')
-    .attrs({ role: 'list', 'aria-label': 'Posts' })
+    .attrs({ role: 'list', 'aria-label': t('Posts') })
     .children(
       ...shown.posts.map((post, index) =>
         postCell(model, accountId, index, post.lines, h),

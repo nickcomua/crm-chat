@@ -43,6 +43,7 @@ import { avatar } from './mediaView'
 import { Message } from './message'
 import { byOrder } from './overlays'
 import { SIDE_SCROLL } from './sideScroll'
+import { english, t, tCount } from './words'
 
 type H = Html.H<Message>
 
@@ -71,7 +72,7 @@ const cover = (song: Song, h: H) =>
 const songDetail = (song: Song): string =>
   [
     song.artist,
-    song.kind === 'link' ? (musicService(song.url) ?? 'Link') : '',
+    song.kind === 'link' ? (musicService(song.url) ?? t('Link')) : '',
     song.duration > 0 ? durationLabel(song.duration) : '',
   ]
     .filter(part => part !== '')
@@ -84,12 +85,12 @@ const songRow = (model: Model, song: Song, h: H) => {
   const current = !picking && playingSong(model)?.id === song.id
   const playing = current && Option.exists(model.audio, audio => audio.playing)
   const verb = picking
-    ? 'Send'
+    ? t('Send')
     : playing
-      ? 'Pause'
+      ? t('Pause')
       : playsHere(song)
-        ? 'Play'
-        : 'Open'
+        ? t('Play')
+        : t('Open')
   return h.li
     .key(song.id)
     .class('tg-song flex items-center rounded-xl hover:bg-tg-hover')
@@ -136,7 +137,7 @@ const songRow = (model: Model, song: Song, h: H) => {
             .class(`${iconButton} mr-1`)
             .attrs({
               type: 'button',
-              'aria-label': `More for ${songName(song)}`,
+              'aria-label': t('More for {song}', { song: songName(song) }),
               'aria-haspopup': 'menu',
             })
             .on('click', show({ _tag: 'Song', id: song.id }))
@@ -167,11 +168,15 @@ const filePicker = (
       .on('change', ({ files }) => chose(files)),
   )
 
-const SORT_LABEL = { added: 'Newest', title: 'Title', artist: 'Artist' }
+const SORT_LABEL = {
+  added: english('Newest'),
+  title: english('Title##of a song'),
+  artist: english('Artist'),
+}
 const REPEAT_LABEL = {
-  off: 'Repeat: off',
-  all: 'Repeat: all',
-  one: 'Repeat: one song',
+  off: english('Repeat: off'),
+  all: english('Repeat: all'),
+  one: english('Repeat: one song'),
 }
 
 const toggle = (
@@ -196,9 +201,9 @@ const toggle = (
 const playlistChips = (library: LibraryState, h: H) =>
   h.div
     .class(`flex shrink-0 gap-1.5 overflow-x-auto px-3 pb-2 ${SIDE_SCROLL}`)
-    .attrs({ role: 'group', 'aria-label': 'Playlists' })
+    .attrs({ role: 'group', 'aria-label': t('Playlists') })
     .children(
-      ...[{ id: '', name: 'All songs' }, ...library.playlists].map(
+      ...[{ id: '', name: t('All songs') }, ...library.playlists].map(
         ({ id, name }) =>
           h.button
             .key(`playlist-${id}`)
@@ -215,9 +220,9 @@ const playlistChips = (library: LibraryState, h: H) =>
       h.button
         .key('new')
         .class(`${chip} bg-transparent text-tg-primary`)
-        .attrs({ type: 'button', 'aria-label': 'New playlist' })
+        .attrs({ type: 'button', 'aria-label': t('New playlist') })
         .on('click', show({ _tag: 'NewPlaylist', value: '', song: '' }))
-        .children(plusIcon(h), 'Playlist'),
+        .children(plusIcon(h), t('Playlist')),
     )
 
 const addButtons = (model: Model, h: H) =>
@@ -225,7 +230,7 @@ const addButtons = (model: Model, h: H) =>
     .class(`flex shrink-0 gap-1.5 overflow-x-auto px-3 pb-2 ${SIDE_SCROLL}`)
     .children(
       filePicker(
-        'Add from device',
+        t('Add from device'),
         fileIcon(h),
         `${chip} bg-tg-hover text-tg-text`,
         files => Message.ChoseSongFiles({ files }),
@@ -237,13 +242,13 @@ const addButtons = (model: Model, h: H) =>
             .class(`${chip} bg-tg-hover text-tg-text`)
             .attrs({ type: 'button' })
             .on('click', Message.ClickedAddFolder())
-            .children(downloadIcon(h), 'Add a folder')
+            .children(downloadIcon(h), t('Add a folder'))
         : null,
       h.button
         .class(`${chip} bg-tg-hover text-tg-text`)
         .attrs({ type: 'button' })
         .on('click', show({ _tag: 'Link', value: '' }))
-        .children(linkIcon(h), 'Add a link'),
+        .children(linkIcon(h), t('Add a link')),
     )
 
 const playControls = (
@@ -257,16 +262,16 @@ const playControls = (
       .attrs({ type: 'button' })
       .disabled(!songs.some(playsHere))
       .on('click', Message.ClickedPlayAll())
-      .children('Play all'),
+      .children(t('Play all')),
     toggle(
-      'Shuffle',
+      t('Shuffle'),
       shuffleIcon(h),
       library.shuffle,
       Message.ClickedShuffle(),
       h,
     ),
     toggle(
-      REPEAT_LABEL[library.repeat],
+      t(REPEAT_LABEL[library.repeat]),
       h.span
         .class('relative flex')
         .children(
@@ -283,7 +288,11 @@ const playControls = (
     ),
     h.button
       .class(iconButton)
-      .attrs({ type: 'button', title: 'Up next', 'aria-label': 'Up next' })
+      .attrs({
+        type: 'button',
+        title: t('Up next'),
+        'aria-label': t('Up next'),
+      })
       .on('click', show({ _tag: 'Queue' }))
       .children(queueIcon(h)),
     h.span.class('flex-1'),
@@ -293,14 +302,14 @@ const playControls = (
           .class(iconButton)
           .attrs({
             type: 'button',
-            title: 'Delete playlist',
-            'aria-label': 'Delete playlist',
+            title: t('Delete playlist'),
+            'aria-label': t('Delete playlist'),
           })
           .on('click', show({ _tag: 'RemovePlaylist', id: library.playlist }))
           .children(trashIcon(h)),
     h.div
       .class('flex')
-      .attrs({ role: 'group', 'aria-label': 'Sort by' })
+      .attrs({ role: 'group', 'aria-label': t('Sort by') })
       .children(
         ...SORTS.map(sort =>
           h.button
@@ -313,19 +322,21 @@ const playControls = (
               'aria-pressed': library.sort === sort ? 'true' : 'false',
             })
             .on('click', Message.ChoseLibrarySort({ sort }))
-            .children(SORT_LABEL[sort]),
+            .children(t(SORT_LABEL[sort])),
         ),
       ),
   )
 
 const emptyText = (library: LibraryState): string =>
   !library.loaded
-    ? 'Opening your library…'
+    ? t('Opening your library…')
     : library.query.trim() !== ''
-      ? 'Nothing found'
+      ? t('Nothing found')
       : library.playlist !== ''
-        ? 'No songs in this playlist yet'
-        : 'No music yet. Add songs from this device, a link, or a message’s menu.'
+        ? t('No songs in this playlist yet')
+        : t(
+            'No music yet. Add songs from this device, a link, or a message’s menu.',
+          )
 
 /** The library over the page, and what is open over it. */
 export const libraryDialog = (model: Model, h: H) => {
@@ -335,7 +346,7 @@ export const libraryDialog = (model: Model, h: H) => {
   }
   const picking = Option.isSome(library.sendTo)
   const songs = shownSongs(library)
-  const title = picking ? 'Send music' : 'Music'
+  const title = picking ? t('Send music') : t('Music')
   return h.div
     .class(
       'fixed inset-0 z-90 flex items-center justify-center bg-black/45 sm:p-4',
@@ -347,24 +358,22 @@ export const libraryDialog = (model: Model, h: H) => {
         )
         .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': title })
         .children(
-          h.div
-            .class('flex shrink-0 items-center gap-2 px-3 py-2')
-            .children(
-              h.button
-                .class(iconButton)
-                .attrs({ type: 'button', 'aria-label': 'Close music' })
-                .on('click', Message.ClosedLibrary())
-                .children(closeIcon(h)),
-              h.h2
-                .class('m-0 flex-1 truncate text-[18px] font-semibold')
-                .children(title),
-              library.adding > 0
-                ? h.span
-                    .class('px-2 text-[13px] text-tg-muted')
-                    .attr('role', 'status')
-                    .children('Adding…')
-                : null,
-            ),
+          h.div.class('flex shrink-0 items-center gap-2 px-3 py-2').children(
+            h.button
+              .class(iconButton)
+              .attrs({ type: 'button', 'aria-label': t('Close music') })
+              .on('click', Message.ClosedLibrary())
+              .children(closeIcon(h)),
+            h.h2
+              .class('m-0 flex-1 truncate text-[18px] font-semibold')
+              .children(title),
+            library.adding > 0
+              ? h.span
+                  .class('px-2 text-[13px] text-tg-muted')
+                  .attr('role', 'status')
+                  .children(t('Adding…'))
+              : null,
+          ),
           h.div.class('relative mx-3 mb-2 shrink-0').children(
             h.span
               .class(
@@ -377,8 +386,8 @@ export const libraryDialog = (model: Model, h: H) => {
               )
               .attrs({
                 type: 'search',
-                placeholder: 'Search music',
-                'aria-label': 'Search music',
+                placeholder: t('Search music'),
+                'aria-label': t('Search music'),
               })
               .value(library.query)
               .on('input', ({ value }) =>
@@ -390,7 +399,7 @@ export const libraryDialog = (model: Model, h: H) => {
                 .class('flex shrink-0 px-3 pb-2')
                 .children(
                   filePicker(
-                    'Choose from device',
+                    t('Choose from device'),
                     attachIcon(h),
                     `${chip} bg-tg-hover text-tg-text`,
                     files => Message.ChoseAttachment({ files }),
@@ -410,14 +419,19 @@ export const libraryDialog = (model: Model, h: H) => {
                 .class(
                   'm-0 min-h-0 flex-1 list-none overflow-y-auto p-0 px-1.5 pb-2',
                 )
-                .attr('aria-label', 'Songs')
+                .attr('aria-label', t('Songs'))
                 .children(...songs.map(song => songRow(model, song, h))),
           h.div
             .class(
               'tg-library-size shrink-0 border-t border-tg-border px-4 py-2 text-[12.5px] text-tg-muted',
             )
             .children(
-              `${library.songs.length} ${library.songs.length === 1 ? 'song' : 'songs'} · ${sizeLabel(librarySize(library))} on this device`,
+              tCount(
+                library.songs.length,
+                '{count} song · {size} on this device',
+                '{count} songs · {size} on this device',
+                { size: sizeLabel(librarySize(library)) },
+              ),
             ),
         ),
       panelView(model, h),
@@ -441,7 +455,7 @@ const sheet = (
         .class('absolute inset-0 cursor-default border-0 bg-transparent p-0')
         .attrs({
           type: 'button',
-          'aria-label': 'Close this',
+          'aria-label': t('Close this'),
           tabindex: '-1',
         })
         .on('click', Message.ClosedLibraryPanel()),
@@ -467,7 +481,7 @@ const buttons = (
       .class(textButton)
       .attrs({ type: 'button' })
       .on('click', Message.ClosedLibraryPanel())
-      .children('Cancel'),
+      .children(t('Cancel')),
     h.button
       .class(`${textButton} ${look === 'danger' ? 'text-tg-danger' : ''}`)
       .attrs({ type: 'button' })
@@ -516,30 +530,37 @@ const row = (
 const songMenu = (model: Model, song: Song, h: H) => {
   const { id } = song
   return sheet(
-    'Song menu',
+    t('Song menu'),
     h,
     heading(songName(song), h),
     h.div.attrs({ role: 'menu', 'aria-label': songName(song) }).children(
       playsHere(song) && playingSong(model) !== undefined
-        ? row('Play next', nextTrackIcon(h), Message.ClickedPlayNext({ id }), h)
+        ? row(
+            t('Play next'),
+            nextTrackIcon(h),
+            Message.ClickedPlayNext({ id }),
+            h,
+          )
         : null,
       song.kind === 'link'
         ? row(
-            `Open in ${musicService(song.url) ?? 'its app'}`,
+            musicService(song.url) === undefined
+              ? t('Open in its app')
+              : t('Open in {app}', { app: musicService(song.url) ?? '' }),
             linkIcon(h),
             Message.ClickedOpenSongLink({ id }),
             h,
           )
         : null,
       row(
-        'Send to chat',
+        t('Send to chat'),
         forwardIcon(h),
         show({ _tag: 'Send', id, query: '' }),
         h,
       ),
-      row('Playlists', queueIcon(h), show({ _tag: 'Playlists', id }), h),
+      row(t('Playlists'), queueIcon(h), show({ _tag: 'Playlists', id }), h),
       row(
-        'Rename',
+        t('Rename'),
         editIcon(h),
         show({
           _tag: 'Rename',
@@ -549,13 +570,13 @@ const songMenu = (model: Model, song: Song, h: H) => {
         }),
         h,
       ),
-      row('Remove', trashIcon(h), show({ _tag: 'Remove', id }), h, true),
+      row(t('Remove'), trashIcon(h), show({ _tag: 'Remove', id }), h, true),
     ),
     h.div
       .class('px-3 pt-2 text-[12.5px] text-tg-muted')
       .children(
         song.kind === 'link'
-          ? 'A link: its music is not kept here'
+          ? t('A link: its music is not kept here')
           : `${song.name} · ${sizeLabel(song.size)}`,
       ),
   )
@@ -563,9 +584,9 @@ const songMenu = (model: Model, song: Song, h: H) => {
 
 const playlistsOf = (library: LibraryState, song: Song, h: H) =>
   sheet(
-    'Playlists',
+    t('Playlists'),
     h,
-    heading(`Playlists with “${song.title}”`, h),
+    heading(t('Playlists with “{song}”', { song: song.title }), h),
     h.div.class('min-h-0 overflow-y-auto').children(
       ...library.playlists.map(playlist => {
         const inside = playlist.songs.includes(song.id)
@@ -596,7 +617,7 @@ const playlistsOf = (library: LibraryState, song: Song, h: H) =>
           )
       }),
       row(
-        'New playlist',
+        t('New playlist'),
         plusIcon(h),
         show({ _tag: 'NewPlaylist', value: '', song: song.id }),
         h,
@@ -609,7 +630,7 @@ const playlistsOf = (library: LibraryState, song: Song, h: H) =>
           .class(textButton)
           .attrs({ type: 'button' })
           .on('click', Message.ClosedLibraryPanel())
-          .children('Done'),
+          .children(t('Done')),
       ),
   )
 
@@ -621,11 +642,11 @@ const chatPicker = (model: Model, song: Song, query: string, h: H) => {
     .filter(chat => chat.title.toLowerCase().includes(needle))
     .sort(byOrder(model))
   return sheet(
-    'Send to',
+    t('Send to'),
     h,
-    heading(`Send “${song.title}” to…`, h),
+    heading(t('Send “{song}” to…', { song: song.title }), h),
     textField(
-      'Search chats',
+      t('Search chats'),
       query,
       value => show({ _tag: 'Send', id: song.id, query: value }),
       h,
@@ -636,7 +657,7 @@ const chatPicker = (model: Model, song: Song, query: string, h: H) => {
         ? [
             h.div
               .class('px-3 py-6 text-center text-[14px] text-tg-muted')
-              .children('No chats'),
+              .children(t('No chats')),
           ]
         : chats.map(chat =>
             h.button
@@ -644,7 +665,10 @@ const chatPicker = (model: Model, song: Song, query: string, h: H) => {
               .class(
                 'flex w-full cursor-pointer items-center gap-3 rounded-xl border-0 bg-transparent px-2.5 py-2 text-left text-tg-text hover:bg-tg-hover',
               )
-              .attrs({ type: 'button', 'aria-label': `Send to ${chat.title}` })
+              .attrs({
+                type: 'button',
+                'aria-label': t('Send to {chat}', { chat: chat.title }),
+              })
               .on(
                 'click',
                 Message.ChoseSongChat({ id: song.id, chatId: chat.id }),
@@ -670,13 +694,13 @@ const upNext = (model: Model, h: H) => {
   const from = songs.findIndex(song => song.id === current?.id)
   const left = current === undefined ? [] : songs.slice(from)
   return sheet(
-    'Up next',
+    t('Up next'),
     h,
-    heading('Up next', h),
+    heading(t('Up next'), h),
     left.length === 0
       ? h.div
           .class('py-6 text-center text-[14px] text-tg-muted')
-          .children('Nothing is playing')
+          .children(t('Nothing is playing'))
       : h.ul
           .class('m-0 min-h-0 list-none overflow-y-auto p-0')
           .children(...left.map(song => songRow(model, song, h))),
@@ -691,11 +715,11 @@ const panelView = (model: Model, h: H) => {
   }
   if (panel._tag === 'Link') {
     return sheet(
-      'Add a link',
+      t('Add a link'),
       h,
-      heading('Add a link', h),
+      heading(t('Add a link'), h),
       textField(
-        'Link to a song',
+        t('Link to a song'),
         panel.value,
         value => show({ _tag: 'Link', value }),
         h,
@@ -704,23 +728,25 @@ const panelView = (model: Model, h: H) => {
       h.p
         .class('m-0 text-[13px] text-tg-muted')
         .children(
-          'YouTube, YouTube Music, Spotify, SoundCloud, Apple Music, Deezer, Tidal or Bandcamp. The link is kept, not its music.',
+          t(
+            'YouTube, YouTube Music, Spotify, SoundCloud, Apple Music, Deezer, Tidal or Bandcamp. The link is kept, not its music.',
+          ),
         ),
-      buttons('Add', Message.SubmittedSongLink(), h),
+      buttons(t('Add'), Message.SubmittedSongLink(), h),
     )
   }
   if (panel._tag === 'NewPlaylist') {
     return sheet(
-      'New playlist',
+      t('New playlist'),
       h,
-      heading('New playlist', h),
+      heading(t('New playlist'), h),
       textField(
-        'Playlist name',
+        t('Playlist name'),
         panel.value,
         value => show({ ...panel, value }),
         h,
       ),
-      buttons('Create', Message.SubmittedPlaylist(), h),
+      buttons(t('Create'), Message.SubmittedPlaylist(), h),
     )
   }
   if (panel._tag === 'Queue') {
@@ -728,14 +754,14 @@ const panelView = (model: Model, h: H) => {
   }
   if (panel._tag === 'RemovePlaylist') {
     return sheet(
-      'Delete playlist',
+      t('Delete playlist'),
       h,
-      heading('Delete this playlist?', h),
+      heading(t('Delete this playlist?'), h),
       h.p
         .class('m-0 text-[14px] text-tg-muted')
-        .children('Its songs stay in your library.'),
+        .children(t('Its songs stay in your library.')),
       buttons(
-        'Delete',
+        t('Delete'),
         Message.ConfirmedRemovePlaylist({ id: panel.id }),
         h,
         'danger',
@@ -755,32 +781,37 @@ const panelView = (model: Model, h: H) => {
       return chatPicker(model, song, panel.query, h)
     case 'Rename':
       return sheet(
-        'Rename',
+        t('Rename'),
         h,
-        heading('Title and artist', h),
-        textField('Title', panel.title, title => show({ ...panel, title }), h),
+        heading(t('Title and artist'), h),
         textField(
-          'Artist',
+          t('Title##of a song'),
+          panel.title,
+          title => show({ ...panel, title }),
+          h,
+        ),
+        textField(
+          t('Artist'),
           panel.artist,
           artist => show({ ...panel, artist }),
           h,
         ),
-        buttons('Save', Message.SubmittedSongName(), h),
+        buttons(t('Save'), Message.SubmittedSongName(), h),
       )
     case 'Remove':
       return sheet(
-        'Remove song',
+        t('Remove song'),
         h,
-        heading(`Remove “${song.title}”?`, h),
+        heading(t('Remove “{song}”?', { song: song.title }), h),
         h.p
           .class('m-0 text-[14px] text-tg-muted')
           .children(
             song.kind === 'link'
-              ? 'The link goes from your library.'
-              : 'The song goes from this device. Messages keep theirs.',
+              ? t('The link goes from your library.')
+              : t('The song goes from this device. Messages keep theirs.'),
           ),
         buttons(
-          'Remove',
+          t('Remove'),
           Message.ConfirmedRemoveSong({ id: song.id }),
           h,
           'danger',

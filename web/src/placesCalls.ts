@@ -22,6 +22,7 @@ import {
   decodeFace,
   messageOrFail,
 } from './telegram'
+import { t } from './words'
 
 export const sendLocation = async (
   id: string,
@@ -121,8 +122,10 @@ export const pointOf = (position: GeolocationPosition): LivePoint => {
 
 const refusal = (error: GeolocationPositionError): string =>
   error.code === error.PERMISSION_DENIED
-    ? 'Location access is off for this app. Allow it in the settings, or pick a point on the map.'
-    : 'Could not find where this device is. Pick a point on the map.'
+    ? t(
+        'Location access is off for this app. Allow it in the settings, or pick a point on the map.',
+      )
+    : t('Could not find where this device is. Pick a point on the map.')
 
 /**
  * Where the device is. The browser, or Android, asks the person first; only
@@ -133,7 +136,7 @@ export const locateDevice = (): Promise<LivePoint> =>
     if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
       reject(
         new Error(
-          'This device does not say where it is. Pick a point on the map.',
+          t('This device does not say where it is. Pick a point on the map.'),
         ),
       )
       return

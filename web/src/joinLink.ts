@@ -9,6 +9,7 @@ import { UiSchema } from 'effect/ui'
 
 import { StoredFace } from './chatFace'
 import { accountCall, decodeFace } from './telegram'
+import { t } from './words'
 
 /** Whether the account is in a chat and may join it. */
 export const Membership = Schema.Struct({
@@ -167,7 +168,7 @@ const TdJoined = Schema.Union([
 const decodeJoined = Schema.decodeUnknownOption(TdJoined)
 
 const failed = (): Error =>
-  new Error('The network could not complete the request.')
+  new Error(t('The network could not complete the request.'))
 
 const required = <A>(value: Option.Option<A>): A =>
   Option.getOrThrowWith(value, failed)

@@ -36,6 +36,7 @@ import { Message } from './message'
 import { canHere } from './networks'
 import { locationIcon, openLocationPicker } from './placesView'
 import { canCreatePoll, pollIcon, pollUpdates } from './pollView'
+import { english, t } from './words'
 import { takes, waitIn } from './writing'
 
 type Step = Component.Step<Model, Message, never>
@@ -59,7 +60,7 @@ type AttachEntry = {
 
 const ENTRIES: Partial<Record<AttachKey, AttachEntry>> = {
   photo: {
-    label: 'Photo or video',
+    label: english('Photo or video'),
     icon: h => photoIcon(h),
     files: { accept: 'image/*,video/*' },
     shows: (model, chat) =>
@@ -69,7 +70,7 @@ const ENTRIES: Partial<Record<AttachKey, AttachEntry>> = {
 
   // A photo or video taken on the spot (cameraView.ts).
   camera: {
-    label: 'Camera',
+    label: english('Camera'),
     icon: h => cameraIcon(h),
     shows: (model, chat) =>
       canHere(model, 'photos') &&
@@ -78,7 +79,7 @@ const ENTRIES: Partial<Record<AttachKey, AttachEntry>> = {
   },
 
   file: {
-    label: 'File',
+    label: english('File'),
     icon: h => fileIcon(h),
     files: {},
     shows: (model, chat) =>
@@ -88,7 +89,7 @@ const ENTRIES: Partial<Record<AttachKey, AttachEntry>> = {
   // The music library, to choose a song from (libraryView.ts); music files
   // on the device are chosen there too.
   music: {
-    label: 'Music',
+    label: english('Music'),
     icon: h => musicIcon(h),
     shows: (model, chat) =>
       canHere(model, 'files') && takes(model, chat.id, 'Music'),
@@ -96,7 +97,7 @@ const ENTRIES: Partial<Record<AttachKey, AttachEntry>> = {
   },
 
   poll: {
-    label: 'Poll',
+    label: english('Poll'),
     icon: h => pollIcon(h),
     shows: (model, chat) =>
       canCreatePoll(model, chat) && takes(model, chat.id, 'Polls'),
@@ -106,14 +107,14 @@ const ENTRIES: Partial<Record<AttachKey, AttachEntry>> = {
   // Every network: one without locations of its own gets a map link, and
   // one without contacts the name and number, as text (desktop/src/dispatch.rs).
   location: {
-    label: 'Location',
+    label: english('Location'),
     icon: h => locationIcon(h),
     shows: (model, chat) => takes(model, chat.id, 'Text'),
     run: $ => openLocationPicker($),
   },
 
   contact: {
-    label: 'Contact',
+    label: english('Contact'),
     icon: h => contactIcon(h),
     // Hidden where there is no list to pick from.
     shows: (model, chat) =>
@@ -166,7 +167,7 @@ const itemClass =
 
 const itemLabel = (entry: AttachEntry, h: Html.H<Message>) => [
   h.span.class('flex shrink-0 text-tg-muted').children(entry.icon(h)),
-  h.span.children(entry.label),
+  h.span.children(t(entry.label)),
 ]
 
 const menuEntry = (key: AttachKey, entry: AttachEntry, h: Html.H<Message>) =>
@@ -188,7 +189,7 @@ const menuEntry = (key: AttachKey, entry: AttachEntry, h: Html.H<Message>) =>
             .attrs({
               type: 'file',
               multiple: '',
-              'aria-label': entry.label,
+              'aria-label': t(entry.label),
               'data-attach': key,
               ...(entry.files.accept === undefined
                 ? {}
@@ -210,8 +211,8 @@ export const attachButton = (model: Model, chat: Chat, h: Html.H<Message>) => {
       )
       .attrs({
         type: 'button',
-        title: 'Attach',
-        'aria-label': 'Attach',
+        title: t('Attach'),
+        'aria-label': t('Attach'),
         'aria-haspopup': 'menu',
         'aria-expanded': open ? 'true' : 'false',
       })
@@ -225,7 +226,11 @@ export const attachButton = (model: Model, chat: Chat, h: Html.H<Message>) => {
           .class(
             'fixed inset-0 z-90 cursor-default border-0 bg-transparent p-0',
           )
-          .attrs({ type: 'button', 'aria-label': 'Close menu', tabindex: '-1' })
+          .attrs({
+            type: 'button',
+            'aria-label': t('Close menu'),
+            tabindex: '-1',
+          })
           .on('click', Message.ClosedAttachMenu())
       : null,
     open
@@ -234,7 +239,7 @@ export const attachButton = (model: Model, chat: Chat, h: Html.H<Message>) => {
           .class(
             'tg-attach-menu animate-menu-in absolute bottom-[calc(100%+0.75rem)] left-0 z-100 w-[13rem] rounded-xl bg-tg-menu py-1.5 text-tg-text shadow-[0_0.25rem_1rem_rgba(0,0,0,0.35)] backdrop-blur-[12px]',
           )
-          .attrs({ role: 'menu', 'aria-label': 'Attach menu' })
+          .attrs({ role: 'menu', 'aria-label': t('Attach menu') })
           .children(
             ...attachEntries(model, chat).map(({ key, entry }) =>
               menuEntry(key, entry, h),

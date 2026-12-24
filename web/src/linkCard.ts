@@ -22,6 +22,7 @@ import { emojiText } from './richText'
 import { LinkChoice, type SendOptions } from './sendOptions'
 import { accountCall } from './telegram'
 import { withLinks } from './textLinks'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -181,7 +182,11 @@ export const linkCardBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
     .class(
       'tg-link-card-bar mx-auto flex w-[calc(100%-1.5rem)] max-w-[calc(var(--tg-column)+1rem)] items-center gap-2 rounded-t-xl bg-tg-panel px-3 pt-2 pb-1 md:w-[calc(100%-2rem)]',
     )
-    .attrs({ role: 'group', 'aria-label': 'Link preview', 'data-no-swipe': '' })
+    .attrs({
+      role: 'group',
+      'aria-label': t('Link preview'),
+      'data-no-swipe': '',
+    })
     .children(
       h.div
         .class(
@@ -192,7 +197,7 @@ export const linkCardBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
             .class('truncate text-[14px] font-semibold text-tg-primary')
             .children(
               ...emojiText(
-                off ? 'No link preview' : (card.site ?? card.url),
+                off ? t('No link preview') : (card.site ?? card.url),
                 h,
               ),
             ),
@@ -208,25 +213,25 @@ export const linkCardBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
             card.resizable !== true
               ? null
               : chip(
-                  large ? 'Smaller' : 'Larger',
+                  large ? t('Smaller') : t('Larger'),
                   { ...choice, large: !large },
                   h,
                 ),
             chip(
-              above ? 'Below the text' : 'Above the text',
+              above ? t('Below the text') : t('Above the text'),
               { ...choice, above: !above },
               h,
             ),
           ]),
       off
-        ? chip('Show', {}, h)
+        ? chip(t('Show'), {}, h)
         : h.button
             .class(
               'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
             )
             .attrs({
               type: 'button',
-              'aria-label': 'Send without link preview',
+              'aria-label': t('Send without link preview'),
             })
             .on('click', Message.ChoseLinkCard({ choice: { off: true } }))
             .children(closeIcon(h)),

@@ -33,6 +33,7 @@ import {
   lineFrom,
   messagesFrom,
 } from './telegram'
+import { english, t, told } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -95,7 +96,7 @@ export const FindMessages = Command.make(
             ),
             faces: (page.chats ?? []).flatMap(decodeFace),
             ...(page.next === undefined ? {} : { next: page.next }),
-            note: page.refusal ?? '',
+            note: told(page.refusal ?? ''),
           }),
         onFailure: error =>
           Message.LoadedFinder({
@@ -302,7 +303,7 @@ export const finderUpdates = (steps: FinderSteps) => ({
     !Option.contains($.model.maybeOpenChatId, chatId)
       ? $
       : messageId === undefined
-        ? $.evolve({ notice: error ?? 'There are no messages here' })
+        ? $.evolve({ notice: error ?? t('There are no messages here') })
         : steps.jumpTo($, chatId, messageId),
 })
 
@@ -312,19 +313,19 @@ export const finderBack = (model: Model): Option.Option<Message> =>
 // The views.
 
 const KINDS: ReadonlyArray<readonly [FinderKind, string]> = [
-  ['', 'All'],
-  ['media', 'Photos and videos'],
-  ['files', 'Files'],
-  ['links', 'Links'],
-  ['music', 'Music'],
-  ['voice', 'Voice'],
-  ['gifs', 'GIFs'],
+  ['', english('All')],
+  ['media', english('Photos and videos')],
+  ['files', english('Files')],
+  ['links', english('Links')],
+  ['music', english('Music')],
+  ['voice', english('Voice')],
+  ['gifs', english('GIFs')],
 ]
 
 const SCOPES = {
-  chat: 'This chat',
-  all: 'All chats',
-  public: 'Public posts',
+  chat: english('This chat'),
+  all: english('All chats'),
+  public: english('Public posts'),
 } as const
 
 const tab = (
@@ -351,6 +352,7 @@ const field =
 
 const day = (
   label: string,
+  name: string,
   value: string,
   change: (value: string) => Message,
   h: Html.H<Message>,
@@ -362,7 +364,7 @@ const day = (
       label,
       h.input
         .class(`${field} flex-1`)
-        .attrs({ type: 'date', 'aria-label': `${label} date` })
+        .attrs({ type: 'date', 'aria-label': name })
         .value(value)
         .on('change', event => change(event.value)),
     )
@@ -376,8 +378,8 @@ const resultRow = (
   const title =
     chatsOf(model).find(chat => chat.id === chatId)?.title ??
     finder.faces.find(face => face.id === chatId)?.title ??
-    'Chat'
-  const who = line.mine ? 'You' : (line.sender?.name ?? '')
+    t('Chat')
+  const who = line.mine ? t('You') : (line.sender?.name ?? '')
   return h.li.key(`${chatId}/${line.id ?? ''}`).children(
     h.button
       .class(
@@ -432,7 +434,7 @@ export const finderDialog = (model: Model, h: Html.H<Message>) => {
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
-        'aria-label': 'Find messages',
+        'aria-label': t('Find messages'),
         'aria-busy': status === 'Loading' ? 'true' : 'false',
       })
       .children(
@@ -441,8 +443,8 @@ export const finderDialog = (model: Model, h: Html.H<Message>) => {
             .class(`${field} flex-1`)
             .attrs({
               type: 'search',
-              placeholder: 'Words or #hashtag',
-              'aria-label': 'Find',
+              placeholder: t('Words or #hashtag'),
+              'aria-label': t('Find'),
               autofocus: '',
             })
             .value(ask.text)
@@ -454,14 +456,14 @@ export const finderDialog = (model: Model, h: Html.H<Message>) => {
             .class(primaryButton)
             .attrs({ type: 'button' })
             .on('click', Message.SubmittedFinder())
-            .children('Find'),
+            .children(t('Find')),
         ),
         h.div
           .class(`flex shrink-0 gap-1.5 overflow-x-auto ${SIDE_SCROLL}`)
-          .attrs({ role: 'tablist', 'aria-label': 'Where' })
+          .attrs({ role: 'tablist', 'aria-label': t('Where') })
           .children(
             ...scopes.map(scope =>
-              tab(SCOPES[scope], ask.scope === scope, change({ scope }), h),
+              tab(t(SCOPES[scope]), ask.scope === scope, change({ scope }), h),
             ),
           ),
         ask.scope === 'public'
@@ -469,10 +471,10 @@ export const finderDialog = (model: Model, h: Html.H<Message>) => {
           : h.div
               .key('kinds')
               .class(`flex shrink-0 gap-1.5 overflow-x-auto ${SIDE_SCROLL}`)
-              .attrs({ role: 'tablist', 'aria-label': 'Kind' })
+              .attrs({ role: 'tablist', 'aria-label': t('Kind') })
               .children(
                 ...KINDS.map(([kind, label]) =>
-                  tab(label, ask.kind === kind, change({ kind }), h),
+                  tab(t(label), ask.kind === kind, change({ kind }), h),
                 ),
               ),
         ask.scope === 'public'
@@ -481,14 +483,26 @@ export const finderDialog = (model: Model, h: Html.H<Message>) => {
               .key('days')
               .class('flex shrink-0 gap-2')
               .children(
-                day('From', ask.after, after => change({ after }), h),
-                day('To', ask.before, before => change({ before }), h),
+                day(
+                  t('From##date'),
+                  t('From date'),
+                  ask.after,
+                  after => change({ after }),
+                  h,
+                ),
+                day(
+                  t('To##date'),
+                  t('To date'),
+                  ask.before,
+                  before => change({ before }),
+                  h,
+                ),
               ),
         h.ul
           .class(
             'm-0 flex min-h-0 flex-1 list-none flex-col overflow-y-auto p-0',
           )
-          .attr('aria-label', 'Found')
+          .attr('aria-label', t('Found'))
           .children(
             ...results.map(found => resultRow(model, finder, found, h)),
             finder.next === undefined || status === 'Loading'
@@ -500,7 +514,7 @@ export const finderDialog = (model: Model, h: Html.H<Message>) => {
                       .class(primaryButton)
                       .attrs({ type: 'button' })
                       .on('click', Message.ClickedMoreFinder())
-                      .children('Show more'),
+                      .children(t('Show more')),
                   ),
           ),
         h.div.class('flex items-center justify-between gap-2').children(
@@ -509,20 +523,20 @@ export const finderDialog = (model: Model, h: Html.H<Message>) => {
             .attr('role', 'status')
             .children(
               status === 'Loading'
-                ? 'Searching…'
+                ? t('Searching…')
                 : note !== ''
                   ? note
                   : status === 'Done' && results.length === 0
-                    ? 'Nothing found'
+                    ? t('Nothing found')
                     : status === 'Done' && finder.next === undefined
-                      ? 'That is all'
+                      ? t('That is all')
                       : '',
             ),
           h.button
             .class(primaryButton)
             .attrs({ type: 'button' })
             .on('click', Message.ClosedFinder())
-            .children('Close'),
+            .children(t('Close')),
         ),
       ),
   )

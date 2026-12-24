@@ -20,6 +20,7 @@ import { byOrder, dialogBackdrop, dialogClass } from './overlays'
 import { panelButton, panelHint } from './panelParts'
 import { emojiText } from './richText'
 import { opensTopics } from './topics'
+import { t, tCount } from './words'
 
 type H = Html.H<Message>
 type Step = Component.Step<Model, Message, never>
@@ -136,7 +137,7 @@ const AddShortcut = Command.make(
         true
         ? Message.CompletedQuietly()
         : Message.FailedAction({
-            error: 'This home screen takes no icons from apps',
+            error: t('This home screen takes no icons from apps'),
           })
     }),
 )
@@ -235,7 +236,7 @@ export const sharedChats = (model: Model, query: string) => {
 }
 
 const filesLine = (count: number): string =>
-  count === 1 ? '1 file' : `${count} files`
+  tCount(count, '{count} file', '{count} files')
 
 export const sharedDialog = (model: Model, h: H) => {
   const shared = Option.getOrUndefined(model.shared)
@@ -249,29 +250,34 @@ export const sharedDialog = (model: Model, h: H) => {
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
-        'aria-label': 'Send what was shared to',
+        'aria-label': t('Send what was shared to'),
       })
       .children(
-        h.div
-          .class('flex items-center gap-2')
-          .children(
-            h.h2
-              .class('m-0 min-w-0 flex-1 truncate text-[18px] font-semibold')
-              .children(
-                shared.files.length > 0
-                  ? `Send ${filesLine(shared.files.length)} to…`
-                  : 'Send to…',
-              ),
-            h.button
-              .class(
-                'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-              )
-              .attrs({ type: 'button', 'aria-label': 'Close' })
-              .on('click', Message.ClosedShared())
-              .children(closeIcon(h)),
-          ),
+        h.div.class('flex items-center gap-2').children(
+          h.h2
+            .class('m-0 min-w-0 flex-1 truncate text-[18px] font-semibold')
+            .children(
+              shared.files.length > 0
+                ? t('Send {files} to…', {
+                    files: filesLine(shared.files.length),
+                  })
+                : t('Send to…'),
+            ),
+          h.button
+            .class(
+              'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+            )
+            .attrs({ type: 'button', 'aria-label': t('Close') })
+            .on('click', Message.ClosedShared())
+            .children(closeIcon(h)),
+        ),
         shared.missing > 0
-          ? panelHint(`${filesLine(shared.missing)} could not be read.`, h)
+          ? panelHint(
+              t('{files} could not be read.', {
+                files: filesLine(shared.missing),
+              }),
+              h,
+            )
           : null,
         h.input
           .class(
@@ -279,8 +285,8 @@ export const sharedDialog = (model: Model, h: H) => {
           )
           .attrs({
             type: 'search',
-            placeholder: 'Search',
-            'aria-label': 'Search chats to send to',
+            placeholder: t('Search'),
+            'aria-label': t('Search chats to send to'),
           })
           .value(shared.query)
           .on('input', ({ value }) => Message.UpdatedSharedQuery({ value })),
@@ -289,7 +295,7 @@ export const sharedDialog = (model: Model, h: H) => {
             ? [
                 h.li
                   .class('px-3 py-6 text-center text-[14px] text-tg-muted')
-                  .children('No chats'),
+                  .children(t('No chats')),
               ]
             : chats.map(({ account, chat }) =>
                 h.li.key(chat.id).children(
@@ -299,7 +305,7 @@ export const sharedDialog = (model: Model, h: H) => {
                     )
                     .attrs({
                       type: 'button',
-                      'aria-label': `Send to ${chat.title}`,
+                      'aria-label': t('Send to {chat}', { chat: chat.title }),
                     })
                     .on('click', Message.ChoseSharedChat({ chatId: chat.id }))
                     .children(
@@ -339,7 +345,7 @@ export const shortcutButton = (model: Model, chatId: string, h: H) =>
         .class('border-t border-tg-border px-2 py-2')
         .children(
           panelButton(
-            'Add to home screen',
+            t('Add to home screen'),
             Message.ClickedAddShortcut({ chatId }),
             false,
             h,

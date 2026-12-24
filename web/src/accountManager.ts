@@ -39,6 +39,7 @@ import { ownBioOn } from './ownBio'
 import { ownPhotosOn } from './ownPhotos'
 import { proxyButtons } from './proxy'
 import type { Account } from './telegram'
+import { t, told } from './words'
 
 type Step = Component.Step<Model, Message, never>
 
@@ -103,25 +104,25 @@ export const accountState = (
   account: Account,
 ): { readonly text: string; readonly tone: 'good' | 'wait' | 'bad' } => {
   if (model.fixturePreview) {
-    return { text: 'Connected', tone: 'good' }
+    return { text: t('Connected'), tone: 'good' }
   }
   const state: Connection | undefined = model.connection[account.id]
   if (state === 'LoggedOut') {
-    return { text: 'Logged out', tone: 'bad' }
+    return { text: t('Logged out'), tone: 'bad' }
   }
   if (connectionEnded(state)) {
     return { text: connectionLabel(state), tone: 'bad' }
   }
   const trouble = model.trouble[account.id] ?? ''
   if (trouble !== '') {
-    return { text: trouble, tone: 'bad' }
+    return { text: told(trouble), tone: 'bad' }
   }
   if (!model.browserOnline) {
-    return { text: 'Waiting for network…', tone: 'wait' }
+    return { text: t('Waiting for network…'), tone: 'wait' }
   }
   const label = connectionLabel(state)
   return label === ''
-    ? { text: 'Connected', tone: 'good' }
+    ? { text: t('Connected'), tone: 'good' }
     : { text: label, tone: state === 'ActionRequired' ? 'bad' : 'wait' }
 }
 
@@ -171,7 +172,7 @@ const toneClass = {
 const accountRow = (model: Model, account: Account, h: Html.H<Message>) => {
   const twice = isExtra(model, account.id)
   const { text, tone } = twice
-    ? { text: 'Added twice', tone: 'bad' as const }
+    ? { text: t('Added twice'), tone: 'bad' as const }
     : accountState(model, account)
   const gone = model.connection[account.id] === 'LoggedOut'
   const handle = account.handle ?? ''
@@ -182,7 +183,12 @@ const accountRow = (model: Model, account: Account, h: Html.H<Message>) => {
     .class('tg-account flex flex-col rounded-xl px-3 py-2')
     .attr(
       'aria-label',
-      `${named}, ${networkName[account.network]}${twice ? ', added twice' : ''}`,
+      twice
+        ? t('{named}, {network}, added twice', {
+            named,
+            network: networkName[account.network],
+          })
+        : `${named}, ${networkName[account.network]}`,
     )
     .children(
       h.div.class('flex flex-wrap items-center gap-x-3').children(
@@ -220,31 +226,40 @@ const accountRow = (model: Model, account: Account, h: Html.H<Message>) => {
               ? null
               : h.button
                   .class(`${actionClass} shrink-0 text-tg-primary`)
-                  .attrs({ type: 'button', 'aria-label': `Photos of ${named}` })
+                  .attrs({
+                    type: 'button',
+                    'aria-label': t('Photos of {named}', { named }),
+                  })
                   .on(
                     'click',
                     Message.ClickedOwnPhotos({ accountId: account.id }),
                   )
-                  .children('Photos'),
+                  .children(t('Photos')),
             // As what it is shown (aside.ts).
             removes || !ownStatusOn(model, account)
               ? null
               : h.button
                   .class(`${actionClass} shrink-0 text-tg-primary`)
-                  .attrs({ type: 'button', 'aria-label': `Status of ${named}` })
+                  .attrs({
+                    type: 'button',
+                    'aria-label': t('Status of {named}', { named }),
+                  })
                   .on(
                     'click',
                     Message.OpenedOwnStatus({ accountId: account.id }),
                   )
-                  .children('Status'),
+                  .children(t('Status')),
             // Its own bio (ownBio.ts).
             removes || !ownBioOn(model, account)
               ? null
               : h.button
                   .class(`${actionClass} shrink-0 text-tg-primary`)
-                  .attrs({ type: 'button', 'aria-label': `Bio of ${named}` })
+                  .attrs({
+                    type: 'button',
+                    'aria-label': t('Bio of {named}', { named }),
+                  })
                   .on('click', Message.ClickedOwnBio({ accountId: account.id }))
-                  .children('Bio'),
+                  .children(t('Bio')),
             // Its settings on its network (accountPanel.ts).
             removes || !accountSettingsOn(model, account)
               ? null
@@ -252,28 +267,32 @@ const accountRow = (model: Model, account: Account, h: Html.H<Message>) => {
                   .class(`${actionClass} shrink-0 text-tg-primary`)
                   .attrs({
                     type: 'button',
-                    'aria-label': `Settings of ${named}`,
+                    'aria-label': t('Settings of {named}', { named }),
                   })
                   .on(
                     'click',
                     Message.ClickedAccountSettings({ accountId: account.id }),
                   )
-                  .children('Settings'),
+                  .children(t('Settings')),
             h.button
               .class(`${actionClass} shrink-0 text-tg-danger`)
               .attrs({
                 type: 'button',
-                'aria-label': `${removes ? 'Remove' : 'Log out of'} ${named}`,
+                'aria-label': removes
+                  ? t('Remove {named}', { named })
+                  : t('Log out of {named}', { named }),
               })
               .on('click', Message.ClickedLogOut({ accountId: account.id }))
-              .children(removes ? 'Remove' : 'Log out'),
+              .children(removes ? t('Remove') : t('Log out')),
           ),
       ),
       twice
         ? h.p
             .class('m-0 ml-14 text-[13px] text-tg-muted')
             .children(
-              'Its chats are in the list once already. Removing it here leaves the other login as it is.',
+              t(
+                'Its chats are in the list once already. Removing it here leaves the other login as it is.',
+              ),
             )
         : null,
       gone && !twice
@@ -281,7 +300,7 @@ const accountRow = (model: Model, account: Account, h: Html.H<Message>) => {
             .class(`${actionClass} ml-12 self-start text-tg-primary`)
             .attrs({ type: 'button' })
             .on('click', Message.ClickedAccountLogin({ accountId: account.id }))
-            .children('Log in again')
+            .children(t('Log in again'))
         : null,
       removes ? null : carrierSwitch(model, account, h),
       twice ? null : cloneOffer(model, account, h),
@@ -329,7 +348,7 @@ export const accountsPage = (model: Model, h: Html.H<Message>) =>
         h.span
           .class('flex size-11 shrink-0 items-center justify-center')
           .children(userPlusIcon(h)),
-        'Add account',
+        t('Add account'),
       ),
   )
 
@@ -341,10 +360,10 @@ export const accountChooser = (model: Model, h: Html.H<Message>) => {
   }
   const title =
     chooser.what._tag === 'SavedMessages'
-      ? 'Saved messages of'
+      ? t('Saved messages of')
       : chooser.what._tag === 'Starred'
-        ? 'Starred messages of'
-        : 'Open with'
+        ? t('Starred messages of')
+        : t('Open with')
   return h.div
     .class(
       'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4',
@@ -392,7 +411,7 @@ export const accountChooser = (model: Model, h: Html.H<Message>) => {
                 .class(`${actionClass} uppercase text-tg-primary`)
                 .attrs({ type: 'button' })
                 .on('click', Message.ClosedAccountChooser())
-                .children('Cancel'),
+                .children(t('Cancel')),
             ),
         ),
     )

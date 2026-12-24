@@ -103,6 +103,7 @@ import { switchRow } from './switchRow'
 import type { StickerItem } from './telegram'
 import { isTopic } from './topics'
 import { looping, silent } from './webKitGtk'
+import { english, t, tCount } from './words'
 import { closedChat, closedToReactions } from './writing'
 
 const menuClass =
@@ -209,7 +210,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
   return h.div.children(
     h.button
       .class(backdropClass)
-      .attrs({ type: 'button', 'aria-label': 'Close menu', tabindex: '-1' })
+      .attrs({ type: 'button', 'aria-label': t('Close menu'), tabindex: '-1' })
       .on('click', Message.ClosedMessageMenu())
       .on('contextmenu', Message.ClosedMessageMenu(), { preventDefault: true }),
     h.div
@@ -217,7 +218,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
       .style(placed(x, y, width, '30rem'))
       .attrs({
         role: 'menu',
-        'aria-label': 'Message menu',
+        'aria-label': t('Message menu'),
         // Busy until Telegram says what the message allows.
         'aria-busy':
           Option.isNone(actions) &&
@@ -234,7 +235,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
                   ? 'flex max-h-[13rem] flex-wrap gap-0.5 overflow-y-auto px-2 pt-0.5 pb-1.5'
                   : `flex gap-0.5 overflow-x-auto px-2 pt-0.5 pb-1.5 ${SIDE_SCROLL}`,
               )
-              .attrs({ role: 'group', 'aria-label': 'React' })
+              .attrs({ role: 'group', 'aria-label': t('React') })
               .children(
                 anyEmoji || reactions.length > FIRST_REACTIONS
                   ? h.button
@@ -245,8 +246,8 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
                       .attrs({
                         type: 'button',
                         'aria-label': every
-                          ? 'Fewer reactions'
-                          : 'More reactions',
+                          ? t('Fewer reactions')
+                          : t('More reactions'),
                         'aria-expanded': every ? 'true' : 'false',
                       })
                       .on('click', Message.ToggledEveryReaction())
@@ -264,7 +265,10 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
                           : 'bg-transparent'
                       }`,
                     )
-                    .attrs({ type: 'button', 'aria-label': `React ${emoji}` })
+                    .attrs({
+                      type: 'button',
+                      'aria-label': t('React {emoji}', { emoji }),
+                    })
                     .on(
                       'click',
                       Message.ClickedReaction({ chatId, messageId, emoji }),
@@ -279,7 +283,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
           canInChat(model, chatId, 'whoReacted')
           ? item(
               heartIcon(h),
-              'Reactions',
+              t('Reactions'),
               Message.OpenedReactors({ chatId, messageId, emoji: '' }),
               h,
             )
@@ -287,7 +291,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
         canReply && line.deleted !== true
           ? item(
               replyIcon(h),
-              'Reply',
+              t('Reply'),
               Message.ClickedReply({ chatId, messageId }),
               h,
             )
@@ -298,7 +302,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
           canInChat(model, chatId, 'quoteReplies')
           ? item(
               quoteIcon(h),
-              'Quote and reply',
+              t('Quote and reply'),
               Message.ClickedReplyPart({ chatId, messageId }),
               h,
             )
@@ -310,7 +314,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
           line.contacts === undefined
           ? item(
               editIcon(h),
-              'Edit',
+              t('Edit'),
               Message.ClickedEdit({ chatId, messageId }),
               h,
             )
@@ -319,7 +323,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
         line.poll?.revocable === true && line.deleted !== true
           ? item(
               retractIcon(h),
-              'Retract vote',
+              t('Retract vote'),
               Message.ClickedRetractVote({ chatId, messageId }),
               h,
             )
@@ -332,7 +336,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
           line.deleted !== true
           ? item(
               stopPollIcon(h),
-              'Stop poll',
+              t('Stop poll'),
               Message.ClickedStopPoll({ chatId, messageId }),
               h,
             )
@@ -341,7 +345,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
           ? null
           : item(
               copyIcon(h),
-              'Copy text',
+              t('Copy text'),
               Message.ClickedCopyText({ chatId, messageId }),
               h,
             ),
@@ -349,8 +353,8 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
           ? item(
               translateIcon(h),
               Object.hasOwn(model.translations, `${chatId}/${messageId}`)
-                ? 'Hide translation'
-                : 'Translate',
+                ? t('Hide translation')
+                : t('Translate'),
               Message.ClickedTranslate({ chatId, messageId }),
               h,
             )
@@ -358,7 +362,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
         canSave
           ? item(
               downloadIcon(h),
-              'Save to device',
+              t('Save to device'),
               Message.ClickedSaveMedia({ chatId, messageId }),
               h,
             )
@@ -367,7 +371,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
         canSave && isMusic(line.media)
           ? item(
               musicIcon(h),
-              'Add to library',
+              t('Add to library'),
               Message.ClickedKeepSong({ chatId, messageId }),
               h,
             )
@@ -376,14 +380,14 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
           ? null
           : item(
               musicIcon(h),
-              'Add link to library',
+              t('Add link to library'),
               Message.ClickedKeepLink({ chatId, messageId, url: musicLink }),
               h,
             ),
         line.media?.kind === 'videoNote'
           ? item(
               searchIcon(h),
-              'Open full screen',
+              t('Open full screen'),
               Message.ClickedRoundFullscreen({ chatId, messageId }),
               h,
             )
@@ -391,7 +395,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
         line.media?.kind === 'sticker' && line.media.setId !== undefined
           ? item(
               stickerIcon(h),
-              'View sticker pack',
+              t('View sticker pack'),
               Message.ClickedOpenPack({ setId: line.media.setId }),
               h,
             )
@@ -402,7 +406,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
           canInChat(model, chatId, 'saveGifs')
           ? item(
               bookmarkIcon(h),
-              'Save GIF',
+              t('Save GIF'),
               Message.ClickedSaveGif({ chatId, messageId }),
               h,
             )
@@ -410,7 +414,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
         line.media?.kind === 'sticker'
           ? item(
               bookmarkIcon(h),
-              'Save sticker',
+              t('Save sticker'),
               Message.ClickedSaveSticker({ chatId, messageId }),
               h,
             )
@@ -426,14 +430,14 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
                   .children(editIcon(h)),
                 h.span.children(
                   line.media?.kind === 'document'
-                    ? 'Replace the file'
-                    : 'Replace the photo or video',
+                    ? t('Replace the file')
+                    : t('Replace the photo or video'),
                 ),
                 h.input
                   .class('sr-only')
                   .attrs({
                     type: 'file',
-                    'aria-label': 'Replace the file',
+                    'aria-label': t('Replace the file'),
                     ...(line.media?.kind === 'document'
                       ? {}
                       : { accept: 'image/*,video/*' }),
@@ -446,9 +450,9 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
         loaded?.canSeeReaders === true && line.deleted !== true
           ? item(
               readIcon(h),
-              'Who read it',
+              t('Who read it'),
               Message.ClickedRoster({
-                of: { chatId, messageId, title: 'Read by' },
+                of: { chatId, messageId, title: t('Read by') },
               }),
               h,
             )
@@ -456,7 +460,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
         loaded?.canPin === true && line.deleted !== true
           ? item(
               line.pinned === true ? unpinIcon(h) : pinIcon(h),
-              line.pinned === true ? 'Unpin' : 'Pin',
+              line.pinned === true ? t('Unpin') : t('Pin'),
               // Whether members are told is asked first (pins.ts).
               line.pinned !== true && canInChat(model, chatId, 'pinNotice')
                 ? Message.AskedPin({ chatId, messageId })
@@ -473,7 +477,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
           line.deleted !== true
           ? item(
               starIcon(h),
-              line.extras?.starred === true ? 'Remove star' : 'Star',
+              line.extras?.starred === true ? t('Remove star') : t('Star'),
               Message.ClickedStar({
                 chatId,
                 messageId,
@@ -485,7 +489,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
         isServerId(messageId, networkOfChat(model, chatId))
           ? item(
               forwardIcon(h),
-              'Forward',
+              t('Forward'),
               Message.ClickedForward({ chatId, messageIds: [messageId] }),
               h,
             )
@@ -494,7 +498,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
           line.deleted !== true
           ? item(
               timerIcon(h),
-              'Remind me',
+              t('Remind me'),
               Message.ClickedRemind({ chatId, messageId }),
               h,
             )
@@ -504,7 +508,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
           line.deleted !== true
           ? item(
               bookmarkIcon(h),
-              'Keep',
+              t('Keep'),
               Message.ClickedKeepMessage({ chatId, messageId }),
               h,
             )
@@ -515,14 +519,14 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
           line.deleted !== true
           ? item(
               replyIcon(h),
-              'Start a thread',
+              t('Start a thread'),
               Message.OpenedNewThread({ chatId, messageId, post: false }),
               h,
             )
           : null,
         item(
           selectIcon(h),
-          'Select',
+          t('Select'),
           Message.ClickedSelect({ chatId, messageId }),
           h,
         ),
@@ -531,13 +535,13 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
           ? null
           : item(
               searchIcon(h),
-              `Messages from ${sender.name}`,
+              t('Messages from {sender}', { sender: sender.name }),
               Message.ClickedMessagesFrom({ chatId, sender }),
               h,
             ),
         item(
           infoIcon(h),
-          'Details',
+          t('Details'),
           Message.ClickedDetails({ chatId, messageId }),
           h,
         ),
@@ -547,7 +551,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
             (line.expired === true && loaded?.canDeleteForSelf === true))
           ? item(
               trashIcon(h),
-              'Delete',
+              t('Delete'),
               Message.ClickedDelete({ chatId, messageIds: [messageId] }),
               h,
               true,
@@ -584,36 +588,50 @@ export const deleteDialog = (model: Model, h: Html.H<Message>) => {
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
-        'aria-label': many ? 'Delete messages' : 'Delete message',
+        'aria-label': many ? t('Delete messages') : t('Delete message'),
       })
       .children(
         h.h2
           .class('m-0 mb-2 text-[18px] font-semibold')
           .children(
-            many ? `Delete ${messageIds.length} messages` : 'Delete message',
+            many
+              ? tCount(
+                  messageIds.length,
+                  'Delete {count} message',
+                  'Delete {count} messages',
+                )
+              : t('Delete message'),
           ),
         h.p
           .class('m-0 mb-3 text-[15px]')
           .children(
             refused
-              ? `${network} deletes only your own messages.`
+              ? t('{network} deletes only your own messages.', { network })
               : many
-                ? 'Are you sure you want to delete these messages?'
-                : 'Are you sure you want to delete this message?',
+                ? t('Are you sure you want to delete these messages?')
+                : t('Are you sure you want to delete this message?'),
           ),
         !refused && goesWith.length > 0
           ? h.p
               .class('m-0 mb-3 text-[14px] text-tg-muted')
               .children(
                 goesWith.length === 1
-                  ? `It came with another file, and ${network} deletes only both together.`
-                  : `It came with ${goesWith.length} other files, and ${network} deletes only all of them together.`,
+                  ? t(
+                      'It came with another file, and {network} deletes only both together.',
+                      { network },
+                    )
+                  : tCount(
+                      goesWith.length,
+                      'It came with {count} other file, and {network} deletes only all of them together.',
+                      'It came with {count} other files, and {network} deletes only all of them together.',
+                      { network },
+                    ),
               )
           : null,
         canForAll && !canForSelf
           ? h.p
               .class('m-0 mb-3 text-[14px] text-tg-muted')
-              .children(`On ${network} it goes for everyone.`)
+              .children(t('On {network} it goes for everyone.', { network }))
           : null,
         // Else the person would think the others lose it too.
         !canForAll && canForSelf && chat?.kind !== 'Saved'
@@ -621,8 +639,8 @@ export const deleteDialog = (model: Model, h: Html.H<Message>) => {
               .class('m-0 mb-3 text-[14px] text-tg-muted')
               .children(
                 many
-                  ? 'They are deleted for you only.'
-                  : 'It is deleted for you only.',
+                  ? t('They are deleted for you only.')
+                  : t('It is deleted for you only.'),
               )
           : null,
         canForAll && canForSelf
@@ -635,8 +653,8 @@ export const deleteDialog = (model: Model, h: Html.H<Message>) => {
                   .prop('checked', forAll)
                   .on('change', Message.ToggledDeleteForAll()),
                 chat?.kind === 'Dialog'
-                  ? `Also delete for ${chat.title}`
-                  : 'Delete for everyone',
+                  ? t('Also delete for {chat}', { chat: chat.title })
+                  : t('Delete for everyone'),
               )
           : null,
         h.div.class('flex justify-end gap-1').children(
@@ -644,7 +662,7 @@ export const deleteDialog = (model: Model, h: Html.H<Message>) => {
             .class(primaryButton)
             .attrs({ type: 'button' })
             .on('click', Message.ClosedDeleteDialog())
-            .children(refused ? 'Close' : 'Cancel'),
+            .children(refused ? t('Close') : t('Cancel')),
           refused
             ? null
             : h.button
@@ -652,7 +670,7 @@ export const deleteDialog = (model: Model, h: Html.H<Message>) => {
                 .attrs({ type: 'button' })
                 .disabled(asking)
                 .on('click', Message.ConfirmedDelete())
-                .children('Delete'),
+                .children(t('Delete')),
         ),
       ),
   )
@@ -675,16 +693,16 @@ export const deleteChatDialog = (model: Model, h: Html.H<Message>) => {
   const title = chat?.title ?? ''
   const heading =
     kind === 'Group'
-      ? 'Leave group'
+      ? t('Leave group')
       : kind === 'Channel'
-        ? 'Leave channel'
-        : 'Delete chat'
+        ? t('Leave channel')
+        : t('Delete chat')
   const question =
     kind === 'Group' || kind === 'Channel'
-      ? `Are you sure you want to leave ${title}?`
+      ? t('Are you sure you want to leave {title}?', { title })
       : kind === 'Saved'
-        ? 'Are you sure you want to delete all messages in Saved Messages?'
-        : `Are you sure you want to delete the chat with ${title}?`
+        ? t('Are you sure you want to delete all messages in Saved Messages?')
+        : t('Are you sure you want to delete the chat with {title}?', { title })
   const canForAll =
     kind === 'Dialog' && faceFor(model.faces, chatId).canDeleteForAll === true
   return h.div.class(dialogBackdrop).children(
@@ -703,7 +721,7 @@ export const deleteChatDialog = (model: Model, h: Html.H<Message>) => {
                   .attrs({ type: 'checkbox' })
                   .prop('checked', revoke)
                   .on('change', Message.ToggledDeleteChatForAll()),
-                `Also delete for ${title}`,
+                t('Also delete for {title}', { title }),
               )
           : null,
         h.div
@@ -713,7 +731,7 @@ export const deleteChatDialog = (model: Model, h: Html.H<Message>) => {
               .class(primaryButton)
               .attrs({ type: 'button' })
               .on('click', Message.ClosedDeleteChatDialog())
-              .children('Cancel'),
+              .children(t('Cancel')),
             h.button
               .class(`${primaryButton} text-tg-danger`)
               .attrs({ type: 'button' })
@@ -734,7 +752,7 @@ export const logOutDialog = (model: Model, h: Html.H<Message>) => {
   const name = account === undefined ? '' : accountName(model, account)
   const twice = isExtra(model, accountId)
   const gone = twice || model.connection[accountId] === 'LoggedOut'
-  const action = gone ? 'Remove' : 'Log out'
+  const action = gone ? t('Remove') : t('Log out')
   return h.div.class(dialogBackdrop).children(
     h.div
       .class(dialogClass)
@@ -745,12 +763,18 @@ export const logOutDialog = (model: Model, h: Html.H<Message>) => {
           .class('m-0 mb-3 text-[15px]')
           .children(
             name === ''
-              ? 'Are you sure you want to log out?'
+              ? t('Are you sure you want to log out?')
               : twice
-                ? `${name} was added twice. Remove this login? The other one stays, with its chats.`
+                ? t(
+                    '{name} was added twice. Remove this login? The other one stays, with its chats.',
+                    { name },
+                  )
                 : gone
-                  ? `Remove ${name} from this app? Its chats here go with it.`
-                  : `Are you sure you want to log out of ${name}?`,
+                  ? t(
+                      'Remove {name} from this app? Its chats here go with it.',
+                      { name },
+                    )
+                  : t('Are you sure you want to log out of {name}?', { name }),
           ),
         h.div.class('flex justify-end gap-1').children(
           h.button
@@ -758,13 +782,15 @@ export const logOutDialog = (model: Model, h: Html.H<Message>) => {
             .attrs({ type: 'button' })
             .disabled(busy)
             .on('click', Message.ClosedLogOutDialog())
-            .children('Cancel'),
+            .children(t('Cancel')),
           h.button
             .class(`${primaryButton} text-tg-danger`)
             .attrs({ type: 'button' })
             .disabled(busy)
             .on('click', Message.ConfirmedLogOut())
-            .children(busy ? (gone ? 'Removing…' : 'Logging out…') : action),
+            .children(
+              busy ? (gone ? t('Removing…') : t('Logging out…')) : action,
+            ),
         ),
       ),
   )
@@ -832,8 +858,8 @@ const pinnedMoves = (
   const order = pinnedBeside(model, chatId)
   const at = order.indexOf(chatId)
   return [
-    ...(at > 0 ? [['Move up', -1] as const] : []),
-    ...(at >= 0 && at < order.length - 1 ? [['Move down', 1] as const] : []),
+    ...(at > 0 ? [[t('Move up'), -1] as const] : []),
+    ...(at >= 0 && at < order.length - 1 ? [[t('Move down'), 1] as const] : []),
   ]
 }
 
@@ -853,7 +879,7 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
     canInChat(model, chatId, 'pinChats')
       ? item(
           pinned ? unpinIcon(h) : pinIcon(h),
-          pinned ? 'Unpin' : 'Pin',
+          pinned ? t('Unpin') : t('Pin'),
           Message.ClickedPinChat({ chatId, pinned: !pinned }),
           h,
         )
@@ -873,7 +899,7 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
     canInChat(model, chatId, 'archive')
       ? item(
           archiveIcon(h),
-          archived ? 'Unarchive' : 'Archive',
+          archived ? t('Unarchive') : t('Archive'),
           Message.ClickedArchiveChat({ chatId, archived: !archived }),
           h,
         )
@@ -881,7 +907,7 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
     canInChat(model, chatId, 'mute')
       ? item(
           muted ? bellIcon(h) : bellOffIcon(h),
-          muted ? 'Unmute' : 'Mute',
+          muted ? t('Unmute') : t('Mute'),
           Message.ClickedMuteChat({ chatId, muted: !muted }),
           h,
         )
@@ -890,7 +916,7 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
     canInChat(model, chatId, 'muteFor')
       ? item(
           bellIcon(h),
-          'Notifications…',
+          t('Notifications…'),
           Message.OpenedNotices({ chatId }),
           h,
         )
@@ -898,28 +924,28 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
     canInChat(model, chatId, 'markUnread')
       ? item(
           unreadIcon(h),
-          unread ? 'Mark as read' : 'Mark as unread',
+          unread ? t('Mark as read') : t('Mark as unread'),
           Message.ClickedMarkRead({ chatId, read: unread }),
           h,
         )
       : null,
     // On every network: these are kept on this device (later.ts).
     isSnoozed(model, chatId)
-      ? item(bellIcon(h), 'Unsnooze', Message.ClickedUnsnooze({ chatId }), h)
-      : item(moonIcon(h), 'Snooze', Message.ClickedSnooze({ chatId }), h),
-    item(timerIcon(h), 'Remind me', Message.ClickedRemind({ chatId }), h),
-    item(checkIcon(h), 'Choose', Message.ClickedChooseChats({ chatId }), h),
+      ? item(bellIcon(h), t('Unsnooze'), Message.ClickedUnsnooze({ chatId }), h)
+      : item(moonIcon(h), t('Snooze'), Message.ClickedSnooze({ chatId }), h),
+    item(timerIcon(h), t('Remind me'), Message.ClickedRemind({ chatId }), h),
+    item(checkIcon(h), t('Choose'), Message.ClickedChooseChats({ chatId }), h),
   ]
   return h.div.children(
     h.button
       .class(backdropClass)
-      .attrs({ type: 'button', 'aria-label': 'Close menu', tabindex: '-1' })
+      .attrs({ type: 'button', 'aria-label': t('Close menu'), tabindex: '-1' })
       .on('click', Message.ClosedChatMenu())
       .on('contextmenu', Message.ClosedChatMenu(), { preventDefault: true }),
     h.div
       .class(`${menuClass} fixed z-100 w-[13.5rem]`)
       .style(placed(x, y, '13.5rem', '24rem'))
-      .attrs({ role: 'menu', 'aria-label': 'Chat actions' })
+      .attrs({ role: 'menu', 'aria-label': t('Chat actions') })
       .children(...items),
   )
 }
@@ -988,7 +1014,10 @@ const stickerGrid = (
           .class(
             'tg-sticker-choice aspect-square cursor-pointer rounded-xl border-0 bg-transparent p-1 hover:bg-tg-hover',
           )
-          .attrs({ type: 'button', 'aria-label': `Sticker ${sticker.emoji}` })
+          .attrs({
+            type: 'button',
+            'aria-label': t('Sticker {emoji}', { emoji: sticker.emoji }),
+          })
           .on('click', Message.ClickedSticker({ sticker }))
           .children(
             playing
@@ -1018,7 +1047,7 @@ const emojiPicker = (model: Model, h: Html.H<Message>) => {
   const sections = [
     ...(model.recentEmoji.length === 0
       ? []
-      : [{ name: 'Recent', icon: '🕒', emoji: model.recentEmoji }]),
+      : [{ name: t('Recent'), icon: '🕒', emoji: model.recentEmoji }]),
     ...emojiSections,
   ]
   const shown =
@@ -1033,7 +1062,8 @@ const emojiPicker = (model: Model, h: Html.H<Message>) => {
       )
       .attrs({
         role: 'group',
-        'aria-label': pack?.title ?? shown?.name ?? 'Emoji',
+        'aria-label':
+          pack?.title ?? (shown === undefined ? t('Emoji') : t(shown.name)),
       })
       .children(
         ...(pack?.emoji ?? []).map(({ emoji, name, insert }) => {
@@ -1073,7 +1103,7 @@ const emojiPicker = (model: Model, h: Html.H<Message>) => {
       .class(
         `flex shrink-0 justify-between gap-0.5 overflow-x-auto border-t border-tg-border px-1 py-1 ${SIDE_SCROLL}`,
       )
-      .attrs({ role: 'tablist', 'aria-label': 'Emoji sections' })
+      .attrs({ role: 'tablist', 'aria-label': t('Emoji sections') })
       .children(
         ...packs.map(one =>
           h.button
@@ -1103,7 +1133,7 @@ const emojiPicker = (model: Model, h: Html.H<Message>) => {
             .attrs({
               type: 'button',
               role: 'tab',
-              'aria-label': section.name,
+              'aria-label': t(section.name),
               'aria-selected': section === shown ? 'true' : 'false',
             })
             .on('click', Message.ClickedEmojiTab({ tab: section.name }))
@@ -1129,7 +1159,7 @@ export const composerPanel = (model: Model, h: Html.H<Message>) => {
     )
     .attrs({
       role: 'dialog',
-      'aria-label': 'Emoji and stickers',
+      'aria-label': t('Emoji and stickers'),
       'data-no-swipe': '',
     })
     .children(
@@ -1146,7 +1176,7 @@ export const composerPanel = (model: Model, h: Html.H<Message>) => {
                 model.composerTool === 'Emoji' ? 'true' : 'false',
             })
             .on('click', Message.ClickedComposerTab({ tab: 'Emoji' }))
-            .children('Emoji'),
+            .children(t('Emoji')),
           // Stickers go anywhere pictures do (stickerShelf.ts).
           takesStickers(selectedNetwork(model))
             ? h.button
@@ -1158,7 +1188,7 @@ export const composerPanel = (model: Model, h: Html.H<Message>) => {
                     model.composerTool === 'Stickers' ? 'true' : 'false',
                 })
                 .on('click', Message.ClickedComposerTab({ tab: 'Stickers' }))
-                .children('Stickers')
+                .children(t('Stickers'))
             : null,
           canHere(model, 'gifs')
             ? h.button
@@ -1170,7 +1200,7 @@ export const composerPanel = (model: Model, h: Html.H<Message>) => {
                     model.composerTool === 'Gifs' ? 'true' : 'false',
                 })
                 .on('click', Message.ClickedComposerTab({ tab: 'Gifs' }))
-                .children('GIFs')
+                .children(t('GIFs'))
             : null,
         ),
       model.composerTool === 'Emoji'
@@ -1195,7 +1225,7 @@ export const packDialog = (model: Model, h: Html.H<Message>) => {
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
-        'aria-label': loaded === undefined ? 'Sticker pack' : loaded.title,
+        'aria-label': loaded === undefined ? t('Sticker pack') : loaded.title,
       })
       .children(
         h.div
@@ -1205,19 +1235,19 @@ export const packDialog = (model: Model, h: Html.H<Message>) => {
               .class(
                 'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
               )
-              .attrs({ type: 'button', 'aria-label': 'Close' })
+              .attrs({ type: 'button', 'aria-label': t('Close') })
               .on('click', Message.ClosedPack())
               .children(closeIcon(h)),
             h.div
               .class('min-w-0 flex-1 truncate text-[16px] font-semibold')
-              .children(loaded?.title ?? 'Sticker pack'),
+              .children(loaded?.title ?? t('Sticker pack')),
           ),
         h.div.class('min-h-0 flex-1 overflow-y-auto').children(
           loaded === undefined
             ? h.p
                 .class('m-0 p-6 text-center text-[14px] text-tg-muted')
                 .attr('role', 'status')
-                .children('Loading stickers…')
+                .children(t('Loading stickers…'))
             : chatOpen
               ? stickerGrid(model, loaded.stickers, h, true)
               : h.div
@@ -1255,12 +1285,28 @@ export const packDialog = (model: Model, h: Html.H<Message>) => {
                 )
                 .children(
                   loaded.installed
-                    ? `Remove ${loaded.stickers.length} stickers`
-                    : `Add ${loaded.stickers.length} stickers`,
+                    ? tCount(
+                        loaded.stickers.length,
+                        'Remove {count} sticker',
+                        'Remove {count} stickers',
+                      )
+                    : tCount(
+                        loaded.stickers.length,
+                        'Add {count} sticker',
+                        'Add {count} stickers',
+                      ),
                 ),
             ),
       ),
   )
+}
+
+const TAB_NAMES: Readonly<Record<SettingsTab, string>> = {
+  General: english('General'),
+  Accounts: english('Accounts'),
+  Contacts: english('Contacts'),
+  Shortcuts: english('Shortcuts'),
+  Transcription: english('Transcription'),
 }
 
 const settingsTabs = (model: Model, h: Html.H<Message>) =>
@@ -1268,7 +1314,7 @@ const settingsTabs = (model: Model, h: Html.H<Message>) =>
     .class(
       `mb-2 flex shrink-0 gap-1 overflow-x-auto border-b border-tg-border ${SIDE_SCROLL}`,
     )
-    .attrs({ role: 'tablist', 'aria-label': 'Settings' })
+    .attrs({ role: 'tablist', 'aria-label': t('Settings') })
     .children(
       SettingsTab.literals.map(tab => {
         const shown = tab === model.settingsTab
@@ -1283,7 +1329,7 @@ const settingsTabs = (model: Model, h: Html.H<Message>) =>
             'aria-selected': shown ? 'true' : 'false',
           })
           .on('click', Message.ClickedSettingsTab({ tab }))
-          .children(tab)
+          .children(t(TAB_NAMES[tab]))
       }),
     )
 
@@ -1300,27 +1346,28 @@ export const settingsDialog = (model: Model, h: Html.H<Message>) =>
           .attrs({
             role: 'dialog',
             'aria-modal': 'true',
-            'aria-label': 'Settings',
+            'aria-label': t('Settings'),
           })
           .children(
-            h.div
-              .class('mb-2 flex items-center justify-between')
-              .children(
-                h.h2
-                  .class('m-0 text-[18px] font-semibold')
-                  .children('Settings'),
-                h.button
-                  .class(
-                    'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-                  )
-                  .attrs({ type: 'button', 'aria-label': 'Close settings' })
-                  .on('click', Message.ClosedSettings())
-                  .children(closeIcon(h)),
-              ),
+            h.div.class('mb-2 flex items-center justify-between').children(
+              h.h2
+                .class('m-0 text-[18px] font-semibold')
+                .children(t('Settings')),
+              h.button
+                .class(
+                  'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                )
+                .attrs({ type: 'button', 'aria-label': t('Close settings') })
+                .on('click', Message.ClosedSettings())
+                .children(closeIcon(h)),
+            ),
             settingsTabs(model, h),
             h.div
               .class('-mx-2 min-h-0 overflow-y-auto overscroll-contain')
-              .attrs({ role: 'tabpanel', 'aria-label': model.settingsTab })
+              .attrs({
+                role: 'tabpanel',
+                'aria-label': t(TAB_NAMES[model.settingsTab]),
+              })
               .children(
                 model.settingsTab === 'Accounts'
                   ? accountsPage(model, h)
@@ -1339,16 +1386,20 @@ const generalSettings = (model: Model, h: Html.H<Message>) =>
   h.div.key('general').children(
     switchRow(
       ghostIcon(h),
-      'Ghost mode',
-      'No read receipts, typing or online status while you read. Sending a message still shows you online, as Telegram requires.',
+      t('Ghost mode'),
+      t(
+        'No read receipts, typing or online status while you read. Sending a message still shows you online, as Telegram requires.',
+      ),
       model.settings.ghost,
       Message.ToggledGhost(),
       h,
     ),
     switchRow(
       streamIcon(h),
-      'Streamer mode',
-      'Hides the app from screenshots and screen capture where the device allows it (the Android app).',
+      t('Streamer mode'),
+      t(
+        'Hides the app from screenshots and screen capture where the device allows it (the Android app).',
+      ),
       model.settings.streamer,
       Message.ToggledStreamer(),
       h,
@@ -1356,8 +1407,10 @@ const generalSettings = (model: Model, h: Html.H<Message>) =>
     model.androidApp
       ? switchRow(
           bellIcon(h),
-          'Native notifications',
-          "Through Google's push service (FCM), as the official apps get them, for the networks that send it; the others keep using UnifiedPush (Sunup).",
+          t('Native notifications'),
+          t(
+            "Through Google's push service (FCM), as the official apps get them, for the networks that send it; the others keep using UnifiedPush (Sunup).",
+          ),
           model.settings.nativePush === true,
           Message.ToggledNativePush(),
           h,
@@ -1368,8 +1421,10 @@ const generalSettings = (model: Model, h: Html.H<Message>) =>
     model.androidApp
       ? switchRow(
           bellIcon(h),
-          'Stay connected to WhatsApp',
-          'WhatsApp sends this app no pushes, so the app stays connected by itself while it is closed and shows new messages. What that costs in battery is not measured yet. Off, it looks about every 15 minutes.',
+          t('Stay connected to WhatsApp'),
+          t(
+            'WhatsApp sends this app no pushes, so the app stays connected by itself while it is closed and shows new messages. What that costs in battery is not measured yet. Off, it looks about every 15 minutes.',
+          ),
           model.settings.stayConnected !== false,
           Message.ToggledStayConnected(),
           h,
@@ -1381,8 +1436,10 @@ const generalSettings = (model: Model, h: Html.H<Message>) =>
       ? null
       : switchRow(
           bellIcon(h),
-          'Notifications',
-          'Shows new messages while this site is closed. The browser asks for permission first.',
+          t('Notifications'),
+          t(
+            'Shows new messages while this site is closed. The browser asks for permission first.',
+          ),
           model.settings.notify === true,
           Message.ToggledNotifications(),
           h,
@@ -1393,8 +1450,10 @@ const generalSettings = (model: Model, h: Html.H<Message>) =>
     autoLoadSettings(model, h),
     switchRow(
       downloadIcon(h),
-      'Download all chats in the background',
-      "Keeps every chat's messages on this device, a chat at a time and slowly. Nothing is marked as read.",
+      t('Download all chats in the background'),
+      t(
+        "Keeps every chat's messages on this device, a chat at a time and slowly. Nothing is marked as read.",
+      ),
       model.settings.download === true,
       Message.ToggledBackgroundDownload(),
       h,
@@ -1404,7 +1463,7 @@ const generalSettings = (model: Model, h: Html.H<Message>) =>
           .class('pb-1 pl-[3.25rem] pr-3 text-[13px] text-tg-muted')
           .attrs({
             role: 'status',
-            'aria-label': 'Background download',
+            'aria-label': t('Background download'),
           })
           .children(
             model.accounts.map(account =>
@@ -1424,30 +1483,39 @@ const generalSettings = (model: Model, h: Html.H<Message>) =>
 /** Where an account's background download is, for Settings. */
 export const backfillLabel = (status: BackfillStatus | undefined): string => {
   if (status === undefined) {
-    return 'Starting…'
+    return t('Starting…')
   }
-  const count = `${count3(status.done)} of ${count3(status.total)} chats`
+  const count = tCount(
+    status.total,
+    '{done} of {count} chat',
+    '{done} of {count} chats',
+    { done: status.done },
+  )
   if (status.finished) {
     return status.done === status.total
-      ? `All ${count3(status.total)} chats downloaded`
-      : `Downloaded ${count}`
+      ? tCount(
+          status.total,
+          'All {count} chats downloaded',
+          'All {count} chats downloaded',
+        )
+      : t('Downloaded {count}', { count })
   }
   if (status.wait > 0) {
-    return `Downloaded ${count} · waiting ${status.wait} s, as Telegram asked`
+    return t('Downloaded {count} · waiting {wait} s, as Telegram asked', {
+      count,
+      wait: status.wait,
+    })
   }
   return status.current === ''
-    ? `Downloaded ${count}`
-    : `Downloaded ${count} · ${status.current}`
+    ? t('Downloaded {count}', { count })
+    : t('Downloaded {count} · {current}', { count, current: status.current })
 }
-
-/** A count with thousands separators: 12,400. */
-const count3 = (count: number): string => count.toLocaleString('en')
 
 /** The popup's line: how many messages, of about how many. */
 export const firstLoadLabel = (loaded: number, total: number): string =>
   total > 0 && loaded <= total
-    ? `Loading messages… ${count3(loaded)} of about ${count3(total)}`
-    : `Loading messages… ${count3(loaded)}`
+    ? t('Loading messages… {loaded} of about {total}', { loaded, total })
+    : t('Loading messages… {loaded}', { loaded })
 
 /**
  * "Go to the first message" while the chat's history loads, once that takes
@@ -1466,12 +1534,12 @@ export const firstLoadDialog = (model: Model, h: Html.H<Message>) =>
             .attrs({
               role: 'dialog',
               'aria-modal': 'true',
-              'aria-label': 'Going to the first message',
+              'aria-label': t('Going to the first message'),
             })
             .children(
               h.h2
                 .class('m-0 mb-2 text-[18px] font-semibold')
-                .children('Going to the first message'),
+                .children(t('Going to the first message')),
               h.p
                 .class('m-0 mb-3 text-[14px]')
                 .attr('role', 'status')
@@ -1480,7 +1548,7 @@ export const firstLoadDialog = (model: Model, h: Html.H<Message>) =>
                 .class('h-1.5 overflow-hidden rounded-full bg-tg-hover')
                 .attrs({
                   role: 'progressbar',
-                  'aria-label': 'Messages loaded',
+                  'aria-label': t('Messages loaded'),
                   'aria-valuemin': '0',
                   'aria-valuenow': String(loaded),
                   ...(known ? { 'aria-valuemax': String(total) } : {}),
@@ -1497,11 +1565,11 @@ export const firstLoadDialog = (model: Model, h: Html.H<Message>) =>
                     }),
                 ),
               wait > 0
-                ? h.p
-                    .class('m-0 mt-2 text-[13px] text-tg-muted')
-                    .children(
-                      `Telegram asked to wait ${String(wait)} s before more.`,
-                    )
+                ? h.p.class('m-0 mt-2 text-[13px] text-tg-muted').children(
+                    t('Telegram asked to wait {wait} s before more.', {
+                      wait: String(wait),
+                    }),
+                  )
                 : null,
               h.div
                 .class('mt-3 flex justify-end')
@@ -1510,7 +1578,7 @@ export const firstLoadDialog = (model: Model, h: Html.H<Message>) =>
                     .class(primaryButton)
                     .attrs({ type: 'button' })
                     .on('click', Message.ClickedCancelFirstLoad())
-                    .children('Cancel'),
+                    .children(t('Cancel')),
                 ),
             ),
         )
@@ -1543,7 +1611,7 @@ export const connectionStatus = (model: Model, h: Html.H<Message>) => {
     )
     .attrs({
       role: 'status',
-      'aria-label': 'Connection',
+      'aria-label': t('Connection'),
       'aria-live': 'polite',
     })
     .children(
@@ -1585,19 +1653,22 @@ export const composerBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
   const quote = editing === undefined ? reply?.quote : undefined
   const name =
     editing !== undefined
-      ? 'Edit message'
+      ? t('Edit message')
       : line === undefined
-        ? 'Reply'
+        ? t('Reply')
         : line.mine
-          ? 'Reply to yourself'
-          : `Reply to ${line.sender?.name || titleOf(model, reply?.from) || chat.title}`
+          ? t('Reply to yourself')
+          : t('Reply to {name}', {
+              name:
+                line.sender?.name || titleOf(model, reply?.from) || chat.title,
+            })
   return h.div
     .class(
       'tg-composer-bar mx-auto flex w-[calc(100%-1.5rem)] max-w-[calc(var(--tg-column)+1rem)] items-center gap-2 rounded-t-xl bg-tg-panel px-3 pt-2 pb-1 md:w-[calc(100%-2rem)]',
     )
     .attrs({
       role: 'status',
-      'aria-label': editing === undefined ? 'Replying' : 'Editing',
+      'aria-label': editing === undefined ? t('Replying') : t('Editing'),
       'data-no-swipe': '',
     })
     .children(
@@ -1608,7 +1679,7 @@ export const composerBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
       reply !== undefined &&
       hasReplyDialog(model, reply)
         ? h.button
-            .attrs({ type: 'button', 'aria-label': 'Reply options' })
+            .attrs({ type: 'button', 'aria-label': t('Reply options') })
             .on('click', Message.OpenedReplyDialog())
         : h.div
       )
@@ -1636,7 +1707,7 @@ export const composerBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
         .attrs({
           type: 'button',
           'aria-label':
-            editing === undefined ? 'Cancel reply' : 'Cancel editing',
+            editing === undefined ? t('Cancel reply') : t('Cancel editing'),
         })
         .on(
           'click',
@@ -1655,28 +1726,28 @@ const previewText = (line: ChatLine): string => {
   }
   switch (line.media?.kind) {
     case 'photo':
-      return 'Photo'
+      return t('Photo')
     case 'video':
-      return 'Video'
+      return t('Video')
     case 'animation':
       return 'GIF'
     case 'sticker':
-      return `${line.media.name} Sticker`
+      return t('{emoji} Sticker', { emoji: line.media.name })
     case 'voice':
-      return 'Voice message'
+      return t('Voice message')
     case 'videoNote':
-      return 'Video message'
+      return t('Video message')
     case 'audio':
-      return line.media.name || 'Audio'
+      return line.media.name || t('Audio')
     case 'document':
-      return line.media.name || 'File'
+      return line.media.name || t('File')
     case undefined:
       return line.poll !== undefined
         ? line.poll.question
         : line.location !== undefined
-          ? 'Location'
+          ? t('Location')
           : line.contacts !== undefined
-            ? 'Contact'
+            ? t('Contact')
             : ''
   }
 }
@@ -1706,18 +1777,21 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
     picking || (words === '' && search.sender === undefined)
       ? ''
       : !current && words !== '' && canInChat(model, chat.id, 'searchOnEnter')
-        ? 'Press Enter'
+        ? t('Press Enter')
         : search.status === 'Loading'
-          ? 'Searching…'
+          ? t('Searching…')
           : search.status === 'Failed'
-            ? 'Could not search'
+            ? t('Could not search')
             : results.length === 0 && search.status === 'Done'
               ? whole
-                ? 'No results'
-                : 'No results on this device'
+                ? t('No results')
+                : t('No results on this device')
               : results.length === 0
                 ? ''
-                : `${search.index + 1} of ${results.length}`
+                : t('{at} of {all}', {
+                    at: search.index + 1,
+                    all: results.length,
+                  })
   // Keyed: the "from:" chip and the member picker come and go before and
   // after the field, which must keep its focus.
   return h.div
@@ -1741,11 +1815,11 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
         .attrs({
           type: 'search',
           placeholder: picking
-            ? 'Search members'
+            ? t('Search members')
             : whole
-              ? 'Search this chat'
-              : 'Search on this device',
-          'aria-label': picking ? 'Search members' : 'Search messages',
+              ? t('Search this chat')
+              : t('Search on this device'),
+          'aria-label': picking ? t('Search members') : t('Search messages'),
         })
         .value(search.query)
         .on('input', ({ value }) => Message.UpdatedChatQuery({ value }))
@@ -1780,7 +1854,7 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
               dayIcon(h),
               h.input
                 .class('tg-day-input absolute inset-0 cursor-pointer opacity-0')
-                .attrs({ type: 'date', 'aria-label': 'Go to a day' })
+                .attrs({ type: 'date', 'aria-label': t('Go to a day') })
                 .on('change', ({ value }) =>
                   Message.ChoseDay({ chatId: chat.id, value }),
                 ),
@@ -1792,7 +1866,7 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
             .class(
               'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
             )
-            .attrs({ type: 'button', 'aria-label': 'More search options' })
+            .attrs({ type: 'button', 'aria-label': t('More search options') })
             .on('click', Message.ClickedFinder({ chatId: chat.id }))
             .children(filterIcon(h))
         : null,
@@ -1801,7 +1875,7 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
           'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover disabled:opacity-40',
         )
         .key('older')
-        .attrs({ type: 'button', 'aria-label': 'Older result' })
+        .attrs({ type: 'button', 'aria-label': t('Older result') })
         .disabled(search.index + 1 >= results.length)
         .on('click', Message.SteppedChatResult({ step: 1 }))
         .children(upIcon(h)),
@@ -1810,7 +1884,7 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
         .class(
           'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover disabled:opacity-40',
         )
-        .attrs({ type: 'button', 'aria-label': 'Newer result' })
+        .attrs({ type: 'button', 'aria-label': t('Newer result') })
         .disabled(search.index <= 0)
         .on('click', Message.SteppedChatResult({ step: -1 }))
         .children(downIcon(h)),
@@ -1819,7 +1893,7 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
           'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
         )
         .key('close')
-        .attrs({ type: 'button', 'aria-label': 'Close search' })
+        .attrs({ type: 'button', 'aria-label': t('Close search') })
         .on('click', Message.ClickedHeaderSearch())
         .children(closeIcon(h)),
       memberPicker(model, h),
@@ -1843,24 +1917,26 @@ export const selectionHeader = (
     .class(
       'relative z-30 flex h-14 w-full shrink-0 items-center gap-2 bg-tg-panel px-2 text-tg-text shadow-tg-edge md:mx-auto md:mt-2 md:w-[calc(100%-2rem)] md:max-w-(--tg-column) md:rounded-xl',
     )
-    .attrs({ 'aria-label': 'Selected messages' })
+    .attrs({ 'aria-label': t('Selected messages') })
     .children(
       h.button
         .class(
           'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
         )
-        .attrs({ type: 'button', 'aria-label': 'Cancel selection' })
+        .attrs({ type: 'button', 'aria-label': t('Cancel selection') })
         .on('click', Message.ClickedCancelSelection())
         .children(closeIcon(h)),
       h.div
-        .class('min-w-0 flex-1 text-[16px] font-semibold')
+        .class('min-w-0 flex-1 truncate text-[16px] font-semibold')
         .attr('role', 'status')
-        .children(count === 1 ? '1 message' : `${count} messages`),
+        .children(
+          tCount(count, '{count} message', '{count} messages##selected'),
+        ),
       h.button
         .class(
           'flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border-0 bg-transparent px-3 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover',
         )
-        .attrs({ type: 'button', 'aria-label': 'Forward selected' })
+        .attrs({ type: 'button', 'aria-label': t('Forward selected') })
         .on(
           'click',
           Message.ClickedForward({
@@ -1868,16 +1944,16 @@ export const selectionHeader = (
             messageIds: selection.ids,
           }),
         )
-        .children(forwardIcon(h), 'Forward'),
+        .children(forwardIcon(h), t('Forward')),
       h.button
         .class(
           'flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border-0 bg-transparent px-3 text-[14px] font-semibold text-tg-danger hover:bg-tg-hover',
         )
-        .attrs({ type: 'button', 'aria-label': 'Delete selected' })
+        .attrs({ type: 'button', 'aria-label': t('Delete selected') })
         .on(
           'click',
           Message.ClickedDelete({ chatId: chat.id, messageIds: selection.ids }),
         )
-        .children(trashIcon(h), 'Delete'),
+        .children(trashIcon(h), t('Delete')),
     )
 }

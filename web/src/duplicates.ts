@@ -21,11 +21,14 @@ import { mapGhostChats } from './ghost'
 import type { Model } from './main'
 import { Message } from './message'
 import type { Account } from './telegram'
+import { english, t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Known = Pick<Model, 'accounts' | 'connection'>
 
-export const RENEWED = 'This account was already added; its login was renewed.'
+export const RENEWED = english(
+  'This account was already added; its login was renewed.',
+)
 
 const sameUser = (one: Account, other: Account): boolean =>
   one.id !== other.id &&
@@ -126,7 +129,7 @@ export const renew = (
       ...renewals,
       [account.id]: (renewals[account.id] ?? 0) + 1,
     }),
-    notice: RENEWED,
+    notice: t(RENEWED),
   })
 }
 

@@ -36,6 +36,7 @@ import {
   type TopicList,
 } from './topicSchema'
 import { isPast } from './unreadMark'
+import { t, tCount } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -149,7 +150,7 @@ const TdTopicPage = Schema.Struct({
 })
 
 const failed = (): Error =>
-  new Error('Telegram could not complete the request.')
+  new Error(t('Telegram could not complete the request.'))
 
 const decodePage = Schema.decodeUnknownOption(TdTopicPage)
 const decodeTopic = Schema.decodeUnknownOption(TdTopic)
@@ -768,7 +769,7 @@ export const openChatOf = (
   const info = model.threads[id]
   return Option.some({
     id,
-    title: info?.title ?? (isTopic(id) ? 'Topic' : 'Comments'),
+    title: info?.title ?? (isTopic(id) ? t('Topic') : t('Comments')),
     kind: 'Group',
   })
 }
@@ -786,15 +787,17 @@ export const threadStatus = (
   if (isTopic(id)) {
     const forum = chats.find(chat => chat.id === baseChatId(id))
     return info?.closed === true
-      ? `${forum?.title ?? 'Forum'} · closed`
-      : (forum?.title ?? 'topic')
+      ? `${forum?.title ?? t('Forum')} · ${t('closed')}`
+      : (forum?.title ?? t('topic'))
   }
   return commentsLabel(info?.count ?? 0)
 }
 
 /** "3 comments", "1 comment", "Leave a comment", as Telegram says them. */
 export const commentsLabel = (count: number): string =>
-  count === 0 ? 'Leave a comment' : `${count} comment${count === 1 ? '' : 's'}`
+  count === 0
+    ? t('Leave a comment')
+    : tCount(count, '{count} comment', '{count} comments')
 
 /** The name of the topic a forum's newest message is in, if known. */
 export const rowTopicName = (
@@ -839,7 +842,7 @@ export const topicUpdates = (steps: Steps) => ({
         ...threads,
         [id]:
           topic === undefined
-            ? (threads[id] ?? { chatId, title: 'Topic' })
+            ? (threads[id] ?? { chatId, title: t('Topic') })
             : topicThread(chatId, topic),
       }),
     })
@@ -952,7 +955,7 @@ export const topicUpdates = (steps: Steps) => ({
               ...threads,
               [thread.chatId]: {
                 chatId,
-                title: 'Comments',
+                title: t('Comments'),
                 postId: messageId,
                 count: thread.count,
               },
@@ -961,5 +964,5 @@ export const topicUpdates = (steps: Steps) => ({
           thread.chatId,
         ),
   FailedComments: ($: Step, { error }: Of<'FailedComments'>): Step =>
-    $.evolve({ notice: `Could not open the comments: ${error}` }),
+    $.evolve({ notice: t('Could not open the comments: {error}', { error }) }),
 })

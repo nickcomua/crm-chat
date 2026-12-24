@@ -30,6 +30,7 @@ import type { Model } from './main'
 import { Message } from './message'
 import { accountOfChat } from './networks'
 import { accountCall, desktopFailure } from './telegram'
+import { t, tCount, told } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -223,7 +224,7 @@ export const backupUpdates = (steps: {
     const next = $.evolve({
       backupDialog: Option.none(),
       backups: backups => ({ ...backups, [accountId]: 'ready' as const }),
-      notice: 'Earlier messages now load as you scroll up',
+      notice: t('Earlier messages now load as you scroll up'),
       // These chats had ended where this device's messages do.
       faces: faces =>
         faces.map(face =>
@@ -294,8 +295,8 @@ export const restoreOffer = (
             .on('click', Message.ClickedRestoreEarlier({ chatId }))
             .children(
               state === 'unfinished'
-                ? 'Finish restoring earlier messages'
-                : 'Restore earlier messages',
+                ? t('Finish restoring earlier messages')
+                : t('Restore earlier messages'),
             ),
         )
 }
@@ -307,15 +308,19 @@ const fieldClass =
   'w-full min-w-0 rounded-lg border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary disabled:opacity-50'
 
 const attemptsText = (check: BackupCheck): string =>
-  check.refusal ??
+  (check.refusal === null ? undefined : told(check.refusal)) ??
   (check.attempts === 1
-    ? '1 PIN attempt is left.'
-    : `${String(check.attempts)} PIN attempts are left. Sending a PIN can use one, even when it is right.`)
+    ? t('1 PIN attempt is left.')
+    : tCount(
+        check.attempts ?? 0,
+        '{count} PIN attempt is left. Sending a PIN can use one, even when it is right.',
+        '{count} PIN attempts are left. Sending a PIN can use one, even when it is right.',
+      ))
 
 const methodChoice = (dialog: BackupDialog, h: Html.H<Message>) =>
   h.div
     .class('mb-3 flex gap-1 rounded-lg bg-tg-hover p-1')
-    .attrs({ role: 'radiogroup', 'aria-label': 'Open the backup with' })
+    .attrs({ role: 'radiogroup', 'aria-label': t('Open the backup with') })
     .children(
       ...(['code', 'pin'] as const).map(method =>
         h.button
@@ -330,7 +335,7 @@ const methodChoice = (dialog: BackupDialog, h: Html.H<Message>) =>
           })
           .disabled(dialog.busy !== 'No')
           .on('click', Message.ChoseBackupMethod({ method }))
-          .children(method === 'code' ? 'Recovery code' : 'PIN'),
+          .children(method === 'code' ? t('Recovery code') : t('PIN')),
       ),
     )
 
@@ -342,8 +347,8 @@ const secretField = (dialog: BackupDialog, h: Html.H<Message>) => {
       .class(fieldClass)
       .attrs({
         type: dialog.shown ? 'text' : 'password',
-        placeholder: code ? '40 letters and digits' : '6 digits',
-        'aria-label': code ? 'Recovery code' : 'PIN',
+        placeholder: code ? t('40 letters and digits') : t('6 digits'),
+        'aria-label': code ? t('Recovery code') : t('PIN'),
         autocomplete: 'off',
         autocapitalize: 'off',
         spellcheck: 'false',
@@ -361,7 +366,7 @@ const secretField = (dialog: BackupDialog, h: Html.H<Message>) => {
         'aria-pressed': dialog.shown ? 'true' : 'false',
       })
       .on('click', Message.ToggledBackupSecret())
-      .children(dialog.shown ? 'Hide' : 'Show'),
+      .children(dialog.shown ? t('Hide') : t('Show')),
   )
 }
 
@@ -374,7 +379,9 @@ const openWith = (dialog: BackupDialog, h: Html.H<Message>) => {
           .key('about-code')
           .class('m-0 mb-2 text-[14px] text-tg-muted')
           .children(
-            'The recovery code is the one Messenger gave you to save when secure storage was set up. Using it spends no PIN attempts.',
+            t(
+              'The recovery code is the one Messenger gave you to save when secure storage was set up. Using it spends no PIN attempts.',
+            ),
           )
       : h.p
           .key('attempts')
@@ -382,7 +389,9 @@ const openWith = (dialog: BackupDialog, h: Html.H<Message>) => {
           .attr('role', 'status')
           .children(
             check === undefined
-              ? 'After too many wrong PINs, Messenger stops accepting the PIN for good. First check how many attempts are left; checking uses none.'
+              ? t(
+                  'After too many wrong PINs, Messenger stops accepting the PIN for good. First check how many attempts are left; checking uses none.',
+                )
               : attemptsText(check),
           ),
     dialog.method === 'code' || pinReady(dialog)
@@ -413,7 +422,7 @@ export const backupDialog = (model: Model, h: Html.H<Message>) => {
         .attrs({
           role: 'dialog',
           'aria-modal': 'true',
-          'aria-label': 'Restore earlier messages',
+          'aria-label': t('Restore earlier messages'),
           novalidate: '',
           autocomplete: 'off',
         })
@@ -425,13 +434,17 @@ export const backupDialog = (model: Model, h: Html.H<Message>) => {
         .children(
           h.h2
             .class('m-0 mb-2 text-[18px] font-semibold')
-            .children('Restore earlier messages'),
+            .children(t('Restore earlier messages')),
           h.p
             .class('m-0 mb-3 text-[15px]')
             .children(
               unfinished
-                ? 'Adding this app to your backup was begun, but Messenger’s answer did not arrive. Finishing sends the same request once more; the PIN or code is not needed again.'
-                : 'Messenger keeps an encrypted backup of your end-to-end encrypted chats. Restoring adds this app to that backup as one more device and changes nothing else in it. Facebook may log this account out here because of it.',
+                ? t(
+                    'Adding this app to your backup was begun, but Messenger’s answer did not arrive. Finishing sends the same request once more; the PIN or code is not needed again.',
+                  )
+                : t(
+                    'Messenger keeps an encrypted backup of your end-to-end encrypted chats. Restoring adds this app to that backup as one more device and changes nothing else in it. Facebook may log this account out here because of it.',
+                  ),
             ),
           ...(unfinished ? [] : openWith(dialog, h)),
           dialog.error === ''
@@ -447,21 +460,21 @@ export const backupDialog = (model: Model, h: Html.H<Message>) => {
               .attrs({ type: 'button' })
               .disabled(busy)
               .on('click', Message.ClosedBackupDialog())
-              .children('Cancel'),
+              .children(t('Cancel')),
             h.button
               .class(textButton)
               .attrs({ type: 'submit' })
               .disabled(busy || (!checks && !unfinished && !canSubmit(dialog)))
               .children(
                 dialog.busy === 'Checking'
-                  ? 'Checking…'
+                  ? t('Checking…')
                   : dialog.busy === 'Restoring'
-                    ? 'Restoring…'
+                    ? t('Restoring…')
                     : checks
-                      ? 'Check attempts'
+                      ? t('Check attempts')
                       : unfinished
-                        ? 'Finish'
-                        : 'Restore',
+                        ? t('Finish')
+                        : t('Restore'),
               ),
           ),
         ),

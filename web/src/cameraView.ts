@@ -14,6 +14,7 @@ import type { Model } from './main'
 import { Message } from './message'
 import { recordableSound, videoNoteFormat } from './videoRecorder'
 import { setSilent, silent, stopTracks } from './webKitGtk'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Open = Option.Option.Value<typeof CameraState.Type>
@@ -33,12 +34,12 @@ export type CameraEvent =
 export const cameraFailure = (error: unknown): string => {
   const name = error instanceof DOMException ? error.name : ''
   return name === 'NotAllowedError'
-    ? 'Allow the camera to take a photo.'
+    ? t('Allow the camera to take a photo.')
     : name === 'NotFoundError' || name === 'OverconstrainedError'
-      ? 'No camera found.'
+      ? t('No camera found.')
       : name === 'NotReadableError'
-        ? 'Another app is using the camera.'
-        : 'Could not open the camera.'
+        ? t('Another app is using the camera.')
+        : t('Could not open the camera.')
 }
 
 /** Whether this page records videos. */
@@ -190,7 +191,7 @@ export const Webcam = Mount.makeStream(
             recorded.close()
             send(
               chunks.length === 0
-                ? { kind: 'failed', error: 'Could not record a video.' }
+                ? { kind: 'failed', error: t('Could not record a video.') }
                 : {
                     kind: 'took',
                     file: new File(chunks, fileName('VID', 'mp4'), {
@@ -334,7 +335,7 @@ const webcam = (camera: Open, h: Html.H<Message>) =>
         .key('view')
         // As a mirror shows it; what is sent is not mirrored.
         .class(`max-h-[60dvh] w-full ${camera.front ? '-scale-x-100' : ''}`)
-        .attrs({ playsinline: '', autoplay: '', 'aria-label': 'Camera' })
+        .attrs({ playsinline: '', autoplay: '', 'aria-label': t('Camera') })
         .prop('muted', silent().muted)
         .prop('volume', silent().volume),
       camera.error === ''
@@ -365,8 +366,8 @@ const webcam = (camera: Open, h: Html.H<Message>) =>
                 .attrs({
                   type: 'button',
                   'aria-label': camera.recording
-                    ? 'Stop recording'
-                    : 'Record a video',
+                    ? t('Stop recording')
+                    : t('Record a video'),
                 })
                 .disabled(!camera.ready)
                 .on('click', Message.ClickedRecordVideo())
@@ -381,14 +382,14 @@ const webcam = (camera: Open, h: Html.H<Message>) =>
             .class(
               `${roundButton} size-16 border-4 border-white bg-white/30 hover:bg-white/50`,
             )
-            .attrs({ type: 'button', 'aria-label': 'Take a photo' })
+            .attrs({ type: 'button', 'aria-label': t('Take a photo') })
             .disabled(!camera.ready || camera.recording)
             .on('click', Message.ClickedShutter()),
           camera.cameras > 1
             ? h.button
                 .key('switch')
                 .class(`${roundButton} size-12 bg-black/55 hover:bg-black/70`)
-                .attrs({ type: 'button', 'aria-label': 'Switch camera' })
+                .attrs({ type: 'button', 'aria-label': t('Switch camera') })
                 .disabled(!camera.ready || camera.recording)
                 .on('click', Message.ClickedSwitchCamera())
                 .children(switchCameraIcon(h))
@@ -404,8 +405,8 @@ const phoneCamera = (h: Html.H<Message>) =>
     .children(
       ...(
         [
-          ['Take a photo', 'image/*', cameraIcon(h)],
-          ['Record a video', 'video/*', videoIcon(h)],
+          [t('Take a photo'), 'image/*', cameraIcon(h)],
+          [t('Record a video'), 'video/*', videoIcon(h)],
         ] as const
       ).map(([label, accept, icon]) =>
         h.label
@@ -446,7 +447,11 @@ export const cameraDialog = (model: Model, h: Html.H<Message>) => {
         .class(
           'tg-camera animate-menu-in w-full max-w-[34rem] overflow-hidden rounded-2xl bg-tg-panel text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
         )
-        .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Camera' })
+        .attrs({
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': t('Camera'),
+        })
         .children(
           model.androidApp ? phoneCamera(h) : webcam(camera, h),
           h.div
@@ -458,7 +463,7 @@ export const cameraDialog = (model: Model, h: Html.H<Message>) => {
                 )
                 .attrs({ type: 'button' })
                 .on('click', Message.ClosedCamera())
-                .children('Cancel'),
+                .children(t('Cancel')),
             ),
         ),
     )

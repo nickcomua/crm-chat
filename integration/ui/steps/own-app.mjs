@@ -7,13 +7,26 @@ import { join } from 'node:path'
 import { DEFAULT, eventually } from '../world.mjs'
 import { accountsTab } from './ui-only.mjs'
 
+/** What is pressed while the app may be in Ukrainian (web/src/languages/uk.ts). */
+const UKRAINIAN = {
+  Menu: 'Меню',
+  Settings: 'Налаштування',
+  Accounts: 'Облікові записи',
+  General: 'Загальні',
+  'Close settings': 'Закрити налаштування',
+}
+const either = name => new RegExp(`^(?:${name}|${UKRAINIAN[name]})$`, 'u')
+
 /** Settings beside the open chat, which `accountsTab` would close. */
 const settingsHere = async w => {
-  const menu = w.page.getByRole('button', { name: 'Menu', exact: true })
-  const settings = w.page.getByRole('dialog', { name: 'Settings', exact: true })
-  if ((await settings.count()) > 0 || !(await menu.isVisible())) return accountsTab(w)
+  const menu = w.page.getByRole('button', { name: either('Menu') })
+  const settings = w.page.getByRole('dialog', { name: either('Settings') })
+  if ((await settings.count()) > 0) return settings
+  // Not there: the page still starts, or a chat covers the list.
+  const seen = await menu.waitFor({ timeout: 5_000 }).then(() => true, () => false)
+  if (!seen) return accountsTab(w)
   await menu.click()
-  await w.entry('Accounts').click()
+  await w.entry(either('Accounts')).click()
   await settings.waitFor({ timeout: DEFAULT })
   return settings
 }
@@ -24,14 +37,15 @@ const press = (where, name) => where.getByRole('button', { name, exact: true }).
 /** Settings, on the page with the app's own. */
 const general = async w => {
   const settings = await settingsHere(w)
-  await settings.getByRole('tab', { name: 'General', exact: true }).click()
+  await settings.getByRole('tab', { name: either('General') }).click()
   await settings.getByRole('region', { name: 'Look', exact: true }).waitFor({ timeout: DEFAULT })
   return settings
 }
 
 const closeSettings = async w => {
-  await press(dialog(w, 'Settings'), 'Close settings')
-  await dialog(w, 'Settings').waitFor({ state: 'detached', timeout: DEFAULT })
+  const settings = w.page.getByRole('dialog', { name: either('Settings') })
+  await settings.getByRole('button', { name: either('Close settings') }).click()
+  await settings.waitFor({ state: 'detached', timeout: DEFAULT })
 }
 
 const inSettings = async (w, work) => {
@@ -212,12 +226,12 @@ export const ownAppSteps = [
   // Found in whatever language Settings are: its name has the English too.
   [/^A chooses the app's language "([^"]*)"$/u, async (w, a) => {
     const settings = await settingsHere(w)
-    await settings.getByRole('tab', { name: 'General', exact: true }).click()
+    await settings.getByRole('tab', { name: either('General') }).click()
     await settings.getByRole('combobox', { name: /Language/u }).selectOption({ label: a.text(0) })
   }],
   [/^Settings has the parts "([^"]*)" and "([^"]*)"$/u, async (w, a) => {
     const settings = await settingsHere(w)
-    await settings.getByRole('tab', { name: 'General', exact: true }).click()
+    await settings.getByRole('tab', { name: either('General') }).click()
     for (const at of [0, 1]) await settings.getByRole('region', { name: a.text(at), exact: true }).waitFor({ timeout: DEFAULT })
     await closeSettings(w)
   }],

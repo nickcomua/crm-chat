@@ -23,6 +23,7 @@ import { emojiText } from './richText'
 import { LoadStoryAuthors } from './stories'
 import { StoryAudience, type StoryDraft } from './storySchema'
 import { accountCall, desktopFailure, storyUpload } from './telegram'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -42,7 +43,8 @@ export const LoadStoryAudience = Command.make(
         Schema.decodeUnknownOption(StoryAudience)(
           await accountCall(accountId, 'story_audience'),
         ),
-        () => new Error('The network answered something the page cannot read.'),
+        () =>
+          new Error(t('The network answered something the page cannot read.')),
       ),
     ).pipe(
       Effect.match({
@@ -238,13 +240,13 @@ const fileRow = (draft: StoryDraft, busy: boolean, h: Html.H<Message>) =>
           `${primaryButton} mb-3 self-start ${busy ? 'pointer-events-none opacity-50' : ''}`,
         )
         .children(
-          'Add a photo or video',
+          t('Add a photo or video'),
           h.input
             .class('sr-only')
             .attrs({
               type: 'file',
               accept: 'image/*,video/*',
-              'aria-label': 'Photo or video of the story',
+              'aria-label': t('Photo or video of the story'),
             })
             .disabled(busy)
             .on('change', ({ files }) => Message.ChoseStoryFile({ files })),
@@ -258,10 +260,10 @@ const fileRow = (draft: StoryDraft, busy: boolean, h: Html.H<Message>) =>
             .children(draft.file.name),
           h.button
             .class(primaryButton)
-            .attrs({ type: 'button', 'aria-label': 'Remove the file' })
+            .attrs({ type: 'button', 'aria-label': t('Remove the file') })
             .disabled(busy)
             .on('click', Message.RemovedStoryFile())
-            .children('Remove'),
+            .children(t('Remove')),
         )
 
 /** "Add a story", over everything, while open. */
@@ -278,20 +280,20 @@ export const storyDraftDialog = (model: Model, h: Html.H<Message>) => {
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
-        'aria-label': 'Add a story',
+        'aria-label': t('Add a story'),
         'aria-busy': busy ? 'true' : 'false',
       })
       .children(
         h.h2
           .class('m-0 mb-3 text-[18px] font-semibold')
-          .children('Add a story'),
+          .children(t('Add a story')),
         accounts.length < 2
           ? null
           : h.select
               .class(
                 'mb-3 rounded-lg border border-tg-border bg-tg-panel px-2 py-2 text-[14px] text-tg-text',
               )
-              .attrs({ 'aria-label': 'Account' })
+              .attrs({ 'aria-label': t('Account') })
               .disabled(draft.status === 'Posting')
               .on('change', ({ value }) =>
                 Message.ChangedStoryAccount({ accountId: value }),
@@ -310,8 +312,8 @@ export const storyDraftDialog = (model: Model, h: Html.H<Message>) => {
             'mb-3 min-h-20 resize-none rounded-lg border border-tg-border bg-transparent px-3 py-2 text-[15px] text-tg-text outline-none focus:border-tg-primary',
           )
           .attrs({
-            placeholder: 'What is new?',
-            'aria-label': 'Words of the story',
+            placeholder: t('What is new?'),
+            'aria-label': t('Words of the story'),
           })
           .value(draft.text)
           .disabled(draft.status === 'Posting')
@@ -319,11 +321,13 @@ export const storyDraftDialog = (model: Model, h: Html.H<Message>) => {
         fileRow(draft, draft.status === 'Posting', h),
         h.div
           .class('mb-1 text-[14px] font-semibold text-tg-muted')
-          .children('Who sees it'),
+          .children(t('Who sees it')),
         draft.status === 'Loading'
-          ? h.p.class('m-0 py-2 text-[14px] text-tg-muted').children('Loading…')
+          ? h.p
+              .class('m-0 py-2 text-[14px] text-tg-muted')
+              .children(t('Loading…'))
           : h.div
-              .attrs({ role: 'radiogroup', 'aria-label': 'Who sees it' })
+              .attrs({ role: 'radiogroup', 'aria-label': t('Who sees it') })
               .children(
                 ...draft.audience.choices.map(choice =>
                   h.label
@@ -348,10 +352,10 @@ export const storyDraftDialog = (model: Model, h: Html.H<Message>) => {
           : draft.audience.people.length === 0
             ? h.p
                 .class('m-0 py-2 text-[14px] text-tg-muted')
-                .children('No contacts on this account yet')
+                .children(t('No contacts on this account yet'))
             : h.ul
                 .class('m-0 min-h-0 flex-1 list-none overflow-y-auto p-0 pl-4')
-                .attr('aria-label', 'People who see it')
+                .attr('aria-label', t('People who see it'))
                 .children(
                   ...draft.audience.people.map(person =>
                     h.li.key(person.id).children(
@@ -381,13 +385,13 @@ export const storyDraftDialog = (model: Model, h: Html.H<Message>) => {
             .class(primaryButton)
             .attrs({ type: 'button' })
             .on('click', Message.ClosedStoryDraft())
-            .children('Cancel'),
+            .children(t('Cancel')),
           h.button
             .class(primaryButton)
             .attrs({ type: 'button' })
             .disabled(!canPost(draft))
             .on('click', Message.SubmittedStory())
-            .children(draft.status === 'Posting' ? 'Sending…' : 'Put up'),
+            .children(draft.status === 'Posting' ? t('Sending…') : t('Put up')),
         ),
       ),
   )

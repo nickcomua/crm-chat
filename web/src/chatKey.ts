@@ -24,6 +24,7 @@ import {
 } from './panelParts'
 import { faceOf } from './people'
 import { accountCall, desktopFailure } from './telegram'
+import { t } from './words'
 
 type H = Html.H<Message>
 type Step = Component.Step<Model, Message, never>
@@ -150,7 +151,7 @@ export const chatKeyUpdates = {
       : user === undefined
         ? withPanel($, known => ({
             ...known,
-            note: 'The network did not say yet who this is. Try again.',
+            note: t('The network did not say yet who this is. Try again.'),
           }))
         : withPanel($, busy).run(
             StartSecretChat.make({ chatId: panel.chatId, user }),
@@ -182,7 +183,7 @@ const picture = (cells: ReadonlyArray<number>, h: H) => {
     .class('tg-key-picture mx-auto grid size-48 overflow-hidden rounded-lg')
     .attrs({
       role: 'img',
-      'aria-label': 'The key as a picture',
+      'aria-label': t('The key as a picture'),
       style: `grid-template-columns: repeat(${side}, 1fr)`,
     })
     .children(
@@ -202,12 +203,14 @@ const keyView = (
 ): ReadonlyArray<View.Input<Message>> => [
   key.state === 'waiting'
     ? panelHint(
-        'Waiting for the other person to come online: nothing can be sent before that, and there is no key yet.',
+        t(
+          'Waiting for the other person to come online: nothing can be sent before that, and there is no key yet.',
+        ),
         h,
       )
     : null,
   key.state === 'ended'
-    ? panelHint('This chat was ended: nothing more can be sent in it.', h)
+    ? panelHint(t('This chat was ended: nothing more can be sent in it.'), h)
     : null,
   key.picture === undefined || key.picture.length === 0
     ? null
@@ -218,12 +221,14 @@ const keyView = (
         .class(
           'tg-key-text m-0 text-center font-mono text-[14px] leading-6 break-words select-text',
         )
-        .attrs({ 'aria-label': 'The key as text' })
+        .attrs({ 'aria-label': t('The key as text') })
         .children(key.groups.join(' ')),
   key.groups.length === 0
     ? null
     : panelHint(
-        'Compare this with what the other person sees, face to face or in a call. When both are the same, nobody can read along.',
+        t(
+          'Compare this with what the other person sees, face to face or in a call. When both are the same, nobody can read along.',
+        ),
         h,
       ),
   key.state !== 'ended' && canInChat(model, panel.chatId, 'secretChats')
@@ -231,24 +236,29 @@ const keyView = (
       ? h.div
           .key('ending')
           .class('flex flex-col gap-1')
-          .attrs({ role: 'alertdialog', 'aria-label': 'End the secret chat?' })
+          .attrs({
+            role: 'alertdialog',
+            'aria-label': t('End the secret chat?'),
+          })
           .children(
             h.p
               .class('m-0 text-[15px]')
               .children(
-                'It ends for both of you and cannot be started again. A new one has a new key.',
+                t(
+                  'It ends for both of you and cannot be started again. A new one has a new key.',
+                ),
               ),
             h.div
               .class('flex justify-end gap-1')
               .children(
                 panelButton(
-                  'Cancel',
+                  t('Cancel'),
                   Message.AnsweredEndSecretChat({ yes: false }),
                   false,
                   h,
                 ),
                 dangerButton(
-                  'End it',
+                  t('End it'),
                   Message.AnsweredEndSecretChat({ yes: true }),
                   false,
                   h,
@@ -256,7 +266,7 @@ const keyView = (
               ),
           )
       : dangerButton(
-          'End secret chat',
+          t('End secret chat'),
           Message.ClickedEndSecretChat(),
           panel.status === 'Loading',
           h,
@@ -282,23 +292,21 @@ export const chatKeyDialog = (model: Model, h: H): View.Input<Message> => {
         .attrs({
           role: 'dialog',
           'aria-modal': 'true',
-          'aria-label': 'Encryption',
+          'aria-label': t('Encryption'),
         })
         .children(
-          h.div
-            .class('flex items-center gap-2')
-            .children(
-              h.h2
-                .class('m-0 min-w-0 flex-1 truncate text-[18px] font-semibold')
-                .children('Encryption'),
-              h.button
-                .class(
-                  'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-                )
-                .attrs({ type: 'button', 'aria-label': 'Close encryption' })
-                .on('click', Message.ClosedChatKey())
-                .children(closeIcon(h)),
-            ),
+          h.div.class('flex items-center gap-2').children(
+            h.h2
+              .class('m-0 min-w-0 flex-1 truncate text-[18px] font-semibold')
+              .children(t('Encryption')),
+            h.button
+              .class(
+                'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+              )
+              .attrs({ type: 'button', 'aria-label': t('Close encryption') })
+              .on('click', Message.ClosedChatKey())
+              .children(closeIcon(h)),
+          ),
           panelNote(panel.note, h),
           ...(panel.status === 'Loading'
             ? [panelLoading(h)]
@@ -311,17 +319,22 @@ export const chatKeyDialog = (model: Model, h: H): View.Input<Message> => {
                     h.p
                       .class('m-0 text-[15px]')
                       .children(
-                        `This chat with ${panel.title} is not encrypted end to end: the network can read it.`,
+                        t(
+                          'This chat with {name} is not encrypted end to end: the network can read it.',
+                          { name: panel.title },
+                        ),
                       ),
                     canInChat(model, panel.chatId, 'secretChats')
                       ? panelHint(
-                          'A secret chat can be read only on this device and on theirs, and stays on this device: your other devices do not show it.',
+                          t(
+                            'A secret chat can be read only on this device and on theirs, and stays on this device: your other devices do not show it.',
+                          ),
                           h,
                         )
                       : null,
                     canInChat(model, panel.chatId, 'secretChats')
                       ? panelButton(
-                          'Start secret chat',
+                          t('Start secret chat'),
                           Message.ClickedStartSecretChat(),
                           false,
                           h,
@@ -340,7 +353,7 @@ export const chatKeyButton = (model: Model, chatId: string, h: H) =>
         .class('border-t border-tg-border px-2 py-2')
         .children(
           panelButton(
-            'Encryption',
+            t('Encryption'),
             Message.ClickedChatKey({ chatId }),
             false,
             h,

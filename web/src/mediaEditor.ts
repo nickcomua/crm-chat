@@ -9,6 +9,7 @@
 import * as Schema from 'effect/Schema'
 
 import { PictureEdit } from './pictureEdit'
+import { english } from './words'
 
 /** What is kept of a video, in seconds of the picked one. */
 export const VideoEdit = Schema.Struct({
@@ -24,9 +25,9 @@ export type Tool = typeof Tool.Type
 
 /** The crop's shape; its sides swap when the photo is turned. */
 export const SHAPES = [
-  { name: 'Free', ratio: undefined },
-  { name: 'Original', ratio: 'own' },
-  { name: 'Square', ratio: 1 },
+  { name: english('Free'), ratio: undefined },
+  { name: english('Original'), ratio: 'own' },
+  { name: english('Square'), ratio: 1 },
   { name: '4:3', ratio: 4 / 3 },
   { name: '3:4', ratio: 3 / 4 },
   { name: '16:9', ratio: 16 / 9 },
@@ -34,14 +35,14 @@ export const SHAPES = [
 ] as const
 
 export const COLOURS = [
-  { name: 'White', value: '#ffffff' },
-  { name: 'Black', value: '#000000' },
-  { name: 'Red', value: '#ff3b30' },
-  { name: 'Orange', value: '#ff9500' },
-  { name: 'Yellow', value: '#ffcc00' },
-  { name: 'Green', value: '#34c759' },
-  { name: 'Blue', value: '#0a84ff' },
-  { name: 'Purple', value: '#af52de' },
+  { name: english('White'), value: '#ffffff' },
+  { name: english('Black'), value: '#000000' },
+  { name: english('Red'), value: '#ff3b30' },
+  { name: english('Orange'), value: '#ff9500' },
+  { name: english('Yellow'), value: '#ffcc00' },
+  { name: english('Green'), value: '#34c759' },
+  { name: english('Blue'), value: '#0a84ff' },
+  { name: english('Purple'), value: '#af52de' },
 ] as const
 
 const PictureEditor = Schema.Struct({

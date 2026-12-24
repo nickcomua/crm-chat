@@ -12,12 +12,16 @@ import { Message } from './message'
 import { accountOfChat, can } from './networks'
 import { type GroupMember, isBusy, relationLabel } from './people'
 import { emojiText } from './richText'
+import { english, t } from './words'
 
 const NOTE = 'm-0 px-4 py-8 text-center text-[14px] text-tg-muted'
 const BUTTON =
   'mx-auto my-3 block cursor-pointer rounded-full border-0 bg-tg-hover px-4 py-1.5 text-[14px] text-tg-primary'
 
-const roleLabel = { owner: 'Owner', admin: 'Admin' } as const
+const roleLabel = {
+  owner: english('Owner'),
+  admin: english('Admin'),
+} as const
 
 const memberRow = (
   model: Model,
@@ -32,7 +36,7 @@ const memberRow = (
     member.username === undefined || member.username === ''
       ? ''
       : `@${member.username}`,
-    relationLabel[member.relation],
+    t(relationLabel[member.relation]),
   ].filter(part => part !== '')
   const row = [
     photo === undefined
@@ -64,7 +68,7 @@ const memberRow = (
       : h.span
           .key('role')
           .class('shrink-0 text-[13px] text-tg-primary')
-          .children(roleLabel[member.role]),
+          .children(t(roleLabel[member.role])),
   ]
   const shape =
     'flex w-full items-center gap-3 border-0 bg-transparent px-4 py-2 text-left text-tg-text'
@@ -104,7 +108,7 @@ export const membersTab = (
       : h.ul
           .key('members')
           .class('m-0 list-none p-0 py-1')
-          .attrs({ 'aria-label': 'Members' })
+          .attrs({ 'aria-label': t('Members') })
           .children(
             ...list.map(member =>
               memberRow(model, account.id, opens, member, h),
@@ -114,7 +118,7 @@ export const membersTab = (
       ? h.div.key('failed').children(
           h.p
             .class(`${NOTE} wrap-anywhere`)
-            .children(error ?? 'Could not load the members'),
+            .children(error ?? t('Could not load the members')),
           h.button
             .class(BUTTON)
             .attrs({ type: 'button' })
@@ -124,14 +128,14 @@ export const membersTab = (
                 ? Message.ClickedProfileTab({ tab: 'members' })
                 : Message.ClickedMoreMembers(),
             )
-            .children('Try again'),
+            .children(t('Try again')),
         )
       : list.length === 0
         ? h.p
             .key('none')
             .class(NOTE)
             .attr('role', 'status')
-            .children(status === 'Loading' ? 'Loading…' : 'No members')
+            .children(status === 'Loading' ? t('Loading…') : t('No members'))
         : next === undefined
           ? null
           : h.button
@@ -139,6 +143,6 @@ export const membersTab = (
               .class(BUTTON)
               .attrs({ type: 'button' })
               .on('click', Message.ClickedMoreMembers())
-              .children(status === 'Loading' ? 'Loading…' : 'Show more'),
+              .children(status === 'Loading' ? t('Loading…') : t('Show more')),
   )
 }

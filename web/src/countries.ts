@@ -1,6 +1,8 @@
 import * as Array from 'effect/Array'
 import * as Option from 'effect/Option'
 
+import { locale } from './words'
+
 export const defaultCountryIso = 'NL'
 
 export type FlagMark =
@@ -41,6 +43,12 @@ export type Country = {
   readonly dial: string
   readonly flag: FlagMark
 }
+
+/** A country's name in the app's language. */
+export const countryName = ({ iso, name }: Country): string =>
+  locale() === 'en'
+    ? name
+    : (new Intl.DisplayNames(locale(), { type: 'region' }).of(iso) ?? name)
 
 export const countries: ReadonlyArray<Country> = [
   {

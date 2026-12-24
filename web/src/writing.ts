@@ -22,6 +22,7 @@ import { Message } from './message'
 import { canInChat } from './networks'
 import { accountCall } from './telegram'
 import { baseChatId, isThread, isTopicList } from './topics'
+import { english, t } from './words'
 import { type MemberRight, WriteRule, type Writing } from './writingSchema'
 
 type Step = Component.Step<Model, Message, never>
@@ -103,25 +104,24 @@ export const rightOfFile = (file: Pick<File, 'type'>): MemberRight =>
         : 'Files'
 
 const REFUSED: Record<MemberRight, string> = {
-  Text: 'Text messages are',
-  Photos: 'Photos are',
-  Videos: 'Videos are',
-  Files: 'Files are',
-  Music: 'Music is',
-  Voice: 'Voice messages are',
-  RoundVideo: 'Video messages are',
-  Stickers: 'Stickers and GIFs are',
-  Polls: 'Polls are',
-  Links: 'Link previews are',
-  Invite: 'Adding people is',
-  Pin: 'Pinning is',
-  ChangeInfo: 'Changing the group is',
-  Topics: 'New topics are',
+  Text: english('Text messages are not allowed here'),
+  Photos: english('Photos are not allowed here'),
+  Videos: english('Videos are not allowed here'),
+  Files: english('Files are not allowed here'),
+  Music: english('Music is not allowed here'),
+  Voice: english('Voice messages are not allowed here'),
+  RoundVideo: english('Video messages are not allowed here'),
+  Stickers: english('Stickers and GIFs are not allowed here'),
+  Polls: english('Polls are not allowed here'),
+  Links: english('Link previews are not allowed here'),
+  Invite: english('Adding people is not allowed here'),
+  Pin: english('Pinning is not allowed here'),
+  ChangeInfo: english('Changing the group is not allowed here'),
+  Topics: english('New topics are not allowed here'),
 }
 
 /** What the page says of a kind the chat does not take. */
-export const refusal = (kind: MemberRight): string =>
-  `${REFUSED[kind]} not allowed here`
+export const refusal = (kind: MemberRight): string => t(REFUSED[kind])
 
 // The handlers.
 
@@ -224,13 +224,13 @@ const WHY: Record<
   Exclude<Closed, 'NoReplies' | 'CarrierOff' | 'RcsOff'>,
   string
 > = {
-  AdminsOnly: 'Only admins can write here',
-  Restricted: 'An admin has stopped you from writing here',
-  NotMember: 'You are no longer in this group',
-  TopicClosed: 'This topic is closed',
-  Blocked: 'You blocked this person',
-  Gone: 'This account was deleted',
-  ContactsOnly: 'This person takes messages only from their contacts',
+  AdminsOnly: english('Only admins can write here'),
+  Restricted: english('An admin has stopped you from writing here'),
+  NotMember: english('You are no longer in this group'),
+  TopicClosed: english('This topic is closed'),
+  Blocked: english('You blocked this person'),
+  Gone: english('This account was deleted'),
+  ContactsOnly: english('This person takes messages only from their contacts'),
 }
 
 /** What stands in the composer's place where nothing can be written: why. */
@@ -245,7 +245,7 @@ export const closedBar = (model: Model, chatId: string, h: Html.H<Message>) => {
             'tg-closed-chat flex min-w-0 flex-1 items-center justify-center px-4 py-2 text-center text-[14px] text-tg-muted',
           )
           .attrs({ role: 'note' })
-          .children(WHY[why])
+          .children(t(WHY[why]))
 }
 
 /** "0:09", "1:00:00": slow mode's wait. */
@@ -266,7 +266,9 @@ export const waitBadge = (wait: number, h: Html.H<Message>) =>
     )
     .attrs({
       role: 'timer',
-      title: 'Slow mode is on: one message at a time',
-      'aria-label': `Slow mode: the next message can go in ${waitLabel(wait)}`,
+      title: t('Slow mode is on: one message at a time'),
+      'aria-label': t('Slow mode: the next message can go in {time}', {
+        time: waitLabel(wait),
+      }),
     })
     .children(waitLabel(wait))

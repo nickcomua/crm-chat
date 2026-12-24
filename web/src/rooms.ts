@@ -59,7 +59,7 @@ import {
   opensTopics,
   topicThreadId,
 } from './topics'
-import { english } from './words'
+import { english, locale, t, tCount } from './words'
 import { MemberRight } from './writingSchema'
 
 type Step = Component.Step<Model, Message, never>
@@ -136,21 +136,21 @@ const ask = async <S extends Schema.Decoder<unknown>>(
     Schema.decodeUnknownOption(shape)(
       await accountCall(accountId, command, args),
     ),
-    () => new Error('The network answered something unexpected.'),
+    () => new Error(t('The network answered something unexpected.')),
   )
 
 /** The kinds of chat a folder takes whole, and what it leaves out of them. */
 export const FOLDER_KINDS = [
-  ['contacts', 'Contacts'],
-  ['others', 'People who are not contacts'],
-  ['groups', 'Groups'],
-  ['channels', 'Channels'],
-  ['bots', 'Bots'],
+  ['contacts', english('Contacts')],
+  ['others', english('People who are not contacts')],
+  ['groups', english('Groups')],
+  ['channels', english('Channels')],
+  ['bots', english('Bots')],
 ] as const
 export const FOLDER_LESS = [
-  ['noMuted', 'Leave out muted chats'],
-  ['noRead', 'Leave out read chats'],
-  ['noArchived', 'Leave out archived chats'],
+  ['noMuted', english('Leave out muted chats')],
+  ['noRead', english('Leave out read chats')],
+  ['noArchived', english('Leave out archived chats')],
 ] as const
 
 const folderFields = (rules: FolderRules) => ({
@@ -431,7 +431,7 @@ export const AddToRoom = Command.make(
       for (const chat of people) {
         const person = await personOfChat(accountId, chat)
         if (person === null) {
-          throw new Error('Someone picked is no person to add.')
+          throw new Error(t('Someone picked is no person to add.'))
         }
         try {
           await accountCall(accountId, 'add_member', {
@@ -654,27 +654,13 @@ export const headcount = (model: Model, chatId: string): string => {
   if (members === 0) {
     return ''
   }
-  const what = kindOf(model, chatId) === 'Channel' ? 'subscriber' : 'member'
   return [
-    `${members.toLocaleString('en-US')} ${what}${members === 1 ? '' : 's'}`,
-    ...(online === 0 ? [] : [`${online.toLocaleString('en-US')} online`]),
+    kindOf(model, chatId) === 'Channel'
+      ? tCount(members, '{count} subscriber', '{count} subscribers')
+      : tCount(members, '{count} member', '{count} members'),
+    ...(online === 0 ? [] : [t('{online} online', { online })]),
   ].join(', ')
 }
-
-const MONTHS = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-]
 
 export const birthdayLabel = (
   birthday:
@@ -687,11 +673,14 @@ export const birthdayLabel = (
 ): string =>
   birthday === undefined
     ? ''
-    : [
-        String(birthday.day),
-        MONTHS[birthday.month - 1] ?? '',
-        ...(birthday.year === undefined ? [] : [String(birthday.year)]),
-      ].join(' ')
+    : new Date(
+        Date.UTC(birthday.year ?? 2000, birthday.month - 1, birthday.day),
+      ).toLocaleDateString(locale('en-GB'), {
+        timeZone: 'UTC',
+        day: 'numeric',
+        month: 'long',
+        ...(birthday.year !== undefined && { year: 'numeric' }),
+      })
 
 // The changes.
 
@@ -715,25 +704,25 @@ const sorted = (picks: ReadonlyArray<string>): string =>
 const DAY = 86_400
 const now = (): number => Math.floor(Date.now() / 1000)
 
-/** Seconds from now until a limit or a link ends; '0': never. */
 /** The ends and limits of links that are made once and never changed. */
 export const LINK_SPANS = [
-  ['0', 'Never'],
-  [String(1800), '30 minutes'],
-  [String(3600), '1 hour'],
-  [String(6 * 3600), '6 hours'],
-  [String(12 * 3600), '12 hours'],
-  [String(DAY), '1 day'],
-  [String(7 * DAY), '1 week'],
+  ['0', english('Never')],
+  [String(1800), english('30 minutes')],
+  [String(3600), english('1 hour')],
+  [String(6 * 3600), english('6 hours')],
+  [String(12 * 3600), english('12 hours')],
+  [String(DAY), english('1 day')],
+  [String(7 * DAY), english('1 week')],
 ] as const
 export const LINK_LIMITS = ['0', '1', '5', '10', '25', '50', '100'] as const
 
+/** Seconds from now until a limit or a link ends; '0': never. */
 export const SPANS = [
-  ['0', 'For good'],
-  [String(3600), '1 hour'],
-  [String(DAY), '1 day'],
-  [String(7 * DAY), '1 week'],
-  [String(30 * DAY), '30 days'],
+  ['0', english('For good')],
+  [String(3600), english('1 hour')],
+  [String(DAY), english('1 day')],
+  [String(7 * DAY), english('1 week')],
+  [String(30 * DAY), english('30 days')],
 ] as const
 
 const until = (span: string | undefined): number => {
@@ -779,37 +768,37 @@ const rightsOf = (picked: ReadonlySet<string>): ReadonlyArray<AdminRight> =>
 
 /** What an admin may do, in words. */
 export const ADMIN_RIGHTS: ReadonlyArray<readonly [AdminRight, string]> = [
-  ['ChangeInfo', 'Change the name, photo and description'],
-  ['Post', 'Post messages'],
-  ['EditPosts', 'Edit the posts of others'],
-  ['DeleteMessages', 'Delete messages'],
-  ['Invite', 'Add people'],
-  ['Ban', 'Restrict and ban people'],
-  ['Pin', 'Pin messages'],
-  ['Topics', 'Manage topics'],
-  ['AddAdmins', 'Add admins'],
-  ['Calls', 'Manage calls'],
-  ['Stories', 'Post stories'],
-  ['Tags', 'Change the tags of others'],
-  ['Anonymous', 'Remain anonymous'],
+  ['ChangeInfo', english('Change the name, photo and description')],
+  ['Post', english('Post messages')],
+  ['EditPosts', english('Edit the posts of others')],
+  ['DeleteMessages', english('Delete messages')],
+  ['Invite', english('Add people')],
+  ['Ban', english('Restrict and ban people')],
+  ['Pin', english('Pin messages')],
+  ['Topics', english('Manage topics')],
+  ['AddAdmins', english('Add admins')],
+  ['Calls', english('Manage calls')],
+  ['Stories', english('Post stories')],
+  ['Tags', english('Change the tags of others')],
+  ['Anonymous', english('Remain anonymous')],
 ]
 
 /** What a plain member may do, in words. */
 export const MEMBER_RIGHTS: ReadonlyArray<readonly [MemberRight, string]> = [
-  ['Text', 'Send text messages'],
-  ['Photos', 'Send photos'],
-  ['Videos', 'Send videos'],
-  ['Files', 'Send files'],
-  ['Music', 'Send music'],
-  ['Voice', 'Send voice messages'],
-  ['RoundVideo', 'Send video messages'],
-  ['Stickers', 'Send stickers and GIFs'],
-  ['Polls', 'Send polls'],
-  ['Links', 'Show link previews'],
-  ['Invite', 'Add people'],
-  ['Pin', 'Pin messages'],
-  ['ChangeInfo', 'Change the name, photo and description'],
-  ['Topics', 'Create topics'],
+  ['Text', english('Send text messages')],
+  ['Photos', english('Send photos')],
+  ['Videos', english('Send videos')],
+  ['Files', english('Send files')],
+  ['Music', english('Send music##may')],
+  ['Voice', english('Send voice messages')],
+  ['RoundVideo', english('Send video messages')],
+  ['Stickers', english('Send stickers and GIFs')],
+  ['Polls', english('Send polls')],
+  ['Links', english('Show link previews')],
+  ['Invite', english('Add people')],
+  ['Pin', english('Pin messages')],
+  ['ChangeInfo', english('Change the name, photo and description')],
+  ['Topics', english('Create topics')],
 ]
 
 /** Those the network lets a group's admins choose. Where writing is one
@@ -823,20 +812,20 @@ export const rightsToChoose = (
     : MEMBER_RIGHTS.filter(([right]) => choices.includes(right)).map(
         ([right, words]) =>
           right === 'Text' && !choices.includes('Photos')
-            ? [right, 'Send messages']
+            ? [right, english('Send messages')]
             : [right, words],
       )
 }
 
 /** Slow mode's steps, in seconds. */
 export const SLOW = [
-  ['0', 'Off'],
-  ['10', '10 seconds'],
-  ['30', '30 seconds'],
-  ['60', '1 minute'],
-  ['300', '5 minutes'],
-  ['900', '15 minutes'],
-  ['3600', '1 hour'],
+  ['0', english('Off##slow mode')],
+  ['10', english('10 seconds')],
+  ['30', english('30 seconds')],
+  ['60', english('1 minute')],
+  ['300', english('5 minutes')],
+  ['900', english('15 minutes')],
+  ['3600', english('1 hour')],
 ] as const
 
 type Change = {
@@ -1735,26 +1724,26 @@ export const roomsBack = (model: Model): Option.Option<Message> =>
 
 /** Shown while a view of `RoomView` is up. */
 export const viewTitle: Readonly<Record<RoomView, string>> = {
-  members: 'Members',
-  member: 'Member',
-  add: 'Add people',
-  edit: 'Edit',
-  permissions: 'What members may do',
-  links: 'Invite links',
-  link: 'Invite link',
-  asks: 'Requests to join',
-  log: 'Recent actions',
-  clear: 'Clear history',
-  common: 'Groups in common',
-  similar: 'Similar channels',
-  folders: 'Folders',
-  folder: 'Folder',
-  channel: 'New channel',
-  topic: 'Topic',
+  members: english('Members'),
+  member: english('Member'),
+  add: english('Add people##button'),
+  edit: english('Edit'),
+  permissions: english('What members may do'),
+  links: english('Invite links'),
+  link: english('Invite link'),
+  asks: english('Requests to join'),
+  log: english('Recent actions'),
+  clear: english('Clear history'),
+  common: english('Groups in common'),
+  similar: english('Similar channels'),
+  folders: english('Folders'),
+  folder: english('Folder'),
+  channel: english('New channel'),
+  topic: english('Topic'),
   forum: english('New server'),
   topicGroups: english('Groups of topics'),
   dropTopic: english('Delete topic'),
   dropForum: english('Delete server'),
-  replies: 'Quick replies',
-  reply: 'Quick reply',
+  replies: english('Quick replies'),
+  reply: english('Quick reply'),
 }

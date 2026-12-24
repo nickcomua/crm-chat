@@ -21,6 +21,7 @@ import {
   storedVolume,
 } from './viewerWindow'
 import { isSilent, onWebKitGtk, setSilent } from './webKitGtk'
+import { english, t } from './words'
 
 /**
  * What the viewer's video tells the page, each only when it changes: it
@@ -212,8 +213,8 @@ export const NOTE =
   'tg-viewer-video-note absolute top-1/2 left-1/2 flex w-max max-w-[80vw] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-2 rounded-xl bg-black/75 px-5 py-4 text-center text-[15px] text-white'
 export const NOTE_BUTTON =
   'h-9 cursor-pointer rounded-full border-0 bg-white/20 px-4 text-[14px] font-semibold text-white hover:bg-white/30'
-export const NOTE_WORDS = "This video doesn't play here."
-export const NOTE_SAVE = 'Save video'
+export const NOTE_WORDS = english("This video doesn't play here.")
+export const NOTE_SAVE = english('Save video')
 // The controls while hidden.
 const FADED = 'opacity-0'
 const INERT = 'pointer-events-none'
@@ -382,7 +383,7 @@ const playerIn = (
   const root = element(doc, 'div', ROOT, {
     tabindex: '0',
     role: 'group',
-    'aria-label': 'Video player',
+    'aria-label': t('Video player'),
   })
   const video = element(doc, 'video', VIDEO, {
     playsinline: '',
@@ -396,7 +397,7 @@ const playerIn = (
   const shade = element(doc, 'div', SHADE)
   const bar = element(doc, 'div', BAR, {
     role: 'group',
-    'aria-label': 'Video controls',
+    'aria-label': t('Video controls'),
     'data-no-swipe': '',
   })
   const seek = element(doc, 'input', SEEK, {
@@ -404,7 +405,7 @@ const playerIn = (
     min: '0',
     max: String(SEEK_STEPS),
     step: 'any',
-    'aria-label': 'Seek',
+    'aria-label': t('Seek'),
   })
   seek.value = '0'
   const playButton = element(doc, 'button', BUTTON, { type: 'button' })
@@ -416,19 +417,19 @@ const playerIn = (
     min: '0',
     max: '1',
     step: '0.05',
-    'aria-label': 'Volume',
+    'aria-label': t('Volume'),
   })
   const small = smallWindowOf(video)
   const smallButton = element(doc, 'button', BUTTON, {
     type: 'button',
-    'aria-label': 'Picture in picture',
+    'aria-label': t('Picture in picture'),
   })
   smallButton.append(icon(doc, SMALL_PATH, false))
   const fullButton = element(doc, 'button', BUTTON, { type: 'button' })
   const showFull = (isFull: boolean) => {
     fullButton.setAttribute(
       'aria-label',
-      isFull ? 'Leave full screen' : 'Full screen',
+      isFull ? t('Leave full screen') : t('Full screen'),
     )
     fullButton.replaceChildren(
       icon(doc, isFull ? LEAVE_FULL_PATH : FULL_PATH, false),
@@ -460,10 +461,10 @@ const playerIn = (
   )
   bar.append(seek, row)
   const saveButton = element(doc, 'button', NOTE_BUTTON, { type: 'button' })
-  saveButton.textContent = NOTE_SAVE
+  saveButton.textContent = t(NOTE_SAVE)
   const note = element(doc, 'div', NOTE, { role: 'alert' })
   const words = element(doc, 'span', '')
-  words.textContent = NOTE_WORDS
+  words.textContent = t(NOTE_WORDS)
   note.append(words, saveButton)
   root.append(video, big, shade, bar)
   node.append(root)
@@ -530,7 +531,10 @@ const playerIn = (
       time.textContent = label
       seek.setAttribute(
         'aria-valuetext',
-        `${clockLabel(now, length)} of ${clockLabel(length)}`,
+        t('{at} of {length}', {
+          at: clockLabel(now, length),
+          length: clockLabel(length),
+        }),
       )
     }
     // A drag's own pause shows as playing.
@@ -539,7 +543,7 @@ const playerIn = (
       : (video.paused || video.ended) && !resumeOnSeeked
     if (paused !== lastPaused) {
       lastPaused = paused
-      playButton.setAttribute('aria-label', paused ? 'Play' : 'Pause')
+      playButton.setAttribute('aria-label', paused ? t('Play') : t('Pause'))
       playButton.replaceChildren(
         icon(doc, paused ? PLAY_PATH : PAUSE_PATH, true),
       )
@@ -548,7 +552,10 @@ const playerIn = (
     const silenced = isSilent(video)
     if (silenced !== lastMuted) {
       lastMuted = silenced
-      mute.setAttribute('aria-label', silenced ? 'Unmute' : 'Mute')
+      mute.setAttribute(
+        'aria-label',
+        silenced ? t('Unmute##sound') : t('Mute##sound'),
+      )
       mute.replaceChildren(icon(doc, silenced ? MUTED_PATH : SOUND_PATH, false))
     }
     volume.value = String(shownVolume(video))
@@ -608,7 +615,10 @@ const playerIn = (
   const renderRate = () => {
     const label = rateLabel(video.playbackRate)
     speed.textContent = label
-    speed.setAttribute('aria-label', `Playback speed ${label}`)
+    speed.setAttribute(
+      'aria-label',
+      t('Playback speed {rate}', { rate: label }),
+    )
   }
 
   // While it plays the bar moves every frame, not only at `timeupdate`

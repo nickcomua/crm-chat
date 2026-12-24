@@ -10,6 +10,7 @@ import * as Schema from 'effect/Schema'
 
 import { Media, Sender } from './chatFace'
 import { Network } from './networks'
+import { t, tCount } from './words'
 
 // `chatFace.ts` imports this module while it still makes these.
 const media = Schema.suspend((): typeof Media => Media)
@@ -248,11 +249,11 @@ export const EXPLANATION_MAX = 200
 /** "No end", "4 hours", "1 day". */
 export const durationLabel = (seconds: number): string => {
   if (seconds <= 0) {
-    return 'No end'
+    return t('No end')
   }
-  const [count, unit] =
-    seconds % DAY === 0 ? [seconds / DAY, 'day'] : [seconds / HOUR, 'hour']
-  return `${count} ${unit}${count === 1 ? '' : 's'}`
+  return seconds % DAY === 0
+    ? tCount(seconds / DAY, '{count} day', '{count} days')
+    : tCount(seconds / HOUR, '{count} hour', '{count} hours')
 }
 
 /** Names a message's poll in `PollState`. */
@@ -275,22 +276,23 @@ export const showsResults = (poll: Poll): boolean =>
 /** The line under the question, as Telegram's apps write it. */
 export const pollKind = (poll: Poll): string =>
   poll.closed
-    ? 'Final results'
+    ? t('Final results')
     : poll.quiz
       ? poll.anonymous
-        ? 'Anonymous quiz'
-        : 'Quiz'
+        ? t('Anonymous quiz')
+        : t('Quiz')
       : poll.anonymous
-        ? 'Anonymous poll'
-        : 'Public poll'
+        ? t('Anonymous poll')
+        : t('Public poll')
 
 /** "3 votes", "1 answer", "No votes": everyone who voted. */
 export const votersLabel = (poll: Poll): string => {
-  const [one, many] = poll.quiz ? ['answer', 'answers'] : ['vote', 'votes']
   if (poll.total <= 0) {
-    return `No ${many}`
+    return poll.quiz ? t('No answers') : t('No votes')
   }
-  return `${poll.total.toLocaleString('en')} ${poll.total === 1 ? one : many}`
+  return poll.quiz
+    ? tCount(poll.total, '{count} answer', '{count} answers')
+    : tCount(poll.total, '{count} vote', '{count} votes')
 }
 
 /**
@@ -444,27 +446,33 @@ export const draftProblem = (draft: PollDraft): string => {
   const rules = pollRules(draft.network)
   const question = draft.question.trim()
   if (question === '') {
-    return 'Enter a question'
+    return t('Enter a question')
   }
   if (question.length > rules.question) {
-    return `The question is longer than ${rules.question} characters`
+    return t('The question is longer than {count} characters', {
+      count: rules.question,
+    })
   }
   const options = draft.options.map(option => option.trim())
   const filled = options.filter(option => option !== '')
   if (filled.length < 2) {
-    return 'Add at least two options'
+    return t('Add at least two options')
   }
   if (filled.some(option => option.length > rules.option)) {
-    return `An option is longer than ${rules.option} characters`
+    return t('An option is longer than {count} characters', {
+      count: rules.option,
+    })
   }
   if (new Set(filled).size !== filled.length) {
-    return 'Two options are the same'
+    return t('Two options are the same')
   }
   if (draft.quiz && (options[draft.correct] ?? '') === '') {
-    return 'Choose the correct answer'
+    return t('Choose the correct answer')
   }
   if (draft.quiz && draft.explanation.trim().length > EXPLANATION_MAX) {
-    return `The explanation is longer than ${EXPLANATION_MAX} characters`
+    return t('The explanation is longer than {count} characters', {
+      count: EXPLANATION_MAX,
+    })
   }
   return ''
 }
