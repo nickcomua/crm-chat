@@ -1103,7 +1103,8 @@ pub const TINY_PNG: &[u8] = &[
 
 /// Follows an account's `updates`: logs every event, hands them to the
 /// peer (`observe`), and reads incoming messages in the open chats as the
-/// page does (`markOpenRead`).
+/// page does (`markOpenRead`): every message it has there, the oldest first,
+/// each time one comes.
 fn pump(
     network: Arc<dyn Network>,
     id: String,
@@ -1113,6 +1114,7 @@ fn pump(
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut first = true;
+        let mut shown: HashMap<String, Vec<String>> = HashMap::new();
         loop {
             match network.updates(&id, first).await {
                 Ok(events) => {
@@ -1126,9 +1128,10 @@ fn pump(
                         for event in &events {
                             if let LiveEvent::Message { chat_id, message } = event {
                                 if !message.outgoing && chats.contains(chat_id) {
-                                    let _ = network
-                                        .mark_read(&id, chat_id, std::slice::from_ref(&message.id))
-                                        .await;
+                                    let ids = shown.entry(chat_id.clone()).or_default();
+                                    ids.push(message.id.clone());
+                                    let newest = &ids[ids.len().saturating_sub(100)..];
+                                    let _ = network.mark_read(&id, chat_id, newest).await;
                                 }
                             }
                         }
