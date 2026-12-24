@@ -109,9 +109,9 @@ must keep our own changed copy.
 | S21 | Chat folders, nicknames, notes on people | Yes | None from Signal | same storage as S1 | Telegram's folders [L] | M after S1 | as S1 | D |
 
 State on 24 December 2026: S1 to S19 and S21 are written. Tried live between two
-test accounts and passed: S1, S2, S5 to S9, S11, S14, S15, S17 and S21, and from S16
-the contact and view-once photos. Not tried live: link cards (S3), the service
-lines other than "left" (S4), finding people (S10), stickers (S12), stories (S13), an
+test accounts and passed: S1 to S3, S5 to S9, S11, S14, S15, S17 and S21, and from S16
+the contact and view-once photos. Not tried live: the service
+lines other than "left" (S4), finding people (S10), adding a sticker pack (S12), stories (S13), an
 admin deleting others' messages (S18) and older messages when linking (S19);
 also refusing a request (S9) and a person's nickname (S21). What each does live is in [networks-features.md](networks-features.md). A note on
 a person is `PersonNotes` (`personNotes`), as on the other networks.

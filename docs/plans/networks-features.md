@@ -39,18 +39,18 @@ only the next login shows. Every "yes" in its rows is *unverified* until then
 | Discord | presence | yes, checked live both ways; an account goes offline at once only after a normal close of the connection |
 | Signal | (live runs) | on 2026-12-23, two test accounts that were linked before: what is "live" below passed on the real network. Linking a new device was not repeated; the QR code and its change every 45 seconds are live |
 | Signal | deleteChat | live (2026-12-24): for A only (`DeleteForMe`); B keeps the chat |
-| Signal | archive, mute, pinChats, markUnread, folders, personNotes | live, in Signal's storage service. A group made seconds before is shown muted at once and stays so over a restart; the change waits and is written to the account when the phone has made its record of the group. That later write is not seen live: the phone made no such record while the tests ran |
+| Signal | archive, mute, pinChats, markUnread, folders, personNotes | live, in Signal's storage service. A group made seconds before is shown muted at once and stays so over a restart; the change waits and is written to the account when the phone has made its record of the group. That later write is not seen live: the phone made no such record while the tests ran, probably for the same reason as the profile key under "people" |
 | Signal | requests | live: accepting, when the two test accounts first met. Refusing one was not tried live |
 | Signal | groupAdmin | live: make, rename, leave (an only admin names another first), description, picture, admins and members, removing, one invite link that can ask first, only admins write, folders with groups. A group's name has 32 characters at most |
-| Signal | people | live: who someone is, their "about", name and picture, read again when looked at; shared groups. Finding a number not in the contacts: no, the library has no such lookup here. Blocking: live (2026-12-24), blocking, unblocking and the list of the blocked |
+| Signal | people | live: who someone is, their "about", name and picture, read again when looked at; shared groups. Finding a number not in the contacts: no, the library has no such lookup here. Blocking: live (2026-12-24), blocking, unblocking and the list of the blocked. An hour after a block Signal gave this device no credential for the account any more, and no group could be made (seen live). By the public sources the phone makes a new profile key at a block, and only the current one gets a credential. Signal's Android app shares it when it is opened, or in the background at most once in 6 hours (not seen live) |
 | Signal | matchContacts | the contacts the phone shared; Signal's contact discovery (CDSI) is not wired. Not tried live: neither test account is in the other phone's contacts |
 | Signal | profilePhotos, ownPhotos, ownBio, own name | live, both ways (one picture; Signal keeps no older ones) |
 | Signal | stories | seeing, answering and reacting are written, not tried live; posting one: no, the library cannot |
-| Signal | stickers | written, not tried live: neither test account has a pack |
+| Signal | stickers | sending one by its pack's link and receiving it: live. Adding and removing a pack is written, not tried live |
 | Signal | posts | no: Signal has none |
 | Signal | typing, edit, delete, receipts, ghost mode, view once, pinned messages, contacts, formatting, mentions | live |
 | Signal | presence | no: Signal shows none |
-| Signal | forward, polls, albums, files up to 70 MB both ways, GIF, voice, timers | live. Upload progress: no, the library does not tell |
+| Signal | forward, polls, albums, files up to 70 MB both ways, GIF, voice, timers | live; also a link's card and a sticker of a pack that was not added. Upload progress: no, the library does not tell |
 | TikTok | deleteChat, mute, pinChats, markUnread, archive | later: TikTok's IM commands for these are unknown here and cannot be tried (no live runs on TikTok) |
 | TikTok | requests | later: TikTok's message-request inbox (`inbox_type`) is not listed yet |
 | TikTok | groupAdmin | yes (was there), *unverified* |
