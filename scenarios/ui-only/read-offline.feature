@@ -46,6 +46,7 @@ Feature: A chat read without a network
     Then the chat with B shows 1 unread within 30 seconds
     And B sees "in the tunnel" unread
 
+  @needs:markUnread
   Scenario: A chat read without a network can be marked unread
     When A reads the chat with B
     And A marks the chat with B unread
