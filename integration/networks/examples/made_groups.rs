@@ -56,6 +56,15 @@ async fn made(net: &dyn Network, id: &str) -> Result<Vec<ChatPreview>> {
     Ok(rows)
 }
 
+/// Out of the group, and off the list.
+async fn leave(net: &dyn Network, id: &str, chat: &str) -> Result<()> {
+    net.delete_chats()
+        .ok_or_else(|| anyhow!("the network has no deleteChat"))?
+        .delete_chat(id, chat, false)
+        .await?;
+    Ok(())
+}
+
 async fn go(net: &dyn Network, remove: bool) -> Result<()> {
     let id = net
         .restore()
@@ -80,15 +89,21 @@ async fn go(net: &dyn Network, remove: bool) -> Result<()> {
             continue;
         }
         match net.group_admin() {
-            Some(admin) if member && row.can_delete_for_all && admin.deletes_groups() => {
-                admin.delete_group(&id, &row.id).await?;
+            // Asked of the network: the row says "may not" of one's own channel
+            // until the client has read all about it, and leaving that would
+            // orphan it.
+            Some(admin) if member && admin.deletes_groups() => {
+                let deleted = admin.delete_group(&id, &row.id).await;
+                let others = deleted
+                    .as_ref()
+                    .is_err_and(|error| error.to_string().contains("Only the group's owner"));
+                if others {
+                    leave(net, &id, &row.id).await?;
+                } else {
+                    deleted?;
+                }
             }
-            _ => {
-                net.delete_chats()
-                    .ok_or_else(|| anyhow!("the network has no deleteChat"))?
-                    .delete_chat(&id, &row.id, false)
-                    .await?;
-            }
+            _ => leave(net, &id, &row.id).await?,
         }
     }
     if remove && !rows.is_empty() {
