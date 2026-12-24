@@ -26,6 +26,7 @@ use tokio::sync::{MappedMutexGuard, MutexGuard};
 use crate::client::Worker;
 use crate::convert::chat_id;
 use crate::lines;
+use crate::rules::Own;
 
 pub(crate) type Groups = GroupsManager<InMemoryCredentialsCache>;
 
@@ -76,6 +77,24 @@ pub(crate) fn not_read() -> Error {
 }
 
 impl Worker {
+    /// This device's number among the account's; 1 is the phone.
+    pub(crate) async fn device(&self) -> u32 {
+        let data = self.store.load_registration_data().await;
+        let data = data.ok().flatten();
+        data.and_then(|data| data.device_id).unwrap_or(1)
+    }
+
+    /// What the account itself is known by.
+    pub(crate) async fn own_ids(&self) -> Result<Own> {
+        let data = self.store.load_registration_data().await;
+        let data = data.ok().flatten().ok_or_else(not_read)?;
+        Ok(Own {
+            aci: data.service_ids.aci,
+            pni: data.service_ids.pni,
+            number: data.phone_number.to_string(),
+        })
+    }
+
     /// Signal's service with this account's login, which presage does not
     /// hand out.
     pub(crate) async fn service(&self) -> Result<PushService> {

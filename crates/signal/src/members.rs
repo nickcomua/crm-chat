@@ -65,41 +65,45 @@ impl Worker {
         Ok(data.ok().flatten().ok_or_else(not_read)?.profile_key())
     }
 
-    /// This account's own credential. Where Signal has none for the key that is
-    /// here, the phone may just have made a new one.
+    /// This account's own credential. Signal gives it only for the key the
+    /// profile was written with last, so where there is none the phone has
+    /// made a new key.
     pub(crate) async fn own_credential(&self) -> Result<ExpiringProfileKeyCredential> {
         let me = Aci::from(self.me);
         let key = self.own_key().await?;
-        let error = match self.credential(me, key).await {
-            Ok(credential) => return Ok(credential),
-            Err(error) => error,
-        };
-        let new = self.newest_key().await?;
-        if new.get_bytes() == key.get_bytes() {
-            return Err(error);
+        if let Some(credential) = self.credential(me, key).await? {
+            return Ok(credential);
         }
-        self.credential(me, new).await
-    }
-
-    /// The account's profile key, after a look at what the phone shares.
-    pub(crate) async fn newest_key(&self) -> Result<ProfileKey> {
+        tracing::warn!("the account's profile key is not the current one");
         if let Err(error) = self.look().await {
-            tracing::info!("whether the profile key is new is not known: {error}");
+            tracing::info!("what the phone shares was not read: {error}");
         }
-        self.own_key().await
+        self.try_offered().await?;
+        let new = self.own_key().await?;
+        let credential = if new.get_bytes() == key.get_bytes() {
+            None
+        } else {
+            self.credential(me, new).await?
+        };
+        credential.ok_or_else(|| {
+            Error::new(
+                "Your phone has a new key for your profile and has not shared it yet. \
+                 Open Signal on your phone, then try again",
+            )
+        })
     }
 
+    /// Someone's credential; `None` where `key` is not their current one.
     /// Asked for over HTTP: a second socket of this device would close the
     /// one its messages come over.
     pub(crate) async fn credential(
         &self,
         who: Aci,
         key: ProfileKey,
-    ) -> Result<ExpiringProfileKeyCredential> {
+    ) -> Result<Option<ExpiringProfileKeyCredential>> {
         #[derive(serde::Deserialize)]
         struct Profile {
             credential: Option<String>,
-            name: Option<String>,
         }
         let config = ServiceConfiguration::from(SignalServers::Production);
         let server = &config.zkgroup_server_public_params;
@@ -108,7 +112,6 @@ impl Worker {
         let request = hex(&zkgroup::serialize(&context.get_request()));
         let version = zkgroup::serialize(&key.get_profile_key_version(who));
         let version = String::from_utf8(version).map_err(failed)?;
-        let own = Uuid::from(who) == self.me;
         let who = who.service_id_string();
         let path =
             format!("/v1/profile/{who}/{version}/{request}?credentialType=expiringProfileKey");
@@ -122,21 +125,17 @@ impl Worker {
         let answer = answer.error_for_status().map_err(failed)?;
         let bytes = answer.bytes().await.map_err(failed)?;
         let profile: Profile = serde_json::from_slice(&bytes).map_err(failed)?;
-        if profile.credential.is_none() {
-            // An empty profile: Signal has it under another key.
-            let empty = profile.name.is_none_or(|name| name.is_empty());
-            tracing::warn!("no credential came with a profile: own {own}, empty {empty}");
-        }
-        let credential = profile
-            .credential
-            .and_then(|text| BASE64.decode(text).ok())
-            .ok_or_else(|| failed("no credential"))?;
+        let Some(credential) = profile.credential else {
+            return Ok(None);
+        };
+        let credential = BASE64.decode(credential).map_err(failed)?;
         let credential: ExpiringProfileKeyCredentialResponse =
             zkgroup::deserialize(&credential).map_err(failed)?;
         let now = u64::try_from(chrono::Utc::now().timestamp()).unwrap_or(0);
         let now = zkgroup::Timestamp::from_epoch_seconds(now);
         server
             .receive_expiring_profile_key_credential(&context, &credential, now)
+            .map(Some)
             .map_err(failed)
     }
 

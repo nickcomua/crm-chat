@@ -1242,6 +1242,11 @@ impl Worker {
         Ok(self.manager.borrow_mut().get_or_insert(manager).clone())
     }
 
+    /// What the devices share, and the profile's key, are looked at soon.
+    pub(crate) fn look_again(&self) {
+        self.look.notify_one();
+    }
+
     /// Notes that the account has a new profile key.
     pub(crate) fn rekeyed(&self) {
         self.new_key.set(true);
@@ -1361,6 +1366,8 @@ impl Worker {
             if done.is_ok() {
                 done = self.write_waiting().await;
             }
+            // Also where the list could not be read.
+            done = done.and(self.try_offered().await);
             if self.new_key() {
                 self.renew.notify_one();
             }
@@ -1418,6 +1425,9 @@ impl Worker {
     async fn take(&self, content: &Content) -> Result<()> {
         self.heard(content);
         self.put_out(content).await?;
+        if let Err(error) = self.hear_key(content).await {
+            tracing::warn!("the profile key in a message was not looked at: {error}");
+        }
         for fact in read(self.me, content, &|who| self.name(who)) {
             self.apply(fact).await?;
         }

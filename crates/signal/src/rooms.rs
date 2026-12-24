@@ -330,7 +330,7 @@ impl Worker {
     /// where they gave this account no profile key.
     async fn credential_of(&self, who: Aci) -> Option<ExpiringProfileKeyCredential> {
         let key = self.store.profile_key(&who.into()).await.ok().flatten()?;
-        self.credential(who, key).await.ok()
+        self.credential(who, key).await.ok().flatten()
     }
 
     /// Tells someone who is not in the group (now) of a change.
