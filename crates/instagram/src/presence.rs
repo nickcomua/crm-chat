@@ -8,6 +8,7 @@
 //! few minutes. People are known by the id messages know them by.
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::json;
@@ -168,6 +169,14 @@ impl Presences {
             "capabilities": CAPABILITIES,
         }}}});
         self.stream.amend(&change).await
+    }
+
+    /// Says that this account is not active before the stream is closed:
+    /// a socket that is only dropped leaves it active for minutes. Answers
+    /// whether the gateway took it within `patience`.
+    pub async fn leave(&mut self, patience: Duration) -> Result<bool, Error> {
+        self.say_active(false).await?;
+        Ok(self.stream.taken(patience).await)
     }
 
     pub async fn watch(&mut self, people: &HashSet<String>) -> Result<(), Error> {

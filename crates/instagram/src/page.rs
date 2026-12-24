@@ -1197,6 +1197,7 @@ impl Live {
     async fn stop(&self) {
         let pump = lock(&self.pump).take();
         if let Some(pump) = pump {
+            self.activity.leave().await;
             pump.abort();
             let _ = pump.await;
         }

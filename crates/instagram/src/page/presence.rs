@@ -20,18 +20,54 @@ const SOON: Duration = Duration::from_secs(1);
 const LONGEST: Duration = Duration::from_secs(15 * 60);
 /// How often the page names the people it watches again.
 const AGAIN: Duration = Duration::from_secs(150);
+/// How long the gateway may take to hear that this account goes.
+const GOODBYE: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub(super) struct Activity {
     state: Mutex<State>,
     /// Something was asked for that the stream does not know yet.
     asked: Notify,
+    /// The stream has said that this account goes, or cannot.
+    left: Notify,
+}
+
+impl Activity {
+    /// The app closes the account: Instagram is told that it is no longer
+    /// active, when it was told that it is.
+    pub(super) async fn leave(&self) {
+        lock(&self.state).leaving = true;
+        self.asked.notify_one();
+        let gone = async {
+            while lock(&self.state).shown {
+                self.left.notified().await;
+            }
+        };
+        // A little more than the stream itself waits.
+        let _ = tokio::time::timeout(GOODBYE * 3 / 2, gone).await;
+    }
+}
+
+/// Held as long as a stream is open, however it ends: with it goes what it
+/// said of this account.
+struct Open(Arc<Activity>);
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        lock(&self.0.state).shown = false;
+        self.0.left.notify_one();
+    }
 }
 
 #[derive(Default)]
 struct State {
     /// The person has the app in front of them, and is no ghost.
     online: bool,
+    /// Instagram was told that this account is active, over the stream that
+    /// is open.
+    shown: bool,
+    /// The account is being closed: no stream is opened any more.
+    leaving: bool,
     /// Whom the page asked for, by the ids messages know them by.
     watched: HashSet<String>,
     seen: HashMap<String, Seen>,
@@ -46,7 +82,7 @@ impl State {
     /// Nothing is opened before the page asks for someone or the person is
     /// to be shown, nor while the account's activity status is off.
     fn wanted(&self) -> bool {
-        (self.online || !self.watched.is_empty()) && self.untold().is_none()
+        !self.leaving && (self.online || !self.watched.is_empty()) && self.untold().is_none()
     }
 
     /// Why nothing is told of anybody.
@@ -151,7 +187,7 @@ async fn stream(live: &Weak<Live>, client: &Client) -> Result<(), Error> {
         state.online
     };
     let mut stream = client.presences(online).await?;
-    let mut said = false;
+    let _open = Open(activity.clone());
     let mut watching = HashSet::new();
     let mut named = Instant::now();
     let mut any = false;
@@ -159,14 +195,22 @@ async fn stream(live: &Weak<Live>, client: &Client) -> Result<(), Error> {
     loop {
         // What is asked for is looked at before each wait: `asked` may have
         // been told of it while this was busy.
-        let (online, watched) = {
+        let (online, said, leaving, watched) = {
             let state = lock(&activity.state);
             if state.untold().is_some() {
                 // Turned off meanwhile.
                 return Ok(());
             }
-            (state.online, state.watched.clone())
+            let watched = state.watched.clone();
+            (state.online, state.shown, state.leaving, watched)
         };
+        if leaving {
+            if said {
+                let taken = stream.leave(GOODBYE).await?;
+                diag!("said to be gone, and the gateway took it: {taken}");
+            }
+            return Ok(());
+        }
         if online && !stream.tells() {
             return Ok(());
         }
@@ -182,7 +226,7 @@ async fn stream(live: &Weak<Live>, client: &Client) -> Result<(), Error> {
             if online != said {
                 stream.say_active(online).await?;
                 diag!("said to be active: {online}");
-                said = online;
+                lock(&activity.state).shown = online;
             }
             if !watched.is_empty() && (watched != watching || named.elapsed() > AGAIN) {
                 stream.watch(&watched).await?;
