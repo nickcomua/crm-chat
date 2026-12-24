@@ -24,7 +24,7 @@ export const pairCodeSteps = [
           if ((await field.count()) > 0) return true
           await chooseNetwork(w.page, NETWORK_NAMES[w.pose])
           if ((await other.count()) > 0 && (await other.isEnabled())) await other.click({ timeout: 3000 })
-          return { seen: 'no phone field' }
+          return (await field.count()) > 0 || { seen: 'no phone field' }
         },
         'the phone number field shows',
       )
