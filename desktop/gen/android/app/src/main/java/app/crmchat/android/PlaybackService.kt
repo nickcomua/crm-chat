@@ -135,17 +135,17 @@ class PlaybackService : Service() {
     }
     val buttons = buildList {
       if (playing.previous) {
-        add(action(android.R.drawable.ic_media_previous, Words.say(this, "Previous"), "previous"))
+        add(action(android.R.drawable.ic_media_previous, Words.say(this@PlaybackService, "Previous"), "previous"))
       }
       add(
         if (playing.playing) {
-          action(android.R.drawable.ic_media_pause, Words.say(this, "Pause"), "pause")
+          action(android.R.drawable.ic_media_pause, Words.say(this@PlaybackService, "Pause"), "pause")
         } else {
-          action(android.R.drawable.ic_media_play, Words.say(this, "Play"), "play")
+          action(android.R.drawable.ic_media_play, Words.say(this@PlaybackService, "Play"), "play")
         },
       )
       if (playing.next) {
-        add(action(android.R.drawable.ic_media_next, Words.say(this, "Next"), "next"))
+        add(action(android.R.drawable.ic_media_next, Words.say(this@PlaybackService, "Next"), "next"))
       }
     }
     buttons.forEach { builder.addAction(it) }
