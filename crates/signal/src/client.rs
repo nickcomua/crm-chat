@@ -1545,15 +1545,26 @@ impl Worker {
                     Thread::Contact(_) => Ok(()),
                 }
             }
-            Fact::Regrouped { thread, who, time } => {
+            Fact::Regrouped {
+                thread,
+                who,
+                time,
+                version,
+            } => {
                 self.open_chat(&thread)?;
                 let chat = chat_id(&thread);
-                if let (Thread::Group(key), Some(before)) = (&thread, lines::seen(hub, &chat)) {
+                if let Thread::Group(key) = &thread {
                     let group = self.store.group(*key).await;
                     let group = group.map_err(|error| Error::new(error.to_string()))?;
                     // presage has the new version by now.
-                    let events = group.map(|group| before.until(&(&group).into(), who));
-                    lines::tell_all(hub, &chat, time, who, events.unwrap_or_default())?;
+                    if let Some(group) = &group {
+                        let events = match lines::let_in(group, version, who, self.me) {
+                            // What the group was before is not this account's to know.
+                            Some(event) => vec![event],
+                            None => self.new_in(*key, &chat, group, who).await,
+                        };
+                        lines::tell_all(hub, &chat, time, who, events)?;
+                    }
                 }
                 self.people().await
             }
