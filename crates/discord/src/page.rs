@@ -2672,6 +2672,13 @@ fn convert_topic(topic: &dmodel::Topic, inner: &mut AccountInner) -> ForumTopic 
             closed: false,
             hidden: false,
             posts: topic.kind == dmodel::TopicKind::Posts,
+            voice: topic.kind == dmodel::TopicKind::VoiceText,
+            // Of a thread it is its channel.
+            group: topic
+                .category
+                .clone()
+                .filter(|_| topic.kind != dmodel::TopicKind::Thread)
+                .unwrap_or_default(),
         },
         pinned: state.pinned,
         unread: state.unread.unwrap_or_default(),
@@ -3835,6 +3842,10 @@ impl Accounts {
     /// Leaves a group DM.
     pub async fn leave_group(&self, id: &str, chat_id: &str) -> Result<(), String> {
         let rt = self.active(id).await?;
+        if let Ok((server, None)) = rt.known_server(chat_id).await {
+            let left = rt.client()?.leave_server(&server).await;
+            return left.map_err(|err| err.to_string());
+        }
         let channel = self.group_channel(&rt, id, chat_id).await?;
         rt.client()?
             .leave_group(&channel)
@@ -3843,9 +3854,14 @@ impl Accounts {
     }
 
     /// Ends a group DM the account owns: every other member removed, then
-    /// the account leaves (Discord has no deleting one).
+    /// the account leaves (Discord has no deleting one). A server of its own
+    /// is taken down.
     pub async fn delete_group(&self, id: &str, chat_id: &str) -> Result<(), String> {
         let rt = self.active(id).await?;
+        if let Ok((server, None)) = rt.known_server(chat_id).await {
+            let gone = rt.client()?.delete_server(&server).await;
+            return gone.map_err(|err| err.to_string());
+        }
         let channel = self.group_channel(&rt, id, chat_id).await?;
         rt.client()?
             .delete_group(&channel)
@@ -4681,6 +4697,7 @@ mod bots;
 mod found;
 mod joining;
 mod last_lines;
+mod making;
 mod members;
 mod rules;
 mod servers;

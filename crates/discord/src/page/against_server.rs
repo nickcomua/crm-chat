@@ -16,7 +16,20 @@ use crate::proto::gateway::IdentifyPresence;
 use super::tests::{block_on, saved_account, until, SOON};
 use super::*;
 
+mod making;
+
 const PHONE: &str = "REQUIRE_VERIFIED_PHONE";
+
+/// The status, the body, and a dispatch.
+type Answer = (&'static str, Value, Option<Value>);
+
+/// A request, its body and where in the site it is made.
+#[derive(Debug, Clone, PartialEq)]
+struct Asked {
+    what: String,
+    body: Value,
+    place: Value,
+}
 
 #[derive(Clone)]
 struct Gateway {
@@ -44,10 +57,24 @@ struct Gateway {
     ready: Arc<Mutex<Value>>,
     /// The codes the client closed its connections with.
     closed: Arc<Mutex<Vec<Option<u16>>>>,
+    /// Answers to more requests ("GET /guilds/1/invites"), each with what
+    /// the Gateway tells of it; and what was asked of them.
+    answers: Arc<Mutex<HashMap<String, Answer>>>,
+    requests: Arc<Mutex<Vec<Asked>>>,
     /// While true, REST is refused at the edge; how often it was asked so.
     refuses: Arc<AtomicBool>,
     refused: Arc<AtomicI64>,
     port: u16,
+}
+
+async fn answered(stream: &mut TcpStream, status: &str, answer: &Value) {
+    let answer = answer.to_string();
+    let head = format!(
+        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        answer.len()
+    );
+    let _ = stream.write_all((head + &answer).as_bytes()).await;
+    let _ = stream.shutdown().await;
 }
 
 impl Gateway {
@@ -67,6 +94,8 @@ impl Gateway {
             searched: Arc::default(),
             ready: Arc::new(Mutex::new(json!({}))),
             closed: Arc::default(),
+            answers: Arc::default(),
+            requests: Arc::default(),
             refuses: Arc::default(),
             refused: Arc::default(),
             port: listener.local_addr().expect("an address").port(),
@@ -106,6 +135,26 @@ impl Gateway {
         let line = head.lines().next().unwrap_or_default();
         if line.contains("/ack") || line.contains("/typing") {
             self.told.lock().unwrap().push(line.to_owned());
+        }
+        let what = line.trim_end_matches(" HTTP/1.1").replace("/api/v9", "");
+        let known = self.answers.lock().unwrap().get(&what).cloned();
+        if let Some((status, answer, tell)) = known {
+            let place = head.lines().find_map(|line| {
+                let (name, value) = line.split_once(": ")?;
+                let named = name.eq_ignore_ascii_case("x-context-properties");
+                named.then(|| STANDARD.decode(value).expect("base64"))
+            });
+            let json = |bytes: &[u8]| serde_json::from_slice(bytes).unwrap_or_default();
+            self.requests.lock().unwrap().push(Asked {
+                what,
+                body: json(body.as_bytes()),
+                place: json(&place.unwrap_or_default()),
+            });
+            answered(&mut stream, status, &answer).await;
+            if let Some(tell) = tell {
+                let _ = self.say.send(Some(tell));
+            }
+            return;
         }
         let message = |at: usize, text: &String| {
             let id = snowflake::parse_id(&snowflake::generate_nonce()).unwrap() + at as u64;
@@ -203,13 +252,7 @@ impl Gateway {
                 json!({ "code": 0, "message": "404: Not Found" }),
             )
         };
-        let answer = answer.to_string();
-        let head = format!(
-            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
-            answer.len()
-        );
-        let _ = stream.write_all((head + &answer).as_bytes()).await;
-        let _ = stream.shutdown().await;
+        answered(&mut stream, status, &answer).await;
     }
 
     async fn serve(&self, stream: TcpStream) {

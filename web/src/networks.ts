@@ -355,6 +355,11 @@ export const FEATURES = [
   'manyLinks',
   // They, and slow mode, are each topic's and not the forum's.
   'topicRules',
+  // Forums made in the app, with topics of several kinds, in groups.
+  'runForums',
+  // An invite link with a name, or only for whom an admin accepts, that can
+  // be changed after it was made.
+  'changeLinks',
 ] as const
 export const Feature = Schema.Literals(FEATURES)
 export type Feature = typeof Feature.Type
@@ -409,6 +414,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
         'searchOnEnter',
         // What only Discord has here so far.
         'topicRules',
+        'runForums',
         'muteFor',
         'noticeLevels',
         'emojiPacks',
@@ -587,6 +593,9 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'groupRules',
     'topicRules',
     'members',
+    'inviteLinks',
+    'manyLinks',
+    'runForums',
     'adminLog',
     'silent',
     'requests',

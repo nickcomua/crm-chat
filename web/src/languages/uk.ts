@@ -472,4 +472,30 @@ export const words: Words = {
     '«Не спам» повертає чат до списку чатів. Його учасники знову зможуть вам писати.',
   'Not spam': 'Не спам',
   '{chat} is not spam': '{chat} — не спам',
+
+  // Servers made and run from the app.
+  'New server': 'Новий сервер',
+  'Groups of topics': 'Групи тем',
+  'Delete topic': 'Видалити тему',
+  'Delete server': 'Видалити сервер',
+  'Server name': 'Назва сервера',
+  'The server’s picture': 'Зображення сервера',
+  'No picture': 'Без зображення',
+  Create: 'Створити',
+  'What it is for': 'Для чого вона',
+  Messages: 'Повідомлення',
+  'Posts, each with its own messages': 'Дописи, кожен зі своїми повідомленнями',
+  'Voice (here only its messages)': 'Голосова (тут лише її повідомлення)',
+  'Group of topics': 'Група тем',
+  'What may be written in it': 'Що в ній можна писати',
+  'No groups yet': 'Груп ще немає',
+  Delete: 'Видалити',
+  'The topics of a deleted group stay.': 'Теми видаленої групи залишаються.',
+  'New group’s name': 'Назва нової групи',
+  Add: 'Додати',
+  Voice: 'Голосова',
+  'Delete {name} with all that is written in it? It goes for everyone, and cannot be brought back.':
+    'Видалити {name} з усім, що там написано? Тема зникне для всіх, і повернути її не можна.',
+  'Delete {name} with all its topics and messages? It goes for everyone in it, and cannot be brought back.':
+    'Видалити {name} з усіма темами й повідомленнями? Сервер зникне для всіх, і повернути його не можна.',
 }

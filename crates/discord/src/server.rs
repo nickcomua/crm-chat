@@ -10,7 +10,9 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 use serde_json::Value;
+use twilight_model::channel::ChannelType;
 
+use crate::model::TopicKind;
 use crate::proto::gateway::{ReadyGuild, WireGuildChannel};
 use crate::text::Names;
 
@@ -117,6 +119,8 @@ struct Exception {
 struct Place {
     parent: Option<String>,
     thread: bool,
+    /// The name of a category, and where among them it stands.
+    category: Option<(i32, String)>,
     slow: i32,
     exceptions: Vec<Exception>,
 }
@@ -134,6 +138,8 @@ fn place(channel: &WireGuildChannel) -> Place {
     Place {
         parent: channel.parent_id.clone(),
         thread: channel.is_thread(),
+        category: (channel.kind == ChannelType::GuildCategory)
+            .then(|| (channel.position, channel.name.clone().unwrap_or_default())),
         slow: channel.rate_limit_per_user,
         exceptions,
     }
@@ -185,6 +191,34 @@ impl Server {
 
     pub fn hear_channel(&mut self, channel: &WireGuildChannel) {
         self.places.insert(channel.id.clone(), place(channel));
+    }
+
+    pub(crate) fn has_channel(&self, channel: &str) -> bool {
+        self.places.contains_key(channel)
+    }
+
+    /// The categories this account sees, in their order: ids and names.
+    pub(crate) fn categories(&self) -> Vec<(String, String)> {
+        let mut named: Vec<_> = self
+            .places
+            .iter()
+            .filter_map(|(id, place)| {
+                let (position, name) = place.category.as_ref()?;
+                (name != "___hidden___").then_some((position, id, name))
+            })
+            .collect();
+        named.sort();
+        let named = named.into_iter();
+        named
+            .map(|(_, id, name)| (id.clone(), name.clone()))
+            .collect()
+    }
+
+    /// The name of the category a channel is in.
+    pub(crate) fn category_of(&self, channel: &str) -> Option<String> {
+        let place = self.places.get(channel).filter(|place| !place.thread)?;
+        let above = self.places.get(place.parent.as_ref()?)?;
+        above.category.as_ref().map(|(_, name)| name.clone())
     }
 
     /// Seconds between two messages of one person there.
@@ -312,6 +346,7 @@ impl crate::model::ClientStateCache {
             gone.extend(threads.map(|(id, _)| id.clone()));
             known.places.retain(|id, _| !gone.contains(id));
         }
+        self.categorise(server);
         self.topic_to_forum.retain(|id, _| !gone.contains(id));
         let Some(forum) = self.forums.get_mut(server) else {
             return Vec::new();
@@ -321,6 +356,19 @@ impl crate::model::ClientStateCache {
         forum.mentions = forum.topics.iter().map(|topic| topic.mentions).sum();
         self.quieten();
         gone
+    }
+
+    /// Tells each channel anew which category it is in.
+    pub(crate) fn categorise(&mut self, server: &str) {
+        let (Some(forum), Some(known)) = (self.forums.get_mut(server), self.servers.get(server))
+        else {
+            return;
+        };
+        for topic in &mut forum.topics {
+            if topic.kind != TopicKind::Thread {
+                topic.category = known.category_of(&topic.id);
+            }
+        }
     }
 
     /// Takes in what the Gateway says changed of a server: a role, its emoji,
@@ -442,7 +490,9 @@ mod tests {
     fn a_servers_new_name_and_a_deleted_channel_are_heard() {
         let mut state = crate::model::ClientStateCache::default();
         state.add_server(&guild(), "5", &[]);
-        state.hear_server_details(&json!({"id": "1", "name": "Cave", "owner_id": "5", "icon": "ab"}));
+        state.hear_server_details(
+            &json!({"id": "1", "name": "Cave", "owner_id": "5", "icon": "ab"}),
+        );
         assert_eq!(state.forums["1"].title, "Cave");
         assert!(state.forums["1"].icon_url.is_some());
         assert_eq!(state.servers["1"].rights("5", "12"), u64::MAX);

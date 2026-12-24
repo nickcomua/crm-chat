@@ -149,7 +149,7 @@ impl Client {
 
     /// Whether this account may do that in the server at all: a call that is
     /// sure to be refused is not made.
-    async fn moderates(&self, server: &str, channel: &str, needed: u64) -> Result<()> {
+    pub(crate) async fn moderates(&self, server: &str, channel: &str, needed: u64) -> Result<()> {
         let state = self.state().read().await;
         let me = state.account.as_ref().map_or("", |own| own.id.as_str());
         let may = state

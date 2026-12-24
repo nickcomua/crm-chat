@@ -1088,8 +1088,10 @@ impl ClientStateCache {
             .filter_map(|id| snowflake::parse_id(id).ok().map(|n| (n, id)))
             .max_by_key(|(n, _)| *n)
             .map(|(_, id)| id.to_owned());
+        // One with nothing written in it stands where it was made.
         let date = newest_msg
             .as_deref()
+            .or(Some(guild.id.as_str()))
             .and_then(snowflake::timestamp_secs_str)
             .unwrap_or(0);
         let unread = topics.iter().any(|t| t.unread && !t.muted);
@@ -1247,15 +1249,20 @@ impl ClientStateCache {
         let Some(forum_id) = ch.guild_id.as_deref() else {
             return;
         };
-        let Some(kind) = topic_kind_of(ch.kind) else {
-            return;
-        };
-        let Some(forum) = self.forums.get_mut(forum_id) else {
-            return;
-        };
         if let Some(server) = self.servers.get_mut(forum_id) {
             server.hear_channel(ch);
         }
+        if ch.kind == ChannelType::GuildCategory {
+            self.categorise(forum_id);
+        }
+        let Some(kind) = topic_kind_of(ch.kind) else {
+            return;
+        };
+        let above = self.servers.get(forum_id);
+        let above = above.and_then(|server| server.category_of(&ch.id));
+        let Some(forum) = self.forums.get_mut(forum_id) else {
+            return;
+        };
         self.topic_to_forum
             .insert(ch.id.clone(), forum_id.to_owned());
         if let Some(name) = &ch.name {
@@ -1270,15 +1277,18 @@ impl ClientStateCache {
                 existing.description = desc.clone();
             }
             existing.position = ch.position;
+            if kind != TopicKind::Thread {
+                existing.category = above;
+            }
             if ch.last_message_id.is_some() {
                 existing.last_message_id = ch.last_message_id.clone();
             }
             existing.listed = true;
         } else {
-            let above = ch.parent_id.as_ref().filter(|_| ch.is_thread());
-            let category = above.and_then(|above| {
+            let channel = ch.parent_id.as_ref().filter(|_| ch.is_thread());
+            let category = channel.map_or(above, |channel| {
                 let names = self.names.read().expect("names lock");
-                names.channels.get(above).cloned()
+                names.channels.get(channel).cloned()
             });
             forum.topics.push(Topic {
                 id: ch.id.clone(),
@@ -1569,35 +1579,38 @@ mod tests {
         assert_eq!(cache.resolve_route("100", None), ("100".into(), None));
 
         // Incoming message in forum topic marks topic and forum unread.
-        let before = cache.on_message(&Message {
-            id: "600".into(),
-            chat_id: "200".into(),
-            topic_id: Some("202".into()),
-            text: "hi".into(),
-            outgoing: false,
-            date: 1_700_000_000,
-            edited: false,
-            edited_date: None,
-            pinned: false,
-            sender: Sender {
-                id: "20".into(),
-                name: "alice".into(),
-                username: "alice".into(),
-                avatar_url: None,
+        let before = cache.on_message(
+            &Message {
+                id: "600".into(),
+                chat_id: "200".into(),
+                topic_id: Some("202".into()),
+                text: "hi".into(),
+                outgoing: false,
+                date: 1_700_000_000,
+                edited: false,
+                edited_date: None,
+                pinned: false,
+                sender: Sender {
+                    id: "20".into(),
+                    name: "alice".into(),
+                    username: "alice".into(),
+                    avatar_url: None,
+                },
+                reply: None,
+                media: Vec::new(),
+                reactions: Vec::new(),
+                forwarded: false,
+                silent: false,
+                poll: None,
+                embeds: Vec::new(),
+                named: Vec::new(),
+                service: None,
+                unshown: None,
+                extras: None,
+                app: None,
             },
-            reply: None,
-            media: Vec::new(),
-            reactions: Vec::new(),
-            forwarded: false,
-            silent: false,
-            poll: None,
-            embeds: Vec::new(),
-            named: Vec::new(),
-            service: None,
-            unshown: None,
-            extras: None,
-            app: None,
-        }, true);
+            true,
+        );
         assert_eq!(before.as_deref(), Some("500"));
         // It mentions the account.
         assert_eq!(cache.forum_topics("200")[0].mentions, 1);

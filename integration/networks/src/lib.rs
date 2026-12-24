@@ -16,6 +16,7 @@ pub mod provision;
 pub mod registry;
 pub mod run;
 pub mod sentence;
+pub mod servers;
 pub mod steps;
 pub mod text;
 pub mod world;

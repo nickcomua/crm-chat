@@ -447,6 +447,10 @@ async fn sweep_leftovers(run: &Run) {
         if !made || !is_made_title(&row.title) || is_of_run(&row.title, &run.nonce) {
             continue;
         }
+        // One made through `RunForums` waits for a run to take it over.
+        if row.forum && run.a.run_forums().is_some() {
+            continue;
+        }
         let keep = std::env::var("CRM_CHAT_KEEP_GROUPS").unwrap_or_default();
         if is_kept(&row.title, &keep) {
             println!("  leaving {:?}, as asked", row.title);

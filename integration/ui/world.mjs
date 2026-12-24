@@ -218,7 +218,7 @@ export const NAMES_NO_ORIGIN = ['whatsapp', 'discord', 'instagram', 'signal']
 
 /** The networks whose groups are listed (`members`) and not counted in the
  *  chat's header: that is a chat's `profile`, which these do not have. */
-export const COUNTS_NO_MEMBERS = ['instagram']
+export const COUNTS_NO_MEMBERS = ['instagram', 'discord']
 
 /** The chat rows of one network, when the accounts are on several. */
 const rowsOf = network => `.chat-row:has(.tg-network-badge[aria-label="${NETWORK_NAMES[network]}"])`

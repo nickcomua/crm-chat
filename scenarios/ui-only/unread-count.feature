@@ -30,7 +30,7 @@ Feature: Unread messages the network does not count to the end
     Then the unread messages are marked above "new 1", at the end
 
   @needs:forums
-  Scenario: A topic opens at its first unread message
+  Scenario: A topic opens at its first unread message, after a restart
     Given A and B are in the forum "Test forum"
     When A opens the forum "Test forum"
     And A opens the topic "Test topic"
@@ -40,6 +40,8 @@ Feature: Unread messages the network does not count to the end
     And the network counts what is unread in the group "Test forum" no further than 0
     And B sends "first here" in the topic "Test topic" of the forum "Test forum"
     And B sends "second here" in the topic "Test topic" of the forum "Test forum"
+    And A restarts the app
+    And A opens the forum "Test forum"
     Then the topic "Test topic" in the list says "Unread", without a number
     When A opens the topic "Test topic"
     Then the unread messages are marked above "first here", at the end

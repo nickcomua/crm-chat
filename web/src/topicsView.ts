@@ -9,17 +9,25 @@ import { VirtualList } from 'effect/ui/kit'
 import type { ChatFace, ChatLine } from './chatFace'
 import type { Chat } from './generated/core'
 import { type SwipeEvent, SwipeGestures } from './gestures'
-import { backIcon, lockIcon, moreIcon, pinIcon, plusIcon } from './icons'
+import {
+  backIcon,
+  lockIcon,
+  moreIcon,
+  pinIcon,
+  plusIcon,
+  speakerIcon,
+} from './icons'
 import { type Model, customEmojiShown } from './main'
 import { avatar } from './mediaView'
 import { Message } from './message'
 import { canInChat } from './networks'
 import { previewText } from './overlays'
 import { customEmojiView, emojiText, richText } from './richText'
-import { may } from './rooms'
+import { forumRule, may } from './rooms'
 import type { ForumTopic } from './topicSchema'
 import { baseChatId, commentsLabel, rowTopicName, topicRowKeys } from './topics'
 import { unreadLabel, unreadSaid } from './unreadBadge'
+import { t } from './words'
 
 const iconButtonClass =
   'flex size-10 shrink-0 items-center justify-center rounded-full text-tg-muted hover:bg-tg-hover'
@@ -97,7 +105,8 @@ const topicChanges = (
   model: Model,
   chatId: string,
 ): 'topic' | 'permissions' | undefined =>
-  canInChat(model, chatId, 'manageTopics')
+  canInChat(model, chatId, 'manageTopics') ||
+  forumRule(model, chatId)?.topics === true
     ? 'topic'
     : canInChat(model, chatId, 'topicRules') && may(model, chatId, 'Topics')
       ? 'permissions'
@@ -119,28 +128,38 @@ const topicRow = (
     .children(
       topicIcon(model, topic, h),
       h.div.class('min-w-0 flex-1').children(
-        h.div
-          .class('flex items-baseline justify-between gap-3')
-          .children(
-            h.div
-              .class('flex min-w-0 items-center gap-1 text-[16px] font-medium')
-              .children(
-                h.span.class('truncate').children(...emojiText(topic.name, h)),
-                topic.closed === true
-                  ? h.span
-                      .class('flex shrink-0 text-tg-muted')
-                      .attrs({ role: 'img', 'aria-label': 'Closed' })
-                      .children(lockIcon(h))
-                  : null,
-              ),
-            h.div
-              .class('shrink-0 text-xs text-tg-muted')
-              .children(topic.last?.time ?? ''),
-          ),
+        h.div.class('flex items-baseline justify-between gap-3').children(
+          h.div
+            .class('flex min-w-0 items-center gap-1 text-[16px] font-medium')
+            .children(
+              topic.voice === true
+                ? h.span
+                    .class('flex shrink-0 text-tg-muted')
+                    .attrs({ role: 'img', 'aria-label': t('Voice') })
+                    .children(speakerIcon(h))
+                : null,
+              h.span.class('truncate').children(...emojiText(topic.name, h)),
+              topic.closed === true
+                ? h.span
+                    .class('flex shrink-0 text-tg-muted')
+                    .attrs({ role: 'img', 'aria-label': 'Closed' })
+                    .children(lockIcon(h))
+                : null,
+            ),
+          h.div
+            .class('shrink-0 text-xs text-tg-muted')
+            .children(topic.last?.time ?? ''),
+        ),
         h.div.class('flex items-center justify-between gap-3').children(
           h.div
             .class('truncate text-[15px] text-tg-muted')
-            .children(...topicPreview(topic, h)),
+            .children(
+              ...(topic.last === undefined &&
+              (topic.draft ?? '') === '' &&
+              topic.group !== undefined
+                ? emojiText(topic.group, h)
+                : topicPreview(topic, h)),
+            ),
           h.span.class('flex shrink-0 items-center gap-1').children(
             topic.mentions > 0
               ? h.span
@@ -319,7 +338,8 @@ export const topicListPane = (model: Model, chat: Chat, h: Html.H<Message>) => {
                     ),
                 ),
             ),
-          canInChat(model, chatId, 'manageTopics')
+          canInChat(model, chatId, 'manageTopics') ||
+            forumRule(model, chatId)?.topics === true
             ? h.button
                 .class(iconButtonClass)
                 .attrs({ type: 'button', 'aria-label': 'New topic' })

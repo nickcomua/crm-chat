@@ -136,6 +136,8 @@ pub(crate) fn topic_info_of(info: &types::ForumTopicInfo) -> TopicInfo {
         closed: info.is_closed,
         hidden: info.is_hidden,
         posts: false,
+        voice: false,
+        group: String::new(),
     }
 }
 
@@ -1049,6 +1051,8 @@ mod tests {
                 closed: false,
                 hidden: false,
                 posts: false,
+                voice: false,
+                group: String::new(),
             }),
             state: None,
         };

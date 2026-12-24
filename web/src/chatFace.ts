@@ -693,6 +693,10 @@ export const TopicInfo = Schema.Struct({
   hidden: Schema.optional(Schema.Boolean),
   // It holds posts and no messages of its own.
   posts: Schema.optional(Schema.Boolean),
+  // People talk in it, which is not for here: only its messages are.
+  voice: Schema.optional(Schema.Boolean),
+  // The name of the group of topics it stands in.
+  group: Schema.optional(Schema.String),
 })
 export type TopicInfo = typeof TopicInfo.Type
 

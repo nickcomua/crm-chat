@@ -22,6 +22,7 @@ const MOVED = [
   'detailsPage',
   'devicesPage',
   'export',
+  'forumView',
   'languages',
   'look',
   'newChatsPage',

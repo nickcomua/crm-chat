@@ -123,6 +123,7 @@ import { emojiText } from './richText'
 import {
   channelAccounts,
   folderAccounts,
+  forumAccounts,
   headcount,
   replyAccounts,
   unreadChats,
@@ -148,6 +149,7 @@ import { unreadLabel, unreadSaid } from './unreadBadge'
 import { RecordVideo, VIDEO_NOTE_LIMIT_S } from './videoRecorder'
 import { type RecordEvent, RecordVoice } from './voiceRecorder'
 import { silent } from './webKitGtk'
+import { t } from './words'
 import {
   closedBar,
   closedChat,
@@ -1353,6 +1355,18 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                 view: 'channel',
                                 chatId: '',
                                 accountId: channelAccounts(model)[0]?.id,
+                              }),
+                              h,
+                            )
+                          : null,
+                        forumAccounts(model).length > 0
+                          ? menuButton(
+                              usersIcon(h),
+                              t('New server'),
+                              Message.OpenedRoom({
+                                view: 'forum',
+                                chatId: '',
+                                accountId: forumAccounts(model)[0]?.id,
                               }),
                               h,
                             )
