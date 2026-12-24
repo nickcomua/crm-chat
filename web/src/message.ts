@@ -416,6 +416,8 @@ export const Message = UiSchema.TaggedEnum({
   StartedCountdown: { key: Schema.String, endsAt: Schema.Number },
   Ticked: { now: Schema.Number },
   FailedOpenSecret: { error: Schema.String },
+  // The network took a read mark, or ghost mode kept it here.
+  CompletedMarkRead: { accountId: Schema.String, chatId: Schema.String },
   // Marking a chat read failed; `retried` when it was the retry after the
   // account reconnected.
   FailedMarkRead: {

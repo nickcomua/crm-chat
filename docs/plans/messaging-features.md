@@ -503,6 +503,17 @@ Settings (the menu's Settings, kept in `localStorage` on the device):
   itself. **Marks an older version left in TDLib's file** (chats read
   offline before the update) still go out once, at the first connect after
   the update, ghost mode or not.
+- **Read here** (`web/src/readHere.ts`,
+  `scenarios/ui-only/read-offline.feature`): a chat's number goes on this
+  device as soon as it is read, on every network, with a connection or
+  without, in ghost mode or not. The network's own count is kept beside it,
+  so only what came since is counted when the number comes back: in the
+  list, the folder tabs, the app's icon, "Mark all as read" and the "Unread
+  messages" line. This tells nobody; the read mark goes by ghost mode as
+  above. A chat marked unread while its read mark waited is marked again
+  once that went, for the read mark undoes it on most networks. It is kept
+  while the page runs only: after a restart without a connection a chat
+  shows the number the network last gave.
 - **Online with one person**: only Telegram lets it differ
   (`hideOnline`: `OnlineStatus::hide_online` edits its "Last seen &
   online" exceptions). Telegram then hides theirs as well. Only whom the app

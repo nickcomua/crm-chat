@@ -22,6 +22,7 @@ import { Message } from './message'
 import { type Feature, accountOfChat, canInChat } from './networks'
 import { photoUpload, squareJpeg } from './ownPhotos'
 import { personOfChat } from './people'
+import { faceHere, isUnread } from './readHere'
 import {
   AdminAction,
   type AdminRight,
@@ -1662,7 +1663,7 @@ export const unreadChats = (model: Model): ReadonlyArray<string> =>
   model.faces
     .filter(
       face =>
-        (face.unread > 0 || face.markedUnread === true) &&
+        isUnread(faceHere(model.readHere, face)) &&
         face.archived !== true &&
         canInChat(model, face.id, 'markUnread'),
     )
