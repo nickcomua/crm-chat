@@ -38,11 +38,11 @@ only the next login shows. Every "yes" in its rows is *unverified* until then
 | Discord | typing, edit, delete, forward, polls | yes (were there) |
 | Discord | presence | yes, checked live both ways; an account goes offline at once only after a normal close of the connection |
 | Signal | (live runs) | on 2026-12-23, two test accounts that were linked before: what is "live" below passed on the real network. Linking a new device was not repeated; the QR code and its change every 45 seconds are live |
-| Signal | deleteChat | yes (`DeleteForMe`), BLOCKRUN |
-| Signal | archive, mute, pinChats, markUnread, folders, personNotes | live, in Signal's storage service. In a group made seconds before, muting is refused until the phone has written its record of it |
+| Signal | deleteChat | live (2026-12-24): for A only (`DeleteForMe`); B keeps the chat |
+| Signal | archive, mute, pinChats, markUnread, folders, personNotes | live, in Signal's storage service. A group made seconds before is shown muted at once and stays so over a restart; the change waits and is written to the account when the phone has made its record of the group. That later write is not seen live: the phone made no such record while the tests ran |
 | Signal | requests | live: accepting, when the two test accounts first met. Refusing one was not tried live |
 | Signal | groupAdmin | live: make, rename, leave (an only admin names another first), description, picture, admins and members, removing, one invite link that can ask first, only admins write, folders with groups. A group's name has 32 characters at most |
-| Signal | people | live: who someone is, their "about", name and picture, read again when looked at; shared groups. Finding a number not in the contacts: no, the library has no such lookup here. Blocking: BLOCKRUN |
+| Signal | people | live: who someone is, their "about", name and picture, read again when looked at; shared groups. Finding a number not in the contacts: no, the library has no such lookup here. Blocking: live (2026-12-24), blocking, unblocking and the list of the blocked |
 | Signal | matchContacts | the contacts the phone shared; Signal's contact discovery (CDSI) is not wired. Not tried live: neither test account is in the other phone's contacts |
 | Signal | profilePhotos, ownPhotos, ownBio, own name | live, both ways (one picture; Signal keeps no older ones) |
 | Signal | stories | seeing, answering and reacting are written, not tried live; posting one: no, the library cannot |
