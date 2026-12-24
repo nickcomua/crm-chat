@@ -30,6 +30,7 @@ import {
   memberSearchSubscriptions,
   pickerMembers,
 } from './senderSearch'
+import { WatchThread } from './threadWatch'
 
 const quiet = Message.CompletedQuietly()
 
@@ -262,6 +263,7 @@ test('a group message\'s menu has "Messages from" and Details, a dialog\'s has n
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('menuitem', { name: 'Messages from Bob' }))
@@ -343,6 +345,7 @@ test('a dialog has no "Messages from"', () => {
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('menuitem', { name: 'Details' }))
@@ -426,6 +429,7 @@ test("the chat's menu opens Deleted messages, with Clear asking first", () => {
     const s = yield* HtmlScene.make(App, {})
     s.given(team)
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .click(HtmlLocator.role('button', { name: 'Chat menu' }))
@@ -529,6 +533,7 @@ test('a translation that is the text itself says there was nothing to translate'
         }),
       )
         .expectMount(SwipeGestures({ back: true, reply: true }))
+        .expectMount(WatchThread({ first: '1048576' }))
         .expectMount(EmojiField({ text: '' }))
         .expectMount(RecordButton({}))
       return s.expect(HtmlLocator.role('note', { name: 'Translation' }))

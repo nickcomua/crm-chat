@@ -23,6 +23,7 @@ import {
   variantName,
 } from './speech'
 import { TranscribeByNetwork, TranscribeHere } from './speechUpdates'
+import { WatchThread } from './threadWatch'
 
 const row = (
   language: string,
@@ -302,6 +303,7 @@ const show = Effect.fnUntraced(function* (model: Model) {
   return s
     .given(model)
     .expectMount(SwipeGestures({ back: true, reply: true }))
+    .expectMount(WatchThread({ first: '1048576' }))
     .expectMount(EmojiField({ text: '' }))
     .expectMount(RecordButton({}))
 })

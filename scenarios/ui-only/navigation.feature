@@ -56,6 +56,11 @@ Feature: Moving around
     Given the chat with B has at least 6 pages of history
     Then the messages A reads in the chat with B stay in place as 5 older pages load
 
+  # The empty space kept for older messages went with the last of them.
+  Scenario: What A reads stays in place as the chat's first message loads
+    Given the chat with B has at least 1 pages of history
+    Then the messages A reads in the chat with B stay in place as its first message loads
+
   @shell:android
   Scenario: The phone's Back closes a profile, the chat staying open
     Given A has the chat with B open

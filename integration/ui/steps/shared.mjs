@@ -16,6 +16,7 @@ import { attachFiles, chooseNetwork, chooseTelegram, giveCamera, holdAndLock } f
 import { mockChat, parseChat, parseKind, parseMsg, showChat, showMsg } from '../sentence.mjs'
 import { DEFAULT, NAMES_NO_ORIGIN, NETWORK_NAMES, QUIET, Skip, eventually, short, stays } from '../world.mjs'
 import { B_PHONE, contactsShared } from './contacts.mjs'
+import { threadPlace } from './older.mjs'
 import { places } from './places.mjs'
 
 // --- helpers ---------------------------------------------------------------
@@ -804,7 +805,7 @@ export const shared = [
             const rows = await threadRows(w)
             if (rows >= wanted) return true
             await scrollThreadTop(w)
-            return { seen: `${rows} rows` }
+            return { seen: await threadPlace(w) }
           },
           `page ${i + 1} of older messages loads`,
         )

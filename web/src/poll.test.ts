@@ -30,6 +30,7 @@ import {
 import { SendPoll, StopPoll, Vote } from './pollView'
 import { RecordButton } from './recordButton'
 import { lineFrom } from './telegram'
+import { WatchThread } from './threadWatch'
 
 const quiet = Message.CompletedQuietly()
 
@@ -489,6 +490,7 @@ test('an open poll shows its options to tap; a tap votes', () => {
     const s = yield* HtmlScene.make(App, {})
     s.given(sceneWith(poll()))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('group', { name: 'Poll: Lunch?' }))
@@ -510,6 +512,7 @@ test('a poll on its way says that it takes no votes yet', () => {
     const s = yield* HtmlScene.make(App, {})
     s.given(sceneWith(poll({ multiple: true }), true, true))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('group', { name: 'Poll: Lunch?' }))
@@ -528,6 +531,7 @@ test('a voted poll shows each share and the vote; a quiz its right answer', () =
     const s = yield* HtmlScene.make(App, {})
     s.given(sceneWith(results))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(
@@ -545,6 +549,7 @@ test('a voted poll shows each share and the vote; a quiz its right answer', () =
     const s = yield* HtmlScene.make(App, {})
     s.given(sceneWith({ ...quiz, question: 'Lunch?' }))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('group', { name: 'Poll: Lunch?' }))
@@ -587,6 +592,7 @@ test('a closed poll says Final results; its menu offers no Edit', () => {
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('menuitem', { name: 'Retract vote' }))
@@ -610,6 +616,7 @@ test('the chat menu has Create poll in a group, not in a private chat', () => {
     const s = yield* HtmlScene.make(App, {})
     s.given(sceneWith(poll()))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .click(HtmlLocator.role('button', { name: 'Chat menu' }))
