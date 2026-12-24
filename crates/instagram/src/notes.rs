@@ -1,7 +1,12 @@
 //! Notes (`api::notes` names the calls).
 
+use std::time::Duration;
+
 use crate::api::notes as api;
 use crate::{Client, Error};
+
+/// How long a note that was taken away may still be listed.
+const STILL_LISTED: Duration = Duration::from_secs(2);
 
 /// Somebody's note of today.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,15 +52,27 @@ impl Client {
         }
     }
 
+    /// Takes a note away. The web client does not read what Instagram says
+    /// of it (`success`), so where that is not a yes, the notes are read
+    /// again and say whether it is gone.
     pub(crate) async fn delete_note(&self, note: &str) -> Result<(), Error> {
         let asked = api::DeleteVariables {
             inbox_tray_item_id: note,
         };
         let data: api::DeletedData = self.graphql(api::DELETE_NOTE, &asked).await?;
         let deleted = data.xdt_delete_inbox_tray_item;
-        match deleted.and_then(|deleted| deleted.success) {
-            Some(true) => Ok(()),
-            _ => Err(Error::Protocol("Instagram kept the note".into())),
+        let said = deleted.map(|deleted| deleted.success);
+        if said == Some(Some(true)) {
+            return Ok(());
         }
+        diag!("a note was taken away, and Instagram said {said:?}");
+        for wait in [Duration::ZERO, STILL_LISTED] {
+            tokio::time::sleep(wait).await;
+            let left = self.notes().await?;
+            if !left.iter().any(|left| left.id == note) {
+                return Ok(());
+            }
+        }
+        Err(Error::Protocol("Instagram kept the note".into()))
     }
 }

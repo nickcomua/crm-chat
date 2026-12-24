@@ -833,6 +833,24 @@ async fn notes_are_read_together_and_ones_own_is_written() {
     assert!(server.calls().is_empty());
     write("").await.unwrap();
     assert_eq!(own().await, "");
+
+    // Whatever Instagram says of it, a note that is gone is gone, and one
+    // that is still there is not.
+    for says in [
+        json!(null),
+        json!({"success": null}),
+        json!({"success": false}),
+    ] {
+        write("Back soon").await.unwrap();
+        server.note_deletion(true, says.clone());
+        write("").await.unwrap();
+        assert_eq!(own().await, "", "{says}");
+        write("Back soon").await.unwrap();
+        server.note_deletion(false, says.clone());
+        let kept = write("").await.unwrap_err();
+        assert!(kept.contains("Instagram kept the note"), "{kept}");
+        assert_eq!(own().await, "Back soon", "{says}");
+    }
     over(root, accounts).await;
 }
 
@@ -865,15 +883,24 @@ async fn a_chat_has_a_theme_of_instagrams() {
     assert!(server.calls().is_empty());
     set(None).await.unwrap();
     assert_eq!(theirs().await, None);
+    let calls = server.calls();
+    let asked = json!({"ig_thread_igid": "legacy-1001", "theme_id": "3259963564026002"});
+    assert_eq!((calls.len(), &calls[0].1), (1, &asked));
+    // It has its usual look already.
+    set(None).await.unwrap();
+    assert!(server.calls().is_empty());
 
     // The other one chose another.
-    server.calls();
     let theme = json!({"theme_data": {"theme_id": "504"}});
     server.tell("SlideUQPPUpdateThreadTheme", "1001", theme);
     until("their theme", async || {
         theirs().await.as_deref() == Some("504")
     })
     .await;
+    // The older usual look is one too.
+    let theme = json!({"theme_data": {"theme_id": "196241301102133"}});
+    server.tell("SlideUQPPUpdateThreadTheme", "1001", theme);
+    until("the usual look again", async || theirs().await.is_none()).await;
     assert!(server.calls().is_empty());
     over(root, accounts).await;
 }

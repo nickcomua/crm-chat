@@ -10,6 +10,10 @@ use super::{local, shown, Accounts, Live};
 use crate::api::themes::{Theme, USUAL};
 use crate::model::ChatKind;
 
+fn is_usual(theme: &str) -> bool {
+    USUAL.contains(&theme)
+}
+
 /// How long an answer is good for: Instagram tells of a chat's change by
 /// itself, and its list of themes hardly changes.
 const GOOD_FOR: Duration = Duration::from_secs(60 * 60);
@@ -118,7 +122,7 @@ impl Accounts {
         let live = self.live(id).await?;
         let mut all = live.all_themes(None).await?;
         all.retain(|theme| {
-            !theme.id.is_empty() && theme.id != USUAL && theme.is_deprecated != Some(true)
+            !theme.id.is_empty() && !is_usual(&theme.id) && theme.is_deprecated != Some(true)
         });
         Ok(all.into_iter().filter_map(shown_theme).collect())
     }
@@ -131,7 +135,7 @@ impl Accounts {
             live.read_themes(chat).await?;
         }
         let theirs = live.looks.of_chats.get(chat).flatten();
-        Ok(theirs.filter(|theme| theme != USUAL))
+        Ok(theirs.filter(|theme| !is_usual(theme)))
     }
 
     pub async fn set_chat_theme(
@@ -142,15 +146,25 @@ impl Accounts {
     ) -> Result<(), String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
-        let wanted = theme.unwrap_or(USUAL);
+        // What the chat has already is not asked for: the website has no
+        // button for it then.
+        if self.chat_theme(id, chat_id).await?.as_deref() == theme {
+            return Ok(());
+        }
         // Only what Instagram offers is ever asked of it.
         let all = live.all_themes(Some(chat)).await?;
-        if !all.iter().any(|known| known.id == wanted) {
+        let offered = |wanted: &&str| all.iter().any(|known| known.id == *wanted);
+        let wanted = match theme {
+            Some(theme) => Some(theme).filter(offered),
+            None => USUAL.into_iter().find(offered),
+        };
+        let Some(wanted) = wanted else {
+            diag!("{} themes are offered, not the one wanted", all.len());
             return Err(match theme {
                 Some(_) => "Instagram does not offer this theme any more".into(),
                 None => "Instagram does not offer its usual look here. Choose a theme".into(),
             });
-        }
+        };
         let client = live.client()?;
         client.set_theme(chat, wanted).await.map_err(shown)?;
         live.themed(chat, Some(wanted.to_owned()));
