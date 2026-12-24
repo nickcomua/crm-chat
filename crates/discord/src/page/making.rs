@@ -1,9 +1,10 @@
 //! Servers made and run from the app, and the invites into them.
 
 use crm_chat_core::{
-    ForumRule, InviteLink, JoinAsk, LinkRules, NewTopic, TopicGroup, TopicInfo, TopicKind, Upload,
+    EditRule, ForumRule, InviteLink, JoinAsk, LinkRules, NewTopic, TopicGroup, TopicInfo,
+    TopicKind, Upload,
 };
-use crm_chat_network::{Error, InviteLinks, Result, RunForums};
+use crm_chat_network::{EditChat, Error, InviteLinks, Result, RunForums};
 
 use super::{convert_topic, read_upload_bytes, AccountRuntime, Accounts, Arc};
 use crate::joining::Link;
@@ -58,6 +59,22 @@ impl Accounts {
     async fn server_at(&self, id: &str, chat_id: &str) -> Result<(Arc<AccountRuntime>, String)> {
         let rt = self.active(id).await?;
         let (server, _) = rt.known_server(chat_id).await?;
+        Ok((rt, server))
+    }
+
+    /// Never a channel taken for a category: deleted, it would go with all
+    /// that is in it.
+    async fn category_at(
+        &self,
+        id: &str,
+        chat_id: &str,
+        category: &str,
+    ) -> Result<(Arc<AccountRuntime>, String)> {
+        let (rt, server) = self.server_at(id, chat_id).await?;
+        let known = rt.client()?.categories(&server).await;
+        if !known.iter().any(|known| known.id == category) {
+            return Err(Error::new("There is no such category"));
+        }
         Ok((rt, server))
     }
 
@@ -145,15 +162,59 @@ impl RunForums for Accounts {
         })
     }
 
+    async fn rename_topic_group(
+        &self,
+        id: &str,
+        chat_id: &str,
+        group: &str,
+        name: &str,
+    ) -> Result<()> {
+        let (rt, server) = self.category_at(id, chat_id, group).await?;
+        let renamed = rt.client()?.rename_category(&server, group, name).await;
+        renamed.map_err(said)
+    }
+
     async fn delete_topic_group(&self, id: &str, chat_id: &str, group: &str) -> Result<()> {
-        let (rt, server) = self.server_at(id, chat_id).await?;
-        let client = rt.client()?;
-        // Never a channel by mistake: it would go with all that is in it.
-        let known = client.categories(&server).await;
-        if !known.iter().any(|known| known.id == group) {
-            return Err(Error::new("There is no such category"));
+        let (rt, server) = self.category_at(id, chat_id, group).await?;
+        let gone = rt.client()?.delete_channel(&server, group).await;
+        gone.map_err(said)
+    }
+}
+
+/// The name of a server, or of a group DM, which any of its people may
+/// change. A server's channels are renamed as topics.
+#[crm_chat_network::async_trait]
+impl EditChat for Accounts {
+    async fn edit_rule(&self, id: &str, chat_id: &str) -> Result<EditRule> {
+        let rt = self.active(id).await?;
+        if let Ok((server, channel)) = rt.known_server(chat_id).await {
+            let (_, runs, _) = rt.client()?.runs_server(&server).await;
+            return Ok(EditRule {
+                title: runs && channel.is_none(),
+                ..EditRule::default()
+            });
         }
-        client.delete_channel(&server, group).await.map_err(said)
+        Ok(EditRule {
+            title: self.group_channel(&rt, id, chat_id).await.is_ok(),
+            ..EditRule::default()
+        })
+    }
+
+    async fn set_title(&self, id: &str, chat_id: &str, title: &str) -> Result<()> {
+        let rt = self.active(id).await?;
+        let renamed = match rt.known_server(chat_id).await {
+            Ok((server, None)) => rt.client()?.rename_server(&server, title).await,
+            Ok(_) => return Err(Error::new("A channel is renamed in its server's list")),
+            Err(_) => {
+                let title = title.trim();
+                if title.is_empty() {
+                    return Err(Error::new("Give the group a name"));
+                }
+                let group = self.group_channel(&rt, id, chat_id).await?;
+                rt.client()?.rename_group(&group, title).await
+            }
+        };
+        renamed.map_err(said)
     }
 }
 

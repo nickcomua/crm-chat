@@ -180,6 +180,7 @@ pub const COMMANDS: &[&str] = &[
     "delete_topic",
     "topic_groups",
     "new_topic_group",
+    "rename_topic_group",
     "delete_topic_group",
     "count_online",
 ];
@@ -1022,6 +1023,11 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
         "new_topic_group" => json(
             has(n.run_forums(), v::RUN_FORUMS)?
                 .new_topic_group(&a.id()?, &a.chat()?, &a.text("name")?)
+                .await?,
+        ),
+        "rename_topic_group" => json(
+            has(n.run_forums(), v::RUN_FORUMS)?
+                .rename_topic_group(&a.id()?, &a.chat()?, &a.text("group")?, &a.text("name")?)
                 .await?,
         ),
         "delete_topic_group" => json(

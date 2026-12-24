@@ -295,6 +295,10 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn edit_chat(&self) -> Option<&dyn crm_chat_network::EditChat> {
+        Some(self)
+    }
+
     fn moderation(&self) -> Option<&dyn crm_chat_network::Moderation> {
         Some(self)
     }
@@ -895,6 +899,7 @@ mod tests {
                 "moderation",
                 "groupRules",
                 "members",
+                "editChat",
                 "inviteLinks",
                 "suggestMentions",
                 "whoReacted",

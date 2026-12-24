@@ -240,7 +240,7 @@ Our own client with a normal user's login. See the section on risk below.
 | D15 | GIF panel | Search, favourites | Done [N]: search, trending and favourites (search and sending checked live) | site: `gifs/search`, `gifs/trending` | [T1] | M | low | B |
 | D16 | Start a thread or a forum post | Yes | Done [N] (not checked live: no shared server) | documented | `Forums` | S | low | B |
 | D17 | Server members, roles, own nickname | A side list | Done [N]: own nickname; members with their highest role, silence, remove, ban, the audit log; slow mode and what a channel refuses, from the channel's row. The whole list only for who may manage the server, others see those this app has seen write. Giving roles: no (not checked live: no shared server) | site and connection | [L] | M | middle: member lists are what scrapers read | C |
-| D18 | Join, leave, make and run a server | By invite | Done [N]: joining and leaving; making a server with a picture, its text, forum and voice channels (voice without calls) and categories, renaming and deleting a channel, invites (make, list, end), deleting an own server. Not: servers with questions or rules to accept first, friends' invites, renaming a server or a category (live only that a broken invite says so) | site: `invites` | `Joining` | S | **high to join** (often asks for a captcha), low to leave | C |
+| D18 | Join, leave, make and run a server | By invite | Done [N]: joining and leaving; making a server with a picture, its text, forum and voice channels (voice without calls) and categories, renaming and deleting a channel, invites (make, list, end), deleting an own server. Not: servers with questions or rules to accept first, friends' invites. A server, a group DM and a category are renamed too (tests only) | site: `invites` | `Joining` | S | **high to join** (often asks for a captcha), low to leave | C |
 | D19 | Message requests | A separate folder | Done [N] (mock only, see below) | site: message requests | `Requests` | S | low | C |
 | D20 | Inbox of mentions, saved messages | Both | Done [N]: both (both checked live, mentions in a group DM) | site: `mentions`, `saved-messages` | `SavedMessages`, new | S | low | C |
 | D21 | Own name and picture, devices, blocked people | Yes | Done [N]. Changing the username: no. A login can be ended only where Discord said which one is this one (devices, name, pictures and the list of the blocked checked live; ending a login not) | site: `auth/sessions` and others | `OwnPhotos`, [T3] | M | middle: changes to an account may ask for the password | C |
@@ -261,8 +261,8 @@ Our own client with a normal user's login. See the section on risk below.
 - **D18, joining:** a server that asks questions, or has rules to accept
   after joining, is joined in Discord's own app.
 - **D18, making a server:** the form is the site's "Create My Own" template,
-  read from its public scripts and not tried live yet. Renaming a channel sends
-  its new name only, where the site's settings send every field again.
+  read from its public scripts and not tried live yet. Renaming a channel, a
+  category or a server sends its new name only, where the site's settings send every field again.
 
 ### Discord: what raises the risk
 

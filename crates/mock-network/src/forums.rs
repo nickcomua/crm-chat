@@ -165,6 +165,23 @@ impl RunForums for MockNetwork {
         })
     }
 
+    async fn rename_topic_group(
+        &self,
+        id: &str,
+        chat_id: &str,
+        group: &str,
+        name: &str,
+    ) -> Result<()> {
+        let name = named(name)?;
+        self.running(id, chat_id, |state, key| {
+            let groups = &mut state.chat_mut(key)?.room.groups;
+            let known = groups.iter_mut().find(|known| known.id == group);
+            let known = known.ok_or_else(|| Error::new("There is no such group of topics"))?;
+            known.name = name;
+            Ok(())
+        })
+    }
+
     async fn delete_topic_group(&self, id: &str, chat_id: &str, group: &str) -> Result<()> {
         self.running(id, chat_id, |state, key| {
             let room = &mut state.chat_mut(key)?.room;
@@ -229,6 +246,10 @@ mod tests {
         assert_eq!(listed(forum.clone()).await, ["general", "General", "ideas"]);
         assert_eq!(listed(holds.clone()).await, ["Tea"]);
 
+        let renamed = network.rename_topic_group("a", &forum, &group.id, "Halls");
+        renamed.await.expect("renamed");
+        let moved = network.forum_topic("a", &forum, ideas.id).await;
+        assert_eq!(moved.expect("still there").info.group, "Halls");
         let gone = network.delete_topic_group("a", &forum, &group.id).await;
         gone.expect("deleted");
         let ideas = network.forum_topic("a", &forum, ideas.id).await;

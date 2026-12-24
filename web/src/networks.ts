@@ -593,6 +593,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'groupRules',
     'topicRules',
     'members',
+    'editChat',
     'inviteLinks',
     'manyLinks',
     'runForums',

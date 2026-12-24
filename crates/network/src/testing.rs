@@ -1449,6 +1449,9 @@ impl RunForums for Everything {
     async fn new_topic_group(&self, _: &str, _: &str, _: &str) -> Result<TopicGroup> {
         Err(no())
     }
+    async fn rename_topic_group(&self, _: &str, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
     async fn delete_topic_group(&self, _: &str, _: &str, _: &str) -> Result<()> {
         Err(no())
     }

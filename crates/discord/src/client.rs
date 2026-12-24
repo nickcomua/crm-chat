@@ -402,6 +402,12 @@ impl Client {
             .ok_or_else(|| Error::Protocol(format!("the new group {} is not a group", made.id)))
     }
 
+    pub async fn rename_group(&self, channel_id: &str, name: &str) -> Result<()> {
+        let named = self.rest.rename_group_dm(channel_id, name).await?;
+        self.state.write().await.merge_private_channels(&[named]);
+        Ok(())
+    }
+
     /// Leaves a group DM; it goes from the chat list.
     pub async fn leave_group(&self, channel_id: &str) -> Result<()> {
         self.rest.leave_group_dm(channel_id).await?;

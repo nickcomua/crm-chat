@@ -2,7 +2,7 @@
 //! account has afterwards.
 
 use crm_chat_core::{ForumRule, LinkRules, NewTopic, TopicGroup, TopicKind};
-use crm_chat_network::{Forums, GroupAdmin, InviteLinks, RunForums};
+use crm_chat_network::{EditChat, Forums, GroupAdmin, InviteLinks, RunForums};
 
 use super::*;
 
@@ -205,6 +205,21 @@ fn channels_are_made_renamed_and_deleted() {
         renamed.await.expect("renamed");
         assert_eq!(gateway.one().body, json!({ "name": "plans" }));
 
+        gateway.answers(
+            "PATCH /channels/309",
+            "200 OK",
+            channel("309", 4, "Great Halls", None),
+            None,
+        );
+        let renamed = accounts.rename_topic_group("dc-1", "dc-1:30", "309", " Great Halls ");
+        renamed.await.expect("renamed");
+        assert_eq!(gateway.one().body, json!({ "name": "Great Halls" }));
+        assert!(topics(&accounts)
+            .await
+            .contains(&row("general", "Great Halls", false, false)));
+        let wrong = accounts.rename_topic_group("dc-1", "dc-1:30", "40", "Halls");
+        assert!(wrong.await.is_err());
+
         // Only a category is deleted as one; its channels stay.
         let wrong = accounts.delete_topic_group("dc-1", "dc-1:30", "40").await;
         assert!(wrong.is_err());
@@ -237,6 +252,31 @@ fn channels_are_made_renamed_and_deleted() {
         let gone = accounts.delete_topic("dc-1", "dc-1:30", made.id).await;
         gone.expect("deleted");
         assert_eq!(topics(&accounts).await.len(), 2);
+        over(accounts, &root).await;
+    });
+}
+
+#[test]
+fn a_server_is_renamed_by_who_runs_it() {
+    block_on(async {
+        let servers = vec![server("30", "Den", "1"), server("50", "Club", "2")];
+        let (gateway, accounts, root) = Gateway::with("renames-server", servers).await;
+        let rule = accounts.edit_rule("dc-1", "dc-1:30").await.expect("a rule");
+        assert!(rule.title && !rule.description);
+        let rule = accounts.edit_rule("dc-1", "dc-1:50").await.expect("a rule");
+        assert!(!rule.title);
+
+        let answer = json!({ "id": "30", "name": "New Den", "icon": null, "owner_id": "1" });
+        gateway.answers("PATCH /guilds/30", "200 OK", answer, None);
+        let renamed = accounts.set_title("dc-1", "dc-1:30", " New Den ").await;
+        renamed.expect("renamed");
+        assert_eq!(gateway.one().body, json!({ "name": "New Den" }));
+        let chats = accounts.chat_previews("dc-1").await.expect("chats");
+        assert!(chats.iter().any(|chat| chat.title == "New Den"));
+
+        assert!(accounts.set_title("dc-1", "dc-1:30", "x").await.is_err());
+        assert!(accounts.set_title("dc-1", "dc-1:50", "Mine").await.is_err());
+        assert!(gateway.requests.lock().unwrap().is_empty());
         over(accounts, &root).await;
     });
 }

@@ -32,6 +32,14 @@ pub trait RunForums: MaybeSendSync {
 
     async fn new_topic_group(&self, id: &str, chat_id: &str, name: &str) -> Result<TopicGroup>;
 
+    async fn rename_topic_group(
+        &self,
+        id: &str,
+        chat_id: &str,
+        group: &str,
+        name: &str,
+    ) -> Result<()>;
+
     /// Its topics stay, in no group.
     async fn delete_topic_group(&self, id: &str, chat_id: &str, group: &str) -> Result<()>;
 }

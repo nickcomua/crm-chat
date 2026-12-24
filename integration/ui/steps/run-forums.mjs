@@ -130,6 +130,34 @@ export const runForumSteps = [
 ]
 
 export const runForumUiSteps = [
+  [
+    'A renames the group of topics {text} of the forum {text} to {text}',
+    async (w, a) => {
+      const dialog = await openGroups(w, a.text(1))
+      await fill(dialog, `Name of the group ${a.text(0)}`, a.text(2))
+      await press(groupRow(dialog, a.text(0)), 'Save')
+      await groupRow(dialog, a.text(2)).waitFor({ timeout: DEFAULT })
+      await leave(w)
+    },
+  ],
+  [
+    'A renames the forum {text} to {text}',
+    async (w, a) => {
+      await fill(await openPanel(w, group(a.text(0)), 'Edit group', 'Edit'), 'Name', a.text(1))
+      await saved(w, 'Edit')
+    },
+  ],
+  [
+    "the forum {text} is in A's list, and {text} is not",
+    async (w, a) => {
+      await leave(w)
+      await w.back()
+      await eventually(DEFAULT, async () => {
+        const titles = (await w.rows()).map(row => row.title)
+        return titles.includes(a.text(0)) && !titles.includes(a.text(1))
+      }, 'the list has the new name')
+    },
+  ],
   ['A asks to delete the forum {text}', async (w, a) => openPanel(w, group(a.text(0)), 'Delete server')],
   ['A is asked about {text} before it goes', async (w, a) => (await settled(w, 'Delete server')).getByText(`Delete ${a.text(0)} with all`).waitFor({ timeout: DEFAULT })],
   ['A says yes to deleting the forum', async w => saved(w, 'Delete server', 'Delete server')],

@@ -217,6 +217,7 @@ pub const COMMANDS: &[&str] = &[
     "delete_topic",
     "topic_groups",
     "new_topic_group",
+    "rename_topic_group",
     "delete_topic_group",
     "count_online",
     // Ghost mode with one person.

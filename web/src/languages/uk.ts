@@ -492,6 +492,7 @@ export const words: Words = {
   Delete: 'Видалити',
   'The topics of a deleted group stay.': 'Теми видаленої групи залишаються.',
   'New group’s name': 'Назва нової групи',
+  'Name of the group {name}': 'Назва групи {name}',
   Add: 'Додати',
   Voice: 'Голосова',
   'Delete {name} with all that is written in it? It goes for everyone, and cannot be brought back.':

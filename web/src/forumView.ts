@@ -8,14 +8,14 @@ import type { Html } from 'effect/ui/html'
 
 import type { Model } from './main'
 import { Message } from './message'
-import { emojiText } from './richText'
 import { forumAccounts, forumRule } from './rooms'
-import type { RoomPanel } from './roomsSchema'
+import type { RoomPanel, TopicGroup } from './roomsSchema'
 import {
   accountPick,
   button,
   danger,
   field,
+  fieldClass,
   listClass,
   muted,
   select,
@@ -120,6 +120,11 @@ export const topicWays = (panel: RoomPanel, h: H): Children => {
       ]
 }
 
+/** What a group of topics is to be called: as it is, until it is written
+ *  over. */
+const groupName = (panel: RoomPanel, group: TopicGroup): string =>
+  panel.fields[`group:${group.id}`] ?? group.name
+
 export const topicGroupsView = (panel: RoomPanel, h: H): Children => [
   panel.groups.length === 0 && panel.status === 'Loaded'
     ? h.p.key('none').class(muted).children(t('No groups yet'))
@@ -135,9 +140,41 @@ export const topicGroupsView = (panel: RoomPanel, h: H): Children => [
           .class('flex items-center gap-2 px-2 py-1 text-[15px]')
           .attrs({ 'aria-label': group.name })
           .children(
-            h.span
-              .class('min-w-0 flex-1 truncate')
-              .children(...emojiText(group.name, h)),
+            h.input
+              .class(`${fieldClass} min-w-0 flex-1`)
+              .attrs({
+                type: 'text',
+                'aria-label': t('Name of the group {name}', {
+                  name: group.name,
+                }),
+              })
+              .value(groupName(panel, group))
+              .disabled(panel.status !== 'Loaded')
+              .on('input', ({ value }) =>
+                Message.EditedRoomField({ name: `group:${group.id}`, value }),
+              ),
+            groupName(panel, group).trim() === group.name ||
+              groupName(panel, group).trim() === ''
+              ? null
+              : button(
+                  t('Save'),
+                  Message.PressedRoom({
+                    calls: [
+                      {
+                        command: 'rename_topic_group',
+                        args: {
+                          chatId: panel.chatId,
+                          group: group.id,
+                          name: groupName(panel, group).trim(),
+                        },
+                      },
+                    ],
+                    then: 'Again',
+                  }),
+                  h,
+                  textButton,
+                  panel.status !== 'Loaded',
+                ),
             button(
               t('Delete'),
               Message.PressedRoom({

@@ -746,6 +746,8 @@ one has no tags, log or links that ask.
 | `A makes the topic {text} for messages in the forum {text}` / `… for posts …` | `RunForums::new_topic`, after deleting one of that name | New topic, "What it is for" |
 | `A deletes the topic {text} in the forum {text}` / `the forum {text} has no topic {text}` | `RunForums::delete_topic`; `forum_topics` | the topic's panel, then its question |
 | `A makes the group of topics {text} in the forum {text}` / `A deletes the group of topics {text} of the forum {text}` / `the forum {text} has the group of topics {text}` / `… has no group of topics {text}` | `RunForums::new_topic_group`, `delete_topic_group`, `topic_groups` | New topic → Groups of topics |
+| `A renames the group of topics {text} of the forum {text} to {text}` (UI only) | `RunForums::rename_topic_group` | New topic → Groups of topics → Save |
+| `A renames the forum {text} to {text}` / `the forum {text} is in A's list, and {text} is not` (UI only) | `EditChat::set_title` | the forum's profile → Edit |
 | `A makes an invite link to the forum {text}` | the run's one invite (`InviteLinks::make_link`: a day, one person) | Invite links → New link |
 | `B comes into the forum {text} by that link` / `B is in the forum {text}` | `Joining::join_by_invite`, unless B is in it; B's list | the mock's `come_in`; its `room` |
 | `A ends that invite link of the forum {text}` / `that invite link of the forum {text} has ended` | `InviteLinks::end_link`; `invite_links` | Invite links → End; the mock's `room` |

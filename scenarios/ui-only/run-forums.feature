@@ -20,6 +20,16 @@ Feature: Making and running a forum, on the page
     Then A is not offered to delete the forum "Test forum"
     And A is not offered a new topic in the forum "Test forum"
 
+  @needs:runForums @needs:editChat
+  Scenario: A forum and a group of its topics get other names
+    Given A has the forum "Den" made in the app
+    When A makes the group of topics "Rooms" in the forum "Den"
+    And A renames the group of topics "Rooms" of the forum "Den" to "Halls"
+    Then the forum "Den" has the group of topics "Halls"
+    And the forum "Den" has no group of topics "Rooms"
+    When A renames the forum "Den" to "Great den"
+    Then the forum "Great den" is in A's list, and "Den" is not
+
   @needs:runForums @needs:startThreads
   Scenario: A post is written in a topic made for posts
     Given A has the forum "Den" made in the app

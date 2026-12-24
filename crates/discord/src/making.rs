@@ -94,6 +94,18 @@ impl ServerInvite {
     }
 }
 
+fn server_name(name: &str) -> Result<&str> {
+    let name = name.trim();
+    if SERVER_NAME.contains(&name.chars().count()) {
+        return Ok(name);
+    }
+    Err(Error::Told(format!(
+        "Give the server a name of {} to {} characters",
+        SERVER_NAME.start(),
+        SERVER_NAME.end()
+    )))
+}
+
 /// The name as the site's own box writes it: that of a text channel or a
 /// forum has no capitals and no spaces.
 fn channel_name(name: &str, plain: bool) -> Result<String> {
@@ -129,14 +141,7 @@ impl Client {
     /// Makes a server of this account's own; answers its id once the
     /// Gateway has it.
     pub async fn make_server(&self, name: &str, picture: Option<&[u8]>) -> Result<String> {
-        let name = name.trim();
-        if !SERVER_NAME.contains(&name.chars().count()) {
-            return Err(Error::Told(format!(
-                "Give the server a name of {} to {} characters",
-                SERVER_NAME.start(),
-                SERVER_NAME.end()
-            )));
-        }
+        let name = server_name(name)?;
         let icon = picture.map(crate::account::data_url).transpose()?;
         let made: Value = self
             .rest()
@@ -163,6 +168,26 @@ impl Client {
             ));
         }
         Ok(id.to_owned())
+    }
+
+    /// Renames a server. Its settings on the site send every field of theirs;
+    /// here only the name goes.
+    pub async fn rename_server(&self, server: &str, name: &str) -> Result<()> {
+        self.moderates(server, "", right::MANAGE_SERVER).await?;
+        let name = server_name(name)?;
+        let id = parse_id(server)?;
+        let renamed: Value = self
+            .rest()
+            .request_json(
+                Method::PATCH,
+                &format!("PATCH /guilds/{id}"),
+                &format!("/guilds/{id}"),
+                Some(&json!({ "name": name })),
+                true,
+            )
+            .await?;
+        self.state().write().await.hear_server_details(&renamed);
+        Ok(())
     }
 
     /// Takes down a server of this account's own, for everyone in it.
@@ -284,6 +309,18 @@ impl Client {
     pub async fn rename_channel(&self, server: &str, channel: &str, name: &str) -> Result<()> {
         let kind = self.changes(server, channel).await?;
         let plain = matches!(kind, Some(TopicKind::Thread | TopicKind::VoiceText));
+        self.rename(server, channel, channel_name(name, plain)?)
+            .await
+    }
+
+    pub async fn rename_category(&self, server: &str, category: &str, name: &str) -> Result<()> {
+        self.moderates(server, category, right::MANAGE_CHANNELS)
+            .await?;
+        self.rename(server, category, channel_name(name, true)?)
+            .await
+    }
+
+    async fn rename(&self, server: &str, channel: &str, name: String) -> Result<()> {
         let id = parse_id(channel)?;
         let renamed: WireGuildChannel = self
             .rest()
@@ -291,7 +328,7 @@ impl Client {
                 Method::PATCH,
                 &format!("PATCH /channels/{id}"),
                 &format!("/channels/{id}"),
-                Some(&json!({ "name": channel_name(name, plain)? })),
+                Some(&json!({ "name": name })),
                 true,
             )
             .await?;

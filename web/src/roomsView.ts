@@ -73,7 +73,7 @@ type Child = View.Input<Message>
 export const textButton =
   'cursor-pointer rounded-lg border-0 bg-transparent px-2 py-1 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
 export const danger = `${textButton} text-tg-danger`
-const fieldClass =
+export const fieldClass =
   'w-full min-w-0 rounded-lg border border-tg-border bg-transparent px-3 py-2 text-[15px] text-tg-text outline-none focus:border-tg-primary disabled:opacity-50'
 export const muted = 'm-0 text-[14px] text-tg-muted'
 const rowClass =
