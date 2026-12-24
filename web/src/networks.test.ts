@@ -817,6 +817,22 @@ describe('Add account', () => {
     }).pipe(Effect.scoped, Effect.runSync)
   })
 
+  test('chats are not chosen where the bar of chosen ones could do nothing', () => {
+    const at = (network: 'tiktok' | 'whatsapp') =>
+      UiStruct.evolve(both, {
+        accounts: () => [{ ...whatsapp, network }],
+        faces: () => faces.filter(known => known.id.startsWith('wa:')),
+        menuOpen: () => true,
+      })
+    const choose = HtmlLocator.role('button', { name: 'Choose chats' })
+    Effect.gen(function* () {
+      const tiktok = yield* HtmlScene.make(App, {})
+      tiktok.given(at('tiktok')).expect(choose).toBeAbsent()
+      const able = yield* HtmlScene.make(App, {})
+      able.given(at('whatsapp')).expect(choose).toExist()
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
   test('media to view once says so outside Telegram, with no timer to start', () => {
     const signal: Account = {
       id: 'sg',

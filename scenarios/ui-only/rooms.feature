@@ -29,6 +29,7 @@ Feature: Badges, head counts and many chats at once
     And the chat with B is muted
     And the group "Test group" is muted
 
+  @needs:markUnread
   Scenario: All chats are marked read
     When B sends "unread one"
     And B sends "unread two" in the group "Test group"

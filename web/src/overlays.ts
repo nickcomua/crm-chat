@@ -89,7 +89,7 @@ import { QUICK_REACTIONS, quickReactionSetting } from './reactions'
 import { isUnread, shownFace } from './readHere'
 import { hasReplyDialog } from './replying'
 import { customEmojiView, emojiText, veiled } from './richText'
-import { pinnedBeside } from './rooms'
+import { canBeChosen, pinnedBeside } from './rooms'
 import { rowKeys } from './rowKeys'
 import {
   memberPicker,
@@ -936,7 +936,9 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
       ? item(bellIcon(h), t('Unsnooze'), Message.ClickedUnsnooze({ chatId }), h)
       : item(moonIcon(h), t('Snooze'), Message.ClickedSnooze({ chatId }), h),
     item(timerIcon(h), t('Remind me'), Message.ClickedRemind({ chatId }), h),
-    item(checkIcon(h), t('Choose'), Message.ClickedChooseChats({ chatId }), h),
+    canBeChosen(model, chatId)
+      ? item(checkIcon(h), t('Choose'), Message.ClickedChooseChats({ chatId }), h)
+      : null,
   ]
   return h.div.children(
     h.button
