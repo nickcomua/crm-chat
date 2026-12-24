@@ -416,18 +416,18 @@ with `String` errors changed to `Error`.
 Most scenarios react with 👍, ❤️ and 🔥 only. "A reacts with an emoji that is
 not among the usual ones" (`scenarios/reactions.feature`, needs
 `anyReaction`) does, with 🦔. It ran live on Signal, WhatsApp and Messenger on
-2026-12-23 and on Discord on 2026-12-24, once each, and B saw the reaction. Where it has not run, a "yes"
-below is what the client can send, not what the network was seen to take.
+2026-12-23 and on Discord and Instagram on 2026-12-24, once each, and B saw
+the reaction. Where it has not run, a "yes" below is what the client can send, not what the network was seen to take.
 
 | Network | `anyReaction` | Why | State |
 |---|---|---|---|
 | Telegram | no | TDLib says for each message which reactions it takes (`getMessageAvailableReactions`), and the menu lists them all | proven |
 | Slack | yes | a reaction is a name from Slack's own list (`crates/slack/src/emoji.tsv`), which has all 1903 emoji of the page's panel (compared 2026-12-23) | from Slack's list, not tried live |
-| WhatsApp | yes | the message carries the emoji as text; 🦔 went from A to B live on 2026-12-23 | proven |
+| WhatsApp | yes | the message carries the emoji as text; 🦔 went from A to B live in a chat on 2026-12-23, not tried under a post of a channel | proven there |
 | Discord | yes | the emoji is in the request's address, as Discord's API has it; 🦔 went from A to B live in a direct chat on 2026-12-24, not tried in a server | proven there |
 | Messenger | yes | the encrypted message carries the emoji as text; 🦔 went from A to B live in an encrypted chat on 2026-12-23 | proven there |
 | Signal | yes | the message carries the emoji as text; 🦔 went from A to B live on 2026-12-23 | proven |
-| Instagram | yes | the call carries the emoji as text, and Instagram may answer that it does not accept it; no live reaction on record | assumed |
+| Instagram | yes | the call carries the emoji as text, and Instagram may answer that it does not accept it; 🦔 went from A to B live in a direct chat on 2026-12-24 | proven there |
 | Google Messages | no | the client has a number for "any other emoji" (8) and sends it, so "no" may be too little | assumed |
 | Google Chat, LinkedIn, X | no | the call carries the emoji as text, so "no" may be too little | assumed |
 | TikTok | no | the reaction's name is the emoji itself, so "no" may be too little | assumed |
