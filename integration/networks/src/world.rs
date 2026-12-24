@@ -188,6 +188,13 @@ pub struct Push {
     pub taken: Option<usize>,
 }
 
+/// A read mark that waits for A's network.
+pub struct Reading {
+    pub chat: String,
+    pub ids: Vec<String>,
+    pub told: JoinHandle<crm_chat_network::Result<()>>,
+}
+
 /// One scenario's state.
 pub struct World {
     pub run: Arc<Run>,
@@ -198,6 +205,9 @@ pub struct World {
     /// A lost its network ("A loses its network") and it has not come back
     /// yet: what A sends meanwhile stays unsent.
     pub network_lost: bool,
+    /// What A read while its network was lost: the page waits for no read
+    /// mark, and tells one that failed again once A is connected.
+    pub reading: Vec<Reading>,
     /// What A sent and the network had not taken yet, with its chat.
     pub waiting: Mutex<Vec<(String, Message)>>,
     /// When A last came online (restore).
@@ -406,6 +416,7 @@ impl World {
             aid: run.a_id.clone(),
             online: false,
             network_lost: false,
+            reading: Vec::new(),
             waiting: Mutex::default(),
             online_at: Instant::now(),
             restored: None,

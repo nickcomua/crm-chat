@@ -334,22 +334,33 @@ const switchIn = async (w, label, on) => {
   await w.page.getByRole('button', { name: 'Close settings' }).click()
 }
 
-/** The person's own switch, in the menu of the chat with them. */
-export const ghostWithB = async (w, choice) => {
-  await w.open({ kind: 'direct' })
+/**
+ * Does something in a chat's menu. A chat not open before is closed again:
+ * open, it would read what B sends next.
+ */
+const inMenuOf = async (w, chat, act) => {
+  const before = await w.openTitle()
+  await w.open(chat)
+  const same = before === (await w.openTitle())
   await w.chatMenu()
-  await w.entry('Ghost mode with them').click()
-  await w.page.getByRole('menuitemradio', { name: choice, exact: true }).click()
+  await act()
+  if (!same) await w.back()
 }
 
+/** The person's own switch, in the menu of the chat with them. */
+export const ghostWithB = (w, choice) =>
+  inMenuOf(w, { kind: 'direct' }, async () => {
+    await w.entry('Ghost mode with them').click()
+    await w.page.getByRole('menuitemradio', { name: choice, exact: true }).click()
+  })
+
 /** A chat's own switch, in its menu. */
-const ghostHere = async (w, chat, on) => {
-  await w.open(chat)
-  await w.chatMenu()
-  const toggle = w.page.getByRole('menu', { name: 'Chat menu', exact: true }).getByRole('switch', { name: /^Ghost mode( here|: on here)$/ })
-  if (((await toggle.getAttribute('aria-checked')) === 'true') !== on) await toggle.click()
-  else await w.page.press('Escape')
-}
+const ghostHere = (w, chat, on) =>
+  inMenuOf(w, chat, async () => {
+    const toggle = w.page.getByRole('menu', { name: 'Chat menu', exact: true }).getByRole('switch', { name: /^Ghost mode( here|: on here)$/ })
+    if (((await toggle.getAttribute('aria-checked')) === 'true') !== on) await toggle.click()
+    else await w.page.press('Escape')
+  })
 
 const rowAction = async (w, chat, name) => {
   await w.rowMenu(chat)

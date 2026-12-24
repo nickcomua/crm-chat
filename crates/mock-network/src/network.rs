@@ -46,6 +46,8 @@ pub(crate) struct Inner {
     /// Counts the changes, for `news`.
     pub changes: AtomicU64,
     pub pose: crm_chat_core::Network,
+    /// Where ghost mode is on, for a read mark that waits.
+    pub ghosts: crm_chat_network::Ghosts,
     /// What it sends, as that network does.
     pub sendable: &'static [MediaKind],
     pub control_port: AtomicU16,
@@ -62,6 +64,10 @@ pub struct MockNetwork {
 
 /// The mock's name, for logs and reports.
 pub const NAME: &str = "mock";
+
+/// How long a read mark waits for a lost network before it fails: 15 to 60 s
+/// on the real ones.
+const READ_WAITS: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// The FCM sender the mock says it sends from.
 pub const MOCK_FCM_SENDER: &str = "mock";
@@ -163,6 +169,7 @@ impl MockNetwork {
                 changed: Notify::new(),
                 changes: AtomicU64::new(1),
                 pose: network,
+                ghosts: crm_chat_network::Ghosts::default(),
                 sendable,
                 control_port: AtomicU16::new(0),
                 shutdown: Notify::new(),
@@ -352,6 +359,24 @@ impl MockNetwork {
             }
             Ok(())
         });
+    }
+
+    /// Waits for a lost network as the real clients do before they tell a
+    /// read mark ([`READ_WAITS`]), then gives up.
+    async fn network_there(&self, id: &str) -> Result<()> {
+        let lost = |state: &State| {
+            let session = state.rt.sessions.get(id);
+            session.is_some_and(|session| session.dropped)
+        };
+        let waits = async {
+            while self.read(lost) {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            Ok(())
+        };
+        tokio::time::timeout(READ_WAITS, waits)
+            .await
+            .unwrap_or_else(|_| Err(bad("There is no connection")))
     }
 
     /// Lets account `id` (or every account) connect again.
@@ -1032,10 +1057,19 @@ impl Network for MockNetwork {
         };
         // A reaction is seen with its message, one read long before too.
         let ids: Vec<u64> = message_ids.iter().filter_map(|m| mid(m).ok()).collect();
-        self.write(|state| {
-            state.see_reactions(&key, Some(&ids))?;
-            state.read(Who::device(id), &key, upto)
-        })
+        let telling = async {
+            self.network_there(id).await?;
+            self.write(|state| {
+                state.see_reactions(&key, Some(&ids))?;
+                state.read(Who::device(id), &key, upto)
+            })
+        };
+        let told = self.inner.ghosts.during(id, chat_id, telling).await;
+        told.unwrap_or(Ok(()))
+    }
+
+    fn ghosts(&self) -> Option<&crm_chat_network::Ghosts> {
+        Some(&self.inner.ghosts)
     }
 
     async fn react(
@@ -1345,6 +1379,7 @@ impl Network for MockNetwork {
     }
 
     async fn set_ghost(&self, id: &str, on: bool) -> Result<()> {
+        self.ghost_rules(id, Arc::new(move |_| on));
         self.write(|state| {
             let session = state
                 .world

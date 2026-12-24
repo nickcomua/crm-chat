@@ -276,18 +276,29 @@ const elementCall = (chain, fn, arg, all = false) => `(async () => { ${ENGINE};
   return { value: await fn(found.el, ${json(arg)}) }
 })()`
 
+/** A look at an element (two or three frames) that took longer is told of. */
+const SLOW_LOOK = Number(process.env.CRM_CHAT_SLOW_LOOK_MS ?? 3000)
+
 const until = async (timeout, probe) => {
   const deadline = Date.now() + timeout
+  // An element moves between two frames of a look. Where the window draws a
+  // frame only every few seconds (a machine under load), one look takes the
+  // whole time and has seen a dialog's first moment: it is looked at again.
+  let moving = 0
   for (;;) {
+    const began = Date.now()
     const result = await probe()
+    const took = Date.now() - began
+    if (took > SLOW_LOOK) console.error(`note: the page took ${(took / 1000).toFixed(1)} s to draw the frames of one look`)
+    if (result.moving === true) moving += 1
     if (result.error !== undefined) {
       throw new Error(result.error)
     }
     if (result.wait === undefined) {
       return result
     }
-    if (Date.now() >= deadline) {
-      throw new Error(`timed out after ${timeout}ms: ${result.wait}`)
+    if (Date.now() >= deadline && !(result.moving === true && moving < 3)) {
+      throw new Error(`timed out after ${timeout}ms: ${result.wait}${result.moving === true ? ` (${moving} looks, the last took ${took} ms)` : ''}`)
     }
     await delay(100)
   }
@@ -575,7 +586,7 @@ const aim = (chain, action) => `(async () => { ${ENGINE};
   await frame()
   // An animation that waits for its first picture has not moved anything yet.
   const starting = document.getAnimations().some(move => move.pending && move.effect?.target?.contains(el))
-  if (!el.isConnected || starting || box() !== before) return { wait: 'the element is still moving' }
+  if (!el.isConnected || starting || box() !== before) return { wait: 'the element is still moving', moving: true }
   // A link over two lines is two boxes, with a gap between them: the first
   // box in view is pressed, in its middle.
   const shown = [...el.getClientRects()]
@@ -1724,7 +1735,7 @@ class DesktopShell extends Driver {
             const before = box()
             await frame()
             await frame()
-            if (box() !== before) return { wait: 'the element is still moving' }
+            if (box() !== before) return { wait: 'the element is still moving', moving: true }
             const r = found.el.getBoundingClientRect()
             const x = Math.round(r.x + r.width / 2)
             const y = Math.round(r.y + r.height / 2)
