@@ -122,3 +122,12 @@ Feature: Looking after groups, channels and folders, on the network itself
     Then the newest post of the channel "Test channel" has the reaction "🦔" for A and B
     When A leaves the channel "Test channel"
     Then the channel "Test channel" is not in the chat list
+
+  @only:whatsapp @needs:groupAdmin @needs:members @needs:groupModeration @needs:inviteMembers
+  Scenario: Who lets nobody add them, and was never in the group, is sent an invite
+    Given A has the group "New to B" of its own that B was never in
+    When B lets nobody add them to the group "New to B"
+    Then A cannot add B to the group "New to B"
+    When A sends B an invite to the group "New to B"
+    And B takes the invite to the group "New to B"
+    Then B is a member of the group "New to B"
