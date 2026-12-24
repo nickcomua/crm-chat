@@ -558,3 +558,40 @@ pub async fn has_icon(w: &mut World, a: Args) -> Result<()> {
         Ok(())
     })
 }
+
+// A public channel of B's.
+
+/// Its chat and newest post, as an account has them.
+async fn newest_post(w: &World, at_b: bool, alias: &str) -> Result<(String, Message)> {
+    let (network, id, chat) = if at_b {
+        let chat = w.b_chat(&ChatRef::Channel(alias.to_owned())).await?;
+        (&w.b_other.network, &w.b_other.id, chat)
+    } else {
+        (&w.a, &w.aid, super::a::channel_id(w, alias).await?)
+    };
+    let posts = network.messages(id, &chat, None).await?;
+    let newest = posts.into_iter().rev().find(|post| post.service.is_none());
+    Ok((chat, newest.context("the channel has no posts")?))
+}
+
+pub async fn reacts_to_post(w: &mut World, a: Args) -> Result<()> {
+    let (chat, post) = newest_post(w, false, a.text(0)).await?;
+    w.a.react(&w.aid, &chat, &post.id, a.text(1), true).await?;
+    Ok(())
+}
+
+/// Who reacted in a channel is told to nobody: B sees the count alone.
+pub async fn post_has_reaction(w: &mut World, a: Args) -> Result<()> {
+    for at_b in [false, true] {
+        eventually!(HEARD, {
+            let (_, post) = newest_post(w, at_b, a.text(0)).await?;
+            let there = post
+                .reactions
+                .iter()
+                .any(|one| one.emoji == a.text(1) && one.count > 0);
+            ensure!(there, "it has {:?} (at B: {at_b})", post.reactions);
+            Ok(())
+        })?;
+    }
+    Ok(())
+}

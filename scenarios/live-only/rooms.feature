@@ -113,3 +113,12 @@ Feature: Looking after groups, channels and folders, on the network itself
     Then the topic "Quiet" in the forum "Own forum" is muted, and the forum is not
     When A gives the topic "Quiet" in the forum "Own forum" an icon
     Then the topic "Quiet" in the forum "Own forum" has that icon
+
+  @only:whatsapp @needs:join
+  Scenario: Any emoji goes under a post of a public channel
+    When A opens the link to the channel "Test channel"
+    And A joins the channel "Test channel"
+    And A gives the newest post of the channel "Test channel" the reaction "🦔"
+    Then the newest post of the channel "Test channel" has the reaction "🦔" for A and B
+    When A leaves the channel "Test channel"
+    Then the channel "Test channel" is not in the chat list
