@@ -108,12 +108,17 @@ must keep our own changed copy.
 | S20 | Voice and video calls | One to one and groups | None | Signal's RingRTC (AGPL), a large library to build | new: calls | L | untried | B |
 | S21 | Chat folders, nicknames, notes on people | Yes | None from Signal | same storage as S1 | Telegram's folders [L] | M after S1 | as S1 | D |
 
-State on 23 December 2026: S1 to S19 and S21 are written, not tried live. A note on
+State on 24 December 2026: S1 to S19 and S21 are written. Tried live between two
+test accounts and passed: S1, S2, S5 to S9, S11, S14, S15, S17 and S21, and from S16
+the contact and view-once photos. Not tried live: link cards (S3), the service
+lines other than "left" (S4), finding people (S10), stickers (S12), stories (S13), an
+admin deleting others' messages (S18) and older messages when linking (S19);
+also refusing a request (S9) and a person's nickname (S21). What each does live is in [networks-features.md](networks-features.md). A note on
 a person is `PersonNotes` (`personNotes`), as on the other networks.
 S20 is left for later, as all calls are. A person's nickname is shown as the
-phone gives it; nothing in the app changes it. Beyond the table, and as
-untried: a group's people with their part in it and the banned ones, its name,
-its one link and those who ask to come in.
+phone gives it; nothing in the app changes it. Beyond the table, and live too: a
+group's people with their part in it, its name, its one link and those who ask to come
+in. The banned ones are written, not tried live.
 
 Two parts of them cannot be done:
 
