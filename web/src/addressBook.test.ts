@@ -18,7 +18,6 @@ import {
   hasBook,
   oneRowEach,
   rowFace,
-  rowGhostReads,
   sameRow,
 } from './addressBookState'
 import {
@@ -41,6 +40,7 @@ import {
   backMessage,
   initialModel,
 } from './main'
+import { faceHere } from './readHere'
 import { RecordButton } from './recordButton'
 
 const face = (id: string, extra: Partial<StoredFace> = {}): StoredFace => ({
@@ -163,8 +163,13 @@ test("a person's row adds up the unread, and is muted only when all are", () => 
       ),
     ),
   ).toBe(true)
-  expect(rowGhostReads([joinedAnn], 'w:1', { 't:1': 1, 'w:1': 2 })).toBe(3)
-  expect(rowGhostReads([joinedAnn], 't:2', { 't:2': 4 })).toBe(4)
+  // What was read here in one of them comes off the sum.
+  const reads = { 't:1': { count: 1 } }
+  const read = rowFace([joinedAnn], 'w:1', id => {
+    const one = faces.get(id)
+    return one === undefined ? undefined : faceHere(reads, one)
+  })
+  expect(Option.getOrThrow(read).unread).toBe(4)
 })
 
 test("a contact's finds are the networks' answers for its numbers", () => {

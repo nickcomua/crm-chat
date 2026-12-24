@@ -20,6 +20,7 @@ import { isSnoozed } from './later'
 import { type Model, storeSettings } from './main'
 import { Message } from './message'
 import { previewText } from './overlays'
+import { faceHere } from './readHere'
 import { invoke } from './telegram'
 import { t } from './words'
 
@@ -159,13 +160,12 @@ export const waiting = (model: Model): number => {
       isExtra(model, account.id) ? [] : account.chats.map(chat => chat.id),
     ),
   )
-  return model.faces.reduce(
-    (sum, face) =>
-      !shown.has(face.id) || quiet(model, face)
-        ? sum
-        : sum + (face.unread > 0 ? face.unread : face.markedUnread ? 1 : 0),
-    0,
-  )
+  return model.faces.reduce((sum, face) => {
+    const { unread } = faceHere(model.readHere, face)
+    return !shown.has(face.id) || quiet(model, face)
+      ? sum
+      : sum + (unread > 0 ? unread : face.markedUnread ? 1 : 0)
+  }, 0)
 }
 
 /** Tells the shell the count, each time it changes. */

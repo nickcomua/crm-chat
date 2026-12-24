@@ -309,19 +309,6 @@ export const rowFace = <
   })
 }
 
-/** What a row's chats read in ghost mode: taken off its count. */
-export const rowGhostReads = (
-  people: ReadonlyArray<Joined>,
-  chatId: string,
-  ghostReads: Readonly<Record<string, number>>,
-): number => {
-  const person = personOfChat(people, chatId)
-  return (person === undefined ? [chatId] : chatsOf(person)).reduce(
-    (sum, id) => sum + (ghostReads[id] ?? 0),
-    0,
-  )
-}
-
 /** Whether two chats are one row: the same, or one joined person's. */
 export const sameRow = (
   people: ReadonlyArray<Joined>,
