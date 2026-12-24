@@ -1044,8 +1044,14 @@ fn a_channel_whose_last_message_is_deleted_is_read() {
         // 903, 902 and 899 are there; 905 is not.
         let page = accounts.messages("dc-1", &topic, None).await;
         assert_eq!(page.expect("messages").len(), 3);
+        for upto in ["902", "903", "905"] {
+            let what = format!("POST /channels/7/messages/{upto}/ack");
+            let answer = ("200 OK", json!({ "token": null }), None);
+            gateway.answers.lock().unwrap().insert(what, answer);
+        }
         for read in ["902", "903"] {
-            let read = accounts.mark_read("dc-1", &topic, &[read.to_owned()]);
+            let read = [read.to_owned()];
+            let read = accounts.mark_read("dc-1", &topic, &read);
             read.await.expect("read");
         }
         let told = gateway.told.lock().unwrap().clone();

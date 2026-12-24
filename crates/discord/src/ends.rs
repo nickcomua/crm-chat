@@ -201,7 +201,7 @@ mod tests {
     fn an_end_is_kept_by_what_is_heard_and_given_up_after_a_gap() {
         let mut state = state();
         state.end_loaded("7", Some("903"), [("903", false)].into_iter());
-        state.end_heard("7", Some("903"), "905");
+        state.end_heard("7", Some("903"), "905", false);
         assert_eq!(state.read_to("7", "903"), "903");
         state.end_deleted("7", &["905".to_owned()]);
         assert_eq!(state.read_to("7", "903"), "905");
