@@ -133,6 +133,12 @@ if (['messenger', 'instagram', 'discord'].includes(pose)) {
 // Its client sends again only what never reached the phone; the scenarios'
 // message is one the phone refused (crates/gmessages convert.rs).
 if (pose === 'googlemessages') missing.set('resend', 'what the phone refused is not sent again')
+// The second mock network is Google Messages; one network has one mock.
+if (pose === 'googlemessages') {
+  missing.set('besideGoogleMessages', 'the mock poses as Google Messages itself: there is no second one beside it')
+} else {
+  has.add('besideGoogleMessages')
+}
 // "Send later" (web/src/later.ts) is for the networks that schedule nothing,
 // in the apps: a browser's page sends nothing once it is closed.
 if (has.has('scheduled') || shell.startsWith('web') || shell.startsWith('chrome')) {

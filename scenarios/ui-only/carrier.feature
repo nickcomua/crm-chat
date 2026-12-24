@@ -1,3 +1,4 @@
+@needs:besideGoogleMessages
 Feature: Messages through the phone's carrier
   Google Messages sends by RCS, over the internet, or by SMS and MMS through
   the phone's carrier, who may charge for each. SMS and MMS are off until A

@@ -1026,7 +1026,9 @@ The UI-only suite also uses `@shell:web`, `@shell:desktop` and
 `@shell:android`: the scenario runs only on those shells. The website on a
 phone (`web-phone`, `chrome-android`) counts as `web`. What a phone has
 not is a need: `@needs:wideScreen` (the chat list beside an open chat) and
-`@needs:keyboard` (a field has the focus without a tap). `@needs:noSchedule`
+`@needs:keyboard` (a field has the focus without a tap).
+`@needs:besideGoogleMessages` (Google Messages is the second network, so the
+mock does not pose as it). `@needs:noSchedule`
 is for "Send later": an app, on a network that schedules nothing itself.
 `@needs:noStreaming` is for a video downloaded whole before it plays: a network
 without `streaming`.

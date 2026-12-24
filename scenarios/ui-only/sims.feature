@@ -1,3 +1,4 @@
+@needs:besideGoogleMessages
 Feature: A phone with two SIM cards
   Google Messages runs on the phone, which may have several SIM cards. A chat
   goes by one of them; the page says which, and A may take another for that

@@ -22,7 +22,7 @@ Feature: The account manager
 
   # The mock stands in for Google Messages beside the first network: Google's
   # own page is never opened.
-  @shell:desktop
+  @shell:desktop @needs:besideGoogleMessages
   Scenario: Google Messages logs in with Google and an emoji on the phone
     Given A also has an account on Google Messages
     And A is online
