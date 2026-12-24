@@ -524,6 +524,12 @@ export class World {
 
   /** Back to the chat list. */
   async back() {
+    // On a phone the profile covers the chat and its Back button.
+    const profile = this.page.getByRole('button', { name: 'Close profile', exact: true })
+    if ((await profile.count()) > 0 && (await this.page.evaluate(() => innerWidth < 768))) {
+      await profile.click()
+      await this.calm(300)
+    }
     for (let tries = 0; tries < 4 && (await this.openTitle()) !== undefined; tries += 1) {
       const back = this.page.getByRole('button', { name: 'Back', exact: true })
       if ((await back.count()) > 0 && (await back.first().isVisible())) {
