@@ -2435,11 +2435,12 @@ export const markOpenRead = (
   const skipped = readSkipped(model, chatId, lines, ids)
   if (skipped === undefined) {
     // A newer read replaces one waiting for a retry.
-    const fresh = $.model.unsentReads.some(read => read.chatId === chatId)
-      ? $.evolve({
-          unsentReads: reads => reads.filter(read => read.chatId !== chatId),
-        })
-      : $
+    const fresh =
+      ids.length > 0 && $.model.unsentReads.some(read => read.chatId === chatId)
+        ? $.evolve({
+            unsentReads: reads => reads.filter(read => read.chatId !== chatId),
+          })
+        : $
     return fresh.run(
       MarkRead.make({
         accountId: model.selectedAccountId,
@@ -2506,9 +2507,22 @@ const readsOnUnlock =
       : next
   }
 
+/** The open chat or topic was unread as it was opened, or its row says so. */
+const showsUnread = (model: Model, chatId: string): boolean => {
+  const row =
+    Topics.unreadRow(model, chatId) ??
+    model.faces.find(face => face.id === chatId)
+  return (
+    (row?.unread ?? 0) > (model.ghostReads[chatId] ?? 0) ||
+    Option.exists(model.unreadMark, mark => mark.chatId === chatId)
+  )
+}
+
 /**
  * Why the open chat's `lines` are not marked read, or nothing when they
- * are: '' when there is nothing to read (only this account's own lines).
+ * are: '' when there is nothing to read (only this account's own lines, in
+ * a chat that is not unread). One that is unread all the same had its unread
+ * message deleted: the network is told that it was opened, with no messages.
  */
 const readSkipped = (
   model: Model,
@@ -2516,7 +2530,8 @@ const readSkipped = (
   lines: ReadonlyArray<ChatLine>,
   ids: ReadonlyArray<string>,
 ): string | undefined => {
-  if (!lines.some(line => !line.mine)) {
+  const theirs = lines.some(line => !line.mine)
+  if (!theirs && !showsUnread(model, chatId)) {
     return ''
   }
   if (model.selectedAccountId === '') {
@@ -2532,7 +2547,7 @@ const readSkipped = (
       person: 'ghost mode is on with this person',
     }[ghost]
   }
-  return ids.length > 0 ? undefined : 'incoming lines without ids'
+  return ids.length > 0 || !theirs ? undefined : 'incoming lines without ids'
 }
 
 /**
@@ -6022,7 +6037,16 @@ export const update = AppDef.update({
       : $.evolve({
           unsentReads: reads => [
             ...reads.filter(read => read.chatId !== chatId),
-            { accountId, chatId, messageIds },
+            {
+              accountId,
+              chatId,
+              // One that names no messages takes no other's place.
+              messageIds:
+                messageIds.length > 0
+                  ? messageIds
+                  : (reads.find(read => read.chatId === chatId)?.messageIds ??
+                    []),
+            },
           ],
         }),
   // Put the text back so it is not lost, unless something new was typed.

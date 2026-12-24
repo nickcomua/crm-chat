@@ -1049,6 +1049,8 @@ fn a_channel_whose_last_message_is_deleted_is_read() {
             let answer = ("200 OK", json!({ "token": null }), None);
             gateway.answers.lock().unwrap().insert(what, answer);
         }
+        // Loading them tells nothing: in ghost mode the page asks for no more.
+        assert_eq!(*gateway.told.lock().unwrap(), Vec::<String>::new());
         for read in ["902", "903"] {
             let read = [read.to_owned()];
             let read = accounts.mark_read("dc-1", &topic, &read);
@@ -1058,6 +1060,42 @@ fn a_channel_whose_last_message_is_deleted_is_read() {
         let acked: Vec<_> = told.iter().filter(|line| line.contains("/ack")).collect();
         assert!(acked[0].contains("/messages/902/ack"), "{acked:?}");
         assert!(acked[1].contains("/messages/905/ack"), "{acked:?}");
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
+/// Only this account's own messages are left, the newest unread one is
+/// deleted: opening the chat reads it.
+#[test]
+fn a_chat_left_with_own_messages_is_read() {
+    block_on(async {
+        let root = saved_account("own-left").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        *gateway.ready.lock().unwrap() = json!({
+            "private_channels": [{ "id": "6", "type": 1, "last_message_id": "905",
+                "recipients": [{ "id": "2", "username": "ann", "discriminator": "0",
+                    "global_name": null, "avatar": null }] }],
+            "read_state": { "version": 1, "partial": false, "entries": [
+                { "id": "6", "last_message_id": "900", "mention_count": 0 }] },
+        });
+        // Message 900 is this account's own, and all there is.
+        gateway.filed.lock().unwrap().0 = "1";
+        let what = "POST /channels/6/messages/905/ack".to_owned();
+        let answer = ("200 OK", json!({ "token": null }), None);
+        gateway.answers.lock().unwrap().insert(what, answer);
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+
+        let page = accounts.messages("dc-1", "dc-1:6", None).await;
+        assert!(page.expect("messages").iter().all(|line| line.outgoing));
+        assert_eq!(*gateway.told.lock().unwrap(), Vec::<String>::new());
+        let read = accounts.mark_read("dc-1", "dc-1:6", &[]).await;
+        read.expect("read");
+        let told = gateway.told.lock().unwrap().clone();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].contains("/channels/6/messages/905/ack"), "{told:?}");
         accounts.close().await;
         let _ = tokio::fs::remove_dir_all(&root).await;
     });

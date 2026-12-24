@@ -318,6 +318,24 @@ test('on every network ghost mode asks for no read mark and no typing', () => {
   }
 })
 
+test('a chat with only own lines left is read when it is unread, but not in ghost mode', () => {
+  const ownLeft = (settings: Partial<Model['settings']>, unread: number) =>
+    UiStruct.evolve(unreadOn('discord', settings), {
+      faces: faces =>
+        faces.map(face => ({
+          ...face,
+          unread,
+          lines: face.lines.map(line => ({ ...line, mine: true })),
+        })),
+    })
+  const open = (from: Model) => after(from, Message.ClickedChat({ id: 'a:1' }))
+  expect(open(ownLeft({}, 1)).commands).toContain('MarkRead')
+  expect(open(ownLeft({}, 0)).commands).not.toContain('MarkRead')
+  const ghost = open(ownLeft({ ghost: true }, 1))
+  expect(ghost.commands).not.toContain('MarkRead')
+  expect(ghost.model.ghostReads).toEqual({ 'a:1': 1 })
+})
+
 test('until the page knows who is joined with whom nobody is told', () => {
   // Always with Ann, who was joined with a second chat after that was said.
   const settings = { ghostPeople: { 'wa:7': 'Always' } } as const

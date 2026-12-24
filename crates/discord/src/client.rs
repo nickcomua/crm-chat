@@ -275,7 +275,8 @@ impl Client {
                 .iter()
                 .map(|message| (message.id.as_str(), message.outgoing));
             let mut state = self.state.write().await;
-            state.end_loaded(&raw_id_str, last.as_deref(), page);
+            let whole = messages.len() < usize::from(limit);
+            state.end_loaded(&raw_id_str, last.as_deref(), page, whole);
         }
         let next_before = messages.last().map(|m| m.id.clone());
         Ok(HistoryPage {
@@ -618,6 +619,17 @@ impl Client {
         let _ = self.rest.ack(target_id, &upto).await?;
         let _ = self.rest.keep_session(&self.store).await;
         Ok(())
+    }
+
+    /// A chat was opened that shows nothing of the others': the deleted
+    /// message it is still unread for is marked read.
+    pub async fn ack_deleted(&self, target_id: &str) -> Result<()> {
+        let (_, channel) = snowflake::parse_target_id(target_id)?;
+        let deleted = self.state.read().await.unread_deleted(&channel.to_string());
+        match deleted {
+            Some(message) => self.ack(target_id, &message).await,
+            None => Ok(()),
+        }
     }
 
     /// The newest message this account has read in a Dialog, Group, or

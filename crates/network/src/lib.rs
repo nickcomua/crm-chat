@@ -323,7 +323,8 @@ pub trait Network: MaybeSendSync {
 
     /// The person has seen these messages: the chat's unread count falls,
     /// and the other side sees them read (unless the network keeps
-    /// receipts back).
+    /// receipts back). With none, the person opened a chat that is unread and
+    /// has nothing of the others' to read: what made it so was deleted.
     async fn mark_read(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<()>;
 
     /// Adds (`add`) or takes back a reaction.
