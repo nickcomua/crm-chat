@@ -1313,9 +1313,7 @@ const TAB_NAMES: Readonly<Record<SettingsTab, string>> = {
 
 const settingsTabs = (model: Model, h: Html.H<Message>) =>
   h.div
-    .class(
-      `mb-2 flex shrink-0 gap-1 overflow-x-auto border-b border-tg-border ${SIDE_SCROLL}`,
-    )
+    .class('mb-2 flex shrink-0 flex-wrap gap-x-1 border-b border-tg-border')
     .attrs({ role: 'tablist', 'aria-label': t('Settings') })
     .children(
       SettingsTab.literals.map(tab => {
@@ -1323,7 +1321,7 @@ const settingsTabs = (model: Model, h: Html.H<Message>) =>
         return h.button
           .key(tab)
           .class(
-            `cursor-pointer border-0 border-b-2 bg-transparent px-3 py-2 text-[14px] font-medium ${shown ? 'border-tg-primary text-tg-primary' : 'border-transparent text-tg-muted'}`,
+            `cursor-pointer border-0 border-b-2 bg-transparent px-3 py-2 text-[14px] font-medium whitespace-nowrap ${shown ? 'border-tg-primary text-tg-primary' : 'border-transparent text-tg-muted'}`,
           )
           .attrs({
             type: 'button',

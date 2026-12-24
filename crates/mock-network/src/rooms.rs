@@ -604,14 +604,16 @@ impl Members for MockNetwork {
 impl EditChat for MockNetwork {
     async fn edit_rule(&self, id: &str, chat_id: &str) -> Result<EditRule> {
         let (key, _) = self.chat(id, chat_id)?;
+        // A network that tells no chat's profile (Discord) has only its name.
+        let profile = self.has(crm_chat_network::vocabulary::PROFILE);
         self.read(|state| {
             let chat = state.chat(&key)?;
             let room = matches!(chat.kind, ChatKind::Group | ChatKind::Channel);
             let may = room && chat.may(A, AdminRight::ChangeInfo);
             Ok(EditRule {
                 title: may,
-                description: may,
-                public_name: may && chat.owner == A,
+                description: may && profile,
+                public_name: may && profile && chat.owner == A,
                 photo: may,
             })
         })
@@ -689,7 +691,7 @@ impl InviteLinks for MockNetwork {
         if !lasting && (rules.asks || !rules.name.is_empty()) {
             return Err(Error::unsupported("changeLinks"));
         }
-        let text = "made an invite link".to_owned();
+        let text = "made an invite".to_owned();
         self.keeping(id, chat_id, AdminRight::Invite, text, |state, key| {
             let pose = state.pose;
             let chat = state.chat_mut(key)?;

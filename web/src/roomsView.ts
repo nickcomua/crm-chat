@@ -348,7 +348,7 @@ const membersView = (
     ? null
     : h.div
         .key('filters')
-        .class('flex gap-1')
+        .class('flex flex-wrap gap-1')
         .attrs({ role: 'tablist', 'aria-label': t('Which members') })
         .children(
           ...FILTERS.filter(
@@ -525,7 +525,7 @@ const editView = (
 ): ReadonlyArray<Child> => {
   const rule = editRule(model, panel.chatId)
   return [
-    text(panel, 'title', t('Name'), h, { off: rule?.title !== true }),
+    text(panel, 'title', t('Name##chat'), h, { off: rule?.title !== true }),
     rule?.description === true
       ? longText(panel, 'description', t('Description'), h)
       : null,

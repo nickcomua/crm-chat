@@ -299,6 +299,7 @@ export const words: Words = {
 
   // The own details.
   Name: 'Ім’я',
+  'Name##chat': 'Назва',
   'Last name': 'Прізвище',
   'A name has at most {limit} characters.':
     'В імені може бути щонайбільше {limit} символів.',
