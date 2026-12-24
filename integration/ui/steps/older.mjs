@@ -8,6 +8,20 @@ import { DEFAULT, eventually } from '../world.mjs'
 // The thread's own padding above its first row, and a little of the row.
 const INTO_FIRST_ROW = 12 + 10
 
+/** Where the open thread stands, for a page that does not come: rows, scroll, the first row drawn, and whether a page is asked for. */
+export const threadPlace = async w => {
+  const at = await w.page.evaluate(() => {
+    const scroll = document.querySelector('.tg-open-chat .tg-scroll')
+    const row = scroll?.querySelector('[data-virtual-list-item]') ?? null
+    if (row === null) return 'no rows'
+    const below = Math.round(row.getBoundingClientRect().top - scroll.getBoundingClientRect().top)
+    return `${row.getAttribute('aria-setsize')} rows, scrolled to ${Math.round(scroll.scrollTop)}, first drawn ${row.getAttribute('aria-posinset')} at ${below} px`
+  })
+  // A page built without the inspector does not say what it waits for.
+  if (!(await w.page.inspected())) return at
+  return `${at}, ${(await w.page.pending()).includes('LoadHistory') ? 'a page asked for' : 'no page asked for'}`
+}
+
 /** Scrolls to `into`, and follows a message in view until the page before it is there, or the chat's first message. */
 const load = async into => {
   const frame = () => new Promise(done => requestAnimationFrame(() => done()))
@@ -52,7 +66,7 @@ const page = async (w, number, into) => {
   // moved it since, and draws nothing there until the next scroll
   // (web/AGENTS.md).
   const { error, first, text, moved } = await w.page.evaluate(load, into + 2 * number)
-  if (error !== undefined) throw new Error(`page ${number}: ${error}`)
+  if (error !== undefined) throw new Error(`page ${number}: ${error}; ${await threadPlace(w)}`)
   return { first, faults: moved.length > 0 ? [`page ${number} moved "${text}" by ${moved.join(', ')} px`] : [] }
 }
 
