@@ -893,7 +893,12 @@ async fn texts_written_without_a_network_go_out_once_it_is_back() {
     })
     .await;
     told.retain(|id| *id != three.id);
-    assert_eq!(told, [one.id, two.id]);
+    // The page may be told of the second first; the order they went in is
+    // the server's, below.
+    told.sort_unstable();
+    let mut both = [one.id, two.id];
+    both.sort_unstable();
+    assert_eq!(told, both);
     assert_eq!(server.texts("1001"), ["hello", "three"]);
     assert_eq!(server.texts("1000"), ["hello", "one", "two"]);
     let page = accounts.messages("acc", "acc:1000", None).await.unwrap();
