@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 
 import { chromeFromEnv } from '../driver.mjs'
 import { parseChat, parseMsg } from './sentence.mjs'
+import { killBelow } from './processes.mjs'
 import { bind } from './steps/index.mjs'
 import { Skip, World } from './world.mjs'
 
@@ -106,7 +107,9 @@ const inspection = async page => {
 const LIMIT = Number(process.env.CRM_CHAT_UI_SCENARIO_LIMIT_S ?? 600) * 1000
 
 const runScenario = async (scenario, index) => {
-  const profile = join(assignment.work, `w${assignment.worker}-${index}`)
+  // A folder no scenario of the run had before: an app that is still ending
+  // keeps its own (processes.mjs).
+  const profile = join(assignment.work, `w${assignment.worker}-${assignment.first + index}`)
   const served = await browserFor(assignment.shell, profile)
   const world = new World({
     shell: served.browser === undefined ? assignment.shell : 'web',
@@ -179,6 +182,8 @@ const runScenario = async (scenario, index) => {
     work.catch(() => undefined)
     await Promise.race([world.end(), new Promise(r => setTimeout(r, 20_000))])
     served.stop()
+    // What did not end in its time.
+    killBelow()
     if (process.env.CRM_CHAT_UI_KEEP !== '1') await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => undefined)
   }
   return { id: scenario.id, ...result, ms: Date.now() - started }

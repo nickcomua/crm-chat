@@ -116,6 +116,15 @@ impl MockPeer {
         self.user
     }
 
+    /// Every message this peer sees in the chat, oldest first
+    /// ([`Peer::view`] has the newest page).
+    pub fn history(&self, chat: &Conversation) -> Result<Vec<crm_chat_core::Message>> {
+        self.network.read(|state| {
+            let (key, thread) = self.resolve(state, &Place::from(chat))?;
+            state.visible_messages(&key, thread.as_deref(), self.who())
+        })
+    }
+
     pub(crate) fn who(&self) -> Who<'static> {
         Who::user(self.user)
     }
