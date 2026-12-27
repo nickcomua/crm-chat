@@ -550,6 +550,9 @@ export class World {
       }
       await this.calm(300)
     }
+    // The list as it is without a search, which outlives a message found.
+    const search = this.page.getByRole('searchbox', { name: 'Search chats' })
+    if ((await search.count()) > 0 && (await search.inputValue()) !== '') await search.fill('')
     this.openChat = undefined
   }
 

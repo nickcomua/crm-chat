@@ -1931,6 +1931,27 @@ export const words: Words = {
   Turn: 'Повернути',
   Mirror: 'Віддзеркалити',
   Undo: 'Скасувати дію',
+  Dismiss: 'Прибрати',
+  'Not sent': 'Не надіслано',
+  'Nobody can join by this link any more. Go on?':
+    'За цим посиланням більше ніхто не зможе приєднатися. Продовжити?',
+  'Delete this quick reply?': 'Видалити цю швидку відповідь?',
+  'Delete this folder? Its chats stay.':
+    'Видалити цю папку? Її чати залишаться.',
+  'Chat archived': 'Чат перенесено до архіву',
+  '{count} chats archived': {
+    one: '{count} чат перенесено до архіву',
+    few: '{count} чати перенесено до архіву',
+    many: '{count} чатів перенесено до архіву',
+    other: '{count} чату перенесено до архіву',
+  },
+  'Chat taken out of the Archive': 'Чат повернуто з архіву',
+  '{count} chats taken out of the Archive': {
+    one: '{count} чат повернуто з архіву',
+    few: '{count} чати повернуто з архіву',
+    many: '{count} чатів повернуто з архіву',
+    other: '{count} чату повернуто з архіву',
+  },
   'This video cannot be trimmed here.': 'Це відео не можна обрізати тут.',
   'Start##of a video': 'Початок',
   End: 'Кінець',
@@ -2896,7 +2917,6 @@ export const words: Words = {
   'Custom emoji': 'Власний емодзі',
   '{what} (not shown in this app yet)':
     '{what} (ця програма ще не показує такого)',
-  'Not sent': 'Не надіслано',
   'Not sent: {reason}.': 'Не надіслано: {reason}.',
   'Retry sending': 'Надіслати ще раз',
   'Delete unsent message': 'Видалити ненадіслане повідомлення',

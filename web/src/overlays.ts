@@ -26,6 +26,7 @@ import {
   shownText,
 } from './chatFace'
 import { cloneHint } from './cloneLogin'
+import { canDeleteChat, deleteChatLabel } from './deleteChat'
 import { isExtra } from './duplicates'
 import { emojiSections } from './emoji'
 import { packTab } from './emojiPacksSchema'
@@ -107,6 +108,7 @@ import { storyBarSetting } from './storyPlaces'
 import { switchRow } from './switchRow'
 import type { StickerItem } from './telegram'
 import { baseChatId, isTopic } from './topics'
+import { undoable } from './undo'
 import { looping, silent } from './webKitGtk'
 import type { Who } from './whoSchema'
 import { english, t, tCount } from './words'
@@ -116,7 +118,7 @@ const menuClass =
   'animate-menu-in rounded-tg-menu bg-tg-menu py-1.5 text-tg-text shadow-tg-menu backdrop-blur-[12px]'
 
 const menuItemClass =
-  'mx-[0.3rem] flex w-[calc(100%-0.6rem)] cursor-pointer items-center gap-[1.1rem] rounded-tg-item border-0 bg-transparent px-3 py-[0.45rem] text-left text-[14px] font-medium text-tg-text hover:bg-tg-hover disabled:opacity-50'
+  'mx-[0.3rem] flex w-[calc(100%-0.6rem)] cursor-pointer items-center gap-[1.1rem] rounded-tg-item border-0 bg-transparent px-3 py-[0.45rem] text-left text-[14px] font-medium hover:bg-tg-hover disabled:opacity-50'
 
 const backdropClass =
   'fixed inset-0 z-90 cursor-default border-0 bg-transparent'
@@ -127,8 +129,11 @@ export const dialogBackdrop =
 export const dialogClass =
   'animate-menu-in w-full max-w-[24rem] rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel'
 
-export const primaryButton =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+const dialogButton =
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action hover:bg-tg-hover disabled:opacity-50'
+export const primaryButton = `${dialogButton} text-tg-primary`
+/** What cannot be taken back: red, where `primaryButton`'s colour would win. */
+export const dangerButton = `${dialogButton} text-tg-danger`
 
 const item = (
   icon: View.Input<Message>,
@@ -143,7 +148,9 @@ const item = (
     .on('click', message)
     .children(
       h.span
-        .class(`flex shrink-0 ${danger ? 'text-tg-danger' : 'text-tg-muted'}`)
+        .class(
+          `flex w-5 shrink-0 justify-center ${danger ? 'text-tg-danger' : 'text-tg-muted'}`,
+        )
         .children(icon),
       h.span.children(label),
     )
@@ -706,7 +713,7 @@ export const deleteDialog = (model: Model, h: Html.H<Message>) => {
           refused
             ? null
             : h.button
-                .class(`${primaryButton} text-tg-danger`)
+                .class(dangerButton)
                 .attrs({ type: 'button' })
                 .disabled(asking)
                 .on('click', Message.ConfirmedDelete())
@@ -727,8 +734,8 @@ export const deleteChatDialog = (model: Model, h: Html.H<Message>) => {
   }
   const { chatId, revoke } = model.deletingChat.value
   const chat = model.accounts
-    .find(account => account.id === model.selectedAccountId)
-    ?.chats.find(known => known.id === chatId)
+    .flatMap(account => account.chats)
+    .find(known => known.id === chatId)
   const kind = chat?.kind ?? 'Dialog'
   const title = chat?.title ?? ''
   const heading =
@@ -773,7 +780,7 @@ export const deleteChatDialog = (model: Model, h: Html.H<Message>) => {
               .on('click', Message.ClosedDeleteChatDialog())
               .children(t('Cancel')),
             h.button
-              .class(`${primaryButton} text-tg-danger`)
+              .class(dangerButton)
               .attrs({ type: 'button' })
               .on('click', Message.ConfirmedDeleteChat())
               .children(heading),
@@ -824,7 +831,7 @@ export const logOutDialog = (model: Model, h: Html.H<Message>) => {
             .on('click', Message.ClosedLogOutDialog())
             .children(t('Cancel')),
           h.button
-            .class(`${primaryButton} text-tg-danger`)
+            .class(dangerButton)
             .attrs({ type: 'button' })
             .disabled(busy)
             .on('click', Message.ConfirmedLogOut())
@@ -914,6 +921,9 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
   const archived = face.archived === true
   const muted = face.muted === true
   const unread = isUnread(face)
+  const chat = model.accounts
+    .flatMap(account => account.chats)
+    .find(known => known.id === chatId)
   // What the chat's network has (networks.ts).
   const items = [
     canInChat(model, chatId, 'pinChats')
@@ -993,6 +1003,15 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
           h,
         )
       : null,
+    chat === undefined || !canDeleteChat(model, chat)
+      ? null
+      : item(
+          trashIcon(h),
+          deleteChatLabel(chat.kind),
+          Message.ClickedDeleteListed({ chatId }),
+          h,
+          true,
+        ),
   ]
   return h.div.children(
     h.button
@@ -1002,7 +1021,7 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
       .on('contextmenu', Message.ClosedChatMenu(), { preventDefault: true }),
     h.div
       .class(`${menuClass} fixed z-100 w-[13.5rem]`)
-      .style(placed(x, y, '13.5rem', '24rem'))
+      .style(placed(x, y, '13.5rem', '28rem'))
       .attrs({ role: 'menu', 'aria-label': t('Chat actions') })
       .children(...items),
   )
@@ -1644,16 +1663,65 @@ export const firstLoadDialog = (model: Model, h: Html.H<Message>) =>
   )
 
 /** A short note at the top of the page; a tap dismisses it. */
-export const noticeToast = (model: Model, h: Html.H<Message>) =>
-  model.notice === ''
-    ? null
-    : h.button
-        .class(
-          'animate-menu-in fixed bottom-24 left-1/2 z-110 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 cursor-pointer rounded-tg-menu border-0 bg-[rgba(0,0,0,0.78)] px-4 py-2 text-[14px] text-white',
-        )
+export const noticeToast = (model: Model, h: Html.H<Message>) => {
+  if (model.notice === '') {
+    return null
+  }
+  const look =
+    'animate-menu-in fixed bottom-24 left-1/2 z-110 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-tg-menu border-0 bg-[rgba(0,0,0,0.78)] text-[14px] text-white'
+  return undoable(model) === undefined
+    ? h.button
+        .key('notice')
+        .class(`${look} cursor-pointer px-4 py-2`)
         .attrs({ type: 'button', role: 'status' })
         .on('click', Message.DismissedNotice())
         .children(model.notice)
+    : h.div
+        .key('undo')
+        .class(`${look} flex items-center gap-1 py-1 pr-1 pl-4`)
+        .attr('role', 'status')
+        .children(
+          h.span.children(model.notice),
+          h.button
+            .class(
+              'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-1.5 text-[14px] font-semibold text-[#8ec5ff] hover:bg-white/10',
+            )
+            .attrs({ type: 'button' })
+            .on('click', Message.ClickedUndo())
+            .children(t('Undo')),
+        )
+}
+
+/**
+ * What went wrong, over everything, under the header so that it hides no
+ * name; it goes by itself, or with its cross. On a login page it stays.
+ */
+export const errorBanner = (
+  model: Model,
+  h: Html.H<Message>,
+  stays: boolean,
+) =>
+  model.error === ''
+    ? null
+    : h.div
+        .class(
+          `tg-error fixed left-1/2 z-110 flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-tg-menu bg-[#3a2428] py-1.5 text-sm text-[#ffb4b4] ${stays ? 'top-3 px-4' : 'top-[4.75rem] pr-1.5 pl-4'}`,
+        )
+        .children(
+          h.p
+            .attr('role', 'alert')
+            .class('m-0 py-0.5 [overflow-wrap:anywhere]')
+            .children(model.error),
+          stays
+            ? null
+            : h.button
+                .class(
+                  'flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-[#ffb4b4] hover:bg-white/10 [&_svg]:size-4',
+                )
+                .attrs({ type: 'button', 'aria-label': t('Dismiss') })
+                .on('click', Message.DismissedError())
+                .children(closeIcon(h)),
+        )
 
 /** The connection to Telegram while it is not ready, as its apps show it. */
 export const connectionStatus = (model: Model, h: Html.H<Message>) => {

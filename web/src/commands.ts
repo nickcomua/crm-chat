@@ -3,6 +3,7 @@ import * as Schema from 'effect/Schema'
 import { Command } from 'effect/ui'
 
 import { sendAnySticker } from './across'
+import { ChatChange } from './chatChange'
 import {
   ChatLine,
   ForwardInfo,
@@ -439,16 +440,7 @@ export const ChangeChat = Command.make(
     args: {
       accountId: Schema.String,
       chatId: Schema.String,
-      change: Schema.Literals([
-        'Pin',
-        'Unpin',
-        'Archive',
-        'Unarchive',
-        'Mute',
-        'Unmute',
-        'Read',
-        'Unread',
-      ]),
+      change: ChatChange,
       // The list the chat is in, for a pin.
       archived: Schema.Boolean,
     },
@@ -462,6 +454,10 @@ export const ChangeChat = Command.make(
         case 'Archive':
         case 'Unarchive':
           return setArchived(accountId, chatId, change === 'Archive')
+        case 'UnarchivePinned':
+          return setArchived(accountId, chatId, false).then(() =>
+            setPinned(accountId, chatId, true, false),
+          )
         case 'Mute':
         case 'Unmute':
           return setMuted(accountId, chatId, change === 'Mute')
@@ -472,7 +468,12 @@ export const ChangeChat = Command.make(
     }).pipe(
       Effect.match({
         onSuccess: () => Message.CompletedQuietly(),
-        onFailure: failure,
+        onFailure: error =>
+          Message.FailedChangeChat({
+            chatId,
+            change,
+            error: desktopFailure(error.cause),
+          }),
       }),
     ),
 )

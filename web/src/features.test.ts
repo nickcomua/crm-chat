@@ -2545,8 +2545,9 @@ test('messages this account sent show a spinner, a check, then two', () => {
       .toHaveCount(1)
       .expect(HtmlLocator.role('img', { name: 'Sent' }))
       .toHaveCount(1)
+      // In its bubble and in the chat's row.
       .expect(HtmlLocator.role('img', { name: 'Sending' }))
-      .toHaveCount(1)
+      .toHaveCount(2)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

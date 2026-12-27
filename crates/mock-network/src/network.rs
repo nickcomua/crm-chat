@@ -2265,7 +2265,10 @@ impl PinChats for MockNetwork {
 impl Archive for MockNetwork {
     async fn set_archived(&self, id: &str, chat_id: &str, archived: bool) -> Result<()> {
         let (key, _) = self.chat(id, chat_id)?;
-        self.write(|state| state.set_member(A, &key, |m, _| m.archived = archived))
+        self.write(|state| {
+            state.refuse("archive")?;
+            state.set_member(A, &key, |m, _| m.archived = archived)
+        })
     }
 }
 

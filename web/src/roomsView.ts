@@ -17,6 +17,7 @@ import {
   markFor,
   tintFor,
 } from './chatFace'
+import { canDeleteChat, deleteChatLabel } from './deleteChat'
 import {
   dropForumView,
   dropTopicView,
@@ -74,7 +75,8 @@ type Child = View.Input<Message>
 
 export const textButton =
   'cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
-export const danger = `${textButton} text-tg-danger`
+// Important: the stylesheet has `text-tg-primary` after it.
+export const danger = `${textButton} text-tg-danger!`
 export const fieldClass =
   'w-full min-w-0 rounded-tg-field border border-tg-border bg-transparent px-3 py-2 text-[15px] text-tg-text outline-none focus:border-tg-primary disabled:opacity-50'
 export const muted = 'm-0 text-[14px] text-tg-muted'
@@ -100,6 +102,59 @@ export const button = (
 export const field = (panel: RoomPanel, name: string) =>
   panel.fields[name] ?? ''
 
+/** The panel's field that says which asking button was pressed. */
+const ASKED = 'asked'
+
+/**
+ * A button for what cannot simply be taken back: it asks in its own place.
+ * Cancel stands where the button stood and keeps its focus, so that a double
+ * press does nothing.
+ */
+const askingButton = (
+  panel: RoomPanel,
+  label: string,
+  question: string,
+  message: Message,
+  h: H,
+  // Where the panel has several with one label: whose it is.
+  of = '',
+) => {
+  const own = `${label} ${of}`
+  const asks = field(panel, ASKED) === own
+  const press = (value: string) =>
+    Message.EditedRoomField({ name: ASKED, value })
+  const off = panel.status !== 'Loaded'
+  const one = (
+    key: string,
+    words: string,
+    pressed: Message,
+    style: string,
+    disabled: boolean,
+  ) =>
+    h.button
+      .key(key)
+      .class(style)
+      .attrs({ type: 'button' })
+      .disabled(disabled)
+      .on('click', pressed)
+      .children(words)
+  return h.div
+    .key(label)
+    .class('flex flex-wrap items-center gap-1')
+    .children(
+      asks
+        ? h.p
+            .key('question')
+            .class('m-0 w-full px-2 text-[14px]')
+            .attr('role', 'alert')
+            .children(question)
+        : null,
+      asks
+        ? one('first', t('Cancel'), press(''), textButton, false)
+        : one('first', label, press(own), danger, off),
+      asks ? one('sure', label, message, danger, off) : null,
+    )
+}
 /** A form's text field, named by its label. */
 export const text = (
   panel: RoomPanel,
@@ -464,12 +519,12 @@ const memberView = (
       .class('flex justify-between')
       .children(
         may(model, chatId, 'Ban') && member.role._tag !== 'Banned'
-          ? button(
+          ? askingButton(
+              panel,
               channel ? t('Remove from channel') : t('Remove from group'),
+              t('Remove {name}?', { name: member.user.name }),
               Message.PressedRoom(removed),
               h,
-              danger,
-              panel.status !== 'Loaded',
             )
           : h.span,
         roles.length === 1 ? null : submit(panel, t('Save'), h),
@@ -642,8 +697,10 @@ const linksView = (
                     ),
                 link.ended
                   ? null
-                  : button(
+                  : askingButton(
+                      panel,
                       many ? t('End##link') : t('Make another'),
+                      t('Nobody can join by this link any more. Go on?'),
                       Message.PressedRoom({
                         calls: [
                           {
@@ -654,8 +711,7 @@ const linksView = (
                         then: 'Again',
                       }),
                       h,
-                      danger,
-                      panel.status !== 'Loaded',
+                      link.link,
                     ),
               ),
             ),
@@ -1030,8 +1086,10 @@ const replyView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
     .children(
       panel.reply === undefined
         ? null
-        : button(
+        : askingButton(
+            panel,
             t('Delete quick reply'),
+            t('Delete this quick reply?'),
             Message.PressedRoom({
               calls: [
                 {
@@ -1042,8 +1100,6 @@ const replyView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
               then: 'Back',
             }),
             h,
-            danger,
-            panel.status !== 'Loaded',
           ),
       submit(panel, t('Save'), h),
     ),
@@ -1095,12 +1151,12 @@ const folderView = (
       .children(
         folder === undefined
           ? null
-          : button(
+          : askingButton(
+              panel,
               t('Delete folder'),
+              t('Delete this folder? Its chats stay.'),
               press('delete_folder', 'Back'),
               h,
-              danger,
-              busy,
             ),
         folder === undefined ||
           !foldersCan(model, panel.accountId, 'shareFolders')
@@ -1438,7 +1494,8 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
     ['dropForum', t(viewTitle.dropForum), run?.delete === true],
   ]
   const shown = rows.filter(([, , wanted]) => wanted)
-  return shown.length === 0
+  const leaves = chat.kind !== 'Saved' && canDeleteChat(model, chat)
+  return shown.length === 0 && !leaves
     ? null
     : h.div
         .key('rooms')
@@ -1454,6 +1511,17 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
               .on('click', Message.OpenedRoom({ view, chatId }))
               .children(label),
           ),
+          // As in the menus: a group is left where it is looked at.
+          leaves
+            ? h.button
+                .key('leave')
+                .class(
+                  'cursor-pointer border-0 bg-transparent px-4 py-2 text-left text-[15px] text-tg-danger hover:bg-tg-hover',
+                )
+                .attrs({ type: 'button' })
+                .on('click', Message.ClickedDeleteListed({ chatId }))
+                .children(deleteChatLabel(chat.kind))
+            : null,
         )
 }
 

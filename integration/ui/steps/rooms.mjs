@@ -61,6 +61,23 @@ export const menu = async (w, entry) => {
   await w.choose(entry)
 }
 
+/** Presses what asks first: Cancel leaves all as it was, a second press does it. */
+export const pressSure = async (place, button) => {
+  await press(place, button)
+  await place.getByRole('alert').waitFor({ timeout: DEFAULT })
+  await press(place, 'Cancel')
+  await place.getByRole('alert').waitFor({ state: 'detached', timeout: DEFAULT })
+  await press(place, button)
+  await place.getByRole('alert').waitFor({ timeout: DEFAULT })
+  await press(place, button)
+}
+
+/** Does what cannot be taken back, by a button that asks first; back from there. */
+export const removed = async (w, name, button) => {
+  await pressSure(panel(w, name), button)
+  await panel(w, name).waitFor({ state: 'detached', timeout: DEFAULT })
+}
+
 /** Saves the open form: it goes once the network took it. */
 export const saved = async (w, name, button = 'Save') => {
   await press(panel(w, name), button)
@@ -198,7 +215,7 @@ export const roomSteps = [
     'A removes B from the group {text}',
     async (w, a) => {
       await changeB(w, a.text(0))
-      await saved(w, 'Member', 'Remove from group')
+      await removed(w, 'Member', 'Remove from group')
     },
   ],
   ['B lets nobody add them to the group {text}', async (w, a) => w.world('shy', { chat: { group: a.text(0) }, user: 'b' })],
@@ -325,7 +342,7 @@ export const roomSteps = [
     async (w, a) => {
       const dialog = await openPanel(w, group(a.text(0)), 'Invite links')
       const many = await has(w, 'manyLinks')
-      await press(many ? dialog.getByRole('listitem', { name: 'Scenario', exact: true }) : theLink(dialog), many ? 'End' : 'Make another')
+      await pressSure(many ? dialog.getByRole('listitem', { name: 'Scenario', exact: true }) : theLink(dialog), many ? 'End' : 'Make another')
       await settled(w, 'Invite links')
       await leave(w)
     },
@@ -419,7 +436,7 @@ export const roomSteps = [
       await menu(w, 'Folders')
       await press(await settled(w, 'Folders'), `Change ${a.text(0)}`)
       await settled(w, 'Folder')
-      await saved(w, 'Folder', 'Delete folder')
+      await removed(w, 'Folder', 'Delete folder')
       await leave(w)
     },
   ],

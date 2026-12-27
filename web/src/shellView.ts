@@ -5,7 +5,7 @@ import { Html } from 'effect/ui/html'
 import { VirtualList } from 'effect/ui/kit'
 
 import { accountName, accountsWith } from './accountManager'
-import { accountTroubles, emptyListText } from './accountTrouble'
+import { accountTroubles, chatOffline, emptyListText } from './accountTrouble'
 import { activityLabel } from './activity'
 import { oneRowEach, rowFace, sameRow } from './addressBookState'
 import { mergedPeople, networkSwitch } from './addressBookView'
@@ -26,6 +26,7 @@ import {
   goesEncrypted,
 } from './carriage'
 import {
+  type StoredFace,
   durationLabel,
   faceFor,
   facesById,
@@ -33,10 +34,12 @@ import {
   shownText,
 } from './chatFace'
 import { timerLabel } from './dates'
+import { canDeleteChat, deleteChatLabel } from './deleteChat'
 import { deletedMenuItem } from './deletedView'
 import { shownAccounts } from './duplicates'
 import { EmojiField } from './emojiField'
 import { formattingBar } from './formatting'
+import { foundIn } from './foundText'
 import type { Chat } from './generated/core'
 import { type SwipeEvent, SwipeGestures } from './gestures'
 import { ghostWhy, ghostWith } from './ghost'
@@ -407,6 +410,19 @@ const allChats = (model: Model): ReadonlyArray<Chat> =>
 const isArchived = (model: Pick<Model, 'faces'>, chatId: string): boolean =>
   faceFor(model.faces, chatId).archived === true
 
+/** Saved Messages with nothing in them: known since a list of chats to
+ *  forward to asked for them, and a row with no words here. */
+const isUnusedSaved = (model: Pick<Model, 'faces'>, chat: Chat): boolean => {
+  const face = faceFor(model.faces, chat.id)
+  return (
+    chat.kind === 'Saved' &&
+    face.time === '' &&
+    face.preview === '' &&
+    (face.draft ?? '') === '' &&
+    face.pinned !== true
+  )
+}
+
 export const shownChats = remembered(
   [
     'accounts',
@@ -432,7 +448,8 @@ export const shownChats = remembered(
         ...Array.filter(listedChats(model), chat =>
           // In no list of Telegram's (order 0: left, or a channel only looked
           // at from its link): no row, though it may be open.
-          faceFor(model.faces, chat.id).order === '0'
+          faceFor(model.faces, chat.id).order === '0' ||
+          (needle === '' && isUnusedSaved(model, chat))
             ? false
             : needle === ''
               ? model.archiveOpen
@@ -456,6 +473,42 @@ export const openChat = (model: Model): Option.Option<Chat> =>
   Option.flatMap(model.maybeOpenChatId, id =>
     openChatOf(model, allChats(model), id),
   )
+
+/** A found message's text with the words looked for marked. */
+const foundLine = (text: string, query: string, h: Html.H<Message>) => {
+  const [before, match, after] = foundIn(text, query)
+  return match === ''
+    ? emojiText(before, h)
+    : [
+        ...emojiText(before, h),
+        h.mark
+          .class('bg-transparent font-medium text-tg-primary')
+          .children(match),
+        ...emojiText(after, h),
+      ]
+}
+
+/**
+ * What waits or was refused in a chat, seen from the list: a message that
+ * did not go must not look sent there.
+ */
+const unsent = (face: Pick<StoredFace, 'lines'>, h: Html.H<Message>) => {
+  return face.lines.some(line => line.failed !== undefined)
+    ? h.span
+        .class(
+          'flex size-5 shrink-0 items-center justify-center rounded-tg-badge bg-tg-danger text-[12px] font-bold text-tg-danger-text',
+        )
+        .attrs({ role: 'img', 'aria-label': t('Not sent') })
+        .children('!')
+    : face.lines.at(-1)?.sending === true
+      ? h.span
+          .class(
+            // The message's own mark; it does not turn here.
+            'size-[11px] shrink-0 rounded-full border-[1.5px] border-current border-t-transparent text-tg-muted group-[.chat-row-selected]/row:text-tg-selected-text',
+          )
+          .attrs({ role: 'img', 'aria-label': t('Sending') })
+      : undefined
+}
 
 const receipt = (
   unread: number,
@@ -506,14 +559,6 @@ const receipt = (
   return null
 }
 
-/**
- * Whether the open chat's menu has Delete chat (Leave group, Leave
- * channel): where the network deletes chats, or makes and leaves groups.
- */
-export const canDeleteChat = (model: Model, chat: Chat): boolean =>
-  canInChat(model, chat.id, 'deleteChat') ||
-  (chat.kind === 'Group' && canInChat(model, chat.id, 'groupAdmin'))
-
 /** Whether the open chat's menu has anything in it: some networks have none
  *  of what it lists. */
 const hasChatMenu = (model: Model, chat: Chat): boolean =>
@@ -524,14 +569,6 @@ const hasChatMenu = (model: Model, chat: Chat): boolean =>
   canReportSpam(model, chat) ||
   canDeleteChat(model, chat)
 
-/** What the open chat's menu calls Delete chat for each kind, as Telegram. */
-const deleteChatLabel = (kind: Chat['kind']): string =>
-  kind === 'Group'
-    ? t('Leave group')
-    : kind === 'Channel'
-      ? t('Leave channel')
-      : t('Delete chat')
-
 const menuLabel = (
   icon: View.Input<Message>,
   label: string,
@@ -539,7 +576,9 @@ const menuLabel = (
   danger = false,
 ) => [
   h.span
-    .class(`flex shrink-0 ${danger ? 'text-tg-danger' : 'text-tg-muted'}`)
+    .class(
+      `flex w-5 shrink-0 justify-center ${danger ? 'text-tg-danger' : 'text-tg-muted'}`,
+    )
     .children(icon),
   h.span.children(label),
 ]
@@ -1001,13 +1040,14 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
                   `size-5 shrink-0 rounded-tg-badge ${face.muted === true ? 'bg-tg-badge-muted' : 'bg-tg-primary'} group-[.chat-row-selected]/row:bg-tg-selected-badge`,
                 )
                 .attrs({ role: 'img', 'aria-label': t('Marked unread') })
-            : receipt(
-                unread,
-                face.unreadAtLeast,
-                face.receipt,
-                face.muted === true,
-                h,
-              ),
+            : ((unread > 0 ? undefined : unsent(face, h)) ??
+                receipt(
+                  unread,
+                  face.unreadAtLeast,
+                  face.receipt,
+                  face.muted === true,
+                  h,
+                )),
           face.unread === 0 && face.pinned === true
             ? h.span
                 .class(`${rowMetaClass} flex shrink-0`)
@@ -1206,7 +1246,7 @@ const searchResults = (
                                 chat?.kind === 'Dialog'
                               ? ''
                               : `${found.line.sender.name}: `,
-                          ...emojiText(previewText(found.line), h),
+                          ...foundLine(previewText(found.line), model.query, h),
                         ),
                     ),
                 )
@@ -1898,52 +1938,59 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                               // "typing…" while someone is, as in Telegram.
                                               doingIn(model, chat) !== ''
                                                 ? doingIn(model, chat)
-                                                : muted
-                                                  ? t('muted')
-                                                  : carriageStatus(
-                                                        face.carriage,
-                                                      ) !== ''
-                                                    ? goesEncrypted(face)
-                                                      ? h.span
-                                                          .class(
-                                                            'tg-encrypted inline-flex items-center gap-1',
-                                                          )
-                                                          .children(
-                                                            lockIcon(h),
-                                                            besideCount(
-                                                              t(
-                                                                '{way}, end-to-end encrypted now',
-                                                                {
-                                                                  way: carriageStatus(
-                                                                    face.carriage,
-                                                                  ),
-                                                                },
+                                                : chatOffline(
+                                                      model,
+                                                      chat.id,
+                                                    ) !== ''
+                                                  ? chatOffline(model, chat.id)
+                                                  : muted
+                                                    ? t('muted')
+                                                    : carriageStatus(
+                                                          face.carriage,
+                                                        ) !== ''
+                                                      ? goesEncrypted(face)
+                                                        ? h.span
+                                                            .class(
+                                                              'tg-encrypted inline-flex items-center gap-1',
+                                                            )
+                                                            .children(
+                                                              lockIcon(h),
+                                                              besideCount(
+                                                                t(
+                                                                  '{way}, end-to-end encrypted now',
+                                                                  {
+                                                                    way: carriageStatus(
+                                                                      face.carriage,
+                                                                    ),
+                                                                  },
+                                                                ),
                                                               ),
+                                                            )
+                                                        : besideCount(
+                                                            carriageStatus(
+                                                              face.carriage,
                                                             ),
                                                           )
-                                                      : besideCount(
-                                                          carriageStatus(
-                                                            face.carriage,
+                                                      : chat.kind === 'Dialog'
+                                                        ? personStatus(
+                                                            model,
+                                                            chat.id,
+                                                          )
+                                                        : // A topic's forum, or how many comments.
+                                                          threadStatus(
+                                                            model,
+                                                            allChats(model),
+                                                            chat.id,
+                                                          ) ||
+                                                          headcount(
+                                                            model,
+                                                            chat.id,
+                                                          ) ||
+                                                          t(
+                                                            kindStatus[
+                                                              chat.kind
+                                                            ],
                                                           ),
-                                                        )
-                                                    : chat.kind === 'Dialog'
-                                                      ? personStatus(
-                                                          model,
-                                                          chat.id,
-                                                        )
-                                                      : // A topic's forum, or how many comments.
-                                                        threadStatus(
-                                                          model,
-                                                          allChats(model),
-                                                          chat.id,
-                                                        ) ||
-                                                        headcount(
-                                                          model,
-                                                          chat.id,
-                                                        ) ||
-                                                        t(
-                                                          kindStatus[chat.kind],
-                                                        ),
                                             ),
                                     ),
                                   ),

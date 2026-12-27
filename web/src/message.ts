@@ -13,6 +13,7 @@ import { autoLoadMessages } from './autoLoadSchema'
 import { backupMessages } from './backupSchema'
 import { cameraMessages } from './camera'
 import { carriageMessages } from './carriageSchema'
+import { ChatChange } from './chatChange'
 import {
   ChatLine,
   CustomEmoji,
@@ -312,6 +313,14 @@ export const Message = UiSchema.TaggedEnum({
   ClosedDeleteChatDialog: {},
   DeletedChat: { accountId: Schema.String, chatId: Schema.String },
   FailedDeleteChat: { error: Schema.String },
+  // The same from a row's menu, for a chat that need not be open.
+  ClickedDeleteListed: { chatId: Schema.String },
+  // The network refused a change of a chat's row: it is taken back.
+  FailedChangeChat: {
+    chatId: Schema.String,
+    change: ChatChange,
+    error: Schema.String,
+  },
   // The menu's Log out, for the account shown: the dialog and the result.
   ClickedLogOut: { accountId: Schema.String },
   ConfirmedLogOut: {},
@@ -733,6 +742,8 @@ export const Message = UiSchema.TaggedEnum({
   // The device's network changed (Wi-Fi to mobile data, say).
   ChangedNetwork: {},
   DismissedNotice: {},
+  ClickedUndo: {},
+  DismissedError: {},
   // The line of an account that is not connected (accountTrouble.ts).
   ClickedActionPage: { accountId: Schema.String },
   ClickedTryAgain: { accountId: Schema.String },

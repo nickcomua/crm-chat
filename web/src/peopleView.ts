@@ -32,6 +32,10 @@ const dialogClass =
   'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel'
 const primaryButton =
   'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+// Whole, not `primaryButton` with a second colour: the stylesheet's order would
+// pick which of the two is seen.
+const dangerButton =
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-danger hover:bg-tg-hover disabled:opacity-50'
 const smallButton =
   'cursor-pointer rounded-tg-pill border border-tg-border bg-transparent px-3 py-1 text-[13px] font-medium text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 const sectionTitle = 'px-4 pt-3 pb-1 text-[14px] font-semibold text-tg-muted'
@@ -326,7 +330,7 @@ export const personQuestion = (model: Model, h: Html.H<Message>) =>
                   .on('click', Message.ClosedPersonQuestion())
                   .children(t('Cancel')),
                 h.button
-                  .class(`${primaryButton} text-tg-danger`)
+                  .class(dangerButton)
                   .attrs({ type: 'button' })
                   .on(
                     'click',
@@ -383,7 +387,7 @@ export const deleteRequestDialog = (model: Model, h: Html.H<Message>) => {
               .on('click', Message.ClosedDeleteRequest())
               .children(t('Cancel')),
             h.button
-              .class(`${primaryButton} text-tg-danger`)
+              .class(dangerButton)
               .attrs({ type: 'button' })
               .on('click', Message.ClickedDeleteRequest({ chatId }))
               .children(t('Delete')),

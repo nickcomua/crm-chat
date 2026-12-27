@@ -77,6 +77,15 @@ export type RoomSteps = {
   ) => Step
   /** One change to a chat of the list, shown at once. */
   readonly change: (step: Step, chatId: string, change: ChosenChange) => Step
+  /** Says what went to the Archive, or came out, with Undo. */
+  readonly toldArchived: (
+    step: Step,
+    before: Model,
+    chatIds: ReadonlyArray<string>,
+    archived: boolean,
+  ) => Step
+  /** Asks for the group's members again, for its profile. */
+  readonly loadMembers: (step: Step, chatId: string) => Step
   /** Puts a text on the clipboard. */
   readonly copy: (step: Step, text: string) => Step
   /** A chat that is no more leaves the list. */
@@ -1488,8 +1497,15 @@ export const roomUpdates = (steps: RoomSteps) => ({
           ? done
           : done.run(LoadTopic.make({ accountId, chatId, topicId }))
       }
-      case 'Back':
-        return back(settled)
+      case 'Back': {
+        const view = Option.getOrUndefined($.model.rooms.panel)?.view
+        const done = back(settled)
+        // The profile behind the dialog lists and counts them too.
+        return (view === 'member' || view === 'add') &&
+          Option.exists($.model.people.members, at => at.chatId === chatId)
+          ? steps.loadMembers(refreshed(done, chatId), chatId)
+          : done
+      }
       case 'Again':
         return again(settled)
       case 'Gone':
@@ -1612,13 +1628,16 @@ export const roomUpdates = (steps: RoomSteps) => ({
     $: Step,
     { change }: Of<'ClickedChosenChange'>,
   ): Step => {
-    const chosen = Option.getOrElse($.model.rooms.chosen, () => [])
-    return chosen
-      .filter(chatId => canInChat($.model, chatId, CHOSEN_NEEDS[change]))
-      .reduce(
-        (step, chatId) => steps.change(step, chatId, change),
-        evolveRooms($, () => ({ chosen: Option.none() })),
-      )
+    const chosen = Option.getOrElse($.model.rooms.chosen, () => []).filter(
+      chatId => canInChat($.model, chatId, CHOSEN_NEEDS[change]),
+    )
+    const changed = chosen.reduce(
+      (step, chatId) => steps.change(step, chatId, change),
+      evolveRooms($, () => ({ chosen: Option.none() })),
+    )
+    return change === 'Archive' || change === 'Unarchive'
+      ? steps.toldArchived(changed, $.model, chosen, change === 'Archive')
+      : changed
   },
   // Every chat with something unread that is in the list now, not the
   // Archive's: as if each were marked by hand.

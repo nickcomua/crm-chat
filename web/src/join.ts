@@ -712,7 +712,7 @@ export const requestsList = (model: Model, h: Html.H<Message>) =>
                     )
                     .children(t('Accept')),
                   h.button
-                    .class(`${primaryButton} text-tg-danger`)
+                    .class(dangerButton)
                     .attrs({ type: 'button' })
                     .on(
                       'click',
@@ -740,6 +740,10 @@ const dialogClass =
   'animate-menu-in w-full max-w-[24rem] rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel'
 const primaryButton =
   'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+// Whole, not `primaryButton` with a second colour: the stylesheet's order would
+// pick which of the two is seen.
+const dangerButton =
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-danger hover:bg-tg-hover disabled:opacity-50'
 
 /** "12 subscribers", "1 member". */
 export const memberCount = (members: number, channel: boolean): string =>
