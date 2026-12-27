@@ -763,6 +763,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | New link | Нове посилання |
 | End *(link)* | Скасувати посилання |
 | Make another | Створити інше |
+| Nobody can join by this link any more. Go on? | За цим посиланням більше ніхто не зможе приєднатися. Продовжити? |
 | How many may come | Скільки людей може прийти |
 | Any number | Скільки завгодно |
 | Make link | Створити посилання |
@@ -795,12 +796,14 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Shortcut, one word | Скорочення, одне слово |
 | Text *(of a quick reply)* | Текст |
 | Delete quick reply | Видалити швидку відповідь |
+| Delete this quick reply? | Видалити цю швидку відповідь? |
 | Folder name | Назва папки |
 | Kinds of chat | Види чатів |
 | Always in it | Завжди в папці |
 | Chats in it | Чати в папці |
 | Chats in the folder | Чати в цій папці |
 | Delete folder | Видалити папку |
+| Delete this folder? Its chats stay. | Видалити цю папку? Її чати залишаться. |
 | Share folder | Поділитися папкою |
 | Channel name | Назва каналу |
 | Topic name | Назва теми |
@@ -1195,9 +1198,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | It is deleted for you only. | Його буде видалено лише для вас. |
 | Also delete for {chat} | Видалити також для співрозмовника: {chat} |
 | Delete for everyone | Видалити для всіх |
-| Leave group | Вийти з групи |
-| Leave channel | Вийти з каналу |
-| Delete chat | Видалити чат |
 | Are you sure you want to leave {title}? | Справді вийти з «{title}»? |
 | Are you sure you want to delete all messages in Saved Messages? | Справді видалити всі повідомлення у «Збережених повідомленнях»? |
 | Are you sure you want to delete the chat with {title}? | Справді видалити чат «{title}»? |
@@ -1256,6 +1256,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Going to the first message | Перехід до першого повідомлення |
 | Messages loaded | Завантажені повідомлення |
 | Telegram asked to wait {wait} s before more. | Telegram просить зачекати {wait} с, перш ніж продовжити. |
+| Dismiss | Прибрати |
 | Connection | З’єднання |
 | Edit message | Редагування повідомлення |
 | Reply to yourself | Відповідь собі |
@@ -1353,7 +1354,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | There is nothing to translate here. | Тут нічого перекладати. |
 | Custom emoji | Власний емодзі |
 | {what} (not shown in this app yet) | {what} (ця програма ще не показує такого) |
-| Not sent | Не надіслано |
 | Not sent: {reason}. | Не надіслано: {reason}. |
 | Retry sending | Надіслати ще раз |
 | Delete unsent message | Видалити ненадіслане повідомлення |
@@ -2355,6 +2355,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | English | Ukrainian |
 | --- | --- |
 | Personal | Особисті |
+| Not sent | Не надіслано |
 | Read | Прочитано |
 | Delivered | Доставлено |
 | Recording voice message | Запис голосового повідомлення |
@@ -2713,6 +2714,14 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Slow mode is on: one message at a time | Увімкнено повільний режим: по одному повідомленню |
 | Slow mode: the next message can go in {time} | Повільний режим: наступне повідомлення можна надіслати через {time} |
 
+## deleteChat
+
+| English | Ukrainian |
+| --- | --- |
+| Leave group | Вийти з групи |
+| Leave channel | Вийти з каналу |
+| Delete chat | Видалити чат |
+
 ## emoji
 
 | English | Ukrainian |
@@ -2817,6 +2826,15 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Yes! | Так! |
 | With cake. | З тортом. |
 | Style | Стиль |
+
+## undo
+
+| English | Ukrainian |
+| --- | --- |
+| Chat archived | Чат перенесено до архіву |
+| {count} chats archived | {count} чат перенесено до архіву / {count} чати перенесено до архіву / {count} чатів перенесено до архіву / {count} чату перенесено до архіву |
+| Chat taken out of the Archive | Чат повернуто з архіву |
+| {count} chats taken out of the Archive | {count} чат повернуто з архіву / {count} чати повернуто з архіву / {count} чатів повернуто з архіву / {count} чату повернуто з архіву |
 
 ## who
 

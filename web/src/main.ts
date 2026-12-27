@@ -80,6 +80,7 @@ import * as Camera from './cameraView'
 import * as Cards from './cardsView'
 import * as Carriage from './carriage'
 import { CarrierStates } from './carriageSchema'
+import type { ChatChange } from './chatChange'
 import * as ChatKeys from './chatKey'
 import { ChatKeyPanel } from './chatKeySchema'
 import * as Clone from './cloneLogin'
@@ -297,6 +298,7 @@ import { inAndroidApp, telegramApp } from './telegramApp'
 import { topicModel } from './topicSchema'
 import * as Topics from './topics'
 import { activityHandlers, activitySubscriptions } from './typing'
+import { Undoable, toldArchived, undoable } from './undo'
 import {
   UnreadMark,
   isPast,
@@ -817,6 +819,8 @@ export const Model = Schema.Struct({
   backfill: Schema.Record(Schema.String, BackfillStatus),
   // A short note at the top ("Saved to Downloads"); '' for none.
   notice: Schema.String,
+  // What that note's Undo takes back (undo.ts).
+  undo: Schema.Option(Undoable),
   // The page is on screen, for online status.
   visible: Schema.Boolean,
   // Since when the page has been hidden (ms since the epoch).
@@ -4382,15 +4386,7 @@ const backToList = (
 const changeChat = (
   $: Component.Step<Model, Message, never>,
   chatId: string,
-  change:
-    | 'Pin'
-    | 'Unpin'
-    | 'Archive'
-    | 'Unarchive'
-    | 'Mute'
-    | 'Unmute'
-    | 'Read'
-    | 'Unread',
+  change: ChatChange,
   f: (face: StoredFace) => StoredFace,
 ): Component.Step<Model, Message, never> => {
   const { model } = $
@@ -4423,6 +4419,27 @@ const changeChat = (
       )
 }
 
+/** A row as before `change`, which the network refused. */
+const takenBack = (change: ChatChange): Partial<StoredFace> => {
+  switch (change) {
+    case 'Pin':
+    case 'Unpin':
+      return { pinned: change === 'Unpin' }
+    case 'Archive':
+    case 'Unarchive':
+    case 'UnarchivePinned':
+      return { archived: change !== 'Archive' }
+    case 'Mute':
+    case 'Unmute':
+      return { muted: change === 'Unmute' }
+    case 'Unread':
+      return { markedUnread: false }
+    // How many were unread comes with the network's next word.
+    case 'Read':
+      return {}
+  }
+}
+
 /** Pin, archive, mute or read, for a chat of the list: as its menu does. */
 const changeListed = (
   $: Component.Step<Model, Message, never>,
@@ -4438,10 +4455,11 @@ const changeListed = (
       }))
     case 'Archive':
     case 'Unarchive':
+    case 'UnarchivePinned':
       return changeChat($, chatId, change, face => ({
         ...face,
         archived: change === 'Archive',
-        pinned: false,
+        pinned: change === 'UnarchivePinned',
       }))
     case 'Mute':
     case 'Unmute':
@@ -4958,6 +4976,8 @@ export const update = AppDef.update({
   ...Rooms.roomUpdates({
     openChat: openForwardTarget,
     change: changeListed,
+    toldArchived,
+    loadMembers: People.loadMembers,
     copy: ($, text) => $.run(Commands.CopyText.make({ text })),
     gone: ($, chatId) => {
       const accountId = accountOfChat($.model.accounts, chatId)?.id
@@ -6293,6 +6313,34 @@ export const update = AppDef.update({
       headerMenuOpen: false,
       autoDeleteOpen: false,
     }),
+  ClickedDeleteListed: ($, { chatId }) =>
+    $.evolve({
+      deletingChat: Option.some({ chatId, revoke: false }),
+      chatMenu: Option.none(),
+    }),
+  // It was shown done at once.
+  FailedChangeChat: ($, { chatId, change, error }) => {
+    const { undo } = $.model
+    const undone = Option.exists(undo, one => one.chatIds.includes(chatId))
+    return $.evolve({
+      error,
+      ...(undone ? { notice: '', undo: Option.none() } : {}),
+      faces: faces =>
+        faces.map(face =>
+          face.id === chatId
+            ? {
+                ...face,
+                ...takenBack(change),
+                // The Archive had unpinned it.
+                ...(change === 'Archive' &&
+                Option.exists(undo, one => one.pinned.includes(chatId))
+                  ? { pinned: true }
+                  : {}),
+              }
+            : face,
+        ),
+    })
+  },
   ToggledDeleteChatForAll: $ =>
     $.evolve({
       deletingChat: deleting =>
@@ -6309,6 +6357,8 @@ export const update = AppDef.update({
       return $
     }
     const { chatId, revoke } = model.deletingChat.value
+    // A row's menu asks for a chat of any account.
+    const accountId = accountIdOf(model, chatId)
     const next = $.evolve({ deletingChat: Option.none() })
     const kind = model.accounts
       .flatMap(account => account.chats)
@@ -6320,16 +6370,16 @@ export const update = AppDef.update({
       !revoke &&
       !canInChat(model, chatId, 'deleteChat') &&
       canInChat(model, chatId, 'groupAdmin')
-    return model.fixturePreview || model.selectedAccountId === ''
-      ? removeChat(next, model.selectedAccountId, chatId)
+    return model.fixturePreview || accountId === ''
+      ? removeChat(next, accountId, chatId)
       : next.run(
           leave
             ? People.LeaveGroup.make({
-                accountId: model.selectedAccountId,
+                accountId,
                 chatId,
               })
             : Commands.DeleteChat.make({
-                accountId: model.selectedAccountId,
+                accountId,
                 chatId,
                 revoke,
               }),
@@ -7352,7 +7402,30 @@ export const update = AppDef.update({
   ClickedPinChat: ($, { chatId, pinned }) =>
     changeListed($, chatId, pinned ? 'Pin' : 'Unpin'),
   ClickedArchiveChat: ($, { chatId, archived }) =>
-    changeListed($, chatId, archived ? 'Archive' : 'Unarchive'),
+    toldArchived(
+      changeListed($, chatId, archived ? 'Archive' : 'Unarchive'),
+      $.model,
+      [chatId],
+      archived,
+    ),
+  ClickedUndo: $ => {
+    const undo = undoable($.model)
+    return undo === undefined
+      ? $
+      : undo.chatIds.reduce(
+          (step, chatId) =>
+            changeListed(
+              step,
+              chatId,
+              !undo.archived
+                ? 'Archive'
+                : undo.pinned.includes(chatId)
+                  ? 'UnarchivePinned'
+                  : 'Unarchive',
+            ),
+          $.evolve({ notice: '', undo: Option.none() }),
+        )
+  },
   ClickedMuteChat: ($, { chatId, muted }) =>
     changeListed($, chatId, muted ? 'Mute' : 'Unmute'),
   ClickedMarkRead: ($, { chatId, read }) =>
@@ -7490,8 +7563,9 @@ export const update = AppDef.update({
   ClickedFoundMessage: ($, { chatId, messageId }) =>
     jumpTo(
       openChatStep(
+        // What was searched for stays in the list: the next one found is
+        // one press away, and on a phone Back leads to it.
         $.evolve({
-          query: '',
           profile: Option.none(),
           who: noWho,
           viewer: Option.none(),
@@ -7983,7 +8057,8 @@ export const update = AppDef.update({
     return online && !model.browserOnline ? next.run(...reconnect(model)) : next
   },
   ChangedNetwork: $ => $.evolve({}).run(...reconnect($.model)),
-  DismissedNotice: $ => $.evolve({ notice: '' }),
+  DismissedNotice: $ => $.evolve({ notice: '', undo: Option.none() }),
+  DismissedError: $ => $.evolve({ error: '' }),
   ClickedActionPage: ($, { accountId }) => {
     const url = $.model.actionPages[accountId]
     return url === undefined ? $ : $.run(Commands.OpenLink.make({ url }))
@@ -8237,6 +8312,7 @@ export const initialModel: Model = {
   firstLoad: Option.none(),
   backfill: {},
   notice: '',
+  undo: Option.none(),
   visible: true,
   browserOnline: true,
   hiddenSince: Option.none(),
@@ -8592,14 +8668,7 @@ const appView = (h: Html.H<Message>, model: Model) =>
     .attrs({ style: lookStyle(model), 'data-style': styleNow(model) })
     .children(
       !model.starting && showLogin(model) ? themeToggle(model, h) : null,
-      model.error === ''
-        ? null
-        : h.p
-            .attr('role', 'alert')
-            .class(
-              'absolute left-1/2 top-3 z-50 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-tg-menu bg-[#3a2428] px-4 py-2 text-center text-sm text-[#ffb4b4]',
-            )
-            .children(model.error),
+      Overlays.errorBanner(model, h, model.starting || showLogin(model)),
       model.starting
         ? loadingShell(h)
         : showLogin(model)
@@ -8902,8 +8971,11 @@ const onlineSubscriptions = (model: Model) =>
         )
       })
 
-// A notice shows this long.
+// A notice shows this long, one that can be undone longer, an error until
+// it could be read.
 const NOTICE_FOR = '2500 millis'
+const UNDO_FOR = '6 seconds'
+const ERROR_FOR = '10 seconds'
 
 /**
  * "Download all chats in the background": while the setting is on, each
@@ -8959,7 +9031,21 @@ const noticeSubscription = (model: Model) =>
     : [
         Subscription.make('notice', model.notice, () =>
           Stream.fromEffect(
-            Effect.sleep(NOTICE_FOR).pipe(Effect.as(Message.DismissedNotice())),
+            Effect.sleep(
+              undoable(model) === undefined ? NOTICE_FOR : UNDO_FOR,
+            ).pipe(Effect.as(Message.DismissedNotice())),
+          ),
+        ),
+      ]
+
+// A login's error stays: it says why the page is as it is.
+const errorSubscription = (model: Model) =>
+  model.error === '' || model.starting || showLogin(model)
+    ? []
+    : [
+        Subscription.make('error', model.error, () =>
+          Stream.fromEffect(
+            Effect.sleep(ERROR_FOR).pipe(Effect.as(Message.DismissedError())),
           ),
         ),
       ]
@@ -8983,6 +9069,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...linkCardSubscriptions(model),
     ...SenderSearch.memberSearchSubscriptions(model),
     ...noticeSubscription(model),
+    ...errorSubscription(model),
     // Files pasted or dropped into the open chat (filesIn.ts); a dialog over
     // it takes none.
     ...(Option.isSome(model.maybeOpenChatId) &&

@@ -1364,7 +1364,7 @@ export const stopPollDialog = (model: Model, h: Html.H<Message>) =>
                   .on('click', Message.ClosedStopPoll())
                   .children(t('Cancel')),
                 h.button
-                  .class(`${textButton} text-tg-danger`)
+                  .class(`${textButton} text-tg-danger!`)
                   .attrs({ type: 'button' })
                   .on('click', Message.ConfirmedStopPoll())
                   .children(t('Stop')),

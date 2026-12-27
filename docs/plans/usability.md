@@ -104,3 +104,63 @@ Not there: a ring shows what was known when the app started, or since their
 profile was opened. A story put up later shows after the next start, as it did
 in the bar. A press on a ring whose stories have ended says so, and the ring
 goes.
+
+## 3. Faults found on a walk through the app
+
+Walked on the mock as a user would, 2026-12-27: Telegram at both widths most
+of all; WhatsApp, Instagram and Google Messages on a phone's width; Discord by
+its scenarios only. First by how often one meets it and how bad it is.
+
+### Mended
+
+| Steps | What happened | Now |
+|---|---|---|
+| Anything fails, then go on | a red line lay over the open chat's name, for ever and in every chat | under the header, over dialogs, with a cross; gone after ten seconds. On a login page it stays |
+| Search, open a message found, look at the next one | the search was gone, and had to be typed again | the results stay until Escape, Back or the cross |
+| Archive a chat (by its menu, a swipe or several at once) | it vanished without a word | "Chat archived", with Undo for six seconds, which gives its pin back too |
+| Pin, archive or mute, and the network says no | an error, yet the row stayed as if done | the row goes back to what it was |
+| A message waits for the network, or was refused; look at the list | a tick, as if it had been sent | a ring while it waits, a red "!" where one was refused |
+| Lose the network with a chat open on a phone | nothing said so | the header says "Waiting for network…" where "online" was |
+| Look at what a search found | the words were not marked, and often stood past the line's end | marked, and brought into the line |
+| Remove a member, end an invite link, delete a folder or a quick reply | done at the first press | asks in the button's place; Cancel stands where the button stood, so a double press does nothing |
+| Delete or Leave, in most dialogs and menus | blue or black like Cancel: a second colour lost to the first in the stylesheet | red everywhere |
+| Leave a group or delete a chat | only in the open chat's own menu | in its row's menu and its profile too, and it asks |
+| Remove a member with the group's profile open | the profile went on listing and counting them | asked for again |
+| Forward something, cancel | an empty "Saved Messages" stayed in the list | shown once there is something in it |
+| Open a row's menu | names of its entries did not stand in line | they do |
+| "B pinned a message" | read "Bpinned a message" | has its space |
+
+While results are shown, Up in an empty message field does not edit the last
+message: there it goes through the results.
+
+### Looked at and found right
+
+An empty or wrong number, code or password at login says so and keeps what
+was typed; every login leads back to the networks' list. A draft outlives a
+cancelled photo, another chat and the list. Without a network the list says
+"Waiting for network…", and what is sent waits and goes once.
+
+### Left, the worst first
+
+1. A forum's list of topics has only "New topic" in its header. Mute, search
+   and the rest are in its row's menu and its profile.
+2. An empty chat's row says "group" where its last message would be.
+3. The buttons that scroll down stand far from a wide window's thread.
+4. Rings show stories known at the app's start (section 2).
+5. On a phone's chat list the red line lies over the folders for its ten
+   seconds, or until its cross.
+6. The first message of an empty chat is now and then drawn 32 pixels too low
+   for a moment. It was so before this work.
+
+### For the owner to choose
+
+- **"Mute" and "Notifications…"** are two entries for one thing in every
+  menu. Suggestion: "Mute" alone, with "For an hour", "Until…" and "Sounds"
+  behind it.
+- **"Ghost mode here" and "With them: As in Settings"** look alike and read
+  as a riddle. Suggestion: one entry, "Ghost mode", that offers "As in
+  Settings", "On with B", "Off with B", "Only in this chat".
+- **"Also delete for B"** is ticked when a message is deleted and not when a
+  chat is. Suggestion: remember the last choice for messages, never for chats.
+- **Contacts** holds the device's address book, and says "None yet" on a
+  computer although the networks know people. Suggestion: list these there.

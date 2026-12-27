@@ -187,7 +187,7 @@ export const deletedPanel = (model: Model, h: Html.H<Message>) => {
                       .on('click', Message.CancelledClearDeleted())
                       .children(t('Cancel')),
                     h.button
-                      .class(`${textButton} text-tg-danger`)
+                      .class(`${textButton} text-tg-danger!`)
                       .attrs({ type: 'button' })
                       .on('click', Message.ConfirmedClearDeleted())
                       .children(t('Clear')),
@@ -198,7 +198,7 @@ export const deletedPanel = (model: Model, h: Html.H<Message>) => {
               .class('flex justify-end gap-1 px-2 py-2')
               .children(
                 h.button
-                  .class(`${textButton} text-tg-danger`)
+                  .class(`${textButton} text-tg-danger!`)
                   .attrs({ type: 'button' })
                   .disabled(shown.length === 0 || clearing)
                   .on('click', Message.ClickedClearDeleted())

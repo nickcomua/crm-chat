@@ -482,7 +482,7 @@ const buttons = (
       .on('click', Message.ClosedLibraryPanel())
       .children(t('Cancel')),
     h.button
-      .class(`${textButton} ${look === 'danger' ? 'text-tg-danger' : ''}`)
+      .class(`${textButton} ${look === 'danger' ? 'text-tg-danger!' : ''}`)
       .attrs({ type: 'button' })
       .on('click', message)
       .children(done),

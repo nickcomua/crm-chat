@@ -508,7 +508,7 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
             if ![
                 "edit", "delete", "pin", "react", "bio", "speech", "device", "details", "privacy",
                 "password", "email", "proxy", "storage", "button", "task", "media", "search",
-                "report_spam",
+                "report_spam", "archive",
             ]
             .contains(&what.as_str()) {
                 return Err(Error::new(format!("Cannot refuse {what:?}")));
