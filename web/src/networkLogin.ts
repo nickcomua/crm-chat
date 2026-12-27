@@ -30,11 +30,11 @@ const titleClass = 'text-center text-[1.6rem] font-semibold tracking-[-0.02em]'
 const noteClass = 'text-tg-muted text-center text-[15px] leading-6'
 
 const markClass =
-  'flex shrink-0 items-center justify-center rounded-full bg-tg-primary text-tg-primary-text'
+  'flex shrink-0 items-center justify-center rounded-tg-avatar bg-tg-primary text-tg-primary-text'
 
 // As Telegram's QR steps (loginView.ts): numbered circles.
 const stepClass =
-  'flex gap-3 [counter-increment:step] before:flex before:size-[1.4rem] before:shrink-0 before:items-center before:justify-center before:rounded-[999px] before:bg-[color-mix(in_srgb,var(--tg-primary)_16%,transparent)] before:text-[12px] before:font-semibold before:text-tg-primary before:content-[counter(step)]'
+  'flex gap-3 [counter-increment:step] before:flex before:size-[1.4rem] before:shrink-0 before:items-center before:justify-center before:rounded-tg-badge before:bg-[color-mix(in_srgb,var(--tg-primary)_16%,transparent)] before:text-[12px] before:font-semibold before:text-tg-primary before:content-[counter(step)]'
 
 /** Linking this app as one of the phone's devices, by a QR code the phone scans. */
 const codeLogin =
@@ -51,7 +51,7 @@ const codeLogin =
             .class(noteClass)
             .attr('role', 'status')
             .children(t('Getting a code from {app}…', { app: way.app }))
-        : h.img.class('w-64 rounded-2xl bg-[#f4f8fb] p-3').attrs({
+        : h.img.class('w-64 rounded-tg-panel bg-[#f4f8fb] p-3').attrs({
             src: image,
             alt: t('{app} login QR code', { app: way.app }),
           }),
@@ -263,11 +263,11 @@ const signalLogin: LoginView = (model, h) =>
         .children(t('Try again'))
 
 const primaryClass =
-  'w-full rounded-xl bg-tg-primary px-4 py-[0.8rem] text-[15px] font-semibold uppercase tracking-[0.04em] text-tg-primary-text disabled:opacity-50'
+  'w-full rounded-tg-button-lg bg-tg-primary px-4 py-[0.8rem] text-[15px] font-semibold case-tg-action tracking-tg-action text-tg-primary-text disabled:opacity-50'
 
 // A button that reads as a link: Other networks, the other way in.
 const linkClass =
-  'bg-transparent px-2 py-[0.35rem] text-[15px] font-medium uppercase tracking-[0.04em] text-tg-primary disabled:opacity-50'
+  'bg-transparent px-2 py-[0.35rem] text-[15px] font-medium case-tg-action tracking-tg-action text-tg-primary disabled:opacity-50'
 
 /**
  * Messenger, Instagram and TikTok: the person logs in on the network's own
@@ -318,7 +318,7 @@ const discordQr: LoginView = (model, h) => {
               : t('Scan a QR code with Discord on your phone.'),
           )
       : h.img
-          .class('w-64 rounded-2xl bg-[#f4f8fb] p-3')
+          .class('w-64 rounded-tg-panel bg-[#f4f8fb] p-3')
           .attrs({ src: image, alt: t('Discord login QR code') }),
     h.p
       .class(noteClass)
@@ -658,7 +658,7 @@ export const networkChooser = (model: Model, h: Html.H<Message>) =>
           return h.li.key(network).children(
             h.button
               .class(
-                'tg-network flex w-full cursor-pointer items-center gap-4 rounded-xl border-0 bg-transparent px-3 py-2.5 text-left text-tg-text hover:bg-tg-hover disabled:opacity-50',
+                'tg-network flex w-full cursor-pointer items-center gap-4 rounded-tg-row border-0 bg-transparent px-3 py-2.5 text-left text-tg-text hover:bg-tg-hover disabled:opacity-50',
               )
               .attrs({ type: 'button', 'aria-label': networkName[network] })
               .disabled(model.status === 'Busy')

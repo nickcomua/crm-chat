@@ -29,11 +29,11 @@ import { t } from './words'
 const dialogBackdrop =
   'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
 const dialogClass =
-  'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]'
+  'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel'
 const primaryButton =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold uppercase text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 const smallButton =
-  'cursor-pointer rounded-full border border-tg-border bg-transparent px-3 py-1 text-[13px] font-medium text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+  'cursor-pointer rounded-tg-pill border border-tg-border bg-transparent px-3 py-1 text-[13px] font-medium text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 const sectionTitle = 'px-4 pt-3 pb-1 text-[14px] font-semibold text-tg-muted'
 
 const accountLabel = (model: Model, accountId: string): string => {
@@ -62,12 +62,14 @@ export const personCard = (
   ].filter(part => part !== '')
   return h.li
     .key(`${accountId} ${person.user}`)
-    .class('tg-person flex flex-wrap items-center gap-3 rounded-xl px-3 py-2')
+    .class(
+      'tg-person flex flex-wrap items-center gap-3 rounded-tg-row px-3 py-2',
+    )
     .attrs({ 'aria-label': person.name })
     .children(
       h.div
         .class(
-          `flex size-11 shrink-0 items-center justify-center rounded-full text-[17px] font-medium text-white ${tintFor('Dialog')}`,
+          `flex size-11 shrink-0 items-center justify-center rounded-tg-avatar text-[17px] font-medium text-white ${tintFor('Dialog')}`,
         )
         .children(markFor(person.name)),
       h.div
@@ -127,7 +129,7 @@ export const networkSearch = (model: Model, h: Html.H<Message>) => {
       h.div.class('flex items-center gap-2 px-4 pt-2').children(
         h.button
           .class(
-            'tg-search-networks min-w-0 flex-1 cursor-pointer truncate rounded-lg border-0 bg-transparent px-0 py-2 text-left text-[15px] font-medium text-tg-primary hover:underline',
+            'tg-search-networks min-w-0 flex-1 cursor-pointer truncate rounded-tg-button border-0 bg-transparent px-0 py-2 text-left text-[15px] font-medium text-tg-primary hover:underline',
           )
           .attrs({ type: 'button' })
           .on('click', Message.ClickedSearchNetworks())
@@ -136,7 +138,7 @@ export const networkSearch = (model: Model, h: Html.H<Message>) => {
           ? null
           : h.select
               .class(
-                'max-w-[10rem] rounded-lg border border-tg-border bg-tg-panel px-2 py-1 text-[13px] text-tg-text',
+                'max-w-[10rem] rounded-tg-field border border-tg-border bg-tg-panel px-2 py-1 text-[13px] text-tg-text',
               )
               .attrs({ 'aria-label': t('Where to search') })
               .on('change', ({ value }) =>
@@ -398,7 +400,7 @@ export const newGroupDialog = (model: Model, h: Html.H<Message>) =>
         h.li.key(chat.id).children(
           h.label
             .class(
-              'flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2 text-[15px] hover:bg-tg-hover',
+              'flex cursor-pointer items-center gap-3 rounded-tg-item px-2 py-2 text-[15px] hover:bg-tg-hover',
             )
             .children(
               h.input
@@ -429,7 +431,7 @@ export const newGroupDialog = (model: Model, h: Html.H<Message>) =>
               ? null
               : h.select
                   .class(
-                    'mb-3 rounded-lg border border-tg-border bg-tg-panel px-2 py-2 text-[14px] text-tg-text',
+                    'mb-3 rounded-tg-field border border-tg-border bg-tg-panel px-2 py-2 text-[14px] text-tg-text',
                   )
                   .attrs({ 'aria-label': t('Account') })
                   .disabled(group.busy)
@@ -447,7 +449,7 @@ export const newGroupDialog = (model: Model, h: Html.H<Message>) =>
                   ),
             h.input
               .class(
-                'mb-3 rounded-lg border border-tg-border bg-transparent px-3 py-2 text-[15px] text-tg-text outline-none focus:border-tg-primary',
+                'mb-3 rounded-tg-field border border-tg-border bg-transparent px-3 py-2 text-[15px] text-tg-text outline-none focus:border-tg-primary',
               )
               .attrs({
                 type: 'text',

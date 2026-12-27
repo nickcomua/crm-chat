@@ -337,7 +337,7 @@ export const chatPhotosOn = (
   canInChat(model, chat.id, 'ownPhotos')
 
 const buttonClass =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-2 py-1 text-[14px] font-semibold hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1 text-[14px] font-semibold hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
 
 const photoCell = (
   model: Model,
@@ -364,7 +364,7 @@ const photoCell = (
     .children(
       h.span
         .class(
-          'flex size-24 items-center justify-center overflow-hidden rounded-xl bg-tg-hover',
+          'flex size-24 items-center justify-center overflow-hidden rounded-tg-media bg-tg-hover',
         )
         .children(
           url === undefined || url === '' || url === 'failed'
@@ -420,7 +420,7 @@ export const ownPhotosDialog = (model: Model, h: Html.H<Message>) => {
     .children(
       h.div
         .class(
-          'tg-own-photos animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col gap-3 overflow-y-auto rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
+          'tg-own-photos animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col gap-3 overflow-y-auto rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
         )
         .attrs({
           role: 'dialog',
@@ -435,7 +435,7 @@ export const ownPhotosDialog = (model: Model, h: Html.H<Message>) => {
               .children(title),
             h.button
               .class(
-                'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
               )
               .attrs({ type: 'button', 'aria-label': t('Close photos') })
               .on('click', Message.ClosedOwnPhotos())

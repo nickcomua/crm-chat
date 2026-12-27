@@ -109,10 +109,10 @@ import { english, t, tCount } from './words'
 import { closedChat, closedToReactions } from './writing'
 
 const menuClass =
-  'animate-menu-in rounded-xl bg-tg-menu py-1.5 text-tg-text shadow-[0_0.25rem_1rem_rgba(0,0,0,0.35)] backdrop-blur-[12px]'
+  'animate-menu-in rounded-tg-menu bg-tg-menu py-1.5 text-tg-text shadow-tg-menu backdrop-blur-[12px]'
 
 const menuItemClass =
-  'mx-[0.3rem] flex w-[calc(100%-0.6rem)] cursor-pointer items-center gap-[1.1rem] rounded-lg border-0 bg-transparent px-3 py-[0.45rem] text-left text-[14px] font-medium text-tg-text hover:bg-tg-hover disabled:opacity-50'
+  'mx-[0.3rem] flex w-[calc(100%-0.6rem)] cursor-pointer items-center gap-[1.1rem] rounded-tg-item border-0 bg-transparent px-3 py-[0.45rem] text-left text-[14px] font-medium text-tg-text hover:bg-tg-hover disabled:opacity-50'
 
 const backdropClass =
   'fixed inset-0 z-90 cursor-default border-0 bg-transparent'
@@ -121,10 +121,10 @@ export const dialogBackdrop =
   'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
 
 export const dialogClass =
-  'animate-menu-in w-full max-w-[24rem] rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]'
+  'animate-menu-in w-full max-w-[24rem] rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel'
 
 export const primaryButton =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold uppercase text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 
 const item = (
   icon: View.Input<Message>,
@@ -243,7 +243,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
                   ? h.button
                       .key('every')
                       .class(
-                        'order-last flex size-[2.1rem] shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                        'order-last flex size-[2.1rem] shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
                       )
                       .attrs({
                         type: 'button',
@@ -259,7 +259,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
                   h.button
                     .key(emoji)
                     .class(
-                      `flex size-[2.1rem] shrink-0 cursor-pointer items-center justify-center rounded-full border-0 text-[1.3rem] hover:bg-tg-hover ${
+                      `flex size-[2.1rem] shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 text-[1.3rem] hover:bg-tg-hover ${
                         (line.reactions ?? []).some(
                           r => r.emoji === emoji && r.chosen,
                         )
@@ -937,7 +937,12 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
       : item(moonIcon(h), t('Snooze'), Message.ClickedSnooze({ chatId }), h),
     item(timerIcon(h), t('Remind me'), Message.ClickedRemind({ chatId }), h),
     canBeChosen(model, chatId)
-      ? item(checkIcon(h), t('Choose'), Message.ClickedChooseChats({ chatId }), h)
+      ? item(
+          checkIcon(h),
+          t('Choose'),
+          Message.ClickedChooseChats({ chatId }),
+          h,
+        )
       : null,
   ]
   return h.div.children(
@@ -984,7 +989,7 @@ export const stickerImage = (
   if (url === undefined || url === '' || url === 'failed') {
     return h.span
       .class(
-        'block size-full animate-skeleton-pulse rounded-xl bg-tg-hover motion-reduce:animate-none',
+        'block size-full animate-skeleton-pulse rounded-tg-media bg-tg-hover motion-reduce:animate-none',
       )
       .children(
         animated && sticker.thumbFileId === undefined ? sticker.emoji : null,
@@ -1016,7 +1021,7 @@ const stickerGrid = (
         h.button
           .key(`${sticker.fileId}:${index}`)
           .class(
-            'tg-sticker-choice aspect-square cursor-pointer rounded-xl border-0 bg-transparent p-1 hover:bg-tg-hover',
+            'tg-sticker-choice aspect-square cursor-pointer rounded-tg-media border-0 bg-transparent p-1 hover:bg-tg-hover',
           )
           .attrs({
             type: 'button',
@@ -1032,7 +1037,7 @@ const stickerGrid = (
     )
 
 export const tabClass = (active: boolean) =>
-  `cursor-pointer rounded-full border-0 px-3 py-1 text-[14px] font-medium ${
+  `cursor-pointer rounded-tg-pill border-0 px-3 py-1 text-[14px] font-medium ${
     active
       ? 'bg-tg-primary text-tg-primary-text'
       : 'bg-transparent text-tg-muted hover:bg-tg-hover'
@@ -1075,14 +1080,14 @@ const emojiPicker = (model: Model, h: Html.H<Message>) => {
           return h.button
             .key(`pack:${emoji.id}`)
             .class(
-              'flex aspect-square cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent p-0 hover:bg-tg-hover',
+              'flex aspect-square cursor-pointer items-center justify-center rounded-tg-button border-0 bg-transparent p-0 hover:bg-tg-hover',
             )
             .attrs({ type: 'button', 'aria-label': name, title: name })
             .on('click', Message.ClickedPackEmoji({ insert }))
             .children(
               src === undefined
                 ? h.span
-                    .class('size-[1.75rem] rounded-full bg-tg-hover')
+                    .class('size-[1.75rem] rounded-tg-round bg-tg-hover')
                     .attr('aria-hidden', 'true')
                 : customEmojiView(
                     { src, mime: emoji.mime },
@@ -1096,7 +1101,7 @@ const emojiPicker = (model: Model, h: Html.H<Message>) => {
           h.button
             .key(emoji)
             .class(
-              'flex aspect-square cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent p-0 hover:bg-tg-hover',
+              'flex aspect-square cursor-pointer items-center justify-center rounded-tg-button border-0 bg-transparent p-0 hover:bg-tg-hover',
             )
             .attrs({ type: 'button', 'aria-label': emoji })
             .on('click', Message.ClickedEmojiChoice({ emoji }))
@@ -1113,7 +1118,7 @@ const emojiPicker = (model: Model, h: Html.H<Message>) => {
           h.button
             .key(packTab(one.id))
             .class(
-              `h-[2.25rem] max-w-[8rem] shrink-0 cursor-pointer truncate rounded-lg border-0 px-2 text-[13px] text-tg-text ${
+              `h-[2.25rem] max-w-[8rem] shrink-0 cursor-pointer truncate rounded-tg-button border-0 px-2 text-[13px] text-tg-text ${
                 one === pack ? 'bg-tg-hover' : 'bg-transparent opacity-60'
               }`,
             )
@@ -1130,7 +1135,7 @@ const emojiPicker = (model: Model, h: Html.H<Message>) => {
           h.button
             .key(section.name)
             .class(
-              `flex size-[2.25rem] shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 p-0 ${
+              `flex size-[2.25rem] shrink-0 cursor-pointer items-center justify-center rounded-tg-button border-0 p-0 ${
                 section === shown ? 'bg-tg-hover' : 'bg-transparent opacity-60'
               }`,
             )
@@ -1159,7 +1164,7 @@ export const composerPanel = (model: Model, h: Html.H<Message>) => {
   }
   return h.div
     .class(
-      'mx-auto mb-2 flex h-[min(18rem,40dvh)] w-[calc(100%-1.5rem)] max-w-[calc(var(--tg-column)+1rem)] flex-col overflow-hidden rounded-xl bg-tg-panel shadow-tg-edge md:w-[calc(100%-2rem)]',
+      'mx-auto mb-2 flex h-[min(18rem,40dvh)] w-[calc(100%-1.5rem)] max-w-[calc(var(--tg-column)+1rem)] flex-col overflow-hidden rounded-tg-bar bg-tg-panel shadow-tg-edge md:w-[calc(100%-2rem)]',
     )
     .attrs({
       role: 'dialog',
@@ -1237,7 +1242,7 @@ export const packDialog = (model: Model, h: Html.H<Message>) => {
           .children(
             h.button
               .class(
-                'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
               )
               .attrs({ type: 'button', 'aria-label': t('Close') })
               .on('click', Message.ClosedPack())
@@ -1272,7 +1277,7 @@ export const packDialog = (model: Model, h: Html.H<Message>) => {
           : h.div.class('border-t border-tg-border p-2').children(
               h.button
                 .class(
-                  `w-full cursor-pointer rounded-xl border-0 px-4 py-2.5 text-[15px] font-semibold uppercase disabled:opacity-60 ${
+                  `w-full cursor-pointer rounded-tg-button-lg border-0 px-4 py-2.5 text-[15px] font-semibold case-tg-action disabled:opacity-60 ${
                     loaded.installed
                       ? 'bg-transparent text-tg-danger hover:bg-tg-hover'
                       : 'bg-tg-primary text-tg-primary-text'
@@ -1357,7 +1362,7 @@ export const settingsDialog = (model: Model, h: Html.H<Message>) =>
                 .children(t('Settings')),
               h.button
                 .class(
-                  'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                  'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
                 )
                 .attrs({ type: 'button', 'aria-label': t('Close settings') })
                 .on('click', Message.ClosedSettings())
@@ -1594,7 +1599,7 @@ export const noticeToast = (model: Model, h: Html.H<Message>) =>
     ? null
     : h.button
         .class(
-          'animate-menu-in fixed bottom-24 left-1/2 z-110 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 cursor-pointer rounded-xl border-0 bg-[rgba(0,0,0,0.78)] px-4 py-2 text-[14px] text-white',
+          'animate-menu-in fixed bottom-24 left-1/2 z-110 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 cursor-pointer rounded-tg-menu border-0 bg-[rgba(0,0,0,0.78)] px-4 py-2 text-[14px] text-white',
         )
         .attrs({ type: 'button', role: 'status' })
         .on('click', Message.DismissedNotice())
@@ -1666,7 +1671,7 @@ export const composerBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
             })
   return h.div
     .class(
-      'tg-composer-bar mx-auto flex w-[calc(100%-1.5rem)] max-w-[calc(var(--tg-column)+1rem)] items-center gap-2 rounded-t-xl bg-tg-panel px-3 pt-2 pb-1 md:w-[calc(100%-2rem)]',
+      'tg-composer-bar mx-auto flex w-[calc(100%-1.5rem)] max-w-[calc(var(--tg-column)+1rem)] items-center gap-2 rounded-t-tg-bar bg-tg-panel px-3 pt-2 pb-1 md:w-[calc(100%-2rem)]',
     )
     .attrs({
       role: 'status',
@@ -1704,7 +1709,7 @@ export const composerBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
         ),
       h.button
         .class(
-          'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+          'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
         )
         .attrs({
           type: 'button',
@@ -1798,7 +1803,7 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
   // after the field, which must keep its focus.
   return h.div
     .class(
-      'tg-chat-search relative z-20 mx-auto mt-1 flex w-[calc(100%-1rem)] max-w-(--tg-column) items-center gap-1 rounded-xl bg-tg-panel px-2 py-1 shadow-tg-edge md:w-[calc(100%-2rem)]',
+      'tg-chat-search relative z-20 mx-auto mt-1 flex w-[calc(100%-1rem)] max-w-(--tg-column) items-center gap-1 rounded-tg-bar bg-tg-panel px-2 py-1 shadow-tg-edge md:w-[calc(100%-2rem)]',
     )
     .attrs({ role: 'search', 'data-no-swipe': '' })
     .children(
@@ -1850,7 +1855,7 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
         ? h.label
             .key('day')
             .class(
-              'relative flex size-8 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full text-tg-muted hover:bg-tg-hover',
+              'relative flex size-8 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-tg-round text-tg-muted hover:bg-tg-hover',
             )
             .children(
               dayIcon(h),
@@ -1866,7 +1871,7 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
         ? h.button
             .key('filters')
             .class(
-              'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+              'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
             )
             .attrs({ type: 'button', 'aria-label': t('More search options') })
             .on('click', Message.ClickedFinder({ chatId: chat.id }))
@@ -1874,7 +1879,7 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
         : null,
       h.button
         .class(
-          'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover disabled:opacity-40',
+          'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover disabled:opacity-40',
         )
         .key('older')
         .attrs({ type: 'button', 'aria-label': t('Older result') })
@@ -1884,7 +1889,7 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
       h.button
         .key('newer')
         .class(
-          'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover disabled:opacity-40',
+          'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover disabled:opacity-40',
         )
         .attrs({ type: 'button', 'aria-label': t('Newer result') })
         .disabled(search.index <= 0)
@@ -1892,7 +1897,7 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
         .children(downIcon(h)),
       h.button
         .class(
-          'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+          'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
         )
         .key('close')
         .attrs({ type: 'button', 'aria-label': t('Close search') })
@@ -1917,13 +1922,13 @@ export const selectionHeader = (
   const count = selection.ids.length
   return h.header
     .class(
-      'relative z-30 flex h-14 w-full shrink-0 items-center gap-2 bg-tg-panel px-2 text-tg-text shadow-tg-edge md:mx-auto md:mt-2 md:w-[calc(100%-2rem)] md:max-w-(--tg-column) md:rounded-xl',
+      'tg-header relative z-30 flex h-14 w-full shrink-0 items-center gap-2 bg-tg-panel px-2 text-tg-text shadow-tg-edge md:mx-auto md:mt-2 md:w-[calc(100%-2rem)] md:max-w-(--tg-column) md:rounded-tg-bar',
     )
     .attrs({ 'aria-label': t('Selected messages') })
     .children(
       h.button
         .class(
-          'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+          'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
         )
         .attrs({ type: 'button', 'aria-label': t('Cancel selection') })
         .on('click', Message.ClickedCancelSelection())
@@ -1936,7 +1941,7 @@ export const selectionHeader = (
         ),
       h.button
         .class(
-          'flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border-0 bg-transparent px-3 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover',
+          'flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-tg-pill border-0 bg-transparent px-3 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover',
         )
         .attrs({ type: 'button', 'aria-label': t('Forward selected') })
         .on(
@@ -1949,7 +1954,7 @@ export const selectionHeader = (
         .children(forwardIcon(h), t('Forward')),
       h.button
         .class(
-          'flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border-0 bg-transparent px-3 text-[14px] font-semibold text-tg-danger hover:bg-tg-hover',
+          'flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-tg-pill border-0 bg-transparent px-3 text-[14px] font-semibold text-tg-danger hover:bg-tg-hover',
         )
         .attrs({ type: 'button', 'aria-label': t('Delete selected') })
         .on(

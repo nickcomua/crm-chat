@@ -326,7 +326,7 @@ export const effectMark = (
   return h.button
     .key('effect')
     .class(
-      'tg-effect cursor-pointer rounded-full border-0 bg-[color-mix(in_srgb,var(--tg-primary)_14%,transparent)] px-2 py-0.5 text-[13px] text-inherit',
+      'tg-effect cursor-pointer rounded-tg-pill border-0 bg-[color-mix(in_srgb,var(--tg-primary)_14%,transparent)] px-2 py-0.5 text-[13px] text-inherit',
     )
     .attrs({ type: 'button', 'aria-label': t('Play the effect again') })
     .on('click', Message.ClickedEffect({ chatId, effect }))

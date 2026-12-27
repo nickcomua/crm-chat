@@ -203,6 +203,8 @@ import * as Pins from './pins'
 import { PinsState, initialPins } from './pinsSchema'
 import { PlacesState, initialPlaces } from './places'
 import * as Places from './placesView'
+import * as PlayFiles from './playFiles'
+import { PlayFilesState, initialPlayFiles } from './playFilesState'
 import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
 import { PollState, initialPolls, pollMedia } from './poll'
 import * as Polls from './pollView'
@@ -392,6 +394,8 @@ export const Model = Schema.Struct({
   addressBook: AddressBookState,
   // Links' play and download buttons and their downloads (linkMedia.ts).
   linkMedia: LinkMediaState,
+  // Files sent as plain files that play (playFiles.ts).
+  playFiles: PlayFilesState,
   // Voice messages as text (speech.ts).
   speech: SpeechState,
   phone: Secret,
@@ -2840,6 +2844,53 @@ const startTrack = (
         [{ fileId: track.fileId, mime: track.mime }],
       )
 
+/** What a press on a file that is still to come does. */
+const fetchFile = (
+  $: Component.Step<Model, Message, never>,
+  fileId: number,
+  mime: string,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  // A file still on its way: there is nothing to fetch.
+  if (Outgoing.isPicked(fileId)) {
+    return $
+  }
+  // In the desktop and Android apps a document goes straight to
+  // Downloads, as in Telegram Desktop: TDLib fetches it to disk and the
+  // app copies it there. Its bytes never pass through the page, which a
+  // WebView cannot save, and any size works.
+  const media = mediaOfFile(model, fileId)
+  if (
+    media?.kind === 'document' &&
+    savesNatively() &&
+    model.selectedAccountId !== ''
+  ) {
+    return $.run(
+      Commands.SaveToDevice.make({
+        accountId: model.selectedAccountId,
+        fileId,
+        name: media.name || 'file',
+        mime: media.mime,
+      }),
+    )
+  }
+  return retryFiles($, model.selectedAccountId, [{ fileId, mime }])
+}
+
+/** Starts a message's sound in the player. */
+const playLine = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+  line: ChatLine,
+): Component.Step<Model, Message, never> =>
+  line.media === undefined
+    ? $
+    : startTrack(
+        $.evolve({ roundVideo: Option.none() }),
+        trackOf(chatId, line, line.media),
+        0,
+      )
+
 /** The track after (1) or before (-1) the one in the player. */
 const stepPlayer = (
   $: Component.Step<Model, Message, never>,
@@ -4911,6 +4962,17 @@ export const update = AppDef.update({
         step.model.selectedAccountId,
         [line],
       ),
+    view: viewMedia,
+    play: playLine,
+  }),
+  // Files sent as plain files that play (playFiles.ts).
+  ...PlayFiles.playFilesUpdates({
+    view: viewMedia,
+    play: playLine,
+    lineOf,
+    fetch: fetchFile,
+    load: (step, fileId, mime) =>
+      loadFiles(step, step.model.selectedAccountId, [{ fileId, mime }]),
   }),
   // Voice messages as text (speechUpdates.ts).
   ...Speech.speechUpdates,
@@ -5524,7 +5586,13 @@ export const update = AppDef.update({
           .run(...waiting.map(save => SaveFile.make({ url, name: save.name })))
   },
   FailedFile: ($, { key }) => {
-    const next = $.evolve({ files: files => ({ ...files, [key]: 'failed' }) })
+    const next = $.evolve({
+      files: files => ({ ...files, [key]: 'failed' }),
+      playFiles: state => ({
+        ...state,
+        looking: state.looking.filter(known => known !== key),
+      }),
+    })
     // A Save that waited for the download has nothing to save.
     const others = $.model.pendingSave.filter(
       save => fileKey($.model.selectedAccountId, save.fileId) !== key,
@@ -5538,33 +5606,7 @@ export const update = AppDef.update({
   },
   // A tap loads the full file: a video, a voice note, a document. A failed
   // download is tried again.
-  ClickedMedia: ($, { fileId, mime }) => {
-    const { model } = $
-    // A file still on its way: there is nothing to fetch.
-    if (Outgoing.isPicked(fileId)) {
-      return $
-    }
-    // In the desktop and Android apps a document goes straight to
-    // Downloads, as in Telegram Desktop: TDLib fetches it to disk and the
-    // app copies it there. Its bytes never pass through the page, which a
-    // WebView cannot save, and any size works.
-    const media = mediaOfFile(model, fileId)
-    if (
-      media?.kind === 'document' &&
-      savesNatively() &&
-      model.selectedAccountId !== ''
-    ) {
-      return $.run(
-        Commands.SaveToDevice.make({
-          accountId: model.selectedAccountId,
-          fileId,
-          name: media.name || 'file',
-          mime: media.mime,
-        }),
-      )
-    }
-    return retryFiles($, model.selectedAccountId, [{ fileId, mime }])
-  },
+  ClickedMedia: ($, { fileId, mime }) => fetchFile($, fileId, mime),
   // Telegram replaces a resent message with a new one (a NewLine) and
   // deletes the failed one; until then it shows as sending.
   ClickedRetrySend: ($, { chatId, messageId }) =>
@@ -5714,7 +5756,9 @@ export const update = AppDef.update({
         }),
     }),
   ClickedPlayerClose: $ =>
-    $.evolve({ audio: Option.none(), roundVideo: Option.none() }),
+    PlayFiles.leaveMaking(
+      $.evolve({ audio: Option.none(), roundVideo: Option.none() }),
+    ),
   ClickedPlayerRate: $ => {
     const at = PLAYBACK_RATES.findIndex(rate => rate === $.model.playbackRate)
     return $.evolve({
@@ -5769,7 +5813,7 @@ export const update = AppDef.update({
     }),
   ClickedViewMedia: ($, { chatId, messageId }) =>
     viewMedia($.evolve(closedMenus), chatId, messageId),
-  ClosedViewer: $ => $.evolve({ viewer: Option.none() }),
+  ClosedViewer: $ => PlayFiles.leaveMaking($.evolve({ viewer: Option.none() })),
   SteppedViewer: ($, { step }) => {
     const { model } = $
     if (Option.isNone(model.viewer)) {
@@ -5780,7 +5824,13 @@ export const update = AppDef.update({
     const next = items[items.findIndex(line => line.id === messageId) + step]
     return next?.id === undefined
       ? $
-      : viewMedia($, chatId, next.id, profile === true, gallery === true)
+      : viewMedia(
+          PlayFiles.leaveMaking($),
+          chatId,
+          next.id,
+          profile === true,
+          gallery === true,
+        )
   },
   ClickedChatInfo: ($, { chatId }) =>
     AsidePanels.askStatusText(
@@ -7971,6 +8021,7 @@ export const initialModel: Model = {
   polls: initialPolls,
   places: initialPlaces,
   linkMedia: initialLinkMedia,
+  playFiles: initialPlayFiles,
   speech: initialSpeech,
   schedule: initialSchedule,
   later: initialLater,
@@ -8442,7 +8493,7 @@ export const backMessage = (model: Model): Option.Option<Message> => {
 const themeToggle = (model: Model, h: Html.H<Message>) =>
   h.button
     .class(
-      'fixed right-4 top-4 z-70 flex h-10 w-10 items-center justify-center rounded-[999px] bg-tg-card text-[18px] text-tg-primary shadow-[0_1px_4px_rgba(0,0,0,0.18)]',
+      'fixed right-4 top-4 z-70 flex h-10 w-10 items-center justify-center rounded-tg-round bg-tg-card text-[18px] text-tg-primary shadow-[0_1px_4px_rgba(0,0,0,0.18)]',
     )
     .attr(
       'aria-label',
@@ -8461,7 +8512,7 @@ export const view = (h: Html.H<Message>, model: Model) => {
   speak(model.settings.language)
   return h.div
     .class(model.theme === 'Night' ? 'theme-night' : 'theme-day')
-    .attrs({ lang: locale() })
+    .attrs({ lang: locale(), 'data-style': 'usual' })
     .children(
       h.div
         .key('app')
@@ -8477,7 +8528,7 @@ const appView = (h: Html.H<Message>, model: Model) =>
     .class(
       `app-wallpaper relative min-h-dvh ${model.theme === 'Night' ? 'theme-night' : 'theme-day'}`,
     )
-    .attrs({ style: lookStyle(model) })
+    .attrs({ style: lookStyle(model), 'data-style': 'usual' })
     .children(
       !model.starting && showLogin(model) ? themeToggle(model, h) : null,
       model.error === ''
@@ -8485,7 +8536,7 @@ const appView = (h: Html.H<Message>, model: Model) =>
         : h.p
             .attr('role', 'alert')
             .class(
-              'absolute left-1/2 top-3 z-50 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-xl bg-[#3a2428] px-4 py-2 text-center text-sm text-[#ffb4b4]',
+              'absolute left-1/2 top-3 z-50 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-tg-menu bg-[#3a2428] px-4 py-2 text-center text-sm text-[#ffb4b4]',
             )
             .children(model.error),
       model.starting
@@ -8583,11 +8634,19 @@ const appView = (h: Html.H<Message>, model: Model) =>
                     rate: model.playbackRate,
                   }).pipe(
                     Mount.map(state =>
-                      Message.ReportedAudio({
-                        ...state,
-                        chatId: audio.track.chatId,
-                        messageId: audio.track.messageId,
-                      }),
+                      state.failed
+                        ? Message.FailedToPlay({
+                            fileId: audio.track.fileId,
+                            mime: audio.track.mime,
+                          })
+                        : Message.ReportedAudio({
+                            time: state.time,
+                            duration: state.duration,
+                            playing: state.playing,
+                            ended: state.ended,
+                            chatId: audio.track.chatId,
+                            messageId: audio.track.messageId,
+                          }),
                     ),
                   ),
                 ),
@@ -8858,6 +8917,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...WritingRules.writingSubscriptions(model),
     ...Rooms.roomSubscriptions(model),
     ...Rooms.countSubscriptions(model),
+    ...PlayFiles.makingSubscriptions(model),
     ...searchSubscriptions(model),
     ...linkCardSubscriptions(model),
     ...SenderSearch.memberSearchSubscriptions(model),

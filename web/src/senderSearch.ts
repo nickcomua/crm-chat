@@ -249,7 +249,7 @@ const personIcon = (h: Html.H<Message>) =>
     )
 
 const roundButton =
-  'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover'
+  'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover'
 
 /**
  * The search bar's "from:" chip, with a button that takes it off; in a
@@ -261,7 +261,7 @@ export const senderControl = (model: Model, chat: Chat, h: Html.H<Message>) => {
     return h.span
       .key('sender')
       .class(
-        'tg-search-sender flex max-w-[45%] shrink-0 items-center gap-1 rounded-full bg-tg-hover py-0.5 pr-0.5 pl-2.5 text-[13.5px] text-tg-text',
+        'tg-search-sender flex max-w-[45%] shrink-0 items-center gap-1 rounded-tg-pill bg-tg-hover py-0.5 pr-0.5 pl-2.5 text-[13.5px] text-tg-text',
       )
       .children(
         h.span.class('text-tg-muted').children(t('from:')),
@@ -302,7 +302,7 @@ export const memberPicker = (model: Model, h: Html.H<Message>) => {
   return h.div
     .key('members')
     .class(
-      'absolute top-full right-0 left-0 z-30 mt-1 max-h-[18rem] overflow-y-auto rounded-xl bg-tg-panel py-1 shadow-[0_0.25rem_1rem_rgba(0,0,0,0.3)]',
+      'absolute top-full right-0 left-0 z-30 mt-1 max-h-[18rem] overflow-y-auto rounded-tg-menu bg-tg-panel py-1 shadow-[0_0.25rem_1rem_rgba(0,0,0,0.3)]',
     )
     .attrs({ role: 'listbox', 'aria-label': t('Members') })
     .children(
@@ -328,7 +328,7 @@ export const memberPicker = (model: Model, h: Html.H<Message>) => {
               .children(
                 h.span
                   .class(
-                    'flex size-8 shrink-0 items-center justify-center rounded-full bg-tg-primary text-[14px] font-medium text-white',
+                    'flex size-8 shrink-0 items-center justify-center rounded-tg-avatar bg-tg-primary text-[14px] font-medium text-tg-primary-text',
                   )
                   .children([...member.name][0]?.toUpperCase() ?? '?'),
                 h.span.class('truncate').children(...emojiText(member.name, h)),

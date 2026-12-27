@@ -350,7 +350,7 @@ export const unseenButtons = (
                 : heartIcon(h),
               h.span
                 .class(
-                  'absolute -top-1 left-1/2 min-w-5 -translate-x-1/2 rounded-full bg-tg-primary px-1.5 text-center text-[11px] leading-5 font-medium text-tg-primary-text',
+                  'absolute -top-1 left-1/2 min-w-5 -translate-x-1/2 rounded-tg-badge bg-tg-primary px-1.5 text-center text-[11px] leading-5 font-medium text-tg-primary-text',
                 )
                 .attr('aria-hidden', 'true')
                 .children(String(count)),

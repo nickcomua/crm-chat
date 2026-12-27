@@ -228,7 +228,7 @@ const picture = (
     .class(
       small
         ? 'relative block size-[6rem]'
-        : 'relative block w-full overflow-hidden rounded-[8px] bg-black/10',
+        : 'relative block w-full overflow-hidden rounded-tg-thumb bg-black/10',
     )
     .style(
       small
@@ -256,7 +256,7 @@ const picture = (
             .children(
               h.span
                 .class(
-                  'flex size-[44px] items-center justify-center rounded-full bg-black/45',
+                  'flex size-[44px] items-center justify-center rounded-tg-round bg-black/45',
                 )
                 .children(playIcon(h)),
             )
@@ -372,7 +372,7 @@ const cardView = (
         ? null
         : h.button
             .class(
-              'cursor-pointer rounded-lg border-0 bg-[color-mix(in_srgb,var(--tg-primary)_14%,transparent)] px-3 py-2 text-[14px] font-medium text-inherit',
+              'cursor-pointer rounded-tg-button border-0 bg-[color-mix(in_srgb,var(--tg-primary)_14%,transparent)] px-3 py-2 text-[14px] font-medium text-inherit',
             )
             .attrs({ type: 'button' })
             .on('click', go.message)
@@ -472,7 +472,7 @@ const checklistView = (
               .children(
                 h.input
                   .class(
-                    'min-w-0 flex-1 rounded-lg border-2 border-tg-border bg-transparent px-2 py-1 text-[15px] text-inherit outline-none focus:border-tg-primary pointer-coarse:text-[16px]',
+                    'min-w-0 flex-1 rounded-tg-field border-2 border-tg-border bg-transparent px-2 py-1 text-[15px] text-inherit outline-none focus:border-tg-primary pointer-coarse:text-[16px]',
                   )
                   .attrs({ type: 'text', 'aria-label': t('New task') })
                   .value(writing.text)

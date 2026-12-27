@@ -67,7 +67,7 @@ const personFace = (
     miniUrl(author.person.mini)
   return h.span
     .class(
-      `flex ${sizeClass} shrink-0 items-center justify-center overflow-hidden rounded-full bg-tg-primary font-medium text-white`,
+      `flex ${sizeClass} shrink-0 items-center justify-center overflow-hidden rounded-tg-avatar bg-tg-primary font-medium text-tg-primary-text`,
     )
     .children(
       image === undefined
@@ -90,7 +90,7 @@ const addStory = (h: Html.H<Message>) =>
     .children(
       h.span
         .class(
-          'flex size-[3.6rem] items-center justify-center rounded-full border-[2.5px] border-dashed border-tg-border text-tg-primary',
+          'flex size-[3.6rem] items-center justify-center rounded-tg-avatar border-[2.5px] border-dashed border-tg-border text-tg-primary',
         )
         .children(plusIcon(h)),
       h.span
@@ -139,7 +139,7 @@ export const storyRow = (model: Model, h: Html.H<Message>) => {
           .children(
             h.span
               .class(
-                `flex size-[3.6rem] items-center justify-center rounded-full border-[2.5px] p-[2px] ${
+                `flex size-[3.6rem] items-center justify-center rounded-tg-avatar border-[2.5px] p-[2px] ${
                   seen ? 'border-tg-border' : 'border-tg-primary'
                 }`,
               )
@@ -269,7 +269,7 @@ const roundButton = (
   h.button
     .key(label)
     .class(
-      'flex size-10 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-[22px] text-white hover:bg-[rgba(255,255,255,0.14)]',
+      'flex size-10 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-[22px] text-white hover:bg-[rgba(255,255,255,0.14)]',
     )
     .attrs({ type: 'button', 'aria-label': label, title: label })
     .on('click', message)
@@ -338,7 +338,7 @@ const ownBar = (story: StoryItem, busy: boolean, h: Html.H<Message>) => {
       story.canDelete === true
         ? h.button
             .class(
-              'cursor-pointer rounded-full border-0 bg-white/15 px-4 py-2 text-[14px] font-medium text-white disabled:opacity-50',
+              'cursor-pointer rounded-tg-pill border-0 bg-white/15 px-4 py-2 text-[14px] font-medium text-white disabled:opacity-50',
             )
             .attrs({ type: 'button', 'aria-label': t('Delete story') })
             .disabled(busy)
@@ -544,7 +544,7 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
                   story.canReply && viewer.reply.trim() !== ''
                     ? h.button
                         .class(
-                          'cursor-pointer rounded-full border-0 bg-tg-primary px-4 py-2 text-[14px] font-medium text-white',
+                          'cursor-pointer rounded-tg-pill border-0 bg-tg-primary px-4 py-2 text-[14px] font-medium text-tg-primary-text',
                         )
                         .attrs({
                           type: 'submit',
@@ -558,7 +558,7 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
                         h.button
                           .key(emoji)
                           .class(
-                            `flex size-10 cursor-pointer items-center justify-center rounded-full border-0 text-[20px] ${
+                            `flex size-10 cursor-pointer items-center justify-center rounded-tg-round border-0 text-[20px] ${
                               story.reaction === emoji
                                 ? 'bg-white/30'
                                 : 'bg-transparent hover:bg-white/15'
@@ -634,13 +634,13 @@ const postCell = (
       lines.length > 1
         ? h.span
             .class(
-              'absolute top-1 right-1 rounded-full bg-black/50 px-1.5 text-[11px] text-white',
+              'absolute top-1 right-1 rounded-tg-pill bg-black/50 px-1.5 text-[11px] text-white',
             )
             .children(`1/${lines.length}`)
         : media?.kind === 'video'
           ? h.span
               .class(
-                'absolute right-1 bottom-1 rounded-full bg-black/50 px-1.5 text-[11px] text-white',
+                'absolute right-1 bottom-1 rounded-tg-pill bg-black/50 px-1.5 text-[11px] text-white',
               )
               .children(durationLabel(media.duration))
           : null,

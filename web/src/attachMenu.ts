@@ -163,7 +163,7 @@ export const attachBack = (model: Model): Option.Option<Message> =>
   isOpen(model) ? Option.some(Message.ClosedAttachMenu()) : Option.none()
 
 const itemClass =
-  'mx-[0.3rem] flex w-[calc(100%-0.6rem)] cursor-pointer items-center gap-[1.1rem] rounded-lg border-0 bg-transparent px-3 py-[0.45rem] text-left text-[14px] font-medium text-inherit hover:bg-tg-hover focus-within:bg-tg-hover pointer-coarse:py-[0.7rem]'
+  'mx-[0.3rem] flex w-[calc(100%-0.6rem)] cursor-pointer items-center gap-[1.1rem] rounded-tg-item border-0 bg-transparent px-3 py-[0.45rem] text-left text-[14px] font-medium text-inherit hover:bg-tg-hover focus-within:bg-tg-hover pointer-coarse:py-[0.7rem]'
 
 const itemLabel = (entry: AttachEntry, h: Html.H<Message>) => [
   h.span.class('flex shrink-0 text-tg-muted').children(entry.icon(h)),
@@ -207,7 +207,7 @@ export const attachButton = (model: Model, chat: Chat, h: Html.H<Message>) => {
   return h.div.class('relative flex shrink-0').children(
     h.button
       .class(
-        'tg-attach flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-tg-muted hover:bg-tg-hover',
+        'tg-attach flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent p-0 text-tg-muted hover:bg-tg-hover',
       )
       .attrs({
         type: 'button',
@@ -237,7 +237,7 @@ export const attachButton = (model: Model, chat: Chat, h: Html.H<Message>) => {
       ? h.div
           .key('attach-menu')
           .class(
-            'tg-attach-menu animate-menu-in absolute bottom-[calc(100%+0.75rem)] left-0 z-100 w-[13rem] rounded-xl bg-tg-menu py-1.5 text-tg-text shadow-[0_0.25rem_1rem_rgba(0,0,0,0.35)] backdrop-blur-[12px]',
+            'tg-attach-menu animate-menu-in absolute bottom-[calc(100%+0.75rem)] left-0 z-100 w-[13rem] rounded-tg-menu bg-tg-menu py-1.5 text-tg-text shadow-tg-menu backdrop-blur-[12px]',
           )
           .attrs({ role: 'menu', 'aria-label': t('Attach menu') })
           .children(

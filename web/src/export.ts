@@ -324,7 +324,7 @@ export const exportDialog = (model: Model, h: H): View.Input<Message> => {
         .children(
           h.div
             .class(
-              'tg-export animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col gap-3 overflow-y-auto rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
+              'tg-export animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col gap-3 overflow-y-auto rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
             )
             .attrs({
               role: 'dialog',
@@ -338,7 +338,7 @@ export const exportDialog = (model: Model, h: H): View.Input<Message> => {
                   .children(t('Save chat to files')),
                 h.button
                   .class(
-                    'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                    'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
                   )
                   .attrs({
                     type: 'button',

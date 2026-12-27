@@ -262,7 +262,7 @@ export const closedBar = (model: Model, chatId: string, h: Html.H<Message>) => {
         ? null
         : h.button
             .class(
-              'cursor-pointer rounded-lg border-0 bg-transparent px-2 py-1 text-[15px] font-semibold text-tg-primary hover:bg-tg-hover disabled:opacity-50',
+              'cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1 text-[15px] font-semibold text-tg-primary hover:bg-tg-hover disabled:opacity-50',
             )
             .attrs({ type: 'button' })
             .disabled(state?.busy === true)

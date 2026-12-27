@@ -85,6 +85,8 @@ fn main() {
             "telegram_file_path",
             "telegram_save_file",
             "media_server",
+            "file_head",
+            "open_file",
             "media_stream",
             "telegram_file",
             "telegram_send_media",

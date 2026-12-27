@@ -26,6 +26,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -38,6 +39,8 @@ class MainActivity : TauriActivity() {
   private val contactPick = ContactPick(this) { contact -> tellPage("crm:contact", contact) }
   private val addressBook =
     PhoneContacts(this) { detail -> tellPage("crm:phone-contacts", detail) }
+
+  private val convert by lazy { MediaConvert(this, ::tellMade) }
 
   private val folderSave =
     FolderSave(this) { event, done -> tellPage(event, done.toString()) }
@@ -300,6 +303,8 @@ class MainActivity : TauriActivity() {
 
   override fun onDestroy() {
     AppLock.closed(applicationContext)
+    // Nobody waits for a file being made playable.
+    convert.stop()
     // The page and its player go with the activity.
     if (isFinishing) {
       addressBook.close()
@@ -348,6 +353,43 @@ class MainActivity : TauriActivity() {
       Thread {
         val where = save(path, name, mime)
         runOnUiThread { tellSaved(ticket, where) }
+      }.start()
+    }
+
+    /**
+     * Makes a sound or video the WebView has no player for into an MP4 it
+     * plays (MediaConvert.kt). The page hears of it by `crm:made` events
+     * with `ticket`: how far it is, then the file's name ("" when it could
+     * not be made). One at a time: another ends the one before.
+     */
+    @JavascriptInterface
+    fun makePlayable(path: String, ticket: String) {
+      runOnUiThread {
+        val source = ownFile(path)
+        if (source == null) {
+          tellMade(ticket, 0, "")
+        } else {
+          convert.start(source, ticket)
+        }
+      }
+    }
+
+    /** Nobody waits for it any more. */
+    @JavascriptInterface
+    fun stopMaking() {
+      runOnUiThread { convert.stop() }
+    }
+
+    /**
+     * Opens a sound or video of the app's own in another app on the phone, a
+     * copy of it under `name`. The page gets a `crm:opened` event with
+     * `ticket` and whether one opened it.
+     */
+    @JavascriptInterface
+    fun openLater(path: String, name: String, mime: String, ticket: String) {
+      Thread {
+        val copy = if (isMedia(mime)) copyToOpen(path, name) else null
+        runOnUiThread { tellOpened(ticket, copy != null && openElsewhere(copy, mime)) }
       }.start()
     }
 
@@ -599,19 +641,70 @@ class MainActivity : TauriActivity() {
     view.postDelayed({ showKeyboard(tries - 1) }, KEYBOARD_RETRY_MS)
   }
 
-  /** Where `path` went in Downloads, or "" when it could not go. */
-  private fun save(path: String, name: String, mime: String): String =
+  /**
+   * The file at `path`, if the page may name it: only the app's own files,
+   * and none of TDLib's databases (its binlog holds the account's key).
+   */
+  private fun ownFile(path: String): File? =
     try {
       val source = File(path).canonicalFile
       val data = File(applicationInfo.dataDir).canonicalPath + File.separator
-      // Only the app's own files, and none of TDLib's databases (its
-      // binlog holds the account's key): the page cannot name any other.
       val database = source.name.endsWith(".binlog") || source.name.contains(".sqlite")
-      if (!source.path.startsWith(data) || !source.isFile || database) {
-        ""
-      } else {
-        saveToDownloads(source, safeName(name), mime)
+      source.takeIf { it.path.startsWith(data) && it.isFile && !database }
+    } catch (error: java.io.IOException) {
+      null
+    }
+
+  private fun isMedia(mime: String): Boolean =
+    mime.startsWith("video/") || mime.startsWith("audio/") || mime == "image/gif"
+
+  /** A copy another app may read, in the cache; the one before it goes. */
+  private fun copyToOpen(path: String, name: String): File? =
+    try {
+      ownFile(path)?.let { source ->
+        val folder = File(cacheDir, OPENED_FOLDER)
+        folder.deleteRecursively()
+        folder.mkdirs()
+        source.copyTo(File(folder, safeName(name)))
       }
+    } catch (error: Exception) {
+      Log.e(LOG_TAG, "crm-chat: could not open a file: ${error.javaClass.simpleName}")
+      null
+    }
+
+  private fun openElsewhere(file: File, mime: String): Boolean =
+    try {
+      val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+      startActivity(
+        Intent(Intent.ACTION_VIEW)
+          .setDataAndType(uri, mime)
+          .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+      )
+      true
+    } catch (error: ActivityNotFoundException) {
+      false
+    }
+
+  private fun tellOpened(ticket: String, opened: Boolean) {
+    tellPage(
+      "crm:opened",
+      JSONObject().put("ticket", ticket).put("opened", opened).toString(),
+    )
+  }
+
+  private fun tellMade(ticket: String, percent: Int, name: String?) {
+    val detail = JSONObject().put("ticket", ticket).put("percent", percent)
+    if (name != null) {
+      detail.put("name", name)
+    }
+    tellPage("crm:made", detail.toString())
+  }
+
+  /** Where `path` went in Downloads, or "" when it could not go. */
+  private fun save(path: String, name: String, mime: String): String =
+    try {
+      val source = ownFile(path)
+      if (source == null) "" else saveToDownloads(source, safeName(name), mime)
     } catch (error: Exception) {
       Log.e(LOG_TAG, "crm-chat: could not save a file: ${error.javaClass.simpleName}")
       ""
@@ -701,6 +794,8 @@ class MainActivity : TauriActivity() {
     private var notifiedChat = ""
 
     private const val LOG_TAG = "CrmChatPage"
+    // In the cache: the copy another app was given last.
+    private const val OPENED_FOLDER = "opened"
     private const val BUILD_ASSET = "crm-chat-build.txt"
 
     // At most this many reloads of the page within the window. The times

@@ -32,7 +32,11 @@ import { english, t } from './words'
 export type ViewerVideoEvent =
   | { readonly kind: 'playing' }
   | { readonly kind: 'ended' }
+  // It does not play. The page may have another way to give it the file.
+  | { readonly kind: 'failed' }
   | { readonly kind: 'save' }
+  // Another app of the device's is to play it.
+  | { readonly kind: 'open' }
 
 /** The page's args: the video file, and the speed it starts at (1 if unset). */
 export type ViewerVideoArgs = {
@@ -40,6 +44,10 @@ export type ViewerVideoArgs = {
   readonly rate?: number | undefined
   /** Where it starts, in seconds: another size of one that played. */
   readonly from?: number | undefined
+  /** The app is making the file playable: how far it is, in percent. */
+  readonly making?: number | undefined
+  /** Another app can be asked to play it. */
+  readonly opens?: boolean | undefined
 }
 
 // The seek bar holds where the video is as a share of it, in this many
@@ -61,6 +69,8 @@ export const STREAM_STUCK_AFTER_MS = 40_000
 // stands still (`keepMoving`).
 const MOVES_BY = 0.5
 const WATCH_EVERY_MS = 1000
+// A video that has played this long, in seconds, has shown a picture.
+const BLIND_AFTER = 1
 // The speed button's steps, as in Telegram.
 export const RATES: ReadonlyArray<number> = [1, 1.5, 2]
 
@@ -186,7 +196,7 @@ const ROOT =
 const VIDEO =
   'tg-viewer-media block max-h-[var(--tg-viewer-h,100dvh)] max-w-[var(--tg-viewer-w,100vw)] object-contain'
 const BIG_PLAY =
-  'pointer-events-none absolute top-1/2 left-1/2 flex size-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white transition-opacity duration-200'
+  'pointer-events-none absolute top-1/2 left-1/2 flex size-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-tg-round bg-black/45 text-white transition-opacity duration-200'
 // The shade under the controls, so white reads on a light picture.
 const SHADE =
   'pointer-events-none absolute inset-x-0 bottom-0 h-28 max-h-full bg-[linear-gradient(transparent,rgba(0,0,0,0.6))] transition-opacity duration-300'
@@ -203,17 +213,21 @@ const SEEK = [
 ].join(' ')
 const ROW = 'flex items-center gap-1 max-[350px]:gap-0'
 const BUTTON =
-  'flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-white hover:bg-white/15'
+  'flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent p-0 text-white hover:bg-white/15'
 const TIME =
   'shrink-0 px-1 text-[13px] whitespace-nowrap tabular-nums opacity-90'
 const SPEED =
-  'h-8 min-w-11 shrink-0 cursor-pointer rounded-full border-0 bg-transparent px-2 text-[13px] font-semibold text-white tabular-nums hover:bg-white/15'
+  'h-8 min-w-11 shrink-0 cursor-pointer rounded-tg-pill border-0 bg-transparent px-2 text-[13px] font-semibold text-white tabular-nums hover:bg-white/15'
 // Over the picture, and wider than a video of unknown size.
 export const NOTE =
-  'tg-viewer-video-note absolute top-1/2 left-1/2 flex w-max max-w-[80vw] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-2 rounded-xl bg-black/75 px-5 py-4 text-center text-[15px] text-white'
+  'tg-viewer-video-note absolute top-1/2 left-1/2 flex w-max max-w-[80vw] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-2 rounded-tg-card bg-black/75 px-5 py-4 text-center text-[15px] text-white'
 export const NOTE_BUTTON =
-  'h-9 cursor-pointer rounded-full border-0 bg-white/20 px-4 text-[14px] font-semibold text-white hover:bg-white/30'
+  'h-9 cursor-pointer rounded-tg-pill border-0 bg-white/20 px-4 text-[14px] font-semibold text-white hover:bg-white/30'
 export const NOTE_WORDS = english("This video doesn't play here.")
+// Its sound plays, and its picture is in a format this browser has not.
+export const NOTE_BLIND = english('Only the sound plays here.')
+export const NOTE_MAKING = english('Getting it ready to play… {percent}%')
+export const NOTE_OPEN = english('Open in another app')
 export const NOTE_SAVE = english('Save video')
 // The controls while hidden.
 const FADED = 'opacity-0'
@@ -462,10 +476,12 @@ const playerIn = (
   bar.append(seek, row)
   const saveButton = element(doc, 'button', NOTE_BUTTON, { type: 'button' })
   saveButton.textContent = t(NOTE_SAVE)
+  const openButton = element(doc, 'button', NOTE_BUTTON, { type: 'button' })
+  openButton.textContent = t(NOTE_OPEN)
   const note = element(doc, 'div', NOTE, { role: 'alert' })
   const words = element(doc, 'span', '')
   words.textContent = t(NOTE_WORDS)
-  note.append(words, saveButton)
+  note.append(words, ...(first.opens === true ? [openButton] : []), saveButton)
   root.append(video, big, shade, bar)
   node.append(root)
 
@@ -495,6 +511,8 @@ const playerIn = (
   let hideTimer: number | undefined
   // It does not play, and the page says so.
   let failed = false
+  // Only its sound does.
+  let blind = false
   let failTimer: number | undefined
   let watchTimer: number | undefined
   // When it last moved, and where to.
@@ -561,11 +579,35 @@ const playerIn = (
     volume.value = String(shownVolume(video))
   }
 
+  const sayNote = () => {
+    const { making } = args
+    words.textContent =
+      making === undefined
+        ? t(blind ? NOTE_BLIND : NOTE_WORDS)
+        : t(NOTE_MAKING, { percent: making })
+    saveButton.hidden = making !== undefined
+    openButton.hidden = making !== undefined
+  }
+  const setBlind = (value: boolean) => {
+    if (blind === value) {
+      return
+    }
+    blind = value
+    sayNote()
+    if (value) {
+      // Under the controls: the sound can be paused and sought.
+      root.insertBefore(note, shade)
+      send({ kind: 'failed' })
+    } else {
+      note.remove()
+    }
+  }
   const setFailed = (value: boolean) => {
     if (failed === value) {
       return
     }
     failed = value
+    setBlind(false)
     if (value) {
       // There is nothing to play or seek: its controls would lie over the
       // note, and its button.
@@ -574,6 +616,7 @@ const playerIn = (
       // Gone from under the pointer, which it is not told of.
       overControls = false
       root.append(note)
+      send({ kind: 'failed' })
     } else {
       note.remove()
       root.append(shade, bar)
@@ -595,6 +638,9 @@ const playerIn = (
       movedTo = video.currentTime
       if (video.error === null) {
         setFailed(false)
+        if (video.currentTime >= BLIND_AFTER && !video.seeking) {
+          setBlind(video.videoWidth === 0)
+        }
       }
     } else if (
       now - movedAt >=
@@ -964,6 +1010,7 @@ const playerIn = (
   smallButton.addEventListener('click', () => small?.toggle())
   fullButton.addEventListener('click', () => full?.toggle())
   saveButton.addEventListener('click', () => send({ kind: 'save' }))
+  openButton.addEventListener('click', () => send({ kind: 'open' }))
   bar.addEventListener('pointerenter', onOverControls)
   bar.addEventListener('pointerleave', onOverControls)
   for (const type of CONTROL_EVENTS) {
@@ -992,7 +1039,11 @@ const playerIn = (
       if (next.rate !== undefined && next.rate !== args.rate) {
         applyRate(next.rate)
       }
+      const said = next.making !== args.making
       args = next
+      if (said) {
+        sayNote()
+      }
     },
     dispose: () => {
       disposed = true
@@ -1028,6 +1079,8 @@ export const ViewerVideo = Mount.makeStream(
       src: Schema.String,
       rate: Schema.optional(Schema.Number),
       from: Schema.optional(Schema.Number),
+      making: Schema.optional(Schema.Number),
+      opens: Schema.optional(Schema.Boolean),
     },
   },
   (node: HTMLElement, first, changes) =>

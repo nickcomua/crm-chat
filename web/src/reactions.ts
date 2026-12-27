@@ -351,7 +351,7 @@ const tab = (
   h.button
     .key(name)
     .class(
-      `flex shrink-0 cursor-pointer items-center gap-1 rounded-full border-0 px-3 py-1 text-[14px] font-medium ${
+      `flex shrink-0 cursor-pointer items-center gap-1 rounded-tg-pill border-0 px-3 py-1 text-[14px] font-medium ${
         active
           ? 'bg-tg-primary text-tg-primary-text'
           : 'bg-transparent text-tg-muted hover:bg-tg-hover'
@@ -386,7 +386,7 @@ export const reactorsDialog = (model: Model, h: Html.H<Message>) => {
         .on('click', Message.ClosedReactors()),
       h.div
         .class(
-          'tg-reactors animate-menu-in relative flex max-h-[70dvh] w-full max-w-[22rem] flex-col rounded-2xl bg-tg-panel py-3 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
+          'tg-reactors animate-menu-in relative flex max-h-[70dvh] w-full max-w-[22rem] flex-col rounded-tg-panel bg-tg-panel py-3 text-tg-text shadow-tg-panel',
         )
         .attrs({
           role: 'dialog',
@@ -447,7 +447,7 @@ export const reactorsDialog = (model: Model, h: Html.H<Message>) => {
                   .children(
                     h.span
                       .class(
-                        'flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-tg-primary text-[15px] font-medium text-white',
+                        'flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-tg-avatar bg-tg-primary text-[15px] font-medium text-tg-primary-text',
                       )
                       .children(
                         photo !== undefined
@@ -492,7 +492,7 @@ export const reactorsDialog = (model: Model, h: Html.H<Message>) => {
           next !== undefined && status !== 'Loading'
             ? h.button
                 .class(
-                  'mx-3 mt-1 cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover',
+                  'mx-3 mt-1 cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover',
                 )
                 .attr('type', 'button')
                 .on('click', Message.ClickedMoreReactors())
@@ -527,7 +527,7 @@ export const quickReactionSetting = (model: Model, h: Html.H<Message>) => {
           h.button
             .key(emoji)
             .class(
-              `flex size-[2.4rem] cursor-pointer items-center justify-center rounded-full border-0 text-[1.3rem] hover:bg-tg-hover ${emoji === chosen ? 'bg-tg-hover outline-2 outline-tg-primary' : 'bg-transparent'}`,
+              `flex size-[2.4rem] cursor-pointer items-center justify-center rounded-tg-round border-0 text-[1.3rem] hover:bg-tg-hover ${emoji === chosen ? 'bg-tg-hover outline-2 outline-tg-primary' : 'bg-transparent'}`,
             )
             .attrs({
               type: 'button',

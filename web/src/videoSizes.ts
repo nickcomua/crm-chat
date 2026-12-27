@@ -189,7 +189,7 @@ export const sizeButtons = (
             h.button
               .key(`${size.fileId}`)
               .class(
-                `h-[32px] cursor-pointer rounded-full border-0 px-[10px] text-[13px] text-white hover:bg-[rgba(255,255,255,0.12)] ${
+                `h-[32px] cursor-pointer rounded-tg-pill border-0 px-[10px] text-[13px] text-white hover:bg-[rgba(255,255,255,0.12)] ${
                   size.fileId === shown
                     ? 'bg-[rgba(255,255,255,0.2)] font-semibold'
                     : 'bg-transparent opacity-75'

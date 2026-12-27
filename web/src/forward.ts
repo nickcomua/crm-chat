@@ -340,7 +340,7 @@ const choices = (model: Model, h: Html.H<Message>) => {
       h.input
         .key('comment')
         .class(
-          'mt-1 rounded-xl border-2 border-transparent bg-tg-hover px-3 py-[0.4rem] text-[15px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary pointer-coarse:text-[16px]',
+          'mt-1 rounded-tg-field-lg border-2 border-transparent bg-tg-hover px-3 py-[0.4rem] text-[15px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary pointer-coarse:text-[16px]',
         )
         .attrs({
           type: 'text',
@@ -403,7 +403,7 @@ export const forwardPicker = (model: Model, h: Html.H<Message>) => {
           .children(
             h.button
               .class(
-                'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
               )
               .attrs({ type: 'button', 'aria-label': t('Close') })
               .on('click', Message.ClosedForward())
@@ -424,7 +424,7 @@ export const forwardPicker = (model: Model, h: Html.H<Message>) => {
           ),
         h.input
           .class(
-            'mx-3 my-2 rounded-full border-2 border-transparent bg-tg-hover px-4 py-[0.4rem] text-[15px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary pointer-coarse:text-[16px]',
+            'mx-3 my-2 rounded-tg-search border-2 border-transparent bg-tg-hover px-4 py-[0.4rem] text-[15px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary pointer-coarse:text-[16px]',
           )
           .attrs({
             type: 'search',
@@ -446,7 +446,7 @@ export const forwardPicker = (model: Model, h: Html.H<Message>) => {
                   const on = picked.includes(chat.id)
                   return h.li
                     .key(chat.id)
-                    .class('flex items-center rounded-xl hover:bg-tg-hover')
+                    .class('flex items-center rounded-tg-row hover:bg-tg-hover')
                     .attr('data-network', account.network)
                     .children(
                       h.button
@@ -508,7 +508,7 @@ export const forwardPicker = (model: Model, h: Html.H<Message>) => {
                         .children(
                           h.span
                             .class(
-                              `flex size-[1.35rem] items-center justify-center rounded-full border-2 ${
+                              `flex size-[1.35rem] items-center justify-center rounded-tg-tick border-2 ${
                                 on
                                   ? 'border-tg-primary bg-tg-primary text-tg-primary-text'
                                   : 'border-tg-muted text-transparent'
@@ -524,7 +524,7 @@ export const forwardPicker = (model: Model, h: Html.H<Message>) => {
           ? h.div.class('border-t border-tg-border p-2').children(
               h.button
                 .class(
-                  'w-full cursor-pointer rounded-xl border-0 bg-tg-primary px-4 py-2.5 text-[15px] font-semibold text-tg-primary-text',
+                  'w-full cursor-pointer rounded-tg-button-lg border-0 bg-tg-primary px-4 py-2.5 text-[15px] font-semibold text-tg-primary-text',
                 )
                 .attrs({ type: 'button' })
                 .on('click', Message.ClickedForwardPicked())
@@ -598,14 +598,14 @@ export const forwardTray = (model: Model, h: Html.H<Message>) => {
   }
   return h.section
     .class(
-      'tg-forward-tray animate-menu-in fixed top-[calc(0.75rem+env(safe-area-inset-top))] left-1/2 z-95 flex max-h-[50dvh] w-[min(22rem,calc(100%-1.5rem))] -translate-x-1/2 flex-col gap-1 overflow-y-auto rounded-xl bg-tg-menu p-2 text-tg-text shadow-[0_0.25rem_1rem_rgba(0,0,0,0.35)] backdrop-blur-[12px]',
+      'tg-forward-tray animate-menu-in fixed top-[calc(0.75rem+env(safe-area-inset-top))] left-1/2 z-95 flex max-h-[50dvh] w-[min(22rem,calc(100%-1.5rem))] -translate-x-1/2 flex-col gap-1 overflow-y-auto rounded-tg-menu bg-tg-menu p-2 text-tg-text shadow-tg-menu backdrop-blur-[12px]',
     )
     .attr('aria-label', t('Forwarding'))
     .children(
       ...runs.map(run =>
         h.div
           .key(run.job)
-          .class('flex items-start gap-2 rounded-lg px-2 py-1.5')
+          .class('flex items-start gap-2 rounded-tg-well px-2 py-1.5')
           .children(
             h.div.class('min-w-0 flex-1').children(
               h.div
@@ -639,7 +639,7 @@ export const forwardTray = (model: Model, h: Html.H<Message>) => {
               ? null
               : h.button
                   .class(
-                    'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-tg-muted hover:bg-tg-hover',
+                    'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent p-0 text-tg-muted hover:bg-tg-hover',
                   )
                   .attrs({
                     type: 'button',

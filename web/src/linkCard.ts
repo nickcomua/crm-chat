@@ -162,7 +162,7 @@ const chip = (label: string, choice: LinkChoice, h: Html.H<Message>) =>
   h.button
     .key(label)
     .class(
-      'cursor-pointer rounded-full border-0 bg-tg-hover px-2.5 py-1 text-[13px] text-tg-text',
+      'cursor-pointer rounded-tg-pill border-0 bg-tg-hover px-2.5 py-1 text-[13px] text-tg-text',
     )
     .attrs({ type: 'button' })
     .on('click', Message.ChoseLinkCard({ choice }))
@@ -180,7 +180,7 @@ export const linkCardBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
   const above = choice.above === true
   return h.div
     .class(
-      'tg-link-card-bar mx-auto flex w-[calc(100%-1.5rem)] max-w-[calc(var(--tg-column)+1rem)] items-center gap-2 rounded-t-xl bg-tg-panel px-3 pt-2 pb-1 md:w-[calc(100%-2rem)]',
+      'tg-link-card-bar mx-auto flex w-[calc(100%-1.5rem)] max-w-[calc(var(--tg-column)+1rem)] items-center gap-2 rounded-t-tg-bar bg-tg-panel px-3 pt-2 pb-1 md:w-[calc(100%-2rem)]',
     )
     .attrs({
       role: 'group',
@@ -227,7 +227,7 @@ export const linkCardBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
         ? chip(t('Show'), {}, h)
         : h.button
             .class(
-              'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+              'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
             )
             .attrs({
               type: 'button',

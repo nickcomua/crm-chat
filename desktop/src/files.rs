@@ -71,6 +71,50 @@ fn numbered(name: &str, n: u32) -> String {
     format!("{stem} ({n}){extension}")
 }
 
+/// How many of a file's first bytes tell what it is.
+const HEAD_BYTES: u64 = 4096;
+
+/// A file's first bytes, base64.
+pub fn head(path: &Path) -> io::Result<String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(HEAD_BYTES)
+        .read_to_end(&mut bytes)?;
+    Ok(STANDARD.encode(bytes))
+}
+
+/// The endings of sound and video files, which another app may open.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+const MEDIA_ENDINGS: [&str; 36] = [
+    "3g2", "3gp", "aac", "ac3", "aif", "aiff", "amr", "ape", "avi", "flac", "flv", "gif", "m2ts",
+    "m4a", "m4b", "m4v", "mka", "mkv", "mov", "mp3", "mp4", "mpeg", "mpg", "mts", "oga", "ogg",
+    "ogv", "opus", "ts", "wav", "weba", "webm", "wma", "wmv", "webp", "mp2",
+];
+
+/// Whether `path` is a sound or video by its ending. Only those are handed to
+/// another app: a `.desktop` file or a script would run.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+pub fn is_media(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ending| ending.to_str())
+        .is_some_and(|ending| MEDIA_ENDINGS.contains(&ending.to_ascii_lowercase().as_str()))
+}
+
+/// The folder of the app's cache where the Android app keeps what it made of
+/// files its web view has no player for (MediaConvert.kt).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub const MADE_FOLDER: &str = "playable";
+
+/// The name of such a file in `/made/<name>`: 64 hex digits and ".mp4",
+/// so nothing else can be asked for.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn made(path: &str) -> Option<&str> {
+    let name = path.strip_prefix("/made/")?;
+    let digits = name.strip_suffix(".mp4")?;
+    (digits.len() == 64 && digits.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(name)
+}
+
 fn no_free_name() -> io::Error {
     io::Error::new(io::ErrorKind::AlreadyExists, "no free file name")
 }
@@ -415,6 +459,22 @@ mod tests {
         assert_eq!(streamed("/acct%2F7%2Fvideo%2Fmp4"), None);
         // An account of that name is no such address.
         assert_eq!(streamed("/play%2F7%2Fvideo%2Fmp4"), None);
+    }
+
+    #[test]
+    fn only_a_made_file_is_served_by_name() {
+        let name = format!("{}.mp4", "0a".repeat(32));
+        assert_eq!(made(&format!("/made/{name}")), Some(name.as_str()));
+        assert_eq!(made(&format!("/made/../{name}")), None);
+        assert_eq!(made("/made/notes.mp4"), None);
+        assert_eq!(made(&format!("/{name}")), None);
+    }
+
+    #[test]
+    fn another_app_gets_only_sounds_and_videos() {
+        assert!(is_media(Path::new("/a/clip.AVI")));
+        assert!(!is_media(Path::new("/a/clip.avi.desktop")));
+        assert!(!is_media(Path::new("/a/clip")));
     }
 
     #[test]

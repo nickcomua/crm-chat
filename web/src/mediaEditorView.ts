@@ -786,7 +786,7 @@ export const mediaEditorBack = (model: Model): Option.Option<Message> =>
 // View
 
 const BUTTON =
-  'flex h-9 min-w-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 px-3 text-[14px] font-medium text-white disabled:cursor-default disabled:opacity-40'
+  'flex h-9 min-w-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 px-3 text-[14px] font-medium text-white disabled:cursor-default disabled:opacity-40'
 const QUIET = `${BUTTON} bg-transparent hover:bg-white/15`
 
 const choice = (
@@ -902,7 +902,7 @@ const pictureTools = (what: PictureEditor, h: Html.H<Message>) => {
             .children(
               h.textarea
                 .class(
-                  'h-10 min-w-0 flex-1 resize-none rounded-lg border-0 bg-white/15 px-3 py-2 text-[16px] text-white outline-none placeholder:text-white/60',
+                  'h-10 min-w-0 flex-1 resize-none rounded-tg-field border-0 bg-white/15 px-3 py-2 text-[16px] text-white outline-none placeholder:text-white/60',
                 )
                 .attrs({
                   rows: '1',

@@ -14,6 +14,7 @@ use tdlib_rs::enums::{self, MessageContent, TextEntityType};
 use tdlib_rs::{functions, types};
 
 use crate::actions::reaction_emoji;
+use crate::rt::blocking;
 use crate::{
     chat_tdlib_id, enrich, media, message_from_td, public_error, rich, schedule, sender_ref,
     stickers, threads, Client, Message, SendOptions,
@@ -151,6 +152,26 @@ fn here(file: &types::File, offset: i64) -> (i64, bool) {
         if inside { end - offset } else { 0 },
         inside && local.is_downloading_active,
     )
+}
+
+/// A piece of a file that is whole on disk.
+async fn kept_piece(
+    path: std::path::PathBuf,
+    offset: u64,
+    length: u64,
+) -> Result<FilePiece, String> {
+    blocking(move || -> std::io::Result<FilePiece> {
+        let mut file = std::fs::File::open(path)?;
+        let total = file.metadata()?.len();
+        let mut bytes = Vec::new();
+        if offset < total {
+            file.seek(SeekFrom::Start(offset))?;
+            file.take(length).read_to_end(&mut bytes)?;
+        }
+        Ok(FilePiece { bytes, total })
+    })
+    .await
+    .map_err(|_| "FILE_NOT_DOWNLOADED".to_owned())
 }
 
 impl Client {
@@ -426,6 +447,14 @@ impl Client {
         length: u64,
     ) -> Result<FilePiece, String> {
         let client_id = self.ready_client(id)?;
+        if file_id < 0 {
+            // A file this client keeps itself (`kept.rs`): a downloaded
+            // link's video, a secret or deleted message's media. TDLib knows
+            // none of them.
+            crate::valid_account_id(id)?;
+            let path = crate::kept::file_path(&self.root, id, file_id);
+            return kept_piece(path, offset, length.min(PIECE)).await;
+        }
         let from = i64::try_from(offset).map_err(|_| "no such place in the file".to_owned())?;
         let wanted = i64::try_from(length.min(PIECE)).unwrap_or(i64::MAX);
         let started = Instant::now();
@@ -450,7 +479,7 @@ impl Client {
             if ready >= wanted.min(left) && ready > 0 {
                 let path = file.local.path.clone();
                 let count = wanted.min(ready) as u64;
-                let bytes = crate::rt::blocking(move || -> std::io::Result<Vec<u8>> {
+                let bytes = blocking(move || -> std::io::Result<Vec<u8>> {
                     let mut file = std::fs::File::open(path)?;
                     file.seek(SeekFrom::Start(offset))?;
                     let mut bytes = Vec::with_capacity(count as usize);
@@ -489,6 +518,9 @@ impl Client {
 
     pub async fn stop_streaming(&self, id: &str, file_id: i32) -> Result<(), String> {
         let client_id = self.ready_client(id)?;
+        if file_id < 0 {
+            return Ok(());
+        }
         functions::cancel_download_file(file_id, false, client_id)
             .await
             .map_err(public_error)
@@ -765,6 +797,24 @@ mod tests {
         assert_eq!((first.position, first.text.entities.len()), (3, 0));
         assert!(quoted(&message, &quote("coffee", 0)).is_none());
         assert!(quoted(&message, &quote("", 0)).is_none());
+    }
+
+    #[test]
+    fn a_kept_file_is_given_by_pieces() {
+        let path = std::env::temp_dir().join(format!("crm-chat-piece-{}", std::process::id()));
+        std::fs::write(&path, b"0123456789").expect("file");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
+        let piece = |offset, length| runtime.block_on(kept_piece(path.clone(), offset, length));
+        assert_eq!(piece(2, 4).expect("a piece").bytes, b"2345");
+        let last = piece(8, 4).expect("a piece");
+        assert_eq!((last.bytes, last.total), (b"89".to_vec(), 10));
+        // Past the end: only the size, which a player's server asks first.
+        let end = piece(i64::MAX as u64, 1).expect("the size");
+        assert_eq!((end.bytes.len(), end.total), (0, 10));
+        std::fs::remove_file(&path).expect("cleanup");
+        assert!(piece(0, 1).is_err());
     }
 
     #[test]

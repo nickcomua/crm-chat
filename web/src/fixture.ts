@@ -178,10 +178,10 @@ export const markFor = (title: string): string =>
 
 export const tintFor = (kind: ChatKind): string => {
   if (kind === 'Group') {
-    return 'bg-[#3e9e6a]'
+    return 'bg-tg-tint-group'
   }
   if (kind === 'Channel') {
-    return 'bg-[#c47a2c]'
+    return 'bg-tg-tint-channel'
   }
-  return 'bg-[#5288c1]'
+  return 'bg-tg-tint-person'
 }

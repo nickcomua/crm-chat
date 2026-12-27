@@ -38,8 +38,8 @@ const picture = (
   return h.div
     .class(
       large
-        ? 'tg-link-preview-media relative mt-[6px] w-full overflow-hidden rounded-[8px] bg-[rgba(0,0,0,0.08)]'
-        : 'tg-link-preview-thumb relative float-right ml-[8px] mb-[4px] size-[56px] shrink-0 overflow-hidden rounded-[6px] bg-[rgba(0,0,0,0.08)]',
+        ? 'tg-link-preview-media relative mt-[6px] w-full overflow-hidden rounded-tg-thumb bg-[rgba(0,0,0,0.08)]'
+        : 'tg-link-preview-thumb relative float-right ml-[8px] mb-[4px] size-[56px] shrink-0 overflow-hidden rounded-tg-inset bg-[rgba(0,0,0,0.08)]',
     )
     .style(
       large && media.width > 0 && media.height > 0
@@ -64,7 +64,7 @@ const picture = (
             .children(
               h.span
                 .class(
-                  'flex size-[44px] items-center justify-center rounded-full bg-black/45 text-[20px] text-white',
+                  'flex size-[44px] items-center justify-center rounded-tg-round bg-black/45 text-[20px] text-white',
                 )
                 .children(playIcon(h)),
             )
@@ -141,7 +141,7 @@ export const linkPreviewCard = (
   ]
   return h.a
     .class(
-      'tg-link-preview relative my-[4px] flex min-w-0 max-w-full cursor-pointer gap-[8px] overflow-hidden rounded-[6px] bg-black/[0.04] py-[4px] pr-[8px] pl-[10px] no-underline night:bg-white/[0.06]',
+      'tg-link-preview relative my-[4px] flex min-w-0 max-w-full cursor-pointer gap-[8px] overflow-hidden rounded-tg-inset bg-black/[0.04] py-[4px] pr-[8px] pl-[10px] no-underline night:bg-white/[0.06]',
     )
     .attrs({
       href: preview.url,

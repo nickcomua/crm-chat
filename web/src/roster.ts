@@ -167,7 +167,7 @@ export const rosterDialog = (model: Model, h: Html.H<Message>) => {
     .children(
       h.div
         .class(
-          'tg-roster animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
+          'tg-roster animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
         )
         .attrs({
           role: 'dialog',
@@ -186,7 +186,7 @@ export const rosterDialog = (model: Model, h: Html.H<Message>) => {
                 h.li.key(`${who.id}/${index}`).children(
                   h.button
                     .class(
-                      'flex w-full cursor-pointer items-baseline justify-between gap-3 rounded-lg border-0 bg-transparent px-2 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover disabled:cursor-default',
+                      'flex w-full cursor-pointer items-baseline justify-between gap-3 rounded-tg-item border-0 bg-transparent px-2 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover disabled:cursor-default',
                     )
                     .attrs({ type: 'button' })
                     // Some networks give only the name.
@@ -234,4 +234,4 @@ export const rosterDialog = (model: Model, h: Html.H<Message>) => {
 }
 
 const button =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold uppercase text-tg-primary hover:bg-tg-hover'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover'

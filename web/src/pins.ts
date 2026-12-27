@@ -341,7 +341,7 @@ export const pinsBack = (model: Model): Option.Option<Message> =>
 // The views.
 
 const dialog =
-  'tg-pins animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]'
+  'tg-pins animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel'
 
 const press = (label: string, message: Message, h: Html.H<Message>) =>
   h.button
@@ -381,13 +381,13 @@ export const pinnedBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
   const { line, label } = shown
   return h.div
     .class(
-      'tg-pinned-bar relative z-20 mx-auto mt-1 flex w-[calc(100%-1rem)] max-w-(--tg-column) items-center gap-1 rounded-xl bg-tg-panel pr-1 text-tg-text shadow-tg-edge md:w-[calc(100%-2rem)]',
+      'tg-pinned-bar relative z-20 mx-auto mt-1 flex w-[calc(100%-1rem)] max-w-(--tg-column) items-center gap-1 rounded-tg-bar bg-tg-panel pr-1 text-tg-text shadow-tg-edge md:w-[calc(100%-2rem)]',
     )
     .attr('data-no-swipe', '')
     .children(
       h.button
         .class(
-          'flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-xl border-0 bg-transparent px-3 py-1.5 text-left text-tg-text',
+          'flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-tg-row border-0 bg-transparent px-3 py-1.5 text-left text-tg-text',
         )
         .attrs({
           type: 'button',
@@ -420,7 +420,7 @@ export const pinnedBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
         ? null
         : h.button
             .class(
-              'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+              'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
             )
             .attrs({ type: 'button', 'aria-label': t('All pinned messages') })
             .on('click', Message.ClickedPinnedList({ chatId: chat.id }))
@@ -490,7 +490,7 @@ export const pinDialogs = (model: Model, h: Html.H<Message>) => {
                 h.li.key(line.id ?? '').children(
                   h.button
                     .class(
-                      'flex w-full cursor-pointer flex-col gap-0.5 rounded-lg border-0 bg-transparent px-2 py-2 text-left text-tg-text hover:bg-tg-hover',
+                      'flex w-full cursor-pointer flex-col gap-0.5 rounded-tg-item border-0 bg-transparent px-2 py-2 text-left text-tg-text hover:bg-tg-hover',
                     )
                     .attrs({ type: 'button' })
                     .on(

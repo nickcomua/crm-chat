@@ -312,18 +312,18 @@ const scrollClass =
   'tg-scroll overscroll-contain [scrollbar-color:color-mix(in_srgb,var(--tg-muted)_45%,transparent)_transparent] [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-[3px] [&::-webkit-scrollbar-thumb]:bg-[color-mix(in_srgb,var(--tg-muted)_45%,transparent)]'
 
 const iconButtonClass =
-  'flex size-9 shrink-0 items-center justify-center rounded-full text-tg-muted hover:bg-tg-hover'
+  'flex size-9 shrink-0 items-center justify-center rounded-tg-round text-tg-muted hover:bg-tg-hover'
 
 const menuClass =
-  'rounded-xl bg-tg-menu text-tg-text shadow-[0_0.25rem_1rem_rgba(0,0,0,0.35)] backdrop-blur-[12px]'
+  'rounded-tg-menu bg-tg-menu text-tg-text shadow-tg-menu backdrop-blur-[12px]'
 
 const menuItemClass =
-  'mx-[0.3rem] flex w-[calc(100%-0.6rem)] items-center gap-[1.1rem] rounded-lg px-3 py-[0.45rem] text-left text-[14px] font-medium hover:bg-tg-hover disabled:opacity-50'
+  'mx-[0.3rem] flex w-[calc(100%-0.6rem)] items-center gap-[1.1rem] rounded-tg-item px-3 py-[0.45rem] text-left text-[14px] font-medium hover:bg-tg-hover disabled:opacity-50'
 
 const menuDividerClass = 'my-[0.3rem] border-t border-tg-border'
 
 const emptyPillClass =
-  'rounded-full bg-black/35 px-[0.9rem] py-[0.45rem] text-[14px] text-white'
+  'rounded-tg-pill bg-tg-state px-[0.9rem] py-[0.45rem] text-[14px] text-tg-pill-text'
 
 // Header, messages and composer share one centred column, as in Telegram
 // Web; on a desktop the chat list floats as a card over the wallpaper. The
@@ -335,7 +335,7 @@ const shellClass =
 // No overflow clipping on the card: the menus open past its edge. The
 // list's scroll area carries the bottom corners instead.
 const listClass =
-  'min-h-0 bg-tg-panel text-tg-text md:rounded-2xl md:shadow-tg-edge'
+  'tg-list min-h-0 bg-tg-panel text-tg-text md:rounded-tg-panel md:shadow-tg-list'
 
 // Below `md` a submenu opens under its item, as wide as the menu, instead
 // of beside the menu, which a phone's width has no room for.
@@ -351,10 +351,10 @@ const composerRowClass =
   'mx-auto flex w-full max-w-[calc(var(--tg-column)+2rem)] shrink-0 gap-2 px-3 pt-1 pb-3 md:px-4 md:pb-4'
 
 const composerClass =
-  'min-h-[3.375rem] rounded-xl bg-tg-panel text-tg-text shadow-tg-edge'
+  'tg-composer min-h-[3.375rem] rounded-tg-bar bg-tg-panel text-tg-text shadow-tg-edge'
 
 const sendButtonClass =
-  'flex size-[3.375rem] shrink-0 items-center justify-center rounded-full bg-tg-primary text-tg-primary-text shadow-tg-edge hover:bg-[color-mix(in_srgb,var(--tg-primary)_88%,#000000)]'
+  'tg-send flex size-[3.375rem] shrink-0 items-center justify-center rounded-tg-round bg-tg-primary text-tg-primary-text shadow-tg-edge hover:bg-[color-mix(in_srgb,var(--tg-primary)_88%,#000000)]'
 
 // A soft band sweeps across the placeholders while the saved session loads.
 const skeletonClass =
@@ -363,11 +363,11 @@ const skeletonClass =
 // A chat row. `chat-row` and `chat-row-selected` mark rows for tests and
 // for the `group/row` variants of what is inside.
 const chatRowBase =
-  'chat-row group/row flex items-center gap-3 rounded-xl px-3 py-[0.5625rem] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-tg-primary pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none]'
+  'chat-row group/row flex items-center gap-(--tg-row-gap) rounded-tg-row px-(--tg-row-x) py-(--tg-row-y) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-tg-primary pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none]'
 
 // A search result row: laid out as a chat row, but not one (no `chat-row`).
 const resultRowBase =
-  'group/row flex items-center gap-3 rounded-xl px-3 py-[0.5625rem]'
+  'group/row flex items-center gap-(--tg-row-gap) rounded-tg-row px-(--tg-row-x) py-(--tg-row-y)'
 
 // A dark emoji (a contact's silhouette) is all but lost on the selected
 // row's colour: a thin light edge sets each apart.
@@ -462,7 +462,7 @@ const receipt = (
     // Muted chats count in grey, as Telegram does.
     return h.div
       .class(
-        `flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-[11px] font-medium text-tg-primary-text group-[.chat-row-selected]/row:bg-tg-selected-text group-[.chat-row-selected]/row:text-tg-selected ${muted ? 'bg-tg-badge-muted' : 'bg-tg-primary'}`,
+        `flex h-5 min-w-5 shrink-0 items-center justify-center rounded-tg-badge px-1.5 text-[11px] font-medium text-tg-primary-text group-[.chat-row-selected]/row:bg-tg-selected-text group-[.chat-row-selected]/row:text-tg-selected ${muted ? 'bg-tg-badge-muted' : 'bg-tg-primary'}`,
       )
       .attrs(
         atLeast === true
@@ -737,7 +737,7 @@ const roundRecorder = (model: Model, h: Html.H<Message>) => {
           ? h.button
               .key('flip')
               .class(
-                'absolute bottom-1 left-1 flex size-11 cursor-pointer items-center justify-center rounded-full border-0 bg-[rgba(0,0,0,0.55)] text-white backdrop-blur-[6px] hover:bg-[rgba(0,0,0,0.7)]',
+                'absolute bottom-1 left-1 flex size-11 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-[rgba(0,0,0,0.55)] text-white backdrop-blur-[6px] hover:bg-[rgba(0,0,0,0.7)]',
               )
               .attrs({
                 type: 'button',
@@ -812,7 +812,7 @@ const recordButton = (model: Model, h: Html.H<Message>) => {
       recording?.held === true
         ? h.span
             .class(
-              'tg-record-lock pointer-events-none absolute bottom-[calc(100%+0.75rem)] left-1/2 flex -translate-x-1/2 flex-col items-center gap-1 rounded-full bg-tg-panel px-2 py-2 text-tg-muted shadow-tg-edge',
+              'tg-record-lock pointer-events-none absolute bottom-[calc(100%+0.75rem)] left-1/2 flex -translate-x-1/2 flex-col items-center gap-1 rounded-tg-pill bg-tg-panel px-2 py-2 text-tg-muted shadow-tg-edge',
             )
             .attr('aria-hidden', 'true')
             .children(lockIcon(h), h.span.class('text-[11px]').children('▲'))
@@ -860,7 +860,7 @@ const withBadge = (
     face,
     h.span
       .class(
-        'tg-network-badge absolute -right-0.5 -bottom-0.5 flex size-[1.35rem] items-center justify-center rounded-full bg-tg-text text-tg-panel ring-2 ring-tg-panel group-hover/row:ring-tg-hover group-[.chat-row-selected]/row:bg-tg-selected-text group-[.chat-row-selected]/row:text-tg-selected group-[.chat-row-selected]/row:ring-tg-selected',
+        'tg-network-badge absolute -right-0.5 -bottom-0.5 flex size-[1.35rem] items-center justify-center rounded-tg-badge bg-tg-text text-tg-panel ring-2 ring-tg-panel group-hover/row:ring-tg-hover group-[.chat-row-selected]/row:bg-tg-selected-text group-[.chat-row-selected]/row:text-tg-selected group-[.chat-row-selected]/row:ring-tg-selected',
       )
       .attrs({ role: 'img', 'aria-label': networkName[network] })
       .children(networkIcon(h, network, 'size-[0.8rem]')),
@@ -921,7 +921,7 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
         h.span
           .key('tick')
           .class(
-            `flex size-5 shrink-0 items-center justify-center rounded-full border-2 ${chosen.includes(chat.id) ? 'border-tg-primary bg-tg-primary text-tg-primary-text' : 'border-tg-muted text-transparent'}`,
+            `flex size-5 shrink-0 items-center justify-center rounded-tg-tick border-2 ${chosen.includes(chat.id) ? 'border-tg-primary bg-tg-primary text-tg-primary-text' : 'border-tg-muted text-transparent'}`,
           )
           .attr('aria-hidden', 'true')
           .children('✓'),
@@ -929,7 +929,7 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
     withBadge(
       model,
       chat,
-      avatar(model, chat, 'size-[3.375rem] text-[1.25rem]', h),
+      avatar(model, chat, 'size-(--tg-row-avatar) text-[1.25rem]', h),
       h,
     ),
     h.div.class('min-w-0 flex-1').children(
@@ -937,7 +937,7 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
         .class('flex items-baseline justify-between gap-3')
         .children(
           h.div
-            .class('truncate text-[16px] font-medium')
+            .class('tg-row-title truncate text-[16px] font-medium')
             .children(...emojiText(chat.title, h), nameBadge(face.badge, h)),
           h.div
             .class(`${rowMetaClass} shrink-0 text-xs`)
@@ -976,7 +976,7 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
           unread > 0 && (face.mentions ?? 0) > 0
             ? h.span
                 .class(
-                  'flex size-5 shrink-0 items-center justify-center rounded-full bg-tg-primary text-[12px] font-semibold text-tg-primary-text group-[.chat-row-selected]/row:bg-tg-selected-text group-[.chat-row-selected]/row:text-tg-selected',
+                  'flex size-5 shrink-0 items-center justify-center rounded-tg-badge bg-tg-primary text-[12px] font-semibold text-tg-primary-text group-[.chat-row-selected]/row:bg-tg-selected-text group-[.chat-row-selected]/row:text-tg-selected',
                 )
                 .attrs({ role: 'img', 'aria-label': t('Mentioned') })
                 .children('@')
@@ -985,7 +985,7 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
             ? // Marked unread by hand: Telegram's badge without a count.
               h.span
                 .class(
-                  `size-5 shrink-0 rounded-full ${face.muted === true ? 'bg-tg-badge-muted' : 'bg-tg-primary'} group-[.chat-row-selected]/row:bg-tg-selected-text`,
+                  `size-5 shrink-0 rounded-tg-badge ${face.muted === true ? 'bg-tg-badge-muted' : 'bg-tg-primary'} group-[.chat-row-selected]/row:bg-tg-selected-text`,
                 )
                 .attrs({ role: 'img', 'aria-label': t('Marked unread') })
             : receipt(
@@ -1168,7 +1168,7 @@ const searchResults = (
                 .children(
                   chat === undefined
                     ? h.div.class(
-                        'size-[3rem] shrink-0 rounded-full bg-tg-hover',
+                        'size-[3rem] shrink-0 rounded-tg-avatar bg-tg-hover',
                       )
                     : avatar(model, chat, 'size-[3rem] text-[1.1rem]', h),
                   h.div
@@ -1284,7 +1284,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                 .children(
                   h.button
                     .class(
-                      'flex size-10 shrink-0 items-center justify-center rounded-full text-tg-muted hover:bg-tg-hover',
+                      'flex size-10 shrink-0 items-center justify-center rounded-tg-round text-tg-muted hover:bg-tg-hover',
                     )
                     .attr('aria-label', t('Back to chats'))
                     .on('click', Message.ClickedArchive())
@@ -1302,7 +1302,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
               h.div.class('relative').children(
                 h.button
                   .class(
-                    'flex size-10 shrink-0 items-center justify-center rounded-full text-tg-muted hover:bg-tg-hover',
+                    'flex size-10 shrink-0 items-center justify-center rounded-tg-round text-tg-muted hover:bg-tg-hover',
                   )
                   .attr('aria-label', t('Menu'))
                   .on('click', Message.ClickedMenu())
@@ -1503,7 +1503,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                     .children(searchIcon(h)),
                   h.input
                     .class(
-                      `w-full rounded-full border-2 border-transparent bg-tg-hover py-[0.45rem] pr-4 pl-[2.6rem] ${inputTextClass} text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary focus:bg-transparent`,
+                      `w-full rounded-tg-search border-2 border-transparent bg-tg-hover py-[0.45rem] pr-4 pl-[2.6rem] ${inputTextClass} text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary focus:bg-transparent`,
                     )
                     .attrs({
                       type: 'search',
@@ -1542,7 +1542,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                 return h.button
                   .key(key)
                   .class(
-                    `flex shrink-0 items-center gap-1.5 rounded-full px-[0.8rem] py-[0.3rem] text-[14px] font-medium ${
+                    `tg-tab flex shrink-0 items-center gap-1.5 rounded-tg-pill px-[0.8rem] py-[0.3rem] text-[14px] font-medium ${
                       shown
                         ? 'bg-tg-primary text-tg-primary-text'
                         : 'text-tg-muted'
@@ -1571,7 +1571,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                       ? null
                       : h.span
                           .class(
-                            `min-w-[1.1rem] rounded-full px-1 text-center text-[11px] leading-[1.1rem] ${
+                            `min-w-[1.1rem] rounded-tg-badge px-1 text-center text-[11px] leading-[1.1rem] ${
                               shown
                                 ? 'bg-tg-primary-text text-tg-primary'
                                 : 'bg-tg-badge-muted text-white'
@@ -1585,7 +1585,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
           model.status === 'Busy'
             ? h.p
                 .attr('role', 'status')
-                .class('px-4 py-2 text-sm text-[#9a9aa8]')
+                .class('px-4 py-2 text-sm text-tg-faint')
                 .children(t('Loading chats…'))
             : null,
           chosenBar(model, h),
@@ -1600,7 +1600,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                         .class(`${scrollClass} min-h-0 flex-1 overflow-y-auto`)
                         .children(searchResults(model, chats, h))
                     : h.p
-                        .class('px-4 py-6 text-sm text-[#9a9aa8]')
+                        .class('px-4 py-6 text-sm text-tg-faint')
                         .attr('role', 'status')
                         .children(
                           emptyListText(model, tabNetwork(activeFolder(model))),
@@ -1622,7 +1622,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                       virtualList
                         .viewport(
                           h.div.class(
-                            `${scrollClass} min-h-0 flex-1 overflow-y-auto px-2 py-2 md:rounded-b-2xl`,
+                            `${scrollClass} min-h-0 flex-1 overflow-y-auto px-2 py-2 md:rounded-b-tg-panel`,
                           ),
                         )
                         .children(
@@ -1779,7 +1779,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                       : h.header
                           .key('header')
                           .class(
-                            'relative z-30 flex h-14 w-full shrink-0 items-center gap-2 bg-tg-panel px-2 text-tg-text shadow-tg-edge md:mx-auto md:mt-2 md:w-[calc(100%-2rem)] md:max-w-(--tg-column) md:rounded-xl',
+                            'tg-header relative z-30 flex h-14 w-full shrink-0 items-center gap-2 bg-tg-panel px-2 text-tg-text shadow-tg-edge md:mx-auto md:mt-2 md:w-[calc(100%-2rem)] md:max-w-(--tg-column) md:rounded-tg-bar',
                           )
                           .children(
                             // In a topic or comments Back goes to the topic
@@ -1978,7 +1978,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                               ),
                                               h.span
                                                 .class(
-                                                  'ml-auto text-[13px] text-[#9a9aa8]',
+                                                  'ml-auto text-[13px] text-tg-faint',
                                                 )
                                                 .children(
                                                   timerLabel(
@@ -2188,7 +2188,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                               ),
                                               h.span
                                                 .class(
-                                                  'ml-auto text-[13px] text-[#9a9aa8]',
+                                                  'ml-auto text-[13px] text-tg-faint',
                                                 )
                                                 .children(
                                                   ghostChoiceLabel(
@@ -2262,7 +2262,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                       ? h.div
                           .key('older')
                           .class(
-                            'pointer-events-none absolute top-[4.25rem] left-1/2 z-5 -translate-x-1/2 rounded-full bg-black/45 px-3 py-1 text-[0.8125rem] text-white',
+                            'pointer-events-none absolute top-[4.25rem] left-1/2 z-5 -translate-x-1/2 rounded-tg-pill bg-black/45 px-3 py-1 text-[0.8125rem] text-white',
                           )
                           .attr('role', 'status')
                           .children(t('Loading older messages…'))
@@ -2472,15 +2472,15 @@ export const loadingShell = (h: Html.H<Message>) =>
           h.div
             .class('flex items-center gap-2 px-3 pb-1 pt-3')
             .children(
-              h.div.class(`${skeletonClass} size-10 rounded-full`),
-              h.div.class(`${skeletonClass} h-10 flex-1 rounded-full`),
+              h.div.class(`${skeletonClass} size-10 rounded-tg-avatar`),
+              h.div.class(`${skeletonClass} h-10 flex-1 rounded-tg-pill`),
             ),
           h.div
             .class('flex gap-2 px-3 pb-2 pt-2')
             .children(
               ...[44, 64, 52, 68].map(width =>
                 h.div
-                  .class(`${skeletonClass} h-7 rounded-full`)
+                  .class(`${skeletonClass} h-7 rounded-tg-pill`)
                   .style({ width: `${width}px` }),
               ),
             ),
@@ -2501,7 +2501,7 @@ export const loadingShell = (h: Html.H<Message>) =>
                   })
                   .children(
                     h.div.class(
-                      `${skeletonClass} size-[3.375rem] shrink-0 rounded-full`,
+                      `${skeletonClass} size-(--tg-row-avatar) shrink-0 rounded-tg-avatar`,
                     ),
                     h.div
                       .class('flex min-w-0 flex-1 flex-col gap-2')

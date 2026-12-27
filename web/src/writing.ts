@@ -262,7 +262,7 @@ export const waitBadge = (wait: number, h: Html.H<Message>) =>
   h.div
     .key('slow-mode')
     .class(
-      'tg-slow-mode flex h-12 min-w-12 shrink-0 items-center justify-center rounded-full bg-tg-panel px-2 text-[14px] text-tg-muted tabular-nums',
+      'tg-slow-mode flex h-12 min-w-12 shrink-0 items-center justify-center rounded-tg-pill bg-tg-panel px-2 text-[14px] text-tg-muted tabular-nums',
     )
     .attrs({
       role: 'timer',

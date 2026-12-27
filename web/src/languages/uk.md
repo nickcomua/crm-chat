@@ -1708,12 +1708,16 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Play audio | Відтворити аудіо |
 | Voice message position | Позиція в голосовому повідомленні |
 | Audio position | Позиція в аудіо |
+| Getting it ready to play… {percent}% | Готуємо до відтворення… {percent}% |
+| This file doesn't play here. | Цей файл тут не відтворюється. |
+| Open in another app | Відкрити в іншому застосунку |
 | Download {file} | Завантажити {file} |
 | Save {file} | Зберегти {file} |
 | FILE | ФАЙЛ |
 | Preparing… | Підготовка… |
 | Download failed · tap to retry | Не вдалося завантажити · торкніться, щоб повторити |
 | {size} · tap to save | {size} · торкніться, щоб зберегти |
+| Open {file} | Відкрити {file} |
 | Media viewer | Перегляд медіа |
 | Close viewer | Закрити перегляд |
 | {number} of {count} | {number} з {count} |
@@ -2508,6 +2512,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | English | Ukrainian |
 | --- | --- |
 | This video doesn't play here. | Це відео тут не відтворюється. |
+| Only the sound plays here. | Тут відтворюється лише звук. |
 | Save video | Зберегти відео |
 | Video player | Відеопрогравач |
 | Video controls | Керування відео |
@@ -2763,6 +2768,12 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | English | Ukrainian |
 | --- | --- |
 | The app closed before it was sent | Програму закрито, перш ніж це було надіслано |
+
+## playFiles
+
+| English | Ukrainian |
+| --- | --- |
+| No app on this device opens this file. | На цьому пристрої жоден застосунок не відкриває цей файл. |
 
 ## Said by the core: Every network
 

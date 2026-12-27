@@ -14,7 +14,7 @@ export const switchRow = (
 ) =>
   h.button
     .class(
-      'flex w-full cursor-pointer items-center gap-4 rounded-xl border-0 bg-transparent px-3 py-2.5 text-left text-tg-text hover:bg-tg-hover',
+      'flex w-full cursor-pointer items-center gap-4 rounded-tg-row border-0 bg-transparent px-3 py-2.5 text-left text-tg-text hover:bg-tg-hover',
     )
     .attrs({
       type: 'button',
@@ -33,12 +33,12 @@ export const switchRow = (
         ),
       h.span
         .class(
-          `relative h-[1.25rem] w-[2.2rem] shrink-0 rounded-full transition-colors ${on ? 'bg-tg-primary' : 'bg-tg-badge-muted'}`,
+          `tg-switch relative h-[1.25rem] w-[2.2rem] shrink-0 rounded-tg-switch transition-colors ${on ? 'bg-tg-primary' : 'bg-tg-badge-muted'}`,
         )
         .attr('aria-hidden', 'true')
         .children(
           h.span.class(
-            `absolute top-[2px] size-4 rounded-full bg-white shadow transition-[left] ${on ? 'left-[1.05rem]' : 'left-[2px]'}`,
+            `tg-switch-knob absolute top-[2px] size-4 rounded-tg-switch bg-white shadow transition-[left] ${on ? 'left-[1.05rem]' : 'left-[2px]'}`,
           ),
         ),
     )

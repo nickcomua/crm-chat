@@ -22,6 +22,7 @@ import { withLinkItems } from './linkMedia'
 import { type Model, isServerId } from './main'
 import { type AudioTrack, Message } from './message'
 import { networkOfChat } from './networks'
+import { playedLine } from './playFiles'
 import { emojiText } from './richText'
 import { t } from './words'
 
@@ -73,12 +74,14 @@ export const adjacentTrack = (
   }
   const kind = track.kind === 'audio' ? 'audio' : 'voice'
   const playableIn = (lines: ReadonlyArray<ChatLine>) =>
-    lines.filter(
-      line =>
-        line.id !== undefined &&
-        isServerId(line.id, networkOfChat(model, track.chatId)) &&
-        line.media?.kind === kind,
-    )
+    lines
+      .map(line => playedLine(model, line))
+      .filter(
+        line =>
+          line.id !== undefined &&
+          isServerId(line.id, networkOfChat(model, track.chatId)) &&
+          line.media?.kind === kind,
+      )
   // The thread's messages, oldest first; or, for a track played from the
   // chat's profile (its Voice or Music tab), the profile's, which come
   // newest first.
@@ -103,7 +106,7 @@ export const currentPlayer = (model: Model) =>
   Option.orElse(model.audio, () => model.roundVideo)
 
 const BUTTON =
-  'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-primary hover:bg-tg-hover disabled:cursor-default disabled:opacity-35'
+  'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-primary hover:bg-tg-hover disabled:cursor-default disabled:opacity-35'
 
 /** The kind of a track, as the bar says it. */
 const kindLabel = (track: AudioTrack): string =>

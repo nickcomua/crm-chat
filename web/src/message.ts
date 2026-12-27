@@ -50,6 +50,7 @@ import { ownPhotoMessages } from './ownPhotosSchema'
 import { peopleMessages } from './people'
 import { pinMessages } from './pinsSchema'
 import { contactMessages, placesMessages } from './places'
+import { playFilesMessages } from './playFilesState'
 import { pollMessages } from './poll'
 import { proxyMessages } from './proxySchema'
 import { reactionMessages } from './reactionsSchema'
@@ -134,6 +135,8 @@ export const Message = UiSchema.TaggedEnum({
   ...addressBookMessages,
   // Links' play and download buttons (linkMedia.ts).
   ...linkMediaMessages,
+  // Files sent as plain files that play (playFiles.ts).
+  ...playFilesMessages,
   // Voice messages as text (speech.ts).
   ...speechMessages,
   // Details, "Messages from" and Deleted messages (messageInfo.ts).

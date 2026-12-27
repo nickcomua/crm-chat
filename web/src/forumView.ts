@@ -41,7 +41,7 @@ export const forumView = (model: Model, panel: RoomPanel, h: H): Children => {
       .children(
         photo === ''
           ? null
-          : h.img.class('size-16 rounded-full object-cover').attrs({
+          : h.img.class('size-16 rounded-tg-avatar object-cover').attrs({
               src: `data:image/jpeg;base64,${photo}`,
               alt: t('The server’s picture'),
             }),

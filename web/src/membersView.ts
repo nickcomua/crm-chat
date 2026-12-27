@@ -16,7 +16,7 @@ import { english, t } from './words'
 
 const NOTE = 'm-0 px-4 py-8 text-center text-[14px] text-tg-muted'
 const BUTTON =
-  'mx-auto my-3 block cursor-pointer rounded-full border-0 bg-tg-hover px-4 py-1.5 text-[14px] text-tg-primary'
+  'mx-auto my-3 block cursor-pointer rounded-tg-pill border-0 bg-tg-hover px-4 py-1.5 text-[14px] text-tg-primary'
 
 const roleLabel = {
   owner: english('Owner'),
@@ -43,12 +43,12 @@ const memberRow = (
       ? h.span
           .key('mark')
           .class(
-            `flex size-11 shrink-0 items-center justify-center rounded-full text-[17px] font-medium text-white ${tintFor('Dialog')}`,
+            `flex size-11 shrink-0 items-center justify-center rounded-tg-avatar text-[17px] font-medium text-white ${tintFor('Dialog')}`,
           )
           .children(...emojiText(markFor(member.name), h))
       : h.img
           .key('photo')
-          .class('size-11 shrink-0 rounded-full object-cover')
+          .class('size-11 shrink-0 rounded-tg-avatar object-cover')
           .attrs({ src: photo, alt: '' }),
     h.span
       .key('name')

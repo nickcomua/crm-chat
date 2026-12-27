@@ -295,7 +295,7 @@ const picture = (
     return h.button
       .key(`file${media.fileId}`)
       .class(
-        'block w-full cursor-pointer truncate rounded-lg border-0 bg-tg-hover px-3 py-2 text-left text-[15px] text-tg-text',
+        'block w-full cursor-pointer truncate rounded-tg-button border-0 bg-tg-hover px-3 py-2 text-left text-[15px] text-tg-text',
       )
       .attrs({ type: 'button' })
       .on('click', Message.ClickedArticleMedia({ fileId: media.fileId }))
@@ -305,7 +305,7 @@ const picture = (
   return h.button
     .key(`picture${media.fileId}`)
     .class(
-      'relative block w-full cursor-pointer overflow-hidden rounded-lg border-0 bg-black/10 p-0 *:pointer-events-none',
+      'relative block w-full cursor-pointer overflow-hidden rounded-tg-thumb border-0 bg-black/10 p-0 *:pointer-events-none',
     )
     .attrs({ type: 'button', 'aria-label': t('View picture') })
     .style({
@@ -334,7 +334,7 @@ const picture = (
             .children(
               h.span
                 .class(
-                  'flex size-[52px] items-center justify-center rounded-full bg-black/45 text-white',
+                  'flex size-[52px] items-center justify-center rounded-tg-round bg-black/45 text-white',
                 )
                 .children(playIcon(h)),
             )
@@ -401,7 +401,7 @@ const blocksView = (
         return h.pre
           .key(place)
           .class(
-            'm-0 overflow-x-auto rounded-lg bg-tg-hover p-3 font-mono text-[14px]',
+            'm-0 overflow-x-auto rounded-tg-well bg-tg-hover p-3 font-mono text-[14px]',
           )
           .children(part.text)
       case 'Divider':
@@ -530,7 +530,7 @@ const blocksView = (
       case 'Embed':
         return h.div
           .key(place)
-          .class('flex flex-col gap-1.5 rounded-lg bg-tg-hover p-3')
+          .class('flex flex-col gap-1.5 rounded-tg-well bg-tg-hover p-3')
           .children(
             ...inner(part.blocks),
             part.url === ''
@@ -594,7 +594,7 @@ export const articleBubble = (
         .children(...blocksView(model, article.blocks.slice(0, 8), 'b', [], h)),
       h.button
         .class(
-          'cursor-pointer rounded-lg border-0 bg-[color-mix(in_srgb,var(--tg-primary)_14%,transparent)] px-3 py-2 text-[14px] font-medium text-inherit',
+          'cursor-pointer rounded-tg-button border-0 bg-[color-mix(in_srgb,var(--tg-primary)_14%,transparent)] px-3 py-2 text-[14px] font-medium text-inherit',
         )
         .attrs({ type: 'button' })
         .on(
@@ -611,7 +611,7 @@ export const readHere = (line: ChatLine, h: Html.H<Message>) =>
     : h.button
         .key('read-here')
         .class(
-          'mt-1 w-full cursor-pointer rounded-lg border-0 bg-[color-mix(in_srgb,var(--tg-primary)_14%,transparent)] px-3 py-1.5 text-[14px] font-medium text-inherit',
+          'mt-1 w-full cursor-pointer rounded-tg-button border-0 bg-[color-mix(in_srgb,var(--tg-primary)_14%,transparent)] px-3 py-1.5 text-[14px] font-medium text-inherit',
         )
         .attrs({ type: 'button' })
         .on('click', Message.ClickedArticle({ url: line.linkPreview.url }))
@@ -657,7 +657,7 @@ export const articleReader = (model: Model, h: Html.H<Message>) => {
                 : null,
               h.button
                 .class(
-                  'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                  'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
                 )
                 .attrs({ type: 'button', 'aria-label': t('Close article') })
                 .on('click', Message.ClosedArticle())

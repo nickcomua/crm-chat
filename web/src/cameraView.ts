@@ -303,7 +303,7 @@ export const cameraBack = (model: Model): Option.Option<Message> =>
   Option.map(model.camera, () => Message.ClosedCamera())
 
 const roundButton =
-  'flex cursor-pointer items-center justify-center rounded-full border-0 p-0 text-white disabled:cursor-default disabled:opacity-40'
+  'flex cursor-pointer items-center justify-center rounded-tg-round border-0 p-0 text-white disabled:cursor-default disabled:opacity-40'
 
 /** The webcam, with the shutter, Record and the camera switch. */
 const webcam = (camera: Open, h: Html.H<Message>) =>
@@ -349,7 +349,7 @@ const webcam = (camera: Open, h: Html.H<Message>) =>
         ? h.span
             .key('time')
             .class(
-              'absolute top-3 rounded-full bg-black/55 px-3 py-1 text-[13px] text-white',
+              'absolute top-3 rounded-tg-pill bg-black/55 px-3 py-1 text-[13px] text-white',
             )
             .children(durationLabel(camera.elapsed))
         : null,
@@ -412,7 +412,7 @@ const phoneCamera = (h: Html.H<Message>) =>
         h.label
           .key(accept)
           .class(
-            'flex flex-1 cursor-pointer flex-col items-center gap-2 rounded-xl bg-tg-hover px-3 py-5 text-center text-[14px] font-medium',
+            'flex flex-1 cursor-pointer flex-col items-center gap-2 rounded-tg-card bg-tg-hover px-3 py-5 text-center text-[14px] font-medium',
           )
           .children(
             h.span.class('flex text-tg-primary').children(icon),
@@ -445,7 +445,7 @@ export const cameraDialog = (model: Model, h: Html.H<Message>) => {
     .children(
       h.div
         .class(
-          'tg-camera animate-menu-in w-full max-w-[34rem] overflow-hidden rounded-2xl bg-tg-panel text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
+          'tg-camera animate-menu-in w-full max-w-[34rem] overflow-hidden rounded-tg-panel bg-tg-panel text-tg-text shadow-tg-panel',
         )
         .attrs({
           role: 'dialog',
@@ -459,7 +459,7 @@ export const cameraDialog = (model: Model, h: Html.H<Message>) => {
             .children(
               h.button
                 .class(
-                  'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold uppercase text-tg-primary hover:bg-tg-hover',
+                  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover',
                 )
                 .attrs({ type: 'button' })
                 .on('click', Message.ClosedCamera())

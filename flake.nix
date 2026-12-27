@@ -633,6 +633,8 @@
                 gst-plugins-base
                 gst-plugins-good
                 gst-plugins-bad
+                # Windows Media files (asfdemux), without its GPL plugins.
+                (gst-plugins-ugly.override {enableGplPlugins = false;})
                 gst-libav
               ])
             }" \
