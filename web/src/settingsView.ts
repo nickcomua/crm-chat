@@ -413,6 +413,7 @@ const ownSettings = (model: Model): ReadonlyArray<Found> => {
         : [],
     Appearance: [
       t('Night mode'),
+      t('Style'),
       t('Text size'),
       t('Colours'),
       t('Background'),

@@ -4,6 +4,7 @@
  */
 import type { Html } from 'effect/ui/html'
 
+import { bubbleClass } from './bubble'
 import { COLOURS, TEXT_SIZES, WALLPAPERS, lookOf } from './look'
 import type { Look } from './lookSchema'
 import type { Model } from './main'
@@ -16,6 +17,7 @@ import {
   settingsPage,
   swatch,
 } from './settingsParts'
+import { stylePicker } from './stylePicker'
 import { t } from './words'
 
 type H = Html.H<Message>
@@ -33,7 +35,19 @@ const sample = (model: Model, h: H) => {
       : (WALLPAPERS[look.wallpaper]?.[
           model.theme === 'Night' ? 'night' : 'day'
         ] ?? 'var(--tg-ground)')
-  const bubble = 'm-0 max-w-[80%] rounded-tg-bubble px-3 py-1.5 leading-snug'
+  const line = (text: string, mine: boolean) =>
+    h.div
+      .class(`tg-line flex ${mine ? 'justify-end' : 'justify-start'}`)
+      .children(
+        h.div
+          .class(
+            bubbleClass(mine, true, 'text', {
+              first: true,
+              last: true,
+            }).replace('tg-bubble ', ''),
+          )
+          .children(text),
+      )
   return h.div
     .key('sample')
     .class(
@@ -41,16 +55,8 @@ const sample = (model: Model, h: H) => {
     )
     .attrs({ 'aria-hidden': 'true', style: `background: ${behind}` })
     .children(
-      h.p
-        .class(
-          `${bubble} self-start bg-tg-bubble-in text-tg-text shadow-tg-edge`,
-        )
-        .children(t('Is this how it should look?')),
-      h.p
-        .class(
-          `${bubble} self-end bg-tg-bubble-out text-(--tg-bubble-out-text,var(--tg-bubble-text)) shadow-tg-edge`,
-        )
-        .children(t('Just like this')),
+      line(t('Is this how it should look?'), false),
+      line(t('Just like this'), true),
     )
 }
 
@@ -70,40 +76,47 @@ const hourRow = (what: 'from' | 'until', label: string, look: Look, h: H) =>
     )
 
 /** The size of the messages' text, each shown in its own size. */
-const textSizes = (look: Look, h: H) =>
+const textSizes = (model: Model, look: Look, h: H) =>
   settingsGroup(
     { title: t('Text size') },
-    h.div
-      .class('flex px-2 py-1')
-      .attrs({ role: 'radiogroup', 'aria-label': t('Text size') })
-      .children(
-        TEXT_SIZES.map(([size, name]) => {
-          const on = Number(size) === look.text
-          return h.button
-            .key(size)
-            .class(
-              `flex min-h-16 min-w-0 flex-1 cursor-pointer flex-col items-center justify-end gap-1 rounded-tg-button border-0 px-0.5 py-2 hover:bg-tg-hover ${on ? `bg-tg-hover ${TYPE.accent}` : 'bg-transparent text-tg-text'}`,
-            )
-            .attrs({
-              type: 'button',
-              role: 'radio',
-              'aria-checked': on ? 'true' : 'false',
-              'aria-label': t(name),
-            })
-            .on('click', Message.ChoseTextSize({ size: Number(size) }))
-            .children(
-              h.span
-                .class('leading-none font-medium')
-                .attrs({ 'aria-hidden': 'true', style: `font-size:${size}px` })
-                .children('A'),
-              h.span
-                .class(
-                  'w-full text-center text-[12px] leading-tight break-words',
-                )
-                .children(t(name)),
-            )
-        }),
-      ),
+    [
+      sample(model, h),
+      h.div
+        .key('sizes')
+        .class('flex px-2 py-1')
+        .attrs({ role: 'radiogroup', 'aria-label': t('Text size') })
+        .children(
+          TEXT_SIZES.map(([size, name]) => {
+            const on = Number(size) === look.text
+            return h.button
+              .key(size)
+              .class(
+                `flex min-h-16 min-w-0 flex-1 cursor-pointer flex-col items-center justify-end gap-1 rounded-tg-button border-0 px-0.5 py-2 hover:bg-tg-hover ${on ? `bg-tg-hover ${TYPE.accent}` : 'bg-transparent text-tg-text'}`,
+              )
+              .attrs({
+                type: 'button',
+                role: 'radio',
+                'aria-checked': on ? 'true' : 'false',
+                'aria-label': t(name),
+              })
+              .on('click', Message.ChoseTextSize({ size: Number(size) }))
+              .children(
+                h.span
+                  .class('leading-none font-medium')
+                  .attrs({
+                    'aria-hidden': 'true',
+                    style: `font-size:${size}px`,
+                  })
+                  .children('A'),
+                h.span
+                  .class(
+                    'w-full text-center text-[12px] leading-tight break-words',
+                  )
+                  .children(t(name)),
+              )
+          }),
+        ),
+    ],
     h,
   )
 
@@ -113,8 +126,11 @@ export const lookSettings = (model: Model, h: H) => {
   return settingsPage(
     'look',
     [
-      // The picker of a whole style goes here, before what changes one thing.
-      settingsGroup({ key: 'sample' }, sample(model, h), h),
+      settingsGroup(
+        { title: t('Style') },
+        h.div.class('px-3 py-2').children(stylePicker(model, h)),
+        h,
+      ),
       settingsGroup(
         { key: 'night' },
         [
@@ -136,7 +152,7 @@ export const lookSettings = (model: Model, h: H) => {
         ],
         h,
       ),
-      textSizes(look, h),
+      textSizes(model, look, h),
       settingsGroup(
         { title: t('Colours') },
         h.div

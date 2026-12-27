@@ -14,6 +14,8 @@ export const Look = Schema.Struct({
   colour: Schema.String,
   // One of `WALLPAPERS`, `picture` for the person's own, empty for plain.
   wallpaper: Schema.String,
+  // One of `STYLES` in looks.ts; none kept: the usual one.
+  style: Schema.optionalKey(Schema.String),
   // The size of a message's text, in pixels.
   text: Schema.Number,
 })
@@ -45,7 +47,14 @@ export type ChatLooks = typeof ChatLooks.Type
 
 export const lookMessages = {
   ChoseLook: {
-    what: Schema.Literals(['night', 'from', 'until', 'colour', 'wallpaper']),
+    what: Schema.Literals([
+      'night',
+      'from',
+      'until',
+      'colour',
+      'wallpaper',
+      'style',
+    ]),
     value: Schema.String,
   },
   ChoseTextSize: { size: Schema.Number },

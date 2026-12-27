@@ -1723,7 +1723,7 @@ export const selectionHeader = (
   const count = selection.ids.length
   return h.header
     .class(
-      'tg-header relative z-30 flex h-14 w-full shrink-0 items-center gap-2 bg-tg-panel px-2 text-tg-text shadow-tg-edge md:mx-auto md:mt-2 md:w-[calc(100%-2rem)] md:max-w-(--tg-column) md:rounded-tg-bar',
+      'tg-header relative z-30 flex h-14 w-full shrink-0 items-center gap-2 bg-tg-panel px-2 text-tg-text shadow-tg-edge md:mx-auto md:mt-(--tg-bar-gap) md:w-[calc(100%-2*var(--tg-bar-side))] md:max-w-(--tg-bar-width) md:rounded-tg-header',
     )
     .attrs({ 'aria-label': t('Selected messages') })
     .children(

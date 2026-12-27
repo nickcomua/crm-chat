@@ -84,6 +84,35 @@ Feature: The app's own lock, look and files
     And A has the chat with B open
     Then the text of B's last message is 26 pixels large
 
+  Scenario: A style is put on at once and kept
+    Given B sends "How does this look?"
+    And A has the chat with B open
+    When A chooses the style "Terminal"
+    # On a phone Settings took its place.
+    And A has the chat with B open
+    Then the app is drawn in the style "terminal"
+    And the chats, the thread and its letters are the style's
+    When A starts the app twice
+    Then the app is drawn in the style "terminal"
+    When A chooses the style "Usual"
+    Then the app is drawn in the style "usual"
+
+  Scenario: The styles are chosen with the keyboard
+    When A goes to the next style with the arrow key
+    Then the app is drawn in the style "gallery"
+    When A reloads the page
+    Then the app is drawn in the style "gallery"
+
+  Scenario: Every style has its night
+    When A chooses the style "Broadsheet"
+    And A sets "Night mode" to "At night"
+    And A sets night to last all day
+    Then the page is dark
+    And the app is drawn in the style "broadsheet"
+    When A reloads the page
+    Then the page is dark
+    And the app is drawn in the style "broadsheet"
+
   Scenario: The app speaks another language, and English again
     When A chooses the app's language "Українська"
     Then Settings has the parts "Вигляд" and "Блокування програми"

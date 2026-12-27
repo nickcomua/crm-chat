@@ -16,7 +16,7 @@
 export type BubbleLayout = 'text' | 'visual' | 'visual-only' | 'row' | 'bare'
 
 const base =
-  'tg-bubble group/bubble relative z-0 w-fit max-w-[min(85%,30rem)] rounded-tg-bubble text-[length:var(--tg-text-size,16px)] leading-[1.3125] text-tg-bubble-text [overflow-wrap:anywhere]'
+  'tg-bubble tg-shape group/bubble relative z-0 w-fit max-w-[min(85%,30rem)] rounded-tg-bubble text-[length:var(--tg-text-size,16px)] leading-[1.3125] text-tg-bubble-text [overflow-wrap:anywhere]'
 
 const padded = 'py-(--tg-bubble-y) pr-(--tg-bubble-end) pl-(--tg-bubble-start)'
 

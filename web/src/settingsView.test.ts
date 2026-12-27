@@ -82,6 +82,7 @@ const places: ReadonlyArray<
   [desktop, 'Notifications', 'switch', 'Keep running when closed'],
   [desktop, 'Notifications', 'switch', 'Open at login'],
   [base, 'Appearance', 'combobox', 'Night mode'],
+  [base, 'Appearance', 'radiogroup', 'Style'],
   [base, 'Appearance', 'radiogroup', 'Text size'],
   [base, 'Appearance', 'radiogroup', 'Colours'],
   [base, 'Appearance', 'radiogroup', 'Background'],

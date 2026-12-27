@@ -154,14 +154,14 @@ const ratioOf = (line: ChatLine): number => {
 
 /** A colour per author, as Telegram tints names in groups. */
 const SENDER_COLORS = [
-  'text-[#e17076]',
-  'text-[#7bc862]',
-  'text-[#e5ca77]',
-  'text-[#65aadd]',
-  'text-[#a695e7]',
-  'text-[#ee7aae]',
-  'text-[#6ec9cb]',
-  'text-[#faa774]',
+  'text-tg-name-1',
+  'text-tg-name-2',
+  'text-tg-name-3',
+  'text-tg-name-4',
+  'text-tg-name-5',
+  'text-tg-name-6',
+  'text-tg-name-7',
+  'text-tg-name-8',
 ] as const
 
 const senderColor = (id: string): string => {
@@ -401,7 +401,7 @@ const replyQuote = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
         })
   return h.button
     .class(
-      'tg-reply-quote mb-1 flex w-full min-w-[9rem] cursor-pointer flex-col overflow-hidden rounded-tg-inset border-0 border-l-[3px] border-l-tg-primary bg-[color-mix(in_srgb,var(--tg-primary)_10%,transparent)] px-2 py-[3px] text-left group-[.bubble-out]/bubble:border-l-tg-bubble-meta group-[.bubble-out]/bubble:bg-[color-mix(in_srgb,var(--tg-bubble-meta)_14%,transparent)] group-[.tg-bubble-visual]/bubble:mx-[0.375rem] group-[.tg-bubble-visual]/bubble:mt-[0.375rem] group-[.tg-bubble-visual]/bubble:w-[calc(100%-0.75rem)]',
+      'tg-reply-quote mb-1 flex w-full min-w-[9rem] cursor-pointer flex-col overflow-hidden rounded-tg-inset border-0 border-l-[3px] border-l-tg-primary bg-[color-mix(in_srgb,var(--tg-primary)_10%,transparent)] px-2 py-[3px] text-left group-[.bubble-out]/bubble:border-l-tg-bubble-meta group-[.bubble-out]/bubble:bg-[color-mix(in_srgb,var(--tg-own-tint,var(--tg-bubble-meta))_14%,transparent)] group-[.tg-bubble-visual]/bubble:mx-[0.375rem] group-[.tg-bubble-visual]/bubble:mt-[0.375rem] group-[.tg-bubble-visual]/bubble:w-[calc(100%-0.75rem)]',
     )
     .attrs({
       type: 'button',
@@ -536,8 +536,8 @@ const reactionsRow = (
           .class(
             `tg-reaction flex h-[1.75rem] cursor-pointer items-center gap-1 rounded-tg-pill border-0 px-2 text-[13px] font-semibold ${
               reaction.chosen
-                ? 'bg-tg-primary text-tg-primary-text group-[.bubble-out]/bubble:bg-tg-bubble-meta'
-                : 'bg-[color-mix(in_srgb,var(--tg-primary)_14%,transparent)] text-tg-primary group-[.bubble-out]/bubble:bg-[color-mix(in_srgb,var(--tg-bubble-meta)_18%,transparent)] group-[.bubble-out]/bubble:text-tg-bubble-meta'
+                ? 'bg-tg-primary text-tg-primary-text group-[.bubble-out]/bubble:bg-tg-bubble-meta group-[.bubble-out]/bubble:text-tg-chosen-text'
+                : 'bg-[color-mix(in_srgb,var(--tg-primary)_14%,transparent)] text-tg-primary group-[.bubble-out]/bubble:bg-[color-mix(in_srgb,var(--tg-own-tint,var(--tg-bubble-meta))_18%,transparent)] group-[.bubble-out]/bubble:text-tg-bubble-meta'
             }`,
           )
           .attrs({
@@ -907,7 +907,7 @@ const failedRow = (
     .children(
       h.span
         .class(
-          'inline-flex size-[18px] shrink-0 items-center justify-center rounded-tg-badge bg-tg-danger text-[12px] font-bold text-white',
+          'inline-flex size-[18px] shrink-0 items-center justify-center rounded-tg-badge bg-tg-danger text-[12px] font-bold text-tg-danger-text',
         )
         .attr('aria-hidden', 'true')
         .children('!'),
@@ -1096,7 +1096,7 @@ const rowView = (
     messageId !== undefined &&
     isServerId(messageId, networkOfChat(model, chat.id))
   const holder = h.div.class(
-    `tg-message relative flex gap-2 pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] ${line.mine ? 'justify-end' : 'justify-start'}${line.failed === undefined ? '' : ' flex-col items-end'}${jumped ? ' tg-jumped animate-jump-highlight rounded-tg-row' : ''}${selection === undefined ? '' : ' cursor-pointer'}${line.deleted === true ? ' tg-deleted' : ''}`,
+    `tg-message tg-line relative flex gap-2 pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] ${line.mine ? 'justify-end' : 'justify-start'}${line.failed === undefined ? '' : ' flex-col items-end'}${jumped ? ' tg-jumped animate-jump-highlight rounded-tg-row' : ''}${selection === undefined ? '' : ' cursor-pointer'}${line.deleted === true ? ' tg-deleted' : ''}`,
   )
   const withAttrs = actionable
     ? holder.attrs({
@@ -1162,7 +1162,7 @@ const scrollClass =
   'tg-scroll overscroll-contain [scrollbar-color:color-mix(in_srgb,var(--tg-muted)_45%,transparent)_transparent] [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-[3px] [&::-webkit-scrollbar-thumb]:bg-[color-mix(in_srgb,var(--tg-muted)_45%,transparent)]'
 
 const statePill =
-  'rounded-tg-pill bg-tg-state px-[0.9rem] py-[0.45rem] text-[14px] text-tg-pill-text'
+  'rounded-tg-pill bg-tg-state px-[0.9rem] py-[0.45rem] text-[14px] text-tg-state-text'
 
 /** Placeholder bubbles while a chat's history loads. */
 const loadingBubbles = (h: Html.H<Message>) =>

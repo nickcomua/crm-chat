@@ -1516,8 +1516,8 @@ export const personFacts = (
 const badgeLook: Readonly<Record<Badge, readonly [string, string, string]>> = {
   Verified: ['✓', 'bg-tg-primary text-tg-primary-text', english('Verified')],
   Premium: ['★', 'bg-[#8b6cf0] text-white', english('Premium')],
-  Scam: ['SCAM', 'bg-tg-danger text-white', english('Scam')],
-  Fake: ['FAKE', 'bg-tg-danger text-white', english('Fake')],
+  Scam: ['SCAM', 'bg-tg-danger text-tg-danger-text', english('Scam')],
+  Fake: ['FAKE', 'bg-tg-danger text-tg-danger-text', english('Fake')],
 }
 
 /** What stands after a name: checked, paying, or a warning. */
