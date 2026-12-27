@@ -15,6 +15,7 @@ import { inflateSync } from 'node:zlib'
 
 import { attachFiles, holdAndLock } from '../../driver.mjs'
 import { CLIPS, CLIP_SECONDS, clip, colourAt } from '../clips.mjs'
+import { LINK_NAMES, putLink } from '../links.mjs'
 import { parseKind, parseMsg, showMsg } from '../sentence.mjs'
 import { DEFAULT, NETWORK_NAMES, Skip, eventually, stays } from '../world.mjs'
 import { bubbleOf, chatLayout, openProfileTab, sendKind, withCamera } from './shared.mjs'
@@ -1410,6 +1411,23 @@ export const uiOnly = [
     const chosen = await w.page.evaluate(() =>
       [...document.querySelectorAll('[role=radiogroup][aria-label="Video quality"] [role=radio]')].map(size => size.getAttribute('aria-checked')))
     if (chosen.join() !== 'false,true') throw new Error(`the smaller of two qualities is not the chosen one: ${chosen.join()}`)
+  }],
+  [new RegExp(`^B sends the link of (${LINK_NAMES.join('|')})$`, 'u'), async (w, a) => w.peer('b', 'send', { chat: 'direct', text: await putLink(w.mockRoot, a.text(0)) })],
+  [/^A presses the link's play button once$/u, async w => {
+    const button = w.page.locator('.tg-open-chat .tg-message').last().locator('.tg-link-media-button')
+    await button.waitFor({ timeout: DEFAULT })
+    await button.click()
+  }],
+  [/^the player bar plays the song, its time moving on$/u, async w => {
+    // The bar's clock, in seconds: it passes one mark and then another.
+    const clock = async () => /(\d+):(\d\d)/u.exec((await w.page.getByRole('region', { name: 'Player' }).textContent()) ?? '')
+    let first
+    await eventually(60_000, async () => {
+      const seen = (await w.page.getByRole('region', { name: 'Player' }).count()) === 0 ? null : await clock()
+      const at = seen === null ? 0 : Number(seen[1]) * 60 + Number(seen[2])
+      if (at > 0 && at < CLIP_SECONDS) first ??= at
+      return first !== undefined && at > first && at < CLIP_SECONDS ? true : { seen: { at, first } }
+    }, 'the song moves on')
   }],
   [/^the clip plays in the viewer, its picture moving on$/u, async w => clipPlays(w, 0, 60_000)],
   [/^the viewer's controls have room and leave the video's middle free$/u, async w => {

@@ -49,6 +49,9 @@ export const LinkMediaState = Schema.Struct({
   loading: Schema.Record(Schema.String, Schema.Number),
   // Why a download failed, by `chatId/messageId`.
   failed: Schema.Record(Schema.String, Schema.String),
+  // The link pressed last, as `chatId/messageId`: it plays once it is here.
+  // Another download that ends meanwhile only shows; '' for none.
+  plays: Schema.String,
 })
 export type LinkMediaState = typeof LinkMediaState.Type
 
@@ -56,6 +59,7 @@ export const initialLinkMedia: LinkMediaState = {
   sites: {},
   loading: {},
   failed: {},
+  plays: '',
 }
 
 export const linkMediaMessages = {

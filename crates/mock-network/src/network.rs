@@ -3671,12 +3671,26 @@ struct MockSlot {
 #[async_trait]
 impl LinkSlot for MockSlot {
     fn file(&self, index: usize) -> Result<(i32, PathBuf)> {
-        let mut state = self.network.lock();
-        let id = state.world.next_file.max(1);
-        state.world.next_file = id + 1;
-        let path = self.staging.join(format!("{}-{index}", self.message));
-        drop(state);
-        Ok((id, path))
+        // Negative, as the networks' own: apart from their files.
+        self.network.write(|state| {
+            let id = state.world.next_file.max(1);
+            state.world.next_file = id + 1;
+            let path = format!("link-{}-{index}-{id}", self.message);
+            let dir = state.root.join("files");
+            std::fs::create_dir_all(&dir).map_err(|e| bad(e.to_string()))?;
+            let place = dir.join(&path);
+            state.world.files.insert(
+                -id,
+                crate::world::FileData {
+                    name: path.clone(),
+                    mime: String::new(),
+                    size: 0,
+                    path,
+                    sha256: String::new(),
+                },
+            );
+            Ok((-id, place))
+        })
     }
 
     fn staging(&self) -> PathBuf {

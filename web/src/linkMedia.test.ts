@@ -38,6 +38,7 @@ import { viewerItems } from './mediaView'
 import { RecordButton } from './recordButton'
 import { showable } from './telegram'
 import { WatchThread } from './threadWatch'
+import { LoadVideoSizes, StreamFile } from './videoSizes'
 
 const SHORT = 'https://youtube.com/shorts/BGQWPY4IigY'
 const SITE = 'https://example.com/a'
@@ -323,7 +324,75 @@ test('play downloads the link once and shows the kept media', () => {
     )
     expect(lineIn(s.model, 'a:1', '1048576')?.linkMedia?.media).toHaveLength(1)
     expect(s.model.linkMedia.loading).toEqual({})
+    // One press: it is downloaded, and plays.
+    expect(Option.getOrUndefined(s.model.viewer)).toEqual({
+      chatId: 'a:1',
+      messageId: '1048576:link0',
+    })
+    expect(pendingArgs(s, 'StreamFile')).toEqual([
+      { accountId: 'a', fileId: -9, mime: 'video/mp4', key: 'a:-9' },
+    ])
+    s.resolve(
+      StreamFile,
+      Message.LoadedFile({ key: 'a:-9', url: 'http://127.0.0.1:1/x' }),
+    )
+    s.resolve(
+      LoadVideoSizes,
+      Message.LoadedVideoSizes({ messageId: '1048576:link0', sizes: [] }),
+    )
   }).pipe(Effect.scoped, Effect.runSync)
+})
+
+/** The link pressed in Ann's chat is here; `meanwhile` happened as it downloaded. */
+const pressed = (media: Media, meanwhile: (model: Model) => Model) =>
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const shown = withLine(line('1048576'))
+    s.given(
+      meanwhile({
+        ...shown,
+        linkMedia: { ...shown.linkMedia, plays: 'a:1/1048576' },
+      }),
+    ).send(
+      Message.LoadedLinkMedia({
+        chatId: 'a:1',
+        line: line('1048576', {
+          linkMedia: { url: SHORT, site: 'youTube', media: [media] },
+        }),
+      }),
+    )
+    if (pendingArgs(s, 'LoadFile').length > 0) {
+      s.resolve(LoadFile, Message.LoadedFile({ key: 'a:-9', url: 'blob:x' }))
+    }
+    return s.model
+  }).pipe(Effect.scoped, Effect.runSync)
+
+test('a pressed song plays once it is here', () => {
+  const model = pressed(
+    video(-9, { kind: 'audio', name: 'A song', mime: 'audio/mp4' }),
+    same => same,
+  )
+  expect(Option.getOrUndefined(model.audio)).toMatchObject({
+    playing: true,
+    track: { messageId: '1048576:link0', fileId: -9, title: 'A song' },
+  })
+})
+
+test('what is here after the person went on does not start by itself', () => {
+  const elsewhere = pressed(video(-9), model => ({
+    ...model,
+    maybeOpenChatId: Option.none(),
+  }))
+  expect(Option.isNone(elsewhere.viewer)).toBe(true)
+  const photo = pressed(video(-9, { kind: 'photo' }), model => model)
+  expect(Option.isNone(photo.viewer)).toBe(true)
+  // Another link was pressed since: that one plays.
+  const later = pressed(video(-9), model => ({
+    ...model,
+    linkMedia: { ...model.linkMedia, plays: 'a:1/2097152' },
+  }))
+  expect(Option.isNone(later.viewer)).toBe(true)
+  expect(later.linkMedia.plays).toBe('a:1/2097152')
 })
 
 test('a failed download says why and can be tried again', () => {

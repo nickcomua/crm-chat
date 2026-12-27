@@ -259,6 +259,21 @@ fn network_of(command: &str) -> Option<Network> {
     })
 }
 
+/// A network's `link_media` in a test build, which the mock keeps.
+#[cfg(feature = "mock-network")]
+fn pretended_link(app: tauri::AppHandle, network: Arc<dyn crm_chat_network::Network>, invoke: Invoke<Wry>) {
+    let args = match invoke.message.payload() {
+        tauri::ipc::InvokeBody::Json(args) => serde_json::from_value(args.clone()),
+        tauri::ipc::InvokeBody::Raw(bytes) => serde_json::from_slice(bytes),
+    };
+    invoke.resolver.respond_async(crate::on_heap(async move {
+        let args = args.map_err(|error| tauri::ipc::InvokeError::from(error.to_string()))?;
+        crate::linkmedia::pretended(&app, &*network, args)
+            .await
+            .map_err(tauri::ipc::InvokeError::from)
+    }));
+}
+
 /// The shell's one invoke handler: a registered network's contract
 /// commands go to the dispatcher (`dispatch.rs`), which calls the trait;
 /// another network's commands to that network's handler; everything else to
@@ -291,6 +306,13 @@ pub(crate) fn handler(telegram: Handler) -> impl Fn(Invoke<Wry>) -> bool + Send 
         // Everything below asks a real network's client.
         #[cfg(feature = "mock-network")]
         if network_of(command).is_some() {
+            if let Some(posed) = command.strip_suffix("_link_media").and_then(|name| {
+                let registry = crate::dispatch::registry(&app)?;
+                registry.all().find(|network| network.network().as_str() == name)
+            }) {
+                pretended_link(app.clone(), Arc::clone(posed), invoke);
+                return true;
+            }
             match crate::mock::answer(command) {
                 Ok(answer) => invoke.resolver.resolve(answer),
                 Err(why) => invoke.resolver.reject(why),

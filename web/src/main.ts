@@ -4911,6 +4911,15 @@ export const update = AppDef.update({
         step.model.selectedAccountId,
         [line],
       ),
+    view: viewMedia,
+    play: (step, chatId, line) =>
+      line.media === undefined
+        ? step
+        : startTrack(
+            step.evolve({ roundVideo: Option.none() }),
+            trackOf(chatId, line, line.media),
+            0,
+          ),
   }),
   // Voice messages as text (speechUpdates.ts).
   ...Speech.speechUpdates,
