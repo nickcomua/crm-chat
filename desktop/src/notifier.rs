@@ -82,6 +82,47 @@ pub(crate) async fn woke(
     unread_since(network, account, since - late, Some(limit)).await
 }
 
+/// How far each network's `news` was heard, by the network's name.
+pub(crate) type Heard = std::collections::BTreeMap<String, u64>;
+
+/// Waits up to `wait` for something to happen in an account of any of
+/// `networks` since `seen`, an earlier answer, and answers what to pass next.
+/// An empty `seen` answers at once: how far each is now. A network without
+/// `news` is left out.
+pub(crate) async fn heard<'a>(
+    networks: impl IntoIterator<Item = &'a std::sync::Arc<dyn Network>>,
+    seen: &Heard,
+    wait: Duration,
+) -> Heard {
+    let networks: Vec<_> = networks
+        .into_iter()
+        .filter(|network| network.has_news())
+        .map(|network| (network.network().as_str().to_owned(), network))
+        .collect();
+    let mut now = Heard::new();
+    for (name, network) in &networks {
+        if let Some(count) = network.news(0, Duration::ZERO).await {
+            now.insert(name.clone(), count);
+        }
+    }
+    if now.is_empty() {
+        tokio::time::sleep(wait).await;
+    }
+    if now != *seen || now.is_empty() {
+        return now;
+    }
+    let asked = networks.iter().filter(|(name, _)| seen.contains_key(name));
+    let waits = asked.map(|(name, network)| {
+        let last = seen.get(name).copied().unwrap_or(0);
+        Box::pin(async move { (name, network.news(last, wait).await) })
+    });
+    let ((name, count), _, _) = futures_util::future::select_all(waits).await;
+    if let Some(count) = count {
+        now.insert(name.clone(), count);
+    }
+    now
+}
+
 /// What an app that stays connected shows of `account` by itself
 /// ([`notices::unread_since`]). `catch_up` opens the accounts first and waits
 /// up to that long.
@@ -157,13 +198,15 @@ pub(crate) async fn address(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::Duration;
 
     use crm_chat_network::testing::Bare;
+    use crm_chat_network::Network;
 
     use crm_chat_share::ghost::Rules;
 
-    use super::{read, replied, shown, unread_since, woke};
+    use super::{heard, read, replied, shown, unread_since, woke, Heard};
 
     #[test]
     fn a_chat_with_nothing_new_since_the_app_was_open_is_not_shown_but_stays_up() {
@@ -187,6 +230,32 @@ mod tests {
             assert!(later.groups.is_empty());
             assert_eq!(later.newest, 0);
             assert_eq!(later.unread, all.unread);
+        });
+    }
+
+    #[test]
+    fn any_network_wakes_the_one_who_listens_to_all() {
+        let telling = Arc::new(Bare::told());
+        let quiet: Arc<dyn Network> = Arc::new(Bare::default());
+        let other: Arc<dyn Network> = Arc::new(crm_chat_discord::page::Accounts::new(
+            std::env::temp_dir().join("crm-chat-heard"),
+        ));
+        let networks: Vec<Arc<dyn Network>> = vec![quiet, telling.clone(), other];
+        tauri::async_runtime::block_on(async {
+            let long = Duration::from_secs(30);
+            let first = heard(&networks, &Heard::new(), long).await;
+            assert_eq!(first.keys().collect::<Vec<_>>(), ["discord", "whatsapp"]);
+            let (next, ()) = futures_util::future::join(heard(&networks, &first, long), async {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                telling.receive("heard-a:1", "hello");
+            })
+            .await;
+            assert_eq!(next["whatsapp"], first["whatsapp"] + 1);
+            assert_eq!(next["discord"], first["discord"]);
+            // What came while nobody listened is heard at once.
+            telling.receive("heard-a:1", "again");
+            let last = heard(&networks, &next, long).await;
+            assert_eq!(last["whatsapp"], next["whatsapp"] + 1);
         });
     }
 

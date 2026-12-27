@@ -500,10 +500,11 @@ registered: it costs nothing, and a push would still wake the account.
 What notifies instead: the app stays connected (`StayConnected.kt`).
 
 - **A foreground service** of the type `remoteMessaging` keeps the process
-  alive, with a quiet notification of the lowest importance. Its thread waits
-  in Rust for something to happen (`Network::news`, a count that goes up; it
-  takes nothing from the page's `updates`) and then shows the chats with a
-  message since the app was last on screen (`notifier::unread_since`). Who
+  alive, with a quiet notification of the lowest importance. The app's listener
+  ("Notifications without a push", below) waits in Rust for something to happen
+  (`Network::news`, a count that goes up; it takes nothing from the page's
+  `updates`) and then shows the chats with a message since the app was last on
+  screen (`notifier::unread_since`). Who
   types or is online does not wake it.
 - **The account stays `unavailable`**, as with a push, so the phone keeps
   getting its own notifications.
@@ -520,6 +521,44 @@ What notifies instead: the app stays connected (`StayConnected.kt`).
 
 In the trait this is the capability `news` (`Network::has_news`). Its scenarios
 (`scenarios/closed-app.feature`) ask a live account what the service asks it.
+
+## Notifications without a push
+
+While the app's process lives and the app is not on screen, a message that
+comes over an account's own connection makes its notification by itself, on
+every network (`LiveNotices.kt`). `notifier::heard` waits for all networks at
+once (`Network::news`); the network that had something is asked for the chats
+with a message since the person last had them.
+
+- **Once only.** The same message may come as a push too, before or after. One
+  network is asked and shown at a time (`Notices.turn`), and the newest message
+  each notification sounded for is kept over the app's processes
+  (`Sounded.kt`).
+- **How long.** Android stops a process with nothing to do: on the Pixel
+  (GrapheneOS, Android 17) about 70 s after the app was left. Then only a push
+  or a kept connection helps.
+- **Telegram holds some back.** TDLib waits up to 30 s with a notification
+  while the account is online in another app, and says so
+  (`updateHavePendingNotifications`). The app stays up until nothing is held
+  back, 45 s at most. Before 2026-12-27 it stopped after a second and such a
+  message was lost: seen once, with the official Telegram app on the same phone.
+- **An answer from a notification.** Since Android 15 the system keeps a
+  notification that was answered from, whoever cancels it, until the app has
+  posted it again (`notification_cancel_prevented`). `Notices.answered` does.
+
+## Messenger in the background
+
+Encrypted chats, which most are, get no push with a cookie login. Seen on
+2026-12-27 as well: the address was registered on both ways, the distributor
+was connected, and two texts to an encrypted chat brought nothing. The setting
+"Stay connected to Messenger" keeps the app connected as WhatsApp's does, with
+the same service, one notification for both, and the same alarm. It is off by
+default: then nothing looks for these messages while the app is closed. The
+Messenger Android login with FCM was not chosen.
+
+Not measured: what the kept connection costs in battery, and whether Meta sends
+pushes for plain chats while it stands. A message that comes both ways shows
+once.
 
 The desktop app stays connected in the tray as it is. That a new message shows
 as a notification there is an item of its own (`telegram-gaps.md`, 1), for

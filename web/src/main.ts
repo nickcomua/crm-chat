@@ -335,6 +335,9 @@ export const Settings = Schema.Struct({
   // The Android app stays connected to WhatsApp, which sends it no
   // pushes, while it is closed. On unless turned off.
   stayConnected: Schema.optional(Schema.Boolean),
+  // And to Messenger, which sends no pushes for its encrypted chats. Off
+  // unless turned on.
+  stayMessenger: Schema.optional(Schema.Boolean),
   // The browser shows new messages as notifications while the site is
   // closed (Web Push, docs/plans/web-push.md). Not in the apps.
   notify: Schema.optional(Schema.Boolean),
@@ -7735,11 +7738,18 @@ export const update = AppDef.update({
       storeSettings($, { ...$.model.settings, nativePush }),
     ).run(Commands.SetPushMode.make({ native: nativePush }))
   },
-  ToggledStayConnected: $ => {
-    const stayConnected = $.model.settings.stayConnected === false
-    return storeSettings($, { ...$.model.settings, stayConnected }).run(
-      Commands.SetStayConnected.make({ on: stayConnected }),
-    )
+  ToggledStayConnected: ($, { network }) => {
+    const { settings } = $.model
+    const on =
+      network === 'whatsapp'
+        ? settings.stayConnected === false
+        : settings.stayMessenger !== true
+    return storeSettings($, {
+      ...settings,
+      ...(network === 'whatsapp'
+        ? { stayConnected: on }
+        : { stayMessenger: on }),
+    }).run(Commands.SetStayConnected.make({ network, on }))
   },
   ToggledBackgroundDownload: $ => {
     const download = $.model.settings.download !== true
@@ -8987,7 +8997,12 @@ export const App = AppDef.make({
                 native: next.model.settings.nativePush === true,
               }),
               Commands.SetStayConnected.make({
+                network: 'whatsapp',
                 on: next.model.settings.stayConnected !== false,
+              }),
+              Commands.SetStayConnected.make({
+                network: 'messenger',
+                on: next.model.settings.stayMessenger === true,
               }),
             ]
           : []),

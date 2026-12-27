@@ -613,6 +613,11 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
     if event.is_none() && dirty.is_none() && extras.is_none() {
         return;
     }
+    let news = dirty.is_some()
+        || [&event, &also]
+            .into_iter()
+            .flatten()
+            .any(crm_chat_network::news::is_news);
     {
         let mut queues = shared.live.lock().expect("live");
         let queue = queues.entry(client_id).or_default();
@@ -627,6 +632,9 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
         if let Some(chat_id) = dirty {
             queue.dirty.insert(chat_id);
         }
+    }
+    if news {
+        shared.news.raise();
     }
     shared
         .live_tick

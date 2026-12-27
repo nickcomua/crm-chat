@@ -26,6 +26,9 @@ export const NETWORKS = [
   'tiktok',
 ] as const satisfies ReadonlyArray<CoreNetwork>
 
+/** The networks the Android app can stay connected to (StayConnected.kt). */
+export const StaysConnected = Schema.Literals(['whatsapp', 'messenger'])
+
 export const Network = Schema.Literals(NETWORKS)
 export type Network = typeof Network.Type
 

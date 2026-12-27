@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
@@ -32,16 +33,44 @@ class PushWork : Service() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     goForeground()
+    LiveNotices.start(this)
     val job = intent?.let { job(this, it) }
     worker.execute {
       try {
         job?.run()
       } finally {
-        stopSelfResult(startId)
+        end(startId)
       }
     }
     return START_NOT_STICKY
   }
+
+  /**
+   * The work is done: the app may stop, once Telegram's client has let go of
+   * what it holds back. It waits half a minute with a notification while the
+   * account is online in another app, which may show the message itself.
+   */
+  private fun end(startId: Int) {
+    if (!holds()) {
+      stopSelfResult(startId)
+      return
+    }
+    val app = applicationContext
+    Thread {
+      try {
+        val until = SystemClock.elapsedRealtime() + HELD_MS
+        while (holds() && SystemClock.elapsedRealtime() < until) {
+          Thread.sleep(500)
+        }
+        telegram(app)
+      } finally {
+        stopSelfResult(startId)
+      }
+    }.start()
+  }
+
+  /** Whether Telegram has notifications to come; not a reason to open it. */
+  private fun holds(): Boolean = TelegramPush.holds()
 
   private fun goForeground() {
     Notices.channels(this)
@@ -75,6 +104,14 @@ class PushWork : Service() {
     private const val EXTRA_CHAT = "chat"
     const val REPLY_KEY = "text"
     private const val WORK_NOTIFICATION = 1
+
+    /** Telegram holds a notification back for 30 seconds at most. */
+    private const val HELD_MS = 45_000L
+
+    /** Shows what changed in Telegram's notifications. */
+    private fun telegram(context: Context) = Notices.turn(Pushes.TELEGRAM) {
+      Notices.show(context, TelegramPush.notices(), Pushes.TELEGRAM)
+    }
 
     /** One at a time, in the order they came. */
     private val worker = Executors.newSingleThreadExecutor()
@@ -138,7 +175,7 @@ class PushWork : Service() {
     /** Shows what changed while the app was open: messages read there, say. */
     fun refresh(context: Context) {
       val app = context.applicationContext
-      worker.execute { Notices.show(app, TelegramPush.notices(), Pushes.TELEGRAM) }
+      worker.execute { telegram(app) }
     }
 
     /** The Reply button's intent; the text comes through RemoteInput. */
@@ -178,6 +215,46 @@ class PushWork : Service() {
       }
     }
 
+    /** A push for a network other than Telegram: shows it, then what came. */
+    private fun woken(
+      context: Context,
+      network: String,
+      account: String,
+      instance: String,
+      payload: String,
+      started: Long,
+    ) {
+      val data = dataDir(context)
+      // What the push says shows now, before the account connects.
+      val pushed = if (payload.isEmpty()) {
+        emptySet()
+      } else {
+        Notices.show(context, TelegramPush.networkPushed(data, network, account, payload), network, add = true, again = false)
+      }
+      if (pushed.isNotEmpty()) {
+        Log.i(Pushes.LOG_TAG, "crm-chat: $network push shown in ${System.currentTimeMillis() - started} ms")
+      }
+      // What came since the app was on screen, or last notified: a
+      // chat left unread before that is not news. What is read by now
+      // goes, but not one just shown (the network may not count it yet).
+      val since = Notified.since(context, instance)
+      val answer = TelegramPush.wake(data, network, account, since)
+      val told = try {
+        JSONObject(answer)
+      } catch (error: Exception) {
+        JSONObject()
+      }
+      val unread = told.optJSONArray("unread")
+      if (unread == null) {
+        // An error says nothing about what is read: leave what is up.
+        Notices.show(context, answer, network)
+      } else {
+        val keep = pushed + (0 until unread.length()).map { unread.optInt(it) }
+        Notices.show(context, answer, network, instance, keep, again = false)
+        Notified.until(context, instance, told.optLong("newest"))
+      }
+    }
+
     /** What an intent asks for, as work for [worker]. */
     private fun job(context: Context, intent: Intent): Runnable? {
       val app = context.applicationContext
@@ -186,7 +263,9 @@ class PushWork : Service() {
         val payload = intent.getStringExtra(EXTRA_PAYLOAD) ?: return null
         return Runnable {
           val started = System.currentTimeMillis()
-          Notices.show(app, TelegramPush.fcmPush(data, payload), Pushes.TELEGRAM)
+          Notices.turn(Pushes.TELEGRAM) {
+            Notices.show(app, TelegramPush.fcmPush(data, payload), Pushes.TELEGRAM)
+          }
           Log.i(Pushes.LOG_TAG, "crm-chat: telegram FCM push handled in ${System.currentTimeMillis() - started} ms")
         }
       }
@@ -200,36 +279,11 @@ class PushWork : Service() {
           val payload = intent.getStringExtra(EXTRA_PAYLOAD) ?: return null
           Runnable {
             val started = System.currentTimeMillis()
-            if (telegram) {
-              Notices.show(app, TelegramPush.process(data, account, payload), network)
-            } else {
-              // What the push says shows now, before the account connects.
-              val pushed = if (payload.isEmpty()) {
-                emptySet()
+            Notices.turn(network) {
+              if (telegram) {
+                Notices.show(app, TelegramPush.process(data, account, payload), network)
               } else {
-                Notices.show(app, TelegramPush.networkPushed(data, network, account, payload), network, add = true)
-              }
-              if (pushed.isNotEmpty()) {
-                Log.i(Pushes.LOG_TAG, "crm-chat:  push shown in ${System.currentTimeMillis() - started} ms")
-              }
-              // What came since the app was on screen, or last notified: a
-              // chat left unread before that is not news. What is read by now
-              // goes, but not one just shown (the network may not count it yet).
-              val since = Notified.since(app, instance)
-              val answer = TelegramPush.wake(data, network, account, since)
-              val told = try {
-                JSONObject(answer)
-              } catch (error: Exception) {
-                JSONObject()
-              }
-              val unread = told.optJSONArray("unread")
-              if (unread == null) {
-                // An error says nothing about what is read: leave what is up.
-                Notices.show(app, answer, network)
-              } else {
-                val keep = pushed + (0 until unread.length()).map { unread.optInt(it) }
-                Notices.show(app, answer, network, instance, keep, again = false)
-                Notified.until(app, instance, told.optLong("newest"))
+                woken(app, network, account, instance, payload, started)
               }
             }
             Log.i(Pushes.LOG_TAG, "crm-chat: $network push handled in ${System.currentTimeMillis() - started} ms")
@@ -248,13 +302,13 @@ class PushWork : Service() {
               TelegramPush.networkReply(data, network, account, chat, text)
             }
             if (error.isEmpty()) {
-              Notices.cancel(app, instance, group)
+              Notices.answered(app, instance, group)
             } else {
               Log.e(Pushes.LOG_TAG, "crm-chat: the $network reply was not sent: $error")
               Notices.failed(app, instance, group, Words.say(app, "Could not send your reply"))
             }
             if (telegram) {
-              Notices.show(app, TelegramPush.notices(), network)
+              telegram(app)
             }
           }
         }
@@ -271,7 +325,7 @@ class PushWork : Service() {
               Log.e(Pushes.LOG_TAG, "crm-chat: could not mark the $network chat read: $error")
             }
             if (telegram) {
-              Notices.show(app, TelegramPush.notices(), network)
+              telegram(app)
             }
           }
         }

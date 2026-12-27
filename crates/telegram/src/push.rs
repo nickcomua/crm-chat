@@ -39,6 +39,9 @@ pub(crate) struct Groups {
     /// id: TDLib's `message` has no `disable_notification`, only its
     /// notification's `is_silent` tells. Kept after the notification goes.
     silent: BTreeSet<(i64, i64)>,
+    /// TDLib has notifications it has not told of yet: it holds them back
+    /// for a while when the account is online in another app.
+    pending: bool,
 }
 
 struct Group {
@@ -68,6 +71,10 @@ pub(crate) const ADDRESS_FILE: &str = "push.json";
 pub(crate) fn record(shared: &Shared, client_id: i32, update: Update) -> Option<Update> {
     let mut all = shared.notifications.lock().expect("notifications");
     match &update {
+        Update::HavePendingNotifications(update) => {
+            all.entry(client_id).or_default().pending =
+                update.have_delayed_notifications || update.have_unreceived_notifications;
+        }
         Update::ActiveNotifications(update) => {
             let groups = all.entry(client_id).or_default();
             for group in &update.groups {
@@ -87,6 +94,12 @@ pub(crate) fn record(shared: &Shared, client_id: i32, update: Update) -> Option<
             );
         }
         _ => {}
+    }
+    if matches!(
+        update,
+        Update::ActiveNotifications(_) | Update::NotificationGroup(_) | Update::Notification(_)
+    ) {
+        shared.news.raise();
     }
     match update {
         Update::ActiveNotifications(update) => {
@@ -514,6 +527,19 @@ impl Client {
         rt::sleep(CAUGHT_UP).await;
     }
 
+    /// `Network::news`.
+    pub async fn news(&self, seen: u64, wait: Duration) -> u64 {
+        let _ = rt::timeout(wait, self.shared.news.past(seen)).await;
+        self.shared.news.count()
+    }
+
+    /// Whether TDLib still holds notifications back (`Groups::pending`):
+    /// they come within half a minute, if the app goes on that long.
+    pub fn holds_notices(&self) -> bool {
+        let all = self.shared.notifications.lock().expect("notifications");
+        all.values().any(|groups| groups.pending)
+    }
+
     /// Every account's chats whose notifications changed since the last call.
     pub async fn notices(&self) -> Vec<NoticeGroup> {
         let changed = {
@@ -924,6 +950,13 @@ mod tests {
             have_unreceived_notifications: false,
         });
         assert!(record(&shared, 1, update).is_some());
+        assert!(!shared.notifications.lock().unwrap()[&1].pending);
+        let held = Update::HavePendingNotifications(types::UpdateHavePendingNotifications {
+            have_delayed_notifications: true,
+            have_unreceived_notifications: false,
+        });
+        record(&shared, 1, held);
+        assert!(shared.notifications.lock().unwrap()[&1].pending);
     }
 
     #[test]

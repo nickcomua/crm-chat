@@ -291,6 +291,8 @@ struct Shared {
     renewed: tokio::sync::Mutex<std::collections::HashMap<String, String>>,
     /// The app shows notifications: TDLib keeps them (`Client::enable_push`).
     push: AtomicBool,
+    /// Counts what happened in any account (`Network::news`).
+    news: crm_chat_network::news::News,
 }
 
 impl Shared {
@@ -328,6 +330,7 @@ impl Shared {
             switching: Mutex::new(std::collections::HashSet::new()),
             renewed: tokio::sync::Mutex::new(std::collections::HashMap::new()),
             push: AtomicBool::new(false),
+            news: crm_chat_network::news::News::default(),
         }
     }
 }

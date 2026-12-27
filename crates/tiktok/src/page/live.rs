@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use std::time::Duration;
 
 use crm_chat_core as core;
-use crm_chat_network::renewal;
+use crm_chat_network::{news::News, renewal};
 use tokio::sync::{mpsc, Notify};
 use tokio::time::Instant;
 
@@ -202,6 +202,8 @@ pub fn refusal(error: &Error) -> Refusal {
 
 pub struct Live {
     id: String,
+    /// Counts what happened in any account.
+    news: Arc<News>,
     dir: PathBuf,
     site: Arc<Site>,
     im: RwLock<Arc<Im>>,
@@ -233,11 +235,12 @@ fn client(session: &Session) -> Result<Im> {
 impl Live {
     /// Opens the account in `dir` as it was kept, and starts the task that
     /// connects it, unless TikTok has logged it out.
-    pub fn open(id: &str, dir: PathBuf, site: Arc<Site>) -> Result<Arc<Live>> {
+    pub fn open(id: &str, dir: PathBuf, site: Arc<Site>, news: Arc<News>) -> Result<Arc<Live>> {
         let session = Session::load(&dir)?;
         let logged_out = dir.join(LOGGED_OUT).is_file();
         let live = Arc::new(Live {
             id: id.to_owned(),
+            news,
             im: RwLock::new(Arc::new(client(&session)?)),
             state: Mutex::new(State::load(&dir)),
             session: Mutex::new(session),
@@ -306,8 +309,12 @@ impl Live {
 
     fn push(&self, events: Vec<core::LiveEvent>) {
         if !events.is_empty() {
+            let news = events.iter().any(crm_chat_network::news::is_news);
             lock(&self.events).extend(events);
             self.notify.notify_one();
+            if news {
+                self.news.raise();
+            }
         }
     }
 

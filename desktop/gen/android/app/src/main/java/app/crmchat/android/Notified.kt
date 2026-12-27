@@ -20,9 +20,13 @@ object Notified {
     preferences(context).edit().putLong(LEFT, System.currentTimeMillis() / 1000).apply()
   }
 
-  /** The later of the two; 0 when the app was never on screen since this came. */
-  fun since(context: Context, instance: String): Long =
-    maxOf(preferences(context).getLong(LEFT, 0), preferences(context).getLong(instance, 0))
+  /**
+   * The later of the two; 0 when the app was never on screen since this came.
+   * `late` seconds before the newest notification still count as after it: a
+   * message may come after a newer one.
+   */
+  fun since(context: Context, instance: String, late: Long = 0): Long =
+    maxOf(preferences(context).getLong(LEFT, 0), preferences(context).getLong(instance, 0) - late)
 
   /** Notifications were shown for messages up to `newest` (0: for none). */
   fun until(context: Context, instance: String, newest: Long) {

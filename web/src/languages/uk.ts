@@ -1061,6 +1061,9 @@ export const words: Words = {
   'Stay connected to WhatsApp': 'Лишатися на зв’язку з WhatsApp',
   'WhatsApp sends this app no pushes, so the app stays connected by itself while it is closed and shows new messages. What that costs in battery is not measured yet. Off, it looks about every 15 minutes.':
     'WhatsApp не надсилає цій програмі push-сповіщень, тож вона сама лишається на зв’язку, коли закрита, і показує нові повідомлення. Скільки це забирає заряду, ще не виміряно. Якщо вимкнути, вона перевірятиме приблизно кожні 15 хвилин.',
+  'Stay connected to Messenger': 'Лишатися на зв’язку з Messenger',
+  'Messenger sends this app no notifications for encrypted chats, and most of its chats are. While this is off and the app is closed, you hear of a message there only when you open the app. On, the app stays connected by itself while it is closed and shows new messages. What that costs in battery is not measured yet.':
+    'Messenger не надсилає цій програмі сповіщень про зашифровані чати, а таких у ньому більшість. Поки це вимкнено й програму закрито, про повідомлення в них ви дізнаєтеся, лише коли відкриєте програму. Якщо ввімкнути, вона сама лишатиметься на зв’язку, коли закрита, і показуватиме нові повідомлення. Скільки це забирає заряду, ще не виміряно.',
   Notifications: 'Сповіщення',
   'Shows new messages while this site is closed. The browser asks for permission first.':
     'Показує нові повідомлення, поки цей сайт закрито. Спершу браузер попросить дозволу.',

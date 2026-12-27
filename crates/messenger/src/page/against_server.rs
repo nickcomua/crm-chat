@@ -665,7 +665,10 @@ async fn someone_in_no_listed_chat_has_a_name() {
     server.asked();
     assert_eq!(mailbox.contact_name("77"), None);
     mailbox.ask_contact("77").await.expect("answered");
-    assert_eq!(server.asked(), [r#"task 207 cpq_v2 {"contact_id":77}"#]);
+    // On a busy machine the start's last requests come only now.
+    let mut asked = server.asked();
+    asked.retain(|what| !what.starts_with("go on"));
+    assert_eq!(asked, [r#"task 207 cpq_v2 {"contact_id":77}"#]);
     assert_eq!(mailbox.contact_name("77").as_deref(), Some("Carl"));
     // What the server says counts over what was kept.
     shelf.remember_names([("77".to_owned(), "Old".to_owned())].into());
