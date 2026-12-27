@@ -1694,7 +1694,11 @@ export const uiOnly = [
   }],
   [/^A's last round video message plays in its circle$/u, async w => {
     const round = w.page.locator('.tg-open-chat .tg-message .tg-media-round').last()
-    await round.waitFor({ timeout: 30_000 })
+    await round.waitFor({ timeout: 30_000 }).catch(async error => {
+      // Still recording (Send was not heard), or the page says why not.
+      const bar = await w.page.getByRole('status', { name: /^Recording/ }).allTextContents()
+      throw new Error(`${error.message}; ${bar.length > 0 ? `it still records: ${bar.join(' ')}` : `the page shows: ${(await w.pageText()).replaceAll(/\s+/gu, ' ').slice(-400)}`}`)
+    })
     // It plays by itself, silent, or from a tap.
     if ((await round.getAttribute('data-playing')) !== 'true') await round.click()
     await eventually(DEFAULT, async () => Number(await round.getAttribute('data-time')) > 0.3, 'the sent round video plays')
