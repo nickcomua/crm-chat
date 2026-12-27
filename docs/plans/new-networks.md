@@ -56,7 +56,7 @@ are all **AGPL-3.0-only** (checked in their manifests and licence files):
 
 - `libsignal` (Signal Messenger), v0.108.2
 - `libsignal-service-rs` (Whisperfish), commit e4b545d5, from the owner's public
-  fork with one change (`docs/research/signal-sent-copies.md`)
+  fork with two changes (`docs/research/signal-sent-copies.md`)
 - `presage` (Whisperfish), commit 81815abf
 
 This repository is public and has no licence. A program that contains these

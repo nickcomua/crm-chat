@@ -188,6 +188,7 @@ impl Worker {
     fn found_by(&self, number: E164, who: ServiceId) -> Result<Person> {
         let thread = Thread::Contact(who);
         let id = chat_id(&thread);
+        self.note_phone(&who, number)?;
         self.hub
             .keep(&people::phone_key(&id), &number.to_string())?;
         if self.hub.find_chat(&id)?.is_none() {
@@ -202,10 +203,20 @@ impl Worker {
         Ok(self.person_of(&row))
     }
 
+    /// Keeps whose number it is for the copies of what is sent to them.
+    pub(crate) fn note_phone(&self, who: &ServiceId, phone: E164) -> Result<()> {
+        let kept = self.store.note_phone(who, phone);
+        kept.map_err(|error| Error::new(error.to_string()))
+    }
+
     /// Someone showed that a number is theirs (`Metadata::pni_verified`).
     pub(crate) fn joined(&self, number: Pni, who: ServiceId) -> Result<()> {
         let number = chat_id(&Thread::Contact(number.into()));
         let account = Thread::Contact(who);
+        let phone = self.hub.kept(&people::phone_key(&number));
+        if let Some(phone) = phone.and_then(|phone| phone.parse().ok()) {
+            self.note_phone(&who, phone)?;
+        }
         let has_words = self.hub.last_message(&number)?.is_some();
         if has_words {
             self.open_chat(&account)?;

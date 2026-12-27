@@ -1445,6 +1445,12 @@ impl Worker {
         if let Some(number) = content.metadata.pni_verified {
             self.joined(number, content.metadata.sender)?;
         }
+        if let ContentBody::ReceiptMessage(receipt) = &content.body {
+            let received = self
+                .store
+                .received(&content.metadata.sender, &receipt.timestamp);
+            received.map_err(|error| Error::new(error.to_string()))?;
+        }
         self.heard(content);
         self.put_out(content).await?;
         if let Err(error) = self.hear_key(content).await {
@@ -1854,6 +1860,9 @@ impl Worker {
                     &people::phone_key(&contact.uuid.to_string()),
                     &phone.to_string(),
                 )?;
+                if let Ok(number) = phone.to_string().parse() {
+                    self.note_phone(&id, number)?;
+                }
             }
             let named = profile.as_ref().and_then(|p| p.name.as_ref());
             let row = chat_id(&Thread::Contact(id));

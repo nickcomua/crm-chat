@@ -5,7 +5,7 @@
 use std::path::Path;
 
 const LIBRARY: &str = "name = \"libsignal-service\"";
-const MENDED: &str = "source = \"git+https://github.com/nickcomua/libsignal-service-rs?rev=8214f3e6a6cfb1328132415a9ec7cbfa8b944231#8214f3e6a6cfb1328132415a9ec7cbfa8b944231\"";
+const MENDED: &str = "source = \"git+https://github.com/nickcomua/libsignal-service-rs?rev=087eba485f6d98513bc5b2fb6fc9ad2c96409cf3#087eba485f6d98513bc5b2fb6fc9ad2c96409cf3\"";
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
