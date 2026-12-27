@@ -17,7 +17,7 @@ import * as Commands from './commands'
  * kept copy of a message Telegram deleted has nothing there: the dialog
  * shows what this client kept of it.
  */
-import { DIALOG } from './dialogParts'
+import { DIALOG, closeButton } from './dialogParts'
 import type { Model } from './main'
 import { Message } from './message'
 import { detailRows, lineOf, serverNumber, shownId } from './messageInfo'
@@ -142,7 +142,12 @@ export const detailsDialog = (model: Model, h: Html.H<Message>) => {
         'aria-busy': status === 'Loading' ? 'true' : 'false',
       })
       .children(
-        h.h2.class(DIALOG.titleAlone).children(t('Message details')),
+        h.div
+          .class(DIALOG.head)
+          .children(
+            h.h2.class(DIALOG.title).children(t('Message details')),
+            closeButton(t('Close'), Message.ClosedDetails(), h),
+          ),
         h.dl
           .class('tg-details m-0 flex min-h-0 flex-col overflow-y-auto')
           .children(
@@ -212,11 +217,6 @@ export const detailsDialog = (model: Model, h: Html.H<Message>) => {
                 .attrs({ type: 'button' })
                 .on('click', Message.ClickedCopyDetail({ text: id }))
                 .children(t('Copy ID')),
-          h.button
-            .class(DIALOG.button)
-            .attrs({ type: 'button' })
-            .on('click', Message.ClosedDetails())
-            .children(t('Close')),
         ),
       ),
   )

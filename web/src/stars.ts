@@ -13,7 +13,7 @@ import type { ChatLine } from './chatFace'
  * account, where a tap goes to the message in its chat. A star is this
  * account's alone; the network keeps it for all its devices.
  */
-import { DIALOG } from './dialogParts'
+import { DIALOG, closeButton } from './dialogParts'
 import { emptyState } from './emptyParts'
 import { starIcon } from './icons'
 import type { Model } from './main'
@@ -202,7 +202,12 @@ export const starredDialog = (model: Model, h: Html.H<Message>) => {
           'aria-busy': state.loading ? 'true' : 'false',
         })
         .children(
-          h.h2.class(DIALOG.titleAlone).children(t('Starred messages')),
+          h.div
+            .class(DIALOG.head)
+            .children(
+              h.h2.class(DIALOG.title).children(t('Starred messages')),
+              closeButton(t('Close'), Message.ClosedStarred(), h),
+            ),
           state.found.length > 0
             ? null
             : emptyState(
@@ -257,15 +262,6 @@ export const starredDialog = (model: Model, h: Html.H<Message>) => {
                     ),
                 ),
               ),
-            ),
-          h.div
-            .class(DIALOG.actions)
-            .children(
-              h.button
-                .class(DIALOG.button)
-                .attrs({ type: 'button' })
-                .on('click', Message.ClosedStarred())
-                .children(t('Close')),
             ),
         ),
     )

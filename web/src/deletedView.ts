@@ -2,7 +2,7 @@ import * as Option from 'effect/Option'
 import type { Html } from 'effect/ui/html'
 
 import { type ChatLine, dayLabel } from './chatFace'
-import { DIALOG } from './dialogParts'
+import { DIALOG, closeButton } from './dialogParts'
 /**
  * A chat's deleted messages, as AyuGram's "View deleted": the open chat's
  * menu lists the messages Telegram deleted that this client kept (KAM-50,
@@ -76,6 +76,7 @@ export const deletedPanel = (model: Model, h: Html.H<Message>) => {
                   ? ''
                   : tCount(shown.length, '{count} message', '{count} messages'),
             ),
+          closeButton(t('Close'), Message.ClosedDeleted(), h),
         ),
         h.p
           .class('m-0 px-4 pb-2 text-[13px] text-tg-muted')
@@ -194,11 +195,6 @@ export const deletedPanel = (model: Model, h: Html.H<Message>) => {
                   .disabled(shown.length === 0 || clearing)
                   .on('click', Message.ClickedClearDeleted())
                   .children(clearing ? t('Clearing…') : t('Clear')),
-                h.button
-                  .class(DIALOG.button)
-                  .attrs({ type: 'button' })
-                  .on('click', Message.ClosedDeleted())
-                  .children(t('Close')),
               ),
       ),
   )

@@ -13,7 +13,7 @@ import type { StoredFace } from './chatFace'
  * last one there is. A hashtag in a message opens it. The calendar in the
  * chat's search goes to a day (`jumpToDate`).
  */
-import { DIALOG } from './dialogParts'
+import { DIALOG, closeButton } from './dialogParts'
 import {
   type Finder,
   FinderAsk,
@@ -458,6 +458,7 @@ export const finderDialog = (model: Model, h: Html.H<Message>) => {
             .attrs({ type: 'button' })
             .on('click', Message.SubmittedFinder())
             .children(t('Find')),
+          closeButton(t('Close'), Message.ClosedFinder(), h),
         ),
         h.div
           .class(`flex shrink-0 gap-1.5 overflow-x-auto ${SIDE_SCROLL}`)
@@ -533,11 +534,6 @@ export const finderDialog = (model: Model, h: Html.H<Message>) => {
                       ? t('That is all')
                       : '',
             ),
-          h.button
-            .class(DIALOG.button)
-            .attrs({ type: 'button' })
-            .on('click', Message.ClosedFinder())
-            .children(t('Close')),
         ),
       ),
   )

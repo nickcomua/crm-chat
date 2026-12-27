@@ -5,7 +5,7 @@ import { Command, type Component } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { clockTime, dayLabel } from './chatFace'
-import { DIALOG } from './dialogParts'
+import { DIALOG, closeButton } from './dialogParts'
 import { emptyState } from './emptyParts'
 import { eyeIcon } from './icons'
 /**
@@ -173,7 +173,12 @@ export const rosterDialog = (model: Model, h: Html.H<Message>) => {
         'aria-busy': status === 'Loading' ? 'true' : 'false',
       })
       .children(
-        h.h2.class(DIALOG.titleAlone).children(...emojiText(of.title, h)),
+        h.div
+          .class(DIALOG.head)
+          .children(
+            h.h2.class(DIALOG.title).children(...emojiText(of.title, h)),
+            closeButton(t('Close'), Message.ClosedRoster(), h),
+          ),
         h.ul
           .class('m-0 flex min-h-0 list-none flex-col overflow-y-auto p-0')
           .children(
@@ -205,24 +210,17 @@ export const rosterDialog = (model: Model, h: Html.H<Message>) => {
             : people.length === 0
               ? emptyState({ icon: eyeIcon(h), title: t('Nobody yet') }, h)
               : null,
-        h.div
-          .class(DIALOG.actions)
-          .children(
-            next === undefined || status === 'Loading'
-              ? null
-              : h.button
-                  .class(button)
+        next === undefined || status === 'Loading'
+          ? null
+          : h.div
+              .class(DIALOG.actions)
+              .children(
+                h.button
+                  .class(DIALOG.button)
                   .attrs({ type: 'button' })
                   .on('click', Message.ClickedMoreRoster())
                   .children(t('Show more')),
-            h.button
-              .class(button)
-              .attrs({ type: 'button' })
-              .on('click', Message.ClosedRoster())
-              .children(t('Close')),
-          ),
+              ),
       ),
   )
 }
-
-const button = DIALOG.button

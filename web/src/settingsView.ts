@@ -419,7 +419,12 @@ const ownSettings = (model: Model): ReadonlyArray<Found> => {
       t('Background'),
     ],
     Chats: [t('Double tap reaction'), t('One row per person')],
-    Data: [t('Loading by itself'), t('Download all chats in the background')],
+    Data: [
+      t('Loading by itself'),
+      t('Photos'),
+      t('GIFs'),
+      t('Download all chats in the background'),
+    ],
     Contacts: [t('Import a .vcf file'), t('Find contacts on networks')],
     Shortcuts: [],
     Transcription: [t('Auto-Detect'), t('Languages')],

@@ -68,7 +68,7 @@ and where a mend is less than the list asked for:
 
 | # | Now |
 |---|---|
-| 9 | One box in three widths. Close is at the right in dialogs with a head; a short question has only its buttons (Cancel and the action) and Escape. |
+| 9 | One box in three widths. Close is at the right in dialogs with a head (and beside the field of Find messages); a short question has only its buttons (Cancel and the action) and Escape. |
 | 10 | Rows with icons, in groups. **No values yet**: how many ask to join is only known once that page has asked the network. |
 | 12 | One empty state with a sign and what would be here. **No button in it**: the way to get something there is where it was, in the head or below the list. |
 | 13 | Beside the chat from 1024 px. From 768 to 1023 px it lies over the right part of the chat, 360 px wide, and no longer over the whole window. |
