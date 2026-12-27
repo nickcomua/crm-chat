@@ -394,7 +394,7 @@ export const settingsHead = (
           .children(backIcon),
     h.h2
       .class(
-        `m-0 min-w-0 flex-1 px-2 leading-snug break-words outline-none ${TYPE.title}`,
+        `m-0 min-w-0 flex-1 px-2 py-1 leading-snug break-words outline-none ${TYPE.title}`,
       )
       .attrs({ tabindex: '-1' })
       .children(head.title),

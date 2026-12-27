@@ -100,44 +100,50 @@ const shortcutRow = (
                 )
                 .children(keysLabel(known)),
         ),
-        capture?.instead === ''
-          ? waiting
-          : h.button
-              .key('add')
-              .class(smallButton)
-              .attrs({
-                type: 'button',
-                'aria-label': t('Add keys: {title}', { title: t(title) }),
-              })
-              .on(
-                'click',
-                Message.ClickedShortcutKeys({ action: id, instead: '' }),
-              )
-              .children(keys.length === 0 ? t('Set keys') : t('Add')),
-        keys.length === 0
-          ? null
-          : h.button
-              .key('clear')
-              .class(smallButton)
-              .attrs({
-                type: 'button',
-                'aria-label': t('Clear: {title}', { title: t(title) }),
-              })
-              .on('click', Message.ClickedClearShortcut({ action: id }))
-              .children(t('Clear')),
-        isChanged(shortcuts, id)
-          ? h.button
-              .key('usual')
-              .class(smallButton)
-              .attrs({
-                type: 'button',
-                'aria-label': t('Put back the usual keys: {title}', {
-                  title: t(title),
-                }),
-              })
-              .on('click', Message.ClickedUsualShortcut({ action: id }))
-              .children(t('Reset'))
-          : null,
+        // What is done with them stays together, under keys that fill the line.
+        h.div
+          .key('acts')
+          .class('flex flex-wrap items-center gap-1.5')
+          .children(
+            capture?.instead === ''
+              ? waiting
+              : h.button
+                  .key('add')
+                  .class(smallButton)
+                  .attrs({
+                    type: 'button',
+                    'aria-label': t('Add keys: {title}', { title: t(title) }),
+                  })
+                  .on(
+                    'click',
+                    Message.ClickedShortcutKeys({ action: id, instead: '' }),
+                  )
+                  .children(keys.length === 0 ? t('Set keys') : t('Add')),
+            keys.length === 0
+              ? null
+              : h.button
+                  .key('clear')
+                  .class(smallButton)
+                  .attrs({
+                    type: 'button',
+                    'aria-label': t('Clear: {title}', { title: t(title) }),
+                  })
+                  .on('click', Message.ClickedClearShortcut({ action: id }))
+                  .children(t('Clear')),
+            isChanged(shortcuts, id)
+              ? h.button
+                  .key('usual')
+                  .class(smallButton)
+                  .attrs({
+                    type: 'button',
+                    'aria-label': t('Put back the usual keys: {title}', {
+                      title: t(title),
+                    }),
+                  })
+                  .on('click', Message.ClickedUsualShortcut({ action: id }))
+                  .children(t('Reset'))
+              : null,
+          ),
       ),
       capture === undefined || capture.note === ''
         ? null
