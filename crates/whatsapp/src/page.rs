@@ -510,6 +510,7 @@ impl Live {
                 message_id: reply.message_id.clone(),
                 chat_id: String::new(),
                 sender: reply.sender.clone(),
+                sender_id: reply.sender_id.clone(),
                 text: reply.text.clone(),
                 label: reply.label,
                 quoted: false,

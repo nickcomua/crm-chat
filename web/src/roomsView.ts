@@ -10,6 +10,7 @@ import type { Html } from 'effect/ui/html'
 import { accountName } from './accountManager'
 import {
   type Badge,
+  type Sender,
   type Shop,
   clockTime,
   dayLabel,
@@ -65,6 +66,7 @@ import type {
   RoomView,
 } from './roomsSchema'
 import { opensTopics } from './topics'
+import { whoButton, whoIn } from './whoButton'
 import { english, t, tCount, told, toldDeed } from './words'
 
 type H = Html.H<Message>
@@ -274,6 +276,14 @@ const FILTERS: ReadonlyArray<readonly [MemberFilter, string]> = [
   ['Banned', english('Banned##people')],
 ]
 
+/** A row's name and picture, which open the profile. */
+const someone = (accountId: string, user: Sender, h: H, mini?: string) =>
+  whoButton(
+    { accountId, ...user, ...(mini === undefined ? {} : { mini }) },
+    `${rowClass} min-w-0 flex-1 hover:bg-tg-hover`,
+    h,
+  )
+
 /** A member: a tap opens them; an admin's Edit changes what they are. */
 const memberRow = (model: Model, panel: RoomPanel, member: Member, h: H) => {
   const { accountId, chatId } = panel
@@ -293,29 +303,16 @@ const memberRow = (model: Model, panel: RoomPanel, member: Member, h: H) => {
     .class('flex items-center')
     .attrs({ 'aria-label': member.user.name })
     .children(
-      h.button
-        .class(
-          `${rowClass} min-w-0 flex-1 ${own ? 'cursor-default' : 'cursor-pointer hover:bg-tg-hover'}`,
-        )
-        .attrs({
-          type: 'button',
-          'aria-label': t('Open {user}', { user: member.user.name }),
-        })
-        .disabled(own)
-        .on(
-          'click',
-          Message.ClickedPersonMessage({ accountId, user: member.user.id }),
-        )
-        .children(
-          face(member.user.name, member.mini, 'Dialog', h),
-          named(
-            own
-              ? t('{user} (you)', { user: member.user.name })
-              : member.user.name,
-            words.join(' · '),
-            h,
-          ),
+      someone(accountId, member.user, h, member.mini).children(
+        face(member.user.name, member.mini, 'Dialog', h),
+        named(
+          own
+            ? t('{user} (you)', { user: member.user.name })
+            : member.user.name,
+          words.join(' · '),
+          h,
         ),
+      ),
       changes
         ? h.button
             .class(textButton)
@@ -428,9 +425,8 @@ const memberView = (
     then: 'Back' as const,
   }
   return [
-    h.div
+    someone(panel.accountId, member.user, h, member.mini)
       .key('who')
-      .class('flex items-center gap-3')
       .children(
         face(member.user.name, member.mini, 'Dialog', h),
         named(member.user.name, t(roleWords[member.role._tag]), h),
@@ -762,11 +758,13 @@ const asksView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
           .class(`${rowClass} flex-wrap`)
           .attrs({ 'aria-label': user.name })
           .children(
-            face(user.name, undefined, 'Dialog', h),
-            named(
-              user.name,
-              (about ?? '') === '' ? day(date) : (about ?? ''),
-              h,
+            someone(panel.accountId, user, h).children(
+              face(user.name, undefined, 'Dialog', h),
+              named(
+                user.name,
+                (about ?? '') === '' ? day(date) : (about ?? ''),
+                h,
+              ),
             ),
             button(t('Let in'), answer(true), h, textButton, busy),
             button(t('Turn down'), answer(false), h, danger, busy),
@@ -789,9 +787,13 @@ const logView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
           .key(action.id)
           .class('px-2 py-1.5 text-[15px] wrap-anywhere')
           .children(
-            h.span
-              .class('font-medium')
-              .children(...emojiText(action.who.name, h)),
+            ...whoIn(
+              action.who.name,
+              [action.who],
+              h,
+              undefined,
+              panel.accountId,
+            ),
             ' ',
             ...emojiText(toldDeed(action.text), h),
             h.span

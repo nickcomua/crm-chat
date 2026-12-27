@@ -2486,6 +2486,7 @@ fn convert_message(
         message_id: r.message_id.clone(),
         chat_id: String::new(),
         sender: r.sender.clone(),
+        sender_id: r.sender_id.clone(),
         text: inner.words(&r.text).0,
         label: false,
         quoted: false,
@@ -5374,6 +5375,7 @@ mod tests {
                 message_id: "9000".into(),
                 target_id: Some("100".into()),
                 sender: "Alice".into(),
+                sender_id: "user:7".into(),
                 text: "ping".into(),
             }),
             media: vec![dmodel::Media {
@@ -5473,6 +5475,7 @@ mod tests {
                 message_id: "9000".into(),
                 target_id: Some("100".into()),
                 sender: "Me".into(),
+                sender_id: "user:10".into(),
                 text: "ping".into(),
             }),
             media: files,

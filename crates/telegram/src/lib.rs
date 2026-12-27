@@ -2427,6 +2427,7 @@ fn message_from_td(message: types::Message) -> Message {
                         name => name,
                     })
                     .unwrap_or_default(),
+                sender_id: reply.origin.as_ref().map(origin_source).unwrap_or_default(),
                 // A reply to another chat carries that message's content.
                 text: reply
                     .quote
@@ -2452,6 +2453,7 @@ fn message_from_td(message: types::Message) -> Message {
                 message_id: String::new(),
                 chat_id: String::new(),
                 sender: String::new(),
+                sender_id: String::new(),
                 text: DELETED_REPLY.to_owned(),
                 label: true,
                 quoted: false,
@@ -2462,6 +2464,7 @@ fn message_from_td(message: types::Message) -> Message {
             message_id: String::new(),
             chat_id: String::new(),
             sender: String::new(),
+            sender_id: String::new(),
             text: STORY_REPLY.to_owned(),
             label: true,
             quoted: false,

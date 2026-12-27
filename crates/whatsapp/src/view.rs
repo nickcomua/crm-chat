@@ -238,6 +238,7 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
         Some((message_id, author, text)) => Some(Reply {
             message_id,
             sender: quoted_author(db, row, kind, &author)?,
+            sender_id: quoted_id(db, row, kind, &author)?,
             text: mentions::shown(db, &text, None)?.0,
             label: content::quotes_label(&body),
         }),
@@ -318,6 +319,23 @@ fn quoted_author(
         return Ok("You".to_owned());
     }
     person_name(db, author)
+}
+
+/// Whose the quoted message is, as [`quoted_author`] names them.
+fn quoted_id(
+    db: &Db<'_>,
+    row: &MessageRow,
+    kind: ChatKind,
+    author: &str,
+) -> rusqlite::Result<String> {
+    if !author.is_empty() {
+        return person_key(db, author);
+    }
+    Ok(if kind == ChatKind::Dialog && row.from_me {
+        row.chat.clone()
+    } else {
+        String::new()
+    })
 }
 
 fn unsupported(body: &wa::Message) -> Option<String> {

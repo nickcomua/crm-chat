@@ -2616,7 +2616,6 @@ export const words: Words = {
   Admins: 'Адміністратори',
   'Restricted##people': 'Обмежені',
   'Banned##people': 'Заблоковані',
-  'Open {user}': 'Відкрити: {user}',
   '{user} (you)': '{user} (ви)',
   'Change {user}': 'Змінити: {user}',
   Change: 'Змінити',
@@ -3072,4 +3071,13 @@ export const words: Words = {
   'Getting it ready to play… {percent}%': 'Готуємо до відтворення… {percent}%',
   'Only the sound plays here.': 'Тут відтворюється лише звук.',
   "This file doesn't play here.": 'Цей файл тут не відтворюється.',
+
+  // who, whoView
+  'Profile of {name}': 'Профіль: {name}',
+  'View profile': 'Відкрити профіль',
+  'The network does not say who this is.': 'Мережа не каже, хто це.',
+  'The network does not say who {name} is, so there is no profile.':
+    'Мережа не каже, хто такий {name}, тож профілю немає.',
+  'The network tells no more about them.':
+    'Більше мережа про цю людину не розповідає.',
 }

@@ -18,6 +18,7 @@ import type { Model } from './main'
 import { Message } from './message'
 import { lineOf } from './messageInfo'
 import { clearDeleted, deletedMessages, fileUrl, lineFrom } from './telegram'
+import { noWho } from './whoSchema'
 import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
@@ -267,7 +268,11 @@ export const deletedUpdates = {
   ): Step =>
     Option.contains($.model.maybeOpenChatId, chatId)
       ? jumpTo(
-          $.evolve({ deletedList: Option.none(), profile: Option.none() }),
+          $.evolve({
+            deletedList: Option.none(),
+            profile: Option.none(),
+            who: noWho,
+          }),
           chatId,
           messageId,
         )

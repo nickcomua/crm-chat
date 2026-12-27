@@ -23,6 +23,7 @@ import {
   panelSelect,
 } from './panelParts'
 import { switchRow } from './switchRow'
+import { whoButton } from './whoButton'
 import { english, t, told } from './words'
 
 type H = Html.H<Message>
@@ -115,9 +116,7 @@ const exceptions = (
             .key(person.user)
             .class('flex items-center gap-2')
             .children(
-              h.span
-                .class('min-w-0 flex-1 truncate text-[15px]')
-                .children(person.name),
+              someone(panel.accountId, person, h),
               panelButton(
                 t('Remove'),
                 set(setting, { [which]: without(people, person.user) }),
@@ -130,6 +129,14 @@ const exceptions = (
       ),
   )
 }
+
+/** Someone named in a list here: a tap opens their profile. */
+const someone = (accountId: string, person: Named, h: H) =>
+  whoButton(
+    { accountId, id: person.user, name: person.name },
+    'min-w-0 flex-1 truncate border-0 bg-transparent px-0 py-1 text-left text-[15px] text-tg-text hover:underline',
+    h,
+  ).children(person.name)
 
 /** Finding someone to name in a setting. */
 const finder = (setting: PrivacySetting, panel: AccountPanel, h: H) => {
@@ -177,9 +184,7 @@ const finder = (setting: PrivacySetting, panel: AccountPanel, h: H) => {
               .key(person.user)
               .class('flex flex-wrap items-center gap-1')
               .children(
-                h.span
-                  .class('min-w-0 flex-1 truncate text-[15px]')
-                  .children(person.name),
+                someone(panel.accountId, person, h),
                 setting.namesAlways
                   ? panelButton(
                       t('Always##allowed'),
@@ -327,9 +332,7 @@ export const blockedPage = (panel: AccountPanel, h: H) => {
               .key(person.user)
               .class('flex items-center gap-2')
               .children(
-                h.span
-                  .class('min-w-0 flex-1 truncate text-[15px]')
-                  .children(person.name),
+                someone(panel.accountId, person, h),
                 panelButton(
                   t('Unblock'),
                   Message.AskedAccountCall({

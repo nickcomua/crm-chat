@@ -10,6 +10,7 @@ import { listenForNotifiedChats } from './push'
 import { sideScrollOnWheel } from './sideScroll'
 import { watchRemovedVideos } from './videoTeardown'
 import { markWebKitGtk, watchLoops } from './webKitGtk'
+import { watchNames } from './whoPlace'
 import { keptLanguage, loadLanguage } from './words'
 
 /**
@@ -21,6 +22,7 @@ export const start = (around: Layer.Layer<never> = Layer.empty): void => {
   watchRemovedVideos(document.body)
   watchOpenings(document)
   watchFocus(document)
+  watchNames(document)
   forgetChosenFiles(document)
   markWebKitGtk(document.documentElement)
   watchLoops(document)

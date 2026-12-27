@@ -48,6 +48,8 @@ import { askingCount, askingList } from './peopleView'
 import { emojiText } from './richText'
 import { desktopFailure } from './telegram'
 import { baseChatId, isTopic } from './topics'
+import { NAME, whoButton } from './whoButton'
+import type { Who } from './whoSchema'
 import { english, t, tCount, told } from './words'
 
 type Step = Component.Step<Model, Message, never>
@@ -62,6 +64,7 @@ export type JoinSteps = {
     face: StoredFace,
     messageId: string | undefined,
   ) => Step
+  readonly openWho: (step: Step, who: Who) => Step
   readonly loadFiles: (
     step: Step,
     accountId: string,
@@ -75,12 +78,23 @@ export const REQUEST_SENT = english('Request sent')
 /** What a Telegram link opens, as the client says. */
 export const OpenNetworkLink = Command.make(
   'OpenNetworkLink',
-  { args: { accountId: Schema.String, url: Schema.String } },
-  ({ accountId, url }) =>
+  {
+    args: {
+      accountId: Schema.String,
+      url: Schema.String,
+      handle: Schema.optional(Schema.Boolean),
+    },
+  },
+  ({ accountId, url, handle }) =>
     Effect.tryPromise(() => openNetworkLink(accountId, url)).pipe(
       Effect.match({
         onSuccess: target =>
-          Message.FoundLinkTarget({ accountId, url, target }),
+          Message.FoundLinkTarget({
+            accountId,
+            url,
+            target,
+            ...(handle === true ? { handle } : {}),
+          }),
         // The client could not say: the link opens outside, as before.
         onFailure: () =>
           Message.FoundLinkTarget({
@@ -314,9 +328,23 @@ const named = ($: Step, face: StoredFace): Step =>
 
 /** The update's handlers for joining and links, given main.ts's steps. */
 export const joinHandlers = (steps: JoinSteps) => ({
+  ClickedHandle: ($: Step, { url }: Of<'ClickedHandle'>): Step => {
+    const { model } = $
+    return model.fixturePreview ||
+      model.selectedAccountId === '' ||
+      networkOfLink(url, model.reportedFeatures) !== selectedNetwork(model)
+      ? clickedLink($, url)
+      : $.run(
+          OpenNetworkLink.make({
+            accountId: model.selectedAccountId,
+            url,
+            handle: true,
+          }),
+        )
+  },
   FoundLinkTarget: (
     $: Step,
-    { accountId, url, target }: Of<'FoundLinkTarget'>,
+    { accountId, url, target, handle }: Of<'FoundLinkTarget'>,
   ): Step => {
     if (!signedIn($.model, accountId)) {
       return $
@@ -342,6 +370,22 @@ export const joinHandlers = (steps: JoinSteps) => ({
             : [{ fileId: target.info.photo, mime: 'image/jpeg' }],
         )
       case 'Chat':
+        if (
+          handle === true &&
+          (target.face.kind === 'Dialog' || target.face.kind === 'Saved')
+        ) {
+          return steps.openWho($, {
+            accountId,
+            id: '',
+            chatId: target.face.id,
+            ...(target.face.kind === 'Saved'
+              ? {
+                  name: `@${url.slice(url.lastIndexOf('/') + 1)}`,
+                  oneself: true,
+                }
+              : { name: target.face.title ?? '' }),
+          })
+        }
         return withMembership(
           steps.openChat(named($, target.face), target.face, undefined),
           target.face.id,
@@ -635,14 +679,17 @@ export const requestsList = (model: Model, h: Html.H<Message>) =>
             .class('flex items-start gap-3 rounded-tg-row px-3 py-2')
             .children(
               h.div
+                .attr('aria-hidden', 'true')
                 .class(
                   `flex size-12 shrink-0 items-center justify-center rounded-tg-avatar text-[18px] font-medium text-white ${tintFor(face.kind ?? 'Dialog')}`,
                 )
                 .children(markFor(title)),
               h.div.class('min-w-0 flex-1').children(
-                h.div
-                  .class('truncate text-[15px] font-medium')
-                  .children(...emojiText(title, h)),
+                whoButton(
+                  { id: '', chatId: face.id, name: title },
+                  `block w-fit max-w-full truncate text-[15px] font-medium text-tg-text ${NAME}`,
+                  h,
+                ).children(...emojiText(title, h)),
                 // What they wrote is all there is to choose by: the chat
                 // opens once it is accepted.
                 h.div

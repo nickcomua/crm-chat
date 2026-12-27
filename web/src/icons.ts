@@ -612,3 +612,7 @@ export const speakerIcon = <Message>(h: Html.H<Message>) =>
     'M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11',
     'size-4',
   )
+
+/** One person: a profile. */
+export const personIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4.5 20a7.5 7.5 0 0 1 15 0')

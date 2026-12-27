@@ -213,11 +213,13 @@ Feature: Moving around
     Then the chat with B shows 1 unread
 
   @needs:groupMembers
-  Scenario: A group's profile lists who is in it, and a member opens their chat
+  Scenario: A group's profile lists who is in it, and a member's profile leads to their chat
     Given A and B are in the group "Test group"
     When A opens the profile of the group "Test group"
     Then its members are listed, A as "You" and B
     When A chooses B among the members
+    Then the profile of B shows
+    When A writes to them from the profile
     Then the chat with B is open
 
   @needs:profile

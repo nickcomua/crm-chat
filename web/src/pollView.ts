@@ -65,6 +65,7 @@ import {
   stopPoll,
   vote,
 } from './telegram'
+import { whoIn } from './whoButton'
 import { english, t, tCount } from './words'
 
 type Step = Component.Step<Model, Message, never>
@@ -927,8 +928,9 @@ export const pollView = (
                             .key('by')
                             .class('pl-12 text-[13px] text-tg-muted')
                             .children(
-                              ...emojiText(
+                              ...whoIn(
                                 t('Added by {name}', { name: option.by.name }),
+                                [option.by],
                                 h,
                               ),
                             ),

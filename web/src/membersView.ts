@@ -1,7 +1,7 @@
 /**
  * The Members tab of a group's profile (`groupMembers`), as Telegram's apps
  * have it: who is in the group, the owner and admins first where the network
- * says who they are. A tap opens the private chat with them.
+ * says who they are. A tap opens their profile.
  */
 import * as Option from 'effect/Option'
 import type { Html } from 'effect/ui/html'
@@ -9,9 +9,10 @@ import type { Html } from 'effect/ui/html'
 import { markFor, tintFor } from './chatFace'
 import { type Model, loadedFile } from './main'
 import { Message } from './message'
-import { accountOfChat, can } from './networks'
-import { type GroupMember, isBusy, relationLabel } from './people'
+import { accountOfChat } from './networks'
+import { type GroupMember, relationLabel } from './people'
 import { emojiText } from './richText'
+import { WHO_ROW, whoButton } from './whoButton'
 import { english, t } from './words'
 
 const NOTE = 'm-0 px-4 py-8 text-center text-[14px] text-tg-muted'
@@ -26,7 +27,6 @@ const roleLabel = {
 const memberRow = (
   model: Model,
   accountId: string,
-  opens: boolean,
   member: GroupMember,
   h: Html.H<Message>,
 ) => {
@@ -70,23 +70,22 @@ const memberRow = (
           .class('shrink-0 text-[13px] text-tg-primary')
           .children(t(roleLabel[member.role])),
   ]
-  const shape =
-    'flex w-full items-center gap-3 border-0 bg-transparent px-4 py-2 text-left text-tg-text'
   return h.li
     .key(member.user)
     .class('tg-member')
     .children(
-      opens && member.relation !== 'me'
-        ? h.button
-            .class(`${shape} cursor-pointer hover:bg-tg-hover`)
-            .attrs({ type: 'button' })
-            .disabled(isBusy(model, accountId, member.user))
-            .on(
-              'click',
-              Message.ClickedPersonMessage({ accountId, user: member.user }),
-            )
-            .children(...row)
-        : h.div.class(shape).children(...row),
+      whoButton(
+        {
+          accountId,
+          id: member.user,
+          name: member.name,
+          ...(member.photo === undefined ? {} : { photo: member.photo }),
+          ...(member.mini === undefined ? {} : { mini: member.mini }),
+        },
+        `${WHO_ROW} px-4 py-2`,
+        h,
+        true,
+      ).children(...row),
     )
 }
 
@@ -101,7 +100,6 @@ export const membersTab = (
     return null
   }
   const { list, status, next, error } = members
-  const opens = can(account.network, 'people', model.reportedFeatures)
   return h.div.children(
     list.length === 0
       ? null
@@ -110,9 +108,7 @@ export const membersTab = (
           .class('m-0 list-none p-0 py-1')
           .attrs({ 'aria-label': t('Members') })
           .children(
-            ...list.map(member =>
-              memberRow(model, account.id, opens, member, h),
-            ),
+            ...list.map(member => memberRow(model, account.id, member, h)),
           ),
     status === 'Failed'
       ? h.div.key('failed').children(

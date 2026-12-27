@@ -56,6 +56,8 @@ import { Message } from './message'
 import { type Network, networkName } from './networks'
 import { switchRow } from './switchRow'
 import { desktopFailure } from './telegram'
+import { NAME, whoButton } from './whoButton'
+import { noWho } from './whoSchema'
 import { english, t, tCount } from './words'
 
 type Step = Component.Step<Model, Message, never>
@@ -348,6 +350,7 @@ export const addressBookUpdates = ({ openFace, readOpen }: PeopleSteps) => ({
       return openMessage(
         evolvePeople($, () => ({ open: false })).evolve({
           profile: Option.none(),
+          who: noWho,
         }),
         chat,
       )
@@ -467,6 +470,30 @@ const memberIcon = (member: Member, h: H, className = 'size-3.5 shrink-0') =>
     ? networkIcon(h, member.network, className)
     : null
 
+/**
+ * A contact's or a joined person's name: their profile on the first network
+ * they are on. A contact found on none is this device's alone, and all there
+ * is of it is in its row.
+ */
+const nameOf = (
+  name: string,
+  member: Member | undefined,
+  classes: string,
+  h: H,
+) =>
+  member === undefined
+    ? h.div.class(`min-w-0 truncate text-[15px] ${classes}`).children(name)
+    : whoButton(
+        {
+          accountId: member.account,
+          id: member.user ?? '',
+          name: (member.name ?? '') || name,
+          ...((member.chat ?? '') === '' ? {} : { chatId: member.chat ?? '' }),
+        },
+        `block w-fit max-w-full min-w-0 truncate text-[15px] text-tg-text ${NAME} ${classes}`,
+        h,
+      ).children(name)
+
 /** A member as a chip: one tap opens their chat. */
 const memberChip = (model: Model, member: Member, h: H) =>
   h.button
@@ -494,7 +521,7 @@ const suggestionRow = (model: Model, suggestion: Suggestion, h: H) =>
     .class('rounded-tg-card bg-tg-card px-3 py-2')
     .attrs({ 'aria-label': `Suggested: ${suggestion.name}` })
     .children(
-      h.div.class('text-[15px] font-medium').children(suggestion.name),
+      nameOf(suggestion.name, suggestion.members[0], 'font-medium', h),
       h.div.class(lineClass).children(t(REASONS[suggestion.reason])),
       h.div
         .class('mt-1 flex flex-wrap gap-1')
@@ -522,9 +549,7 @@ const personRow = (model: Model, person: Joined, h: H) =>
     .attrs({ 'aria-label': `Person: ${person.name}` })
     .children(
       h.div.class('flex items-center gap-2').children(
-        h.span
-          .class('min-w-0 flex-1 truncate text-[15px] font-medium')
-          .children(person.name),
+        nameOf(person.name, person.members[0], 'flex-1 font-medium', h),
         h.button
           .class(rowButton)
           .attrs({
@@ -552,7 +577,14 @@ const contactRow = (
     .class('rounded-tg-row px-3 py-1.5 hover:bg-tg-hover')
     .attrs({ 'aria-label': t('Contact: {name}', { name: card.name }) })
     .children(
-      h.div.class('truncate text-[15px]').children(card.name),
+      nameOf(
+        card.name,
+        found[0] === undefined
+          ? undefined
+          : memberOf(found[0].place, found[0].match),
+        '',
+        h,
+      ),
       h.div.class(`${lineClass} truncate`).children(cardDetails(card)),
       found.length === 0
         ? null

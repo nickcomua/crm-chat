@@ -1123,6 +1123,11 @@ impl Hub {
             } else {
                 state.store.name(sender)?.unwrap_or_default()
             },
+            sender_id: if sender.is_empty() {
+                String::new()
+            } else {
+                format!("user:{sender}")
+            },
             text,
             label: original.as_ref().is_some_and(Message::is_label),
             quoted: false,

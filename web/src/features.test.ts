@@ -87,6 +87,7 @@ import { RecordVideo } from './videoRecorder'
 import { LoadVideoSizes, StreamFile } from './videoSizes'
 import { ViewerVideo } from './viewerVideo'
 import { ZoomPhoto } from './viewerZoom'
+import { LeavePlace, ReturnToPlace } from './whoPlace'
 
 const quiet = Message.CompletedQuietly()
 
@@ -2741,6 +2742,7 @@ test("a chat's avatar opens its profile, with its shared media by tab", () => {
           info: { username: 'ann', phone: '123', bio: 'Hello', members: 0 },
         }),
       )
+      .resolve(LeavePlace, quiet)
       // Telegram knows people: the profile asks who the chat is with.
       .resolve(LoadPersonOfChat, Message.CompletedQuietly())
       .expect(HtmlLocator.role('complementary', { name: 'Profile' }))
@@ -2760,6 +2762,7 @@ test("a chat's avatar opens its profile, with its shared media by tab", () => {
       .fireCustomEvent(BACK_EVENT)
       .expect(HtmlLocator.role('complementary', { name: 'Profile' }))
       .toBeAbsent()
+      .resolve(ReturnToPlace, quiet)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -2909,6 +2912,7 @@ test('Saved Messages lists the chats it has messages from, each a filter', () =>
       }),
     )
       .resolve(LoadSharedCounts, quiet)
+      .resolve(LeavePlace, quiet)
       .send(Message.ClickedSavedTopic({ topic: '77' }))
     // The messages saved from Ann, and every tab, counted for her.
     expect(pendingArgs(s, 'LoadSharedMedia')).toEqual([

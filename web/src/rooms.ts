@@ -60,6 +60,7 @@ import {
   opensTopics,
   topicThreadId,
 } from './topics'
+import { noWho } from './whoSchema'
 import { english, locale, t, tCount } from './words'
 import { MemberRight } from './writingSchema'
 
@@ -1576,7 +1577,7 @@ export const roomUpdates = (steps: RoomSteps) => ({
     steps.copy($, link),
   ClickedNamedChat: ($: Step, { chat }: Of<'ClickedNamedChat'>): Step =>
     steps.openChat(
-      closed($).evolve({ profile: Option.none() }),
+      closed($).evolve({ profile: Option.none(), who: noWho }),
       {
         id: chat.id,
         title: chat.title,

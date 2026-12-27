@@ -792,6 +792,7 @@ impl Live {
                 message_id: reply.message_id.clone(),
                 chat_id: String::new(),
                 sender: reply.sender_id.as_deref().map(name).unwrap_or_default(),
+                sender_id: reply.sender_id.clone().unwrap_or_default(),
                 text: reply.text.clone().unwrap_or_default(),
                 label: false,
                 quoted: false,
