@@ -134,6 +134,11 @@
    "jar": "sha256-YyoOVAdGHed0QJNSlA4pKikQN3JCB6eHggx32vfTO3I=",
    "pom": "sha256-Z+kGbKSs/cbjzFCCk8MboDmAV/8Rjk9wseGBPJo0VtE="
   },
+  "dl/android/maven2/androidx/collection#collection/1.2.0": {
+   "jar": "sha256-Ftd+jEQ/pV/ppgdNAERdUgylyfkTzv2/SCg1YlUhTkI=",
+   "module": "sha256-bEwPnn2rbZg4WOZ92ZqTr52ffQKsH49kjOH+zISv/6I=",
+   "pom": "sha256-l6AElGvwWBzI/hm0it/OT0g3TesqUsSdUxVzEtBb1a0="
+  },
   "dl/android/maven2/androidx/concurrent#concurrent-futures/1.0.0": {
    "jar": "sha256-VZWkDieKezn6eKCUkOPX8/qpXHsBRHFIvTi1reBgXDU=",
    "pom": "sha256-RQW5peMKlBi1mprWcCw+QZOupuaRo9A88iDHZArQg+I="
@@ -142,6 +147,11 @@
    "jar": "sha256-DOBnxRSg0QSdG+vfcJ40TtMmb+l0QnVoKTfNyxMzTp4=",
    "module": "sha256-d2OaCwUeIlELrZOv/OoOvXge8SS/m3YhqVdJk3vPzf0=",
    "pom": "sha256-dIo0610T0Z0Yet7K6oJmf97V8bC5imVeE+0uSos9iuY="
+  },
+  "dl/android/maven2/androidx/concurrent#concurrent-futures/1.2.0": {
+   "jar": "sha256-SBAxWnmGkLXTu0DJK81BwEX9LDa7/FCyfLrD1qDtoZA=",
+   "module": "sha256-r9cJTToHQivi6ZG8hwSFQq6XJKXEK9VLXK4wKceXCh0=",
+   "pom": "sha256-a+mpjWzXWnh+6uKhoKNEDr4atGOXQN+ewCgJSrWbYi8="
   },
   "dl/android/maven2/androidx/constraintlayout#constraintlayout-solver/2.0.1": {
    "jar": "sha256-sjcy7bs1Edk3/qH/7wR7DmwAG1DBkh8NlZ/DhNcG7Go=",
@@ -297,6 +307,11 @@
   },
   "dl/android/maven2/androidx/emoji2/emoji2/1.3.0/emoji2-1.3.0": {
    "aar": "sha256-K/I4GLI6mW3aobX9W7MhKdr/a7stzhUWbi/M3SAQsaU="
+  },
+  "dl/android/maven2/androidx/exifinterface#exifinterface/1.3.6": {
+   "aar": "sha256-GAQQXp4F/dj3YEE7rV3kmMOBqjKfT52UyFG8iRrGVMY=",
+   "module": "sha256-Xp/YTKP9O3cG9oVvpDgxB96Gdr98QrfUuBCJSUFNYgE=",
+   "pom": "sha256-Wc/lvZhQbCdhe3eBQ+sJprmGpUF6CxsP2Lh16qjbS6s="
   },
   "dl/android/maven2/androidx/fragment#fragment/1.3.6": {
    "module": "sha256-oUCYGj5l88qzVGUmggYdI9GbAeAO5xK8OKXpsPae7c8=",
@@ -510,6 +525,56 @@
   },
   "dl/android/maven2/androidx/localbroadcastmanager/localbroadcastmanager/1.0.0/localbroadcastmanager-1.0.0": {
    "aar": "sha256-5xwyjO71xKfXby2G3xtl1l/irPhosaTv2Eo/NDNhhtg="
+  },
+  "dl/android/maven2/androidx/media3#media3-common/1.8.0": {
+   "aar": "sha256-AB77bODSGWWjLBe5xb4xfAfIci+2gGAbGZBvZAZFNrI=",
+   "module": "sha256-dIQ2dklfZJE8LfZHi3TeB1NZ9BbT1Vhil3ynGkGORT0=",
+   "pom": "sha256-znUNcvAUVxrMtSTrhflkvgdrD7G69+nI12Ve+MtWIKg="
+  },
+  "dl/android/maven2/androidx/media3#media3-container/1.8.0": {
+   "aar": "sha256-OGChWqWyorry3N44w7Y4o4SoTa9IVaxHhncUydrANo0=",
+   "module": "sha256-1MzzcI++E+KKQoJ39pYqY2RZPMiDHT8IgzKIxjl2IZg=",
+   "pom": "sha256-oc7xc58U8/J4drTTKAfyF8VYI/UVDrNJ5+mqupYAxe4="
+  },
+  "dl/android/maven2/androidx/media3#media3-database/1.8.0": {
+   "aar": "sha256-E79MzOa8no744Epi6Q+mwVibib7oYz8NufYa4sI/bvY=",
+   "module": "sha256-N6y1NUS26+L8GY01flxG85tp1lQOd7OmHffd7OSqhZ8=",
+   "pom": "sha256-a1rjJLI1dWuabcSQmC98cNoQufsy3cL98QujoLNiC8Y="
+  },
+  "dl/android/maven2/androidx/media3#media3-datasource/1.8.0": {
+   "aar": "sha256-m7Z2qx8lm4IrMPAHVYecYRHX6IRmYi+QQdWI/HrraRU=",
+   "module": "sha256-6CtLqcyiw+IjPkDuMvgNNOIrrU0vCt61d7VIMdvOB8c=",
+   "pom": "sha256-vFrPMHP0nngIddPj5iobO4Od/KWgPmgEl1doxI0SweY="
+  },
+  "dl/android/maven2/androidx/media3#media3-decoder/1.8.0": {
+   "aar": "sha256-/6lll8JBjeOdaySXXHiNOqS9qwD7iea1sirvKkmpGeg=",
+   "module": "sha256-WJtIEA2khdLP9CJx1ayzmzmuUOZwukvoXhnp8PFLet0=",
+   "pom": "sha256-2/aj2Vlql79sTNiKA5Ymr5v8CfwX29ZI4xoLynKz4j8="
+  },
+  "dl/android/maven2/androidx/media3#media3-effect/1.8.0": {
+   "aar": "sha256-NtmfHfZpfm7fkYqa/9jgP+CfXkZl0jByY8gyzIKHhV0=",
+   "module": "sha256-6XdWqGkFEzZ73DKHaxcUrnFzI7TwOvMIojJn0kn9baY=",
+   "pom": "sha256-hLrjBPfBq7iWZFIyTdnW22kNDv2NA/O8jSIxr/AqOs4="
+  },
+  "dl/android/maven2/androidx/media3#media3-exoplayer/1.8.0": {
+   "aar": "sha256-YGJ1sgxX5ZkYNEcEV6I1dv/Q6S21v6KkVirBeC0hZvs=",
+   "module": "sha256-e7t+HUzF6KKR7+B69YMFOc4/Q9jrEKanU/LZdr/jqdQ=",
+   "pom": "sha256-H7bMq/Dm5f+Qaq5fAlomuxdL37A15AI15GH6hgNWjVc="
+  },
+  "dl/android/maven2/androidx/media3#media3-extractor/1.8.0": {
+   "aar": "sha256-d4MSzYqZdd69UMhqIK5O17B3D/Q+m3Ks+2Zktu02064=",
+   "module": "sha256-elTHbUSfzmPzZ4Qls/dJevofgZWK+FiR2q0bNobrs/Y=",
+   "pom": "sha256-PJH3MoBLChKmqJEUNd08L8cxb9IDzDPZHK9k0U351CM="
+  },
+  "dl/android/maven2/androidx/media3#media3-muxer/1.8.0": {
+   "aar": "sha256-GaUER+SH6Es0qMd/fue+BPDgo7Y/9itcLfLg2nIMR5s=",
+   "module": "sha256-4YQm0AbQbgIz17sOfSNpc1fjXQUCfbkw4hpTEakH6+g=",
+   "pom": "sha256-tpO79C/dp/QQpObKSXD/BpxdiLqIKSd2KSBEkS8dyMU="
+  },
+  "dl/android/maven2/androidx/media3#media3-transformer/1.8.0": {
+   "aar": "sha256-Fo4Ylo7k71dsLinZy1B8/28bONAhxFEyIKm56sUcQE0=",
+   "module": "sha256-JIrgxrCQxnIqoKoJRc01iqH1VxaI8I8qktvOD2vM8WA=",
+   "pom": "sha256-c2yCk2lOqmJkqHcKN6aMR+aLjYgg/qIqQ5H+0WFrcF8="
   },
   "dl/android/maven2/androidx/print#print/1.0.0": {
    "pom": "sha256-YkgsBZSEG+4ku5lqu2y3syCmo7d9yp8KC6T+O+VTCqc="
@@ -1125,8 +1190,16 @@
   "com/google/guava#guava-parent/26.0-android": {
    "pom": "sha256-+GmKtGypls6InBr8jKTyXrisawNNyJjUWDdCNgAWzAQ="
   },
+  "com/google/guava#guava-parent/33.3.1-android": {
+   "pom": "sha256-bhGYbqclC1H4RxV+Lck38yowaATfzgAHpegd25uVxXk="
+  },
   "com/google/guava#guava-parent/33.4.0-jre": {
    "pom": "sha256-Okme00oNnuDxvMOSMAIaHNTi990EJqtoRPWFRl1B3Nc="
+  },
+  "com/google/guava#guava/33.3.1-android": {
+   "jar": "sha256-LD5B0bOA8gRNJXlHo6qC2r865Ll4YidFJUqhi2z4mrA=",
+   "module": "sha256-aXFhTd7uAD5U0racawyUzopbXrqYDRZFXIHfkImnrLc=",
+   "pom": "sha256-xyjbbycFyj6mo88s8SYNvv86RSQkmhsbkA7c/p1yFC8="
   },
   "com/google/guava#guava/33.4.0-jre": {
    "jar": "sha256-uRjJin5E2+lOvZ/j5Azdqttak+anjrYAi0LfI3JB5Tg=",
@@ -1403,6 +1476,9 @@
   "org/jetbrains/kotlin#kotlin-assignment-compiler-plugin-embeddable/2.4.10": {
    "jar": "sha256-+RXIRRlfxd7f6JMFfPpsuAalgZ9Gz8pAir70g4F/Ov0=",
    "pom": "sha256-ymWInSprXzNgNcNFj1fL23PTAJWPJqa/UL/zELWRi+8="
+  },
+  "org/jetbrains/kotlin#kotlin-bom/1.8.0": {
+   "pom": "sha256-aB+YeFSMChScZ4CS/YsfTMfFxBuhskOXEBwQc6bHbdo="
   },
   "org/jetbrains/kotlin#kotlin-bom/1.8.22": {
    "pom": "sha256-yNeU63YYiNNDaeZ33o6roLAfnop1bPv/UyFcz6XFjD8="
