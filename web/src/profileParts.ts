@@ -28,11 +28,17 @@ export const profileGroup = (
     : h.div
         .key(group.key)
         .class(`px-3 ${group.class ?? ''}`)
-        .children(settingsGroup(group, shown, h))
+        .children(
+          settingsGroup(
+            { ...group, plain: true },
+            shown.flatMap(row => row),
+            h,
+          ),
+        )
 }
 
 /** Something known, with what it is under it. */
-export const factRow = (label: string, value: Row, h: H) =>
+export const factRow = (label: string, value: ReadonlyArray<Row>, h: H) =>
   h.div
     .key(label)
     .class('px-4 py-2')
@@ -41,7 +47,7 @@ export const factRow = (label: string, value: Row, h: H) =>
         .class(
           `${TYPE.row} whitespace-pre-wrap text-tg-text [overflow-wrap:anywhere]`,
         )
-        .children(value),
+        .children(...value),
       h.div.class(TYPE.detail).children(label),
     )
 

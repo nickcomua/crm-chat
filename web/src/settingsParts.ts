@@ -79,6 +79,8 @@ export const settingsGroup = (
     readonly hint?: View.Input<Message>
     /** Its rows are items of a list with the title's name, or this one. */
     readonly list?: string
+    /** Not a landmark, where the page has several others. */
+    readonly plain?: boolean
   },
   rows: Views,
   h: H,
@@ -92,7 +94,10 @@ export const settingsGroup = (
     .attrs({
       ...(options.title === undefined
         ? { role: 'group' }
-        : { 'aria-label': options.title }),
+        : {
+            'aria-label': options.title,
+            ...(options.plain === true ? { role: 'group' } : {}),
+          }),
       // Heard on the way to the first row, not only after the last.
       ...(told ? { 'aria-describedby': hintId } : {}),
     })
