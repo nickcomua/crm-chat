@@ -150,6 +150,9 @@ async fn main() -> Result<()> {
                             let sent = texts.lock().unwrap_or_else(|e| e.into_inner()).clone();
                             say_read(net.as_ref(), &id, &preview, &sent).await;
                         }
+                        LiveEvent::Status { chat_id, status } if chat_id == chat => {
+                            println!("{} online status {status:?}", now());
+                        }
                         _ => {}
                     }
                 }
