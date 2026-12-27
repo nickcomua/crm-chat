@@ -147,6 +147,28 @@ export const words: Words = {
   'This picture could not be read.': 'Не вдалося прочитати це зображення.',
   'This picture could not be used.': 'Не вдалося використати це зображення.',
   Look: 'Вигляд',
+  Style: 'Стиль',
+  'Usual##style': 'Звичайний',
+  'Rounded cards over a background': 'Заокруглені картки на тлі',
+  Gallery: 'Галерея',
+  'Soft bubbles in a gradient, rings and room':
+    'М’які бульбашки з переливом, кільця й простір',
+  Reference: 'Довідник',
+  'Thin lines and tight type, like documentation':
+    'Тонкі лінії та щільний текст, як у документації',
+  Terminal: 'Термінал',
+  'Chats as a log, in letters of one width':
+    'Чати як журнал, літерами однакової ширини',
+  Broadsheet: 'Газета',
+  'Serif letters on paper, rules instead of boxes':
+    'Літери із зарубками на папері, лінійки замість рамок',
+  Blocks: 'Блоки',
+  'Heavy lines, hard shadows, loud colours':
+    'Грубі лінії, різкі тіні, яскраві кольори',
+  Mira: 'Міра',
+  'Yes!': 'Так!',
+  'Tea at seven?': 'Чай о сьомій?',
+  'With cake.': 'З тортом.',
   'Night mode': 'Нічний режим',
   'By hand': 'Вручну',
   'As this device has it': 'Як на цьому пристрої',

@@ -1,0 +1,183 @@
+/*
+ * Blocks: cut out of coloured card. Heavy lines, flat loud colours and
+ * hard shadows that are only an offset, which cost nothing to paint.
+ */
+[data-style='blocks'] {
+  --tg-font: 'Style Rubik', ui-rounded, system-ui, sans-serif;
+  --tg-font-plain: ui-rounded, system-ui, sans-serif;
+  --tg-action-case: uppercase;
+  --tg-action-tracking: 0.02em;
+  --tg-icon-stroke: 2.4;
+
+  --tg-round-avatar: 0.625rem;
+  --tg-round-ring: 0.875rem;
+  --tg-round-badge: 0.375rem;
+  --tg-round-tick: 0.25rem;
+  --tg-round-check: 0.25rem;
+  --tg-round-switch: 0.375rem;
+  --tg-round-icon: 0.5rem;
+  --tg-round-pill: 0.5rem;
+  --tg-round-button: 0.5rem;
+  --tg-round-button-lg: 0.5rem;
+  --tg-round-field: 0.5rem;
+  --tg-round-field-lg: 0.5rem;
+  --tg-round-search: 0.5rem;
+  --tg-round-row: 0.625rem;
+  --tg-round-item: 0.375rem;
+  --tg-round-bar: 0.625rem;
+  --tg-round-header: 0.625rem;
+  --tg-round-list: 0.75rem;
+  --tg-round-menu: 0.625rem;
+  --tg-round-panel: 0.75rem;
+  --tg-round-card: 0.625rem;
+  --tg-round-login: 0.75rem;
+  --tg-round-bubble: 0.75rem;
+  --tg-round-tail: 0;
+  --tg-round-service: 0.5rem;
+  --tg-round-media: 0.625rem;
+  --tg-round-thumb: 0.375rem;
+
+  --tg-edge: 0 0 0 2px var(--tg-line), 4px 4px 0 1px var(--tg-drop);
+  --tg-edge-bubble: 0 0 0 2px var(--tg-line), 3px 3px 0 1px var(--tg-drop);
+  --tg-edge-menu: 0 0 0 2px var(--tg-line), 5px 5px 0 1px var(--tg-drop);
+  --tg-edge-panel: 0 0 0 2px var(--tg-line), 7px 7px 0 1px var(--tg-drop);
+  --tg-edge-login: 0 0 0 2px var(--tg-line), 7px 7px 0 1px var(--tg-drop);
+
+  --tg-row-y: 0.5625rem;
+  --tg-row-avatar: 3rem;
+  --tg-bubble-y: 0.4375rem;
+  --tg-bubble-start: 0.75rem;
+  --tg-bubble-end: 0.75rem;
+  --tg-ring-width: 3px;
+  --tg-ring-gap: 2px;
+  --tg-ring-unseen: var(--tg-ring-loud);
+  --tg-line-gap: 0.5rem;
+  --tg-run-gap: 1rem;
+
+  --tg-motion-menu: none;
+}
+
+.theme-day[data-style='blocks'] {
+  --tg-line: #15131c;
+  --tg-ring-loud: #e8318f;
+  --tg-drop: #15131c;
+  --tg-text: #15131c;
+  --tg-muted: #575263;
+  --tg-faint: #5d5869;
+  --tg-primary: #3b36d9;
+  --tg-primary-text: #ffffff;
+  --tg-card: #ffffff;
+  --tg-panel: #fffdf7;
+  --tg-border: #15131c;
+  --tg-hover: #f3ecd9;
+  --tg-selected: #ffb0dc;
+  --tg-selected-text: #15131c;
+  --tg-selected-meta: #453a47;
+  --tg-menu: #fffdf7;
+  --tg-bubble-in: #ffffff;
+  --tg-bubble-out: #ffd84d;
+  --tg-bubble-text: #15131c;
+  --tg-bubble-meta: #575263;
+  --tg-bubble-out-text: #15131c;
+  --tg-bubble-out-meta: #4f4522;
+  --tg-own-tint: #ffffff;
+  --tg-link: var(--tg-primary);
+  --tg-link-out: #322dbd;
+  --tg-link-bg: #f3ecd9;
+  --tg-badge-muted: #6b6677;
+  --tg-pill: #15131c;
+  --tg-pill-text: #fffdf7;
+  --tg-state: #15131c;
+  --tg-ground: #c9eee0;
+}
+
+.theme-night[data-style='blocks'] {
+  --tg-line: #f1e9d8;
+  --tg-ring-loud: #ff9ed3;
+  --tg-drop: #6a5cff;
+  --tg-text: #f7f1e4;
+  --tg-muted: #b9b1c4;
+  --tg-faint: #aaa2b6;
+  --tg-primary: #b1a9ff;
+  --tg-primary-text: #15131c;
+  --tg-card: #26232f;
+  --tg-panel: #221f2b;
+  --tg-border: #6f6880;
+  --tg-hover: #302c3c;
+  --tg-selected: #ff9ed3;
+  --tg-selected-text: #15131c;
+  --tg-selected-meta: #40293a;
+  --tg-selected-badge: #15131c;
+  --tg-selected-badge-text: #ff9ed3;
+  --tg-menu: #2a2635;
+  --tg-bubble-in: #2d2938;
+  --tg-bubble-out: #ffd84d;
+  --tg-bubble-text: #f7f1e4;
+  --tg-bubble-meta: #b9b1c4;
+  --tg-bubble-out-text: #15131c;
+  --tg-bubble-out-meta: #4f4522;
+  --tg-own-tint: #ffffff;
+  --tg-link: var(--tg-primary);
+  --tg-link-out: #322dbd;
+  --tg-link-bg: #302c3c;
+  --tg-badge-muted: #6b6379;
+  --tg-pill: #f1e9d8;
+  --tg-pill-text: #15131c;
+  --tg-state: #3d3850;
+  --tg-ground: #15131c;
+}
+
+@scope ([data-style='blocks']) to ([data-style]) {
+  .tg-row-title,
+  .tg-tab,
+  .tg-sender {
+    font-weight: 700;
+  }
+
+  .tg-row-title {
+    letter-spacing: -0.01em;
+  }
+
+  .tg-avatar,
+  .rounded-tg-badge {
+    font-weight: 700;
+  }
+
+  .tg-avatar,
+  .chat-row-selected,
+  .tg-tab[aria-selected='true'],
+  .tg-switch,
+  .tg-reaction {
+    border: 2px solid var(--tg-line);
+  }
+
+  .chat-row-selected {
+    padding: calc(var(--tg-row-y) - 2px) calc(var(--tg-row-x) - 2px);
+    border-color: #15131c;
+  }
+
+  .tg-tab[aria-selected='true'] {
+    padding: calc(0.3rem - 2px) calc(0.8rem - 2px);
+  }
+
+  .tg-list input {
+    border-color: var(--tg-line);
+    background-color: var(--tg-card);
+  }
+
+  .tg-switch-knob {
+    top: 0;
+    border-radius: 0.1875rem;
+    box-shadow: 0 0 0 2px var(--tg-line);
+  }
+
+  /* A pressed button goes down onto its shadow. */
+  .tg-send:active {
+    transform: translate(3px, 3px);
+    box-shadow: 0 0 0 2px var(--tg-line);
+  }
+
+  .tg-day {
+    font-weight: 600;
+  }
+}

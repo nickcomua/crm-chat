@@ -544,7 +544,7 @@ const grid = (
             removing
               ? h.span
                   .class(
-                    'absolute top-0 right-0 flex size-5 items-center justify-center rounded-tg-badge bg-tg-danger text-[14px] leading-none text-white',
+                    'absolute top-0 right-0 flex size-5 items-center justify-center rounded-tg-badge bg-tg-danger text-[14px] leading-none text-tg-danger-text',
                   )
                   .attr('aria-hidden', 'true')
                   .children('×')

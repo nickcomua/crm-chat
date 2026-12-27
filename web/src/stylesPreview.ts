@@ -1,6 +1,6 @@
 /*
  * Fixture screens for checking how a style looks (preview.html, look.ts):
- * `?screen=talk` is a group with all a text bubble can hold, in Ukrainian
+ * `?screen=stories` has the row of stories; `talk` is a group with all a text bubble can hold, in Ukrainian
  * too; `settings`, `message-menu` and `dialog` show what lies over the chats.
  */
 import * as Option from 'effect/Option'
@@ -65,10 +65,32 @@ const talk = (now: number): ReadonlyArray<ChatLine> => {
   ]
 }
 
+const author = (user: string, name: string, own = false) => ({
+  accountId: 'preview',
+  person: { user, name, ...(own ? { relation: 'me' } : {}) },
+  count: 1,
+  newest: 10,
+})
+const STORIES = {
+  authors: [
+    author('me', 'Me', true),
+    author('2', 'Mira'),
+    author('3', 'Лев Ґалаґан'),
+    author('4', 'Noah'),
+  ],
+  seen: { 'preview|4': 10 },
+}
+
 export const stylesPreview = (
   screen: string,
   model: Model,
 ): Model | undefined => {
+  if (screen === 'stories') {
+    // Unseen, one's own, seen; and who has none.
+    return UiStruct.evolve(model, {
+      stories: stories => ({ ...stories, ...STORIES }),
+    })
+  }
   if (screen === 'settings') {
     return UiStruct.evolve(model, { settingsOpen: true })
   }
