@@ -48,7 +48,7 @@ const FIRST_LAST = { first: true, last: true }
 const sample = (model: Model, id: string, chosen: boolean, h: H) =>
   h.span
     .class(
-      `tg-style-sample ${chosen ? '' : 'tg-sample-plain '}block h-36 overflow-hidden rounded-[0.5rem] ${model.theme === 'Night' ? 'theme-night' : 'theme-day'}`,
+      `tg-style-sample ${chosen ? '' : 'tg-sample-plain '}block min-h-40 shrink-0 overflow-hidden rounded-[0.5rem] ${model.theme === 'Night' ? 'theme-night' : 'theme-day'}`,
     )
     .attrs({
       'data-style': id,
