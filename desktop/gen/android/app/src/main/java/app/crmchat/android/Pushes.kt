@@ -238,6 +238,15 @@ object Pushes {
     }
   }
 
+  /** The accounts in a folder of the app's data, as `folder:account`. */
+  fun folders(context: Context, network: String): Set<String> =
+    File(context.applicationInfo.dataDir, network)
+      .listFiles()
+      .orEmpty()
+      .filter { it.isDirectory && it.name.matches(Regex("[A-Za-z0-9_-]{1,80}")) }
+      .map { Instance(network, it.name).name }
+      .toSet()
+
   /**
    * Every account on the phone that gets pushes, by registration name:
    * Telegram's folders
@@ -245,16 +254,8 @@ object Pushes {
    * their network's folder.
    */
   fun accounts(context: Context): Set<String> {
-    val data = context.applicationInfo.dataDir
-    val folders = { folder: String ->
-      File(data, folder)
-        .listFiles()
-        .orEmpty()
-        .filter { it.isDirectory && it.name.matches(Regex("[A-Za-z0-9_-]{1,80}")) }
-        .map { it.name }
-    }
-    val telegram = folders("tdlib").map { Instance(TELEGRAM, it).name }
-    val others = WOKEN.flatMap { network -> folders(network).map { Instance(network, it).name } }
+    val telegram = folders(context, "tdlib").map { instance(it).account }
+    val others = WOKEN.flatMap { folders(context, it) }
     val silent = silent(context)
     return (telegram + others).filter { instance(it).account !in silent }.toSet()
   }

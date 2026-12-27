@@ -28,9 +28,8 @@
 
 use crm_chat_core::{
     Account, Activity, AuthStep, BioText, Chat, ChatPreview, Connection, ForumTopic, FoundChat,
-    FoundMessage, LiveEvent, MediaKind, MemberPage, Message, MessageActions, NewPoll, NoticeGroup,
-    Person, PersonAction, PhotoPage, PushAddress, SendOptions, Sender, TopicInfo, TopicPage,
-    Upload,
+    FoundMessage, LiveEvent, MediaKind, MemberPage, Message, MessageActions, NewPoll, Person,
+    PersonAction, PhotoPage, PushAddress, SendOptions, Sender, TopicInfo, TopicPage, Upload,
 };
 use crm_chat_network::RunForums;
 use crm_chat_network::{
@@ -433,15 +432,18 @@ impl Network for Accounts {
         true
     }
 
-    /// Without the chats this account set Discord not to tell of.
-    async fn notices(&self, id: &str) -> Result<Vec<NoticeGroup>> {
-        let mut told = Vec::new();
-        for group in crm_chat_network::notices::from_chats(self, id).await? {
-            if self.told_of(id, &group.chat_id).await {
-                told.push(group);
-            }
-        }
-        Ok(told)
+    async fn news(&self, seen: u64, wait: std::time::Duration) -> Option<u64> {
+        let _ = tokio::time::timeout(wait, self.news.past(seen)).await;
+        Some(self.news.count())
+    }
+
+    fn has_news(&self) -> bool {
+        true
+    }
+
+    /// Not of the chats this account set Discord not to tell of.
+    async fn notifies_of(&self, id: &str, chat_id: &str) -> bool {
+        self.told_of(id, chat_id).await
     }
 
     fn joining(&self) -> Option<&dyn Joining> {

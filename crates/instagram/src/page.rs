@@ -42,13 +42,13 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::time::Duration;
 
 use base64::Engine;
 use crm_chat_core as core;
 use crm_chat_network::renewal;
-use crm_chat_network::Ghosts;
+use crm_chat_network::{news::News, Ghosts};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -120,6 +120,8 @@ pub struct Accounts {
     clock: Clock,
     /// Where ghost mode is on (`Network::ghosts`).
     pub(crate) ghosts: Ghosts,
+    /// Counts what happened in any account (`Network::news`).
+    pub(crate) news: Arc<News>,
 }
 
 type Connected = (Arc<Client>, Viewer);
@@ -393,6 +395,8 @@ impl Files {
 /// has been reached, and what the page has not fetched yet.
 struct Live {
     id: String,
+    /// [`Accounts::news`], once the account is one of them.
+    news: OnceLock<Arc<News>>,
     dir: PathBuf,
     /// Replaced by each new connection; none until the first.
     client: RwLock<Option<Arc<Client>>>,
@@ -847,6 +851,7 @@ impl Live {
         let texts = KeptTexts::of(&dir);
         Self {
             id: id.to_owned(),
+            news: OnceLock::new(),
             pacer: Pacer::open(&dir, clock),
             dir,
             client: RwLock::new(None),
@@ -937,10 +942,14 @@ impl Live {
         }
         let mut queue = lock(&self.events);
         let before = queue.len();
+        let news = events.iter().any(crm_chat_network::news::is_news);
         queue.extend(events);
         if queue.len() > before {
             drop(queue);
             self.notify.notify_one();
+            if let (true, Some(count)) = (news, self.news.get()) {
+                count.raise();
+            }
         }
     }
 
@@ -1735,6 +1744,7 @@ impl Accounts {
             haste: 1,
             clock: pace::wall_clock(),
             ghosts: Ghosts::default(),
+            news: Arc::default(),
         }
     }
 
@@ -1798,6 +1808,7 @@ impl Accounts {
                 self.haste,
                 self.clock.clone(),
             ));
+            let _ = live.news.set(self.news.clone());
             self.run(&live, None);
             live
         };
@@ -1910,6 +1921,7 @@ impl Accounts {
             }
         };
         let account = account_of(id, &live);
+        let _ = live.news.set(self.news.clone());
         self.run(&live, Some(connected));
         self.open.lock().await.insert(id.to_owned(), live);
         Ok(Some(core::AuthStep::Authorized { account }))
@@ -3596,6 +3608,7 @@ mod tests {
             haste: 1,
             clock: tokio_clock(),
             ghosts: Ghosts::default(),
+            news: Arc::default(),
         };
         (accounts, asked)
     }

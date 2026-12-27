@@ -1501,7 +1501,19 @@ const generalSettings = (model: Model, h: Html.H<Message>) =>
             'WhatsApp sends this app no pushes, so the app stays connected by itself while it is closed and shows new messages. What that costs in battery is not measured yet. Off, it looks about every 15 minutes.',
           ),
           model.settings.stayConnected !== false,
-          Message.ToggledStayConnected(),
+          Message.ToggledStayConnected({ network: 'whatsapp' }),
+          h,
+        )
+      : null,
+    model.androidApp
+      ? switchRow(
+          bellIcon(h),
+          t('Stay connected to Messenger'),
+          t(
+            'Messenger sends this app no notifications for encrypted chats, and most of its chats are. While this is off and the app is closed, you hear of a message there only when you open the app. On, the app stays connected by itself while it is closed and shows new messages. What that costs in battery is not measured yet.',
+          ),
+          model.settings.stayMessenger === true,
+          Message.ToggledStayConnected({ network: 'messenger' }),
           h,
         )
       : null,

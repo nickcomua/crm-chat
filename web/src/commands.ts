@@ -14,6 +14,7 @@ import {
 import { historyFailed } from './historyFailure'
 import { desktopNotified } from './laterClient'
 import { Message } from './message'
+import { StaysConnected } from './networks'
 import {
   forget,
   forgetAccount as forgetSendsOf,
@@ -1003,19 +1004,19 @@ export const SetPushMode = Command.make(
 )
 
 /**
- * Whether the Android app stays connected to WhatsApp while it is closed
+ * Whether the Android app stays connected to a network while it is closed
  * (StayConnected.kt). Nothing elsewhere.
  */
 export const SetStayConnected = Command.make(
   'SetStayConnected',
-  { args: { on: Schema.Boolean } },
-  ({ on }) =>
+  { args: { network: StaysConnected, on: Schema.Boolean } },
+  ({ network, on }) =>
     Effect.sync(() => {
       const bridge: unknown = Reflect.get(globalThis, 'CrmAndroid')
       if (typeof bridge === 'object' && bridge !== null) {
         const set: unknown = Reflect.get(bridge, 'setStayConnected')
         if (typeof set === 'function') {
-          Reflect.apply(set, bridge, [on])
+          Reflect.apply(set, bridge, [network, on])
         }
       }
       return Message.CompletedQuietly()

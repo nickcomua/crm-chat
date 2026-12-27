@@ -7,6 +7,10 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -27,11 +31,35 @@ object Notices {
   const val STAY_CHANNEL = "connected"
   private const val REMINDERS_CHANNEL = "reminders"
 
+  /** Marks a notification that has no words to take out. */
+  private const val IS_BARE = "app.crmchat.android.bare"
+
+  /** How long Android gets to take notifications down. */
+  private const val GONE_MS = 300L
+
   /** At most this many messages in a notification (as desktop/src/notices.rs). */
   private const val SHOWN = 5
 
-  /** The newest notice each notification has sounded for, by tag and group. */
-  private val sounded = HashMap<String, Int>()
+  /**
+   * When a push's own message was shown, by tag and group: the account's
+   * chat list may not have it yet, which does not mean that it was read.
+   */
+  private val fromPush = java.util.concurrent.ConcurrentHashMap<String, Long>()
+  private const val LISTED_MS = 60_000L
+
+  private fun isListed(account: String, id: Int): Boolean {
+    val shown = fromPush[key(account, id)] ?: return true
+    return SystemClock.elapsedRealtime() - shown > LISTED_MS
+  }
+
+  /** One at a time for each network: what is asked last is shown last. */
+  private val turns = HashMap<String, Any>()
+
+  /** Asks `network` what to show and shows it, while nobody else does. */
+  fun turn(network: String, work: () -> Unit) {
+    val turn = synchronized(turns) { turns.getOrPut(network) { Any() } }
+    synchronized(turn) { work() }
+  }
 
   fun channels(context: Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
@@ -91,13 +119,19 @@ object Notices {
     for (index in 0 until groups.length()) {
       groups.optJSONObject(index)?.let {
         shown.add(it.optInt("group"))
+        val key = key(Pushes.Instance(network, it.optString("account")).name, it.optInt("group"))
+        if (add) {
+          fromPush[key] = SystemClock.elapsedRealtime()
+        } else {
+          fromPush.remove(key)
+        }
         show(context, it, network, add, again)
       }
     }
     if (complete != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
       val manager = context.getSystemService(NotificationManager::class.java)
       for (active in manager.activeNotifications) {
-        if (active.tag == complete && active.id !in shown && active.id !in keep) {
+        if (active.tag == complete && active.id !in shown && active.id !in keep && isListed(complete, active.id)) {
           cancel(context, complete, active.id)
         }
       }
@@ -106,9 +140,12 @@ object Notices {
   }
 
   /** Whether all of `notices` were shown before. */
-  private fun isOld(notices: JSONArray, account: String, id: Int): Boolean {
-    val before = sounded[key(account, id)] ?: return false
-    return (0 until notices.length()).all { (notices.optJSONObject(it)?.optInt("id") ?: 0) <= before }
+  private fun isOld(context: Context, notices: JSONArray, account: String, id: Int): Boolean {
+    val before = Sounded.of(context, key(account, id)) ?: return false
+    return (0 until notices.length()).none {
+      val notice = notices.optJSONObject(it)
+      notice != null && before.isBefore(notice.optInt("id"), notice.optLong("date"))
+    }
   }
 
   private fun isUp(context: Context, account: String, id: Int): Boolean =
@@ -133,7 +170,7 @@ object Notices {
       cancel(context, account, id)
       return
     }
-    if (!again && isOld(notices, account, id) && !isUp(context, account, id)) {
+    if (!again && isOld(context, notices, account, id) && !isUp(context, account, id)) {
       return
     }
     val title = group.optString("title")
@@ -151,7 +188,8 @@ object Notices {
         old.messages.filter { it.timestamp < newest }.takeLast(SHOWN - 1).forEach { style.addMessage(it) }
       }
     }
-    var newest = 0
+    val before = Sounded.of(context, key(account, id))
+    var newest = before ?: Sounded.Mark(0, 0)
     var loud = false
     for (index in 0 until notices.length()) {
       val notice = notices.optJSONObject(index) ?: continue
@@ -162,13 +200,14 @@ object Notices {
         Person.Builder().setName(name.ifEmpty { "Telegram" }).build(),
       )
       val noticeId = notice.optInt("id")
-      newest = maxOf(newest, noticeId)
+      val date = notice.optLong("date")
+      newest = Sounded.Mark(maxOf(newest.id, noticeId), maxOf(newest.date, date))
       // Only a notice not shown before makes a sound, and not a silent one.
-      if (noticeId > (sounded[key(account, id)] ?: 0) && !notice.optBoolean("silent")) {
+      if (before?.isBefore(noticeId, date) != false && !notice.optBoolean("silent")) {
         loud = true
       }
     }
-    sounded[key(account, id)] = maxOf(newest, sounded[key(account, id)] ?: 0)
+    Sounded.keep(context, key(account, id), newest)
     val request = key(account, id).hashCode()
     val reply = NotificationCompat.Action.Builder(
       0,
@@ -220,6 +259,7 @@ object Notices {
       .setContentIntent(opens)
       .setAutoCancel(true)
       .setSilent(silent)
+      .addExtras(Bundle().apply { putBoolean(IS_BARE, true) })
       .build()
 
   /** Takes the words out of the notifications that are up: the app was locked. */
@@ -228,17 +268,31 @@ object Notices {
       return
     }
     val manager = context.getSystemService(NotificationManager::class.java)
-    for (active in manager.activeNotifications) {
-      val reminder = active.notification.category == NotificationCompat.CATEGORY_REMINDER
-      if (!reminder && active.notification.category != NotificationCompat.CATEGORY_MESSAGE) {
-        continue
-      }
-      try {
-        manager.notify(active.tag, active.id, bare(context, reminder, active.notification.contentIntent, true))
-      } catch (error: SecurityException) {
-        // Notifications are not allowed.
-      }
+    // Android takes about five updates of an app's notifications a second and
+    // drops the rest, which would keep their words. Taking one down is never
+    // dropped, so all go first and come back bare once they are gone.
+    val taken = manager.activeNotifications.filter {
+      val category = it.notification.category
+      (category == NotificationCompat.CATEGORY_REMINDER || category == NotificationCompat.CATEGORY_MESSAGE) &&
+        !it.notification.extras.getBoolean(IS_BARE)
     }
+    taken.forEach { manager.cancel(it.tag, it.id) }
+    if (taken.isEmpty()) {
+      return
+    }
+    Handler(Looper.getMainLooper()).postDelayed({
+      // One that was answered from does not go (`answered`): it is replaced.
+      val up = manager.activeNotifications.filter { it.notification.extras.getBoolean(IS_BARE) }
+        .map { it.tag to it.id }.toSet()
+      for (one in taken.filter { (it.tag to it.id) !in up }) {
+        val reminder = one.notification.category == NotificationCompat.CATEGORY_REMINDER
+        try {
+          manager.notify(one.tag, one.id, bare(context, reminder, one.notification.contentIntent, true))
+        } catch (error: SecurityException) {
+          // Notifications are not allowed.
+        }
+      }
+    }, GONE_MS)
   }
 
   /** The messages the chat's notification shows now, if it is up. */
@@ -252,8 +306,32 @@ object Notices {
   }
 
   fun cancel(context: Context, account: String, group: Int) {
-    sounded.remove(key(account, group))
+    Sounded.forget(context, key(account, group))
     NotificationManagerCompat.from(context).cancel(account, group)
+  }
+
+  /**
+   * Takes down a notification that was answered from. Since Android 15 one
+   * with an answer stays, whoever cancels it, until its app has posted it
+   * again; so it is, without a sound, and then it goes. Not on the main thread.
+   */
+  fun answered(context: Context, account: String, group: Int) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+      context.getSystemService(NotificationManager::class.java).activeNotifications
+        .firstOrNull { it.tag == account && it.id == group }
+        ?.let { up ->
+          val again = Notification.Builder.recoverBuilder(context, up.notification)
+            .setOnlyAlertOnce(true)
+            .build()
+          try {
+            NotificationManagerCompat.from(context).notify(account, group, again)
+            Thread.sleep(GONE_MS)
+          } catch (error: SecurityException) {
+            // Notifications are not allowed.
+          }
+        }
+    }
+    cancel(context, account, group)
   }
 
   /** Puts `line` in place of the chat's notification, for a reply that failed. */

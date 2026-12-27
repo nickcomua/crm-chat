@@ -265,6 +265,7 @@ class MainActivity : TauriActivity() {
   override fun onStart() {
     super.onStart()
     TelegramPush.shown(true)
+    LiveNotices.start(this)
     AppLock.back()
     StayConnected.shown(this, true)
     if (reloadOnStart) {
@@ -451,10 +452,10 @@ class MainActivity : TauriActivity() {
       Pushes.setNative(applicationContext, native)
     }
 
-    /** Whether WhatsApp stays connected while the app is closed (StayConnected.kt). */
+    /** Whether `network` stays connected while the app is closed (StayConnected.kt). */
     @JavascriptInterface
-    fun setStayConnected(on: Boolean) {
-      StayConnected.set(applicationContext, on)
+    fun setStayConnected(network: String, on: Boolean) {
+      StayConnected.set(applicationContext, network, on)
     }
 
     /** One contact from the phone's list (ContactPick.kt), as `crm:contact`. */

@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use crm_chat_core::{
@@ -35,6 +36,7 @@ use crate::extras::*;
 use crate::forums::RunForums;
 use crate::groups::*;
 use crate::inbox::*;
+use crate::news::News;
 use crate::people::*;
 use crate::quick::*;
 use crate::rooms::*;
@@ -119,9 +121,19 @@ pub struct Bare {
     chats: Mutex<BTreeMap<String, Thread>>,
     /// Bytes taken by `upload_part`.
     uploaded: Mutex<usize>,
+    /// Counted at each message from the other side, once it is listened to
+    /// ([`Bare::told`]).
+    news: std::sync::OnceLock<News>,
 }
 
 impl Bare {
+    /// One that can be asked for `news`.
+    pub fn told() -> Self {
+        let bare = Self::default();
+        let _ = bare.news.set(News::default());
+        bare
+    }
+
     fn with<T>(&self, chat_id: &str, work: impl FnOnce(&mut Thread) -> T) -> T {
         let mut chats = self.chats.lock().expect("not poisoned");
         work(chats.entry(chat_id.to_owned()).or_default())
@@ -136,6 +148,9 @@ impl Bare {
                 .push(message(&n.to_string(), n * 10, false, text));
             thread.unread += 1;
         });
+        if let Some(news) = self.news.get() {
+            news.raise();
+        }
     }
 
     /// A chat with this title and kind is in the list.
@@ -244,6 +259,19 @@ impl Network for Bare {
         _before: Option<&str>,
     ) -> Result<Vec<Message>> {
         Ok(self.with(chat_id, |thread| thread.messages.clone()))
+    }
+
+    async fn news(&self, seen: u64, wait: Duration) -> Option<u64> {
+        let news = self.news.get()?;
+        // No clock here: a wait ends with the next message.
+        if !wait.is_zero() {
+            news.past(seen).await;
+        }
+        Some(news.count())
+    }
+
+    fn has_news(&self) -> bool {
+        self.news.get().is_some()
     }
 
     async fn updates(&self, _id: &str, _first: bool) -> Result<Vec<LiveEvent>> {

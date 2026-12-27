@@ -25,7 +25,7 @@ use std::time::Duration;
 use base64::Engine;
 use crm_chat_core as core;
 use crm_chat_network::renewal;
-use crm_chat_network::Ghosts;
+use crm_chat_network::{news::News, Ghosts};
 use tokio::sync::Mutex;
 
 use crate::web::{Browser, Jar};
@@ -65,6 +65,8 @@ pub struct Accounts {
     adopting: Mutex<()>,
     /// Where ghost mode is on (`Network::ghosts`).
     pub(crate) ghosts: Ghosts,
+    /// Counts what happened in any account (`Network::news`).
+    pub(crate) news: Arc<News>,
 }
 
 /// An account id as the page makes them (a UUID): letters, digits, `-` and
@@ -120,6 +122,7 @@ impl Accounts {
             open: Mutex::new(HashMap::new()),
             adopting: Mutex::new(()),
             ghosts: Ghosts::default(),
+            news: Arc::default(),
         }
     }
 
@@ -150,7 +153,8 @@ impl Accounts {
         if let Err(error) = crm_chat_network::whole::clear_leftovers(&dir) {
             tracing::warn!("tiktok: what a save left could not be removed: {error}");
         }
-        let live = Live::open(id, dir, self.site.clone()).map_err(|e| plain(&e))?;
+        let live =
+            Live::open(id, dir, self.site.clone(), self.news.clone()).map_err(|e| plain(&e))?;
         open.insert(id.to_owned(), live.clone());
         Ok(live)
     }
