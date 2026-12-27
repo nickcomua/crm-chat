@@ -5,6 +5,21 @@
 //! cargo run -p crm-chat-integration-networks --example by_name -- NETWORK ACCOUNT NOT_THIS_CHAT NOTES NAME_FILE TEXT MINUTES
 //! ```
 //!
+//! Or one answer to somebody new who wrote first:
+//!
+//! ```text
+//! cargo run -p crm-chat-integration-networks --example by_name -- NETWORK ACCOUNT NOT_THIS_CHAT NOTES listen SINCE MINUTES
+//! cargo run -p crm-chat-integration-networks --example by_name -- NETWORK ACCOUNT NOT_THIS_CHAT NOTES answer SINCE MINUTES TEXT
+//! ```
+//!
+//! `listen` waits for the one private chat that has nothing in it from before
+//! `SINCE` (Unix seconds) or from this account, and changes nothing. `answer`
+//! finds that chat again, accepts it where it is a request, sends the text
+//! once (`NOTES.sent`) and goes on listening. With a second new chat nothing
+//! is done. No other chat is touched.
+//!
+//! With a username:
+//!
 //! They are looked up once (`NOTES.asked` is made right before) and their chat
 //! is opened. Then it waits until `NOTES.go` is there, ten minutes at most,
 //! and sends the text once (`NOTES.sent` is made right before). Nothing is
@@ -16,7 +31,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
-use crm_chat_core::{ChatPreview, Connection, Message, Person, SendOptions, Sending};
+use crm_chat_core::{ChatKind, ChatPreview, Connection, Message, Person, SendOptions, Sending};
 use crm_chat_integration_networks::{config::default_root, registry::registry, world};
 use crm_chat_network::Network;
 
@@ -24,6 +39,10 @@ use crm_chat_network::Network;
 const WORD: Duration = Duration::from_secs(10 * 60);
 /// How long it goes on listening after an answer.
 const AFTER: Duration = Duration::from_secs(120);
+
+/// What waited for this account comes in one by one: this long after a new
+/// chat came, all of it is there.
+const SETTLED: Duration = Duration::from_secs(8);
 
 /// The time of day, in UTC.
 fn clock() -> String {
@@ -123,7 +142,7 @@ async fn listen(
     id: &str,
     chat: &str,
     (name, user): (&str, &str),
-    time: Duration,
+    (time, had): (Duration, usize),
 ) -> Result<()> {
     let mut end = tokio::time::Instant::now() + time;
     let (mut before, mut answered) = (String::new(), false);
@@ -143,7 +162,7 @@ async fn listen(
             !matches!(link, Connection::LoggedOut | Connection::Banned),
             "STOP: {link:?}"
         );
-        if answers > 0 && !answered {
+        if answers > had && !answered {
             answered = true;
             end = end.min(tokio::time::Instant::now() + AFTER);
         }
@@ -194,13 +213,158 @@ async fn go(
     println!("{} SENDING", clock());
     net.send_message(id, &row.id, text, None, &SendOptions::default())
         .await?;
-    listen(net, id, &row.id, (name, &person.user), time).await
+    listen(net, id, &row.id, (name, &person.user), (time, 0)).await
+}
+
+/// The one private chat with only messages of theirs, all since `since`; and
+/// whether it waits among the requests.
+async fn somebody_new(
+    net: &dyn Network,
+    id: &str,
+    other: &str,
+    since: i64,
+) -> Result<Option<(ChatPreview, bool, usize)>> {
+    let mut rows: Vec<(ChatPreview, bool)> = Vec::new();
+    if let Some(requests) = net.requests() {
+        let asking = requests.message_requests(id).await?;
+        rows.extend(asking.into_iter().map(|row| (row, true)));
+    }
+    for row in net.chat_previews(id).await? {
+        if !rows.iter().any(|(known, _)| known.id == row.id) {
+            rows.push((row, false));
+        }
+    }
+    let mut new = Vec::new();
+    for (row, asks) in rows {
+        // The row has the date of the newest message: older ones are not read.
+        if row.kind != ChatKind::Dialog || row.id == other || i64::from(row.date) < since {
+            continue;
+        }
+        let page = net.messages(id, &row.id, None).await?;
+        let said = page.iter().filter(|one| !one.label).count();
+        let theirs = page
+            .iter()
+            .all(|one| i64::from(one.date) >= since && (one.label || !one.outgoing));
+        if said > 0 && theirs {
+            new.push((row, asks, said));
+        }
+    }
+    ensure!(new.len() < 2, "REFUSED: {} new chats, not one", new.len());
+    Ok(new.pop())
+}
+
+/// Waits for somebody new, and for all else that waited to come in.
+async fn wait_for(
+    net: &dyn Network,
+    id: &str,
+    other: &str,
+    since: i64,
+    time: Duration,
+) -> Result<(ChatPreview, bool, usize)> {
+    let end = tokio::time::Instant::now() + time;
+    while somebody_new(net, id, other, since).await?.is_none() {
+        let link = net.connection(id).await?;
+        ensure!(
+            !matches!(link, Connection::LoggedOut | Connection::Banned),
+            "STOP: {link:?}"
+        );
+        ensure!(tokio::time::Instant::now() < end, "NOBODY wrote in time");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    tokio::time::sleep(SETTLED.min(time)).await;
+    let new = somebody_new(net, id, other, since).await?;
+    let new = new.context("REFUSED: the new chat is gone")?;
+    ensure!(
+        !new.0.id.contains("PNI:"),
+        "REFUSED: only the id of their number is known"
+    );
+    let (row, asks, said) = &new;
+    println!(
+        "{} ARRIVED: a request: {asks}, messages: {said}, {}",
+        clock(),
+        look(row, "", &row.id)
+    );
+    Ok(new)
+}
+
+/// Accepts who wrote, answers once, listens.
+async fn answer(
+    net: &dyn Network,
+    id: &str,
+    (other, notes): (&str, &str),
+    since: i64,
+    text: &str,
+    time: Duration,
+) -> Result<()> {
+    let (row, asks, said) = wait_for(net, id, other, since, Duration::from_secs(60)).await?;
+    note(notes, "sent")?;
+    if asks {
+        let requests = net.requests().context("no requests here")?;
+        requests.answer_request(id, &row.id, true).await?;
+        println!("{} ACCEPTED", clock());
+    }
+    let rows = net.chat_previews(id).await?;
+    ensure!(
+        rows.iter().any(|one| one.id == row.id),
+        "REFUSED: accepted, and not in the list"
+    );
+    println!("{} SENDING", clock());
+    net.send_message(id, &row.id, text, None, &SendOptions::default())
+        .await?;
+    listen(net, id, &row.id, ("", &row.id), (time, said)).await
+}
+
+/// `listen` and `answer`.
+async fn new_people(
+    (network, account): (&str, &str),
+    (other, notes): (&str, &str),
+    (what, text): (&str, Option<&str>),
+    since: i64,
+    time: Duration,
+) -> Result<()> {
+    let sent = Path::new(&format!("{notes}.sent")).exists();
+    ensure!(!sent, "REFUSED: sent already");
+    let text = text.unwrap_or_default();
+    ensure!(what == "listen" || !text.trim().is_empty(), "no text");
+    let entry = registry()
+        .into_iter()
+        .find(|entry| entry.name == network)
+        .context("no such network")?;
+    let net = (entry.open)(default_root().join(network).join(account)).await?;
+    let done = async {
+        let accounts = net.restore().await?;
+        let id = accounts.first().context("no account there")?.id.clone();
+        let net = net.as_ref();
+        world::ready(net, &id, world::CONNECT).await;
+        let link = net.connection(&id).await?;
+        ensure!(link == Connection::Ready, "REFUSED: {link:?}");
+        println!("{} LISTENING", clock());
+        if what == "listen" {
+            return wait_for(net, &id, other, since, time).await.map(drop);
+        }
+        answer(net, &id, (other, notes), since, text, time).await
+    }
+    .await;
+    net.close().await;
+    done.map_err(|error| anyhow!("{}", hidden(&format!("{error:#}"), "")))
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let [network, account, other, notes, what @ ("listen" | "answer"), since, minutes, ..] =
+        args[..]
+    {
+        return new_people(
+            (network, account),
+            (other, notes),
+            (what, args.get(7).copied()),
+            since.parse().context("SINCE is no time")?,
+            Duration::from_secs(minutes.parse::<u64>().context("MINUTES")? * 60),
+        )
+        .await;
+    }
     let [network, account, other, notes, name, text, minutes] = args[..] else {
         bail!("NETWORK ACCOUNT NOT_THIS_CHAT NOTES NAME_FILE TEXT MINUTES");
     };
@@ -296,5 +460,37 @@ mod tests {
         note(notes, "sent").expect("the first time");
         assert!(note(notes, "sent").is_err());
         let _ = std::fs::remove_file(format!("{notes}.sent"));
+    }
+
+    #[tokio::test]
+    async fn only_somebody_new_is_answered() {
+        // `Bare` dates a chat's messages 10, 20, 30.
+        let new = |net: Bare, since: i64| async move {
+            let found = somebody_new(&net, "b", "b:a", since).await;
+            found.map(|found| found.map(|(row, ..)| row.id))
+        };
+        let net = |chats: &[(&str, ChatKind)]| {
+            let net = Bare::default();
+            for (chat, kind) in chats {
+                net.open(chat, "Ann", *kind);
+                net.receive(chat, "Hi");
+            }
+            net
+        };
+        let ann = ("b:ann", ChatKind::Dialog);
+        let found = new(net(&[ann, ("b:a", ChatKind::Dialog)]), 5).await;
+        assert_eq!(found.expect("one").as_deref(), Some("b:ann"));
+        assert!(new(net(&[]), 5).await.expect("nobody").is_none());
+        let old = new(net(&[ann]), 11).await;
+        assert!(old.expect("from before").is_none());
+        let group = new(net(&[("b:g", ChatKind::Group)]), 5).await;
+        assert!(group.expect("a group").is_none());
+        let two = net(&[ann, ("b:bob", ChatKind::Dialog)]);
+        assert!(new(two, 5).await.is_err(), "two new ones");
+        let known = net(&[ann]);
+        let options = SendOptions::default();
+        let own = known.send_message("b", "b:ann", "Hello", None, &options);
+        own.await.expect("sent");
+        assert!(new(known, 5).await.expect("written to").is_none());
     }
 }
