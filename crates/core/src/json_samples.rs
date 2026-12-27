@@ -77,6 +77,7 @@ fn sample_message() -> crate::Message {
             message_id: "2097152".to_owned(),
             chat_id: "-1001".to_owned(),
             sender: "Bob".to_owned(),
+            sender_id: "user:43".to_owned(),
             text: "earlier".to_owned(),
             label: false,
             quoted: false,

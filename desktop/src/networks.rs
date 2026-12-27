@@ -175,6 +175,7 @@ pub(crate) const TELEGRAM_ON_TRAIT: &[&str] = &[
     "drop_mention",
     "kept_messages",
     "keep_message",
+    "person_named",
     "person_note",
     "set_person_note",
     "own_name_in",

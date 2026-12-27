@@ -157,6 +157,7 @@ import { unreadLabel, unreadSaid } from './unreadBadge'
 import { RecordVideo, VIDEO_NOTE_LIMIT_S } from './videoRecorder'
 import { type RecordEvent, RecordVoice } from './voiceRecorder'
 import { silent } from './webKitGtk'
+import { personPanel } from './whoView'
 import { english, locale, t } from './words'
 import {
   closedBar,
@@ -1807,6 +1808,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                   .attrs({
                                     type: 'button',
                                     'aria-label': t('Chat info'),
+                                    'data-who': '',
                                   })
                                   .on(
                                     'click',
@@ -2433,8 +2435,9 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
             },
           }),
         ),
-      // The open chat's profile, beside it (over it on a phone).
-      isOpen ? profilePanel(model, h) : null,
+      // A profile, beside the open chat (over it on a phone): the chat's, or
+      // whoever's name was pressed (who.ts).
+      personPanel(model, h) ?? profilePanel(model, h),
     )
 }
 

@@ -225,6 +225,8 @@ export type DetailRow = {
   readonly label: string
   readonly value: string
   readonly copy?: string
+  // Whose name it is.
+  readonly who?: { readonly id: string; readonly name: string }
 }
 
 /**
@@ -238,9 +240,19 @@ export const detailRows = (
   network: Network,
 ): ReadonlyArray<DetailRow> => {
   const rows: Array<DetailRow> = []
-  const add = (label: string, value: string, copy?: string) => {
+  const add = (
+    label: string,
+    value: string,
+    copy?: string,
+    who?: DetailRow['who'],
+  ) => {
     if (value !== '') {
-      rows.push(copy === undefined ? { label, value } : { label, value, copy })
+      rows.push({
+        label,
+        value,
+        ...(copy === undefined ? {} : { copy }),
+        ...(who === undefined ? {} : { who }),
+      })
     }
   }
   const date = details?.date ?? line.date ?? 0
@@ -260,10 +272,10 @@ export const detailRows = (
   add(t('Message ID'), number, number)
   const sender = details?.sender
   if (sender !== undefined) {
-    add(t('From##sender'), peerLabel(sender))
+    add(t('From##sender'), peerLabel(sender), undefined, sender)
     add(t('Sender ID'), sender.number, sender.number)
   } else if (line.sender !== undefined) {
-    add(t('From##sender'), line.sender.name)
+    add(t('From##sender'), line.sender.name, undefined, line.sender)
     const number = line.sender.id.split(':')[1] ?? ''
     add(t('Sender ID'), number, number)
   }
@@ -281,6 +293,8 @@ export const detailRows = (
         : name === ''
           ? peerLabel(from)
           : `${peerLabel(from)} · ${name}`,
+      undefined,
+      from,
     )
     add(t('Originally sent'), fullTime(details.forward.date))
   } else if (line.forward !== undefined) {

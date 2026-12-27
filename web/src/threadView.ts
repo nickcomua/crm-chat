@@ -22,6 +22,7 @@ import type { Carriage } from './carriageSchema'
 import {
   type ChatFace,
   type ChatLine,
+  type ForwardInfo,
   countdownKey,
   dayLabel,
   dayOf,
@@ -63,6 +64,7 @@ import { WatchThread } from './threadWatch'
 import { commentsBar } from './topicsView'
 import { unseenButtons, unseenIds } from './unseen'
 import type { Shown } from './unseenSchema'
+import { whoButton, whoIn } from './whoButton'
 import { t, tCount, told } from './words'
 
 /** One row of the thread: a message, or an album sent together. */
@@ -340,15 +342,23 @@ const timeOf = (
 const senderName = (line: ChatLine, h: Html.H<Message>) =>
   line.sender === undefined || line.sender.name === ''
     ? null
-    : h.div
-        .class(
-          `tg-sender truncate px-0.5 pb-0.5 text-[14px] font-semibold leading-[1.2] ${senderColor(line.sender.id)} group-[.tg-bubble-visual]/bubble:px-[0.625rem] group-[.tg-bubble-visual]/bubble:pt-[0.375rem]`,
-        )
-        .children(line.sender.name)
+    : whoButton(
+        { id: line.sender.id, name: line.sender.name },
+        `tg-sender block w-fit max-w-full truncate border-0 bg-transparent px-0.5 pt-0 pb-0.5 text-left text-[14px] font-semibold leading-[1.2] hover:underline ${senderColor(line.sender.id)} group-[.tg-bubble-visual]/bubble:px-[0.625rem] group-[.tg-bubble-visual]/bubble:pt-[0.375rem]`,
+        h,
+      ).children(line.sender.name)
+
+/** Whom a forwarded message is from, where it leads to nobody's message. */
+const forwardedBy = (forward: ForwardInfo): string | undefined =>
+  (forward.source ?? '').startsWith('user:') &&
+  (forward.messageId ?? '') === '' &&
+  (forward.savedMessageId ?? '') === ''
+    ? forward.source
+    : undefined
 
 /**
  * "Forwarded from", as Telegram shows it; a tap goes to the original
- * message, or the sender's chat, or says why it cannot.
+ * message, or the sender's profile, or says why it cannot.
  */
 const forwardedFrom = (line: ChatLine, h: Html.H<Message>) => {
   const forward = line.forward
@@ -364,15 +374,25 @@ const forwardedFrom = (line: ChatLine, h: Html.H<Message>) => {
       .children(forwardIcon(h), t('Forwarded'))
   }
   const name = forward.from || t('a hidden user')
+  const by = forwardedBy(forward)
   return h.button
     .class(
       'tg-forwarded flex w-full min-w-0 cursor-pointer items-center gap-1 border-0 bg-transparent px-0.5 pb-1 text-left text-[13.5px] leading-[1.2] text-tg-primary group-[.bubble-out]/bubble:text-tg-bubble-meta group-[.tg-bubble-visual]/bubble:px-[0.625rem] group-[.tg-bubble-visual]/bubble:pt-[0.375rem]',
     )
     .attrs({
       type: 'button',
-      'aria-label': t('Go to the original message from {name}', { name }),
+      'aria-label':
+        by === undefined
+          ? t('Go to the original message from {name}', { name })
+          : t('Profile of {name}', { name }),
+      ...(by === undefined ? {} : { 'data-who': by }),
     })
-    .on('click', Message.ClickedForwardedFrom({ forward }))
+    .on(
+      'click',
+      by === undefined
+        ? Message.ClickedForwardedFrom({ forward })
+        : Message.OpenedWho({ who: { id: by, name } }),
+    )
     .children(
       forwardIcon(h),
       h.span.class('truncate').children(t('Forwarded from {name}', { name })),
@@ -959,13 +979,32 @@ const serviceClass =
 /** What happened in the chat, as a grey line; a pin's goes to its message. */
 const serviceLine = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
   const pinned = line.service?.messageId ?? ''
-  return pinned === ''
-    ? h.div.class(serviceClass).children(...emojiText(shownText(line), h))
-    : h.button
-        .class(`${serviceClass} cursor-pointer`)
-        .attrs({ type: 'button' })
-        .on('click', Message.ClickedQuote({ chatId, messageId: pinned }))
-        .children(...emojiText(shownText(line), h))
+  const people = [
+    ...(line.service?.who ?? []).map(({ id, name }) => ({
+      id: id ?? '',
+      name,
+    })),
+    ...(line.sender === undefined ? [] : [line.sender]),
+  ]
+  // The names lead to their profiles, a pin's other words to its message.
+  return h.div.class(serviceClass).children(
+    ...whoIn(
+      shownText(line),
+      people,
+      h,
+      pinned === ''
+        ? undefined
+        : words => [
+            h.button
+              .class(
+                'tg-service-pin inline cursor-pointer border-0 bg-transparent p-0 whitespace-pre-wrap text-inherit [font:inherit]',
+              )
+              .attrs({ type: 'button' })
+              .on('click', Message.ClickedQuote({ chatId, messageId: pinned }))
+              .children(...emojiText(words, h)),
+          ],
+    ),
+  )
 }
 
 /** One row of the thread: a day pill when the day changes, then the bubble. */

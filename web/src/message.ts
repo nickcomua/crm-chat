@@ -81,6 +81,7 @@ import { topicMessages } from './topicSchema'
 import { Shown, unseenMessages } from './unseenSchema'
 import { UnsentText } from './unsentSchema'
 import { videoSizeMessages } from './videoSizesSchema'
+import { whoMessages } from './whoSchema'
 import { writingMessages } from './writingSchema'
 
 export const Secret = Schema.Redacted(Schema.String)
@@ -147,6 +148,7 @@ export const Message = UiSchema.TaggedEnum({
   ...activityMessages,
   ...joinMessages,
   ...peopleMessages,
+  ...whoMessages,
   // Sending messages on to any network, and the app's stickers (across.ts).
   ...acrossMessages,
   // Restoring Messenger's encrypted chats from their backup (backup.ts).

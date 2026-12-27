@@ -637,7 +637,15 @@ impl MockNetwork {
             .chats
             .values()
             .find(|c| !c.username.is_empty() && c.username == name)
-            .map(|c| (c.key.clone(), post, false))
+            .map(|c| c.key.clone())
+            // Somebody's own name: their private chat, one's own the notes.
+            .or_else(|| {
+                if name == A {
+                    return Some(crate::world::notes_key(A));
+                }
+                crate::people::dialog_key(state, A, name)
+            })
+            .map(|key| (key, post, false))
     }
 
     fn membership(chat: &ChatData) -> Membership {

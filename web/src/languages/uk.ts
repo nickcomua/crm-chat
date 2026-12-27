@@ -2594,7 +2594,6 @@ export const words: Words = {
   Admins: 'Адміністратори',
   'Restricted##people': 'Обмежені',
   'Banned##people': 'Заблоковані',
-  'Open {user}': 'Відкрити: {user}',
   '{user} (you)': '{user} (ви)',
   'Change {user}': 'Змінити: {user}',
   Change: 'Змінити',
@@ -3041,4 +3040,13 @@ export const words: Words = {
 
   // mediaFacts
   'The file did not open.': 'Файл не відкрився.',
+
+  // who, whoView
+  'Profile of {name}': 'Профіль: {name}',
+  'View profile': 'Відкрити профіль',
+  'The network does not say who this is.': 'Мережа не каже, хто це.',
+  'The network does not say who {name} is, so there is no profile.':
+    'Мережа не каже, хто такий {name}, тож профілю немає.',
+  'The network tells no more about them.':
+    'Більше мережа про цю людину не розповідає.',
 }

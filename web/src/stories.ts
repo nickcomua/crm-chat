@@ -16,7 +16,7 @@ import { Command, type Component } from 'effect/ui'
 
 import { accountsWith } from './accountManager'
 import { plainForward } from './across'
-import type { ChatLine } from './chatFace'
+import { type ChatLine, Sender } from './chatFace'
 import type { Model } from './main'
 import { Message } from './message'
 import { accountOfChat } from './networks'
@@ -33,6 +33,7 @@ import {
   seenKey,
 } from './storySchema'
 import { TdMessage, accountCall, desktopFailure, lineFrom } from './telegram'
+import { isPageKey, pageKey } from './who'
 import { t, told } from './words'
 
 type Step = Component.Step<Model, Message, never>
@@ -112,9 +113,7 @@ export const storiesOf = async (
   })
 
 const SeenBy = Schema.Struct({
-  people: Schema.Array(
-    Schema.Struct({ who: Schema.Struct({ name: Schema.String }) }),
-  ),
+  people: Schema.Array(Schema.Struct({ who: Sender })),
   refusal: Schema.optional(Schema.String),
 })
 
@@ -141,10 +140,13 @@ const userOfChat = async (
   chatId: string,
   known: string | undefined,
 ): Promise<string | undefined> =>
-  personUser(accountId, chatId).then(
-    user => user ?? known,
-    () => known,
-  )
+  // Someone's page is asked for them, not for a chat (who.ts).
+  isPageKey(chatId)
+    ? known
+    : personUser(accountId, chatId).then(
+        user => user ?? known,
+        () => known,
+      )
 
 const PhotoPage = Schema.Struct({ photos: Schema.Array(TdMessage) })
 
@@ -296,11 +298,11 @@ export const LoadStoryViewers = Command.make(
     ).pipe(
       Effect.match({
         onSuccess: ({ people, refusal }) => ({
-          names: people.map(person => person.who.name),
+          people: people.map(person => person.who),
           refusal: told(refusal ?? ''),
         }),
         onFailure: error => ({
-          names: [],
+          people: [],
           refusal: desktopFailure(error.cause),
         }),
       }),
@@ -420,8 +422,8 @@ export const startStories = (step: Step): Step => {
       })).run(...fresh.map(accountId => LoadStoryAuthors.make({ accountId })))
 }
 
-/** Loads the Posts tab of a chat's profile. */
-export const loadPosts = (step: Step, chatId: string): Step => {
+/** Loads the Posts tab of a chat's profile, or of a person's page. */
+export const loadPosts = (step: Step, chatId: string, user?: string): Step => {
   const { model } = step
   const next = evolveStories(step, stories => ({
     ...stories,
@@ -431,7 +433,7 @@ export const loadPosts = (step: Step, chatId: string): Step => {
   if (model.fixturePreview || account === undefined) {
     return next
   }
-  const known = knownUser(model, chatId)
+  const known = user ?? knownUser(model, chatId)
   return next.run(
     LoadPosts.make({
       accountId: account.id,
@@ -788,6 +790,22 @@ export const storyUpdates = (steps: StorySteps) => ({
   ClickedProfilePhotos: ($: Step): Step => {
     const { model } = $
     const profile = Option.getOrUndefined(model.profile)
+    const page = Option.getOrUndefined(model.who.page)
+    if (page?.person !== undefined && !model.fixturePreview) {
+      const key = pageKey(page.accountId, page.person.user)
+      return evolveStories($, stories => ({
+        ...stories,
+        photosFor: Option.some(key),
+      })).run(
+        LoadProfilePhotos.make({
+          accountId: page.accountId,
+          chatId: key,
+          title: page.person.name,
+          dialog: true,
+          known: page.person.user,
+        }),
+      )
+    }
     if (profile === undefined || model.fixturePreview) {
       return $
     }
@@ -880,7 +898,9 @@ export const storyUpdates = (steps: StorySteps) => ({
     const title =
       accountOfChat($.model.accounts, shown.chatId)?.chats.find(
         chat => chat.id === shown.chatId,
-      )?.title ?? ''
+      )?.title ??
+      Option.getOrUndefined($.model.who.page)?.person?.name ??
+      ''
     return steps.viewGallery(
       openGallery($, {
         chatId: shown.chatId,

@@ -61,6 +61,7 @@ import {
 } from './placesCalls'
 import { emojiText } from './richText'
 import { desktopFailure, lineFrom } from './telegram'
+import { whoIn } from './whoButton'
 import { english, t } from './words'
 
 type Step = Component.Step<Model, Message, never>
@@ -814,7 +815,13 @@ const sharingRow = (
           h.span
             .class('block truncate text-[14px] font-semibold')
             .children(
-              ...emojiText(t('Live location in {chat}', { chat: title }), h),
+              ...whoIn(
+                t('Live location in {chat}', { chat: title }),
+                chatId === chat?.id
+                  ? []
+                  : [{ id: `chat:${chatId}`, name: title }],
+                h,
+              ),
             ),
           h.span
             .class('block text-[13px] text-tg-muted')

@@ -117,7 +117,11 @@ export const joinMessages = {
     accountId: Schema.String,
     url: Schema.String,
     target: LinkTarget,
+    // It was an @username: a person's profile opens, not the chat.
+    handle: Schema.optional(Schema.Boolean),
   },
+  // An @username in a text.
+  ClickedHandle: { url: Schema.String },
   // Whether the account is in a chat opened from search or a forward.
   LoadedMembership: {
     accountId: Schema.String,

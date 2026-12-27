@@ -30,19 +30,22 @@ import { type Model, loadedFile } from './main'
 import { avatar, file, gridPicture, listen, stillOf } from './mediaView'
 import { membersTab } from './membersView'
 import { Message } from './message'
-import { accountOfChat, canInChat } from './networks'
+import { accountOfChat, canInChat, ofAccount } from './networks'
 import { previewText } from './overlays'
 import { chatPhotosOn } from './ownPhotos'
 import { profilePerson } from './peopleView'
 import { personStatus } from './presence'
 import { bioOf, bioRow } from './profileBio'
+import { profileFrame } from './profileFrame'
 import { emojiText, richText, veiled } from './richText'
 import { headcount } from './rooms'
 import { nameBadge, personFacts, profileRooms } from './roomsView'
 import { shortcutButton } from './shareIn'
 import { SIDE_SCROLL } from './sideScroll'
-import { PRESS_WHOLE, postsGrid } from './storiesView'
+import { postsGrid } from './storiesView'
 import { withLinks } from './textLinks'
+import { baseChatId } from './topics'
+import { PRESS_WHOLE } from './whoButton'
 import { english, t } from './words'
 
 /** Each tab's name, as Telegram's profile says it. */
@@ -462,11 +465,12 @@ export const phoneLabel = (phone: string): string =>
   /^\d{7,}$/.test(phone) ? `+${phone}` : phone
 
 /** The profile panel, while one is open for the open chat. */
-export const profilePanel = (model: Model, h: Html.H<Message>) => {
-  const profile = Option.getOrUndefined(model.profile)
+export const profilePanel = (page: Model, h: Html.H<Message>) => {
+  const profile = Option.getOrUndefined(page.profile)
   if (profile === undefined) {
     return null
   }
+  const model = ofAccount(page, profile.chatId)
   const chat = model.accounts
     .flatMap(account => account.chats)
     .find(known => known.id === profile.chatId)
@@ -506,186 +510,178 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
               ),
             h.div.class('text-[13px] text-tg-muted').children(label),
           )
-  return h.aside
-    .class(
-      'tg-profile fixed inset-0 z-40 flex flex-col overflow-hidden bg-tg-card lg:static lg:z-auto lg:w-[22.5rem] lg:shrink-0 lg:border-l lg:border-tg-border',
-    )
-    .attrs({
-      role: 'complementary',
-      'aria-label': t('Profile'),
-      'data-no-swipe': '',
-    })
-    .children(
-      h.div.class('flex shrink-0 items-center gap-2 px-2 py-2').children(
-        h.button
-          .class(
-            'flex size-10 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-          )
-          .attrs({ type: 'button', 'aria-label': t('Close profile') })
-          .on('click', Message.ClosedProfile())
-          .children(closeIcon(h)),
-        h.span.class('text-[17px] font-semibold').children(t('Profile')),
-      ),
-      // Its parts are keyed: the info and a topic come in once loaded, and
-      // unkeyed the tabs would take the info's node as it comes, under a
-      // press on a tab.
-      h.div.class('min-h-0 flex-1 overflow-y-auto').children(
-        h.div
-          .key('head')
-          .class('flex flex-col items-center gap-1 px-4 pt-2 pb-3 text-center')
-          .children(
-            // Its photos, large, where the network has them.
-            canInChat(model, chat.id, 'profilePhotos') && chat.kind !== 'Saved'
-              ? h.button
-                  .class(
-                    `tg-profile-photo cursor-pointer rounded-tg-avatar border-0 bg-transparent p-0 ${PRESS_WHOLE}`,
-                  )
-                  .attrs({ type: 'button', 'aria-label': t('Profile photos') })
-                  .on('click', Message.ClickedProfilePhotos())
-                  .children(
-                    avatar(model, chat, 'size-[6.5rem] text-[2.25rem]', h),
-                  )
-              : avatar(model, chat, 'size-[6.5rem] text-[2.25rem]', h),
-            h.div
-              .class('mt-2 text-[20px] font-semibold')
-              .children(
-                ...emojiText(chat.title, h),
-                nameBadge(
-                  info?.badge ?? faceFor(model.faces, chat.id).badge,
-                  h,
-                ),
-              ),
-            subtitle === ''
-              ? null
-              : h.div.class('text-[14px] text-tg-muted').children(subtitle),
-            // A group's or channel's photo, where the network changes it
-            // (ownPhotos.ts); the network says when the account may not.
-            chatPhotosOn(model, chat)
-              ? h.button
-                  .class(
-                    'mt-1 cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover',
-                  )
-                  .attrs({ type: 'button', 'aria-label': t('Change photo') })
-                  .on('click', Message.ClickedChatOwnPhotos())
-                  .children(t('Change photo'))
-              : null,
-          ),
-        info === undefined && bio === ''
-          ? null
-          : h.div
-              .key('info')
-              .class('tg-profile-info pb-2')
-              .children(
-                bioRow(
-                  bio,
-                  profile.wholeBio === true,
-                  chat.kind === 'Dialog',
-                  h,
-                ),
-                infoRow(
-                  t('Username'),
-                  (info?.username ?? '') === '' ? '' : `@${info?.username}`,
-                ),
-                infoRow(t('Phone'), phoneLabel(info?.phone ?? '')),
-                ...personFacts(model, chat.id).map(([label, value]) =>
-                  infoRow(label, value),
-                ),
-              ),
-        // A private chat's person: what the account is to them, and
-        // their buttons (peopleView.ts).
-        chat.kind === 'Dialog' ? profilePerson(model, chat.id, h) : null,
-        // What they say about now, a note on them, a group's events.
-        profileAside(model, chat, h),
-        chat.kind === 'Dialog' ? chatKeyButton(model, chat.id, h) : null,
-        chat.kind === 'Dialog' ? chatThemeRow(model, chat.id, h) : null,
-        exportButton(model, chat.id, h),
-        shortcutButton(model, chat.id, h),
-        // What the account may look at and change here (roomsView.ts).
-        profileRooms(model, chat, h),
-        // Their other accounts, once joined (addressBookView.ts).
-        alsoOn(model, chat.id, h),
-        ghostSection(model, chat, h),
-        topic === undefined
-          ? null
-          : h.div
-              .key('topic')
-              .class(
-                'flex items-center gap-2 border-t border-tg-border px-4 py-2',
-              )
-              .children(
-                h.span
-                  .class('min-w-0 flex-1 truncate text-[14px] text-tg-text')
-                  .children(
-                    ...emojiText(
-                      t('Saved from {topic}', { topic: topic.title }),
-                      h,
-                    ),
-                  ),
-                h.button
-                  .class(
-                    'flex size-8 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-                  )
-                  .attrs({
-                    type: 'button',
-                    'aria-label': t('Show all saved messages'),
-                  })
-                  .on('click', Message.ClickedSavedTopic({}))
-                  .children(closeIcon(h)),
-              ),
-        // The tabs stay at the top while their list scrolls.
-        ...(tabs.length === 0
-          ? []
-          : [
-              h.div
-                .key('tabs')
+  const { panel, bar } = profileFrame(model, h)
+  return panel.key(`chat ${chat.id}`).children(
+    bar,
+    // Its parts are keyed: the info and a topic come in once loaded, and
+    // unkeyed the tabs would take the info's node as it comes, under a
+    // press on a tab.
+    h.div.class('min-h-0 flex-1 overflow-y-auto').children(
+      h.div
+        .key('head')
+        .class('flex flex-col items-center gap-1 px-4 pt-2 pb-3 text-center')
+        .children(
+          // Its photos, large, where the network has them.
+          canInChat(model, chat.id, 'profilePhotos') && chat.kind !== 'Saved'
+            ? h.button
                 .class(
-                  `sticky top-0 z-1 flex gap-1 overflow-x-auto border-y border-tg-border bg-tg-card px-2 ${SIDE_SCROLL}`,
+                  `tg-profile-photo cursor-pointer rounded-tg-avatar border-0 bg-transparent p-0 ${PRESS_WHOLE}`,
                 )
-                .attrs({ role: 'tablist', 'aria-label': t('Shared media') })
+                .attrs({ type: 'button', 'aria-label': t('Profile photos') })
+                .on('click', Message.ClickedProfilePhotos())
                 .children(
-                  ...tabs.map(tab => {
-                    const members = profile.info?.members ?? 0
-                    const count =
-                      tab === 'members'
-                        ? members > 0
-                          ? members
-                          : undefined
-                        : profile.counts[tab]
-                    return h.button
-                      .key(tab)
-                      .class(
-                        `shrink-0 cursor-pointer border-0 border-b-2 bg-transparent px-2.5 py-2.5 text-[14px] font-medium ${
-                          tab === profile.tab
-                            ? 'border-tg-primary text-tg-primary'
-                            : 'border-transparent text-tg-muted'
-                        }`,
-                      )
-                      .attrs({
-                        type: 'button',
-                        role: 'tab',
-                        'aria-selected': tab === profile.tab ? 'true' : 'false',
-                        'aria-label': t(TAB_LABELS[tab]),
-                      })
-                      .on('click', Message.ClickedProfileTab({ tab }))
-                      .children(
-                        t(TAB_LABELS[tab]),
-                        count === undefined || tab === 'chats'
-                          ? null
-                          : h.span
-                              .class('ml-1 text-[12px] opacity-70')
-                              .children(String(count)),
-                      )
-                  }),
+                  avatar(model, chat, 'size-[6.5rem] text-[2.25rem]', h),
+                )
+            : avatar(model, chat, 'size-[6.5rem] text-[2.25rem]', h),
+          h.div
+            .class('tg-profile-name mt-2 text-[20px] font-semibold')
+            .children(
+              ...emojiText(chat.title, h),
+              nameBadge(info?.badge ?? faceFor(model.faces, chat.id).badge, h),
+            ),
+          subtitle === ''
+            ? null
+            : h.div.class('text-[14px] text-tg-muted').children(subtitle),
+          // A group's or channel's photo, where the network changes it
+          // (ownPhotos.ts); the network says when the account may not.
+          chatPhotosOn(model, chat)
+            ? h.button
+                .class(
+                  'mt-1 cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover',
+                )
+                .attrs({ type: 'button', 'aria-label': t('Change photo') })
+                .on('click', Message.ClickedChatOwnPhotos())
+                .children(t('Change photo'))
+            : null,
+        ),
+      // A profile opened from a name elsewhere: to its chat.
+      Option.exists(model.maybeOpenChatId, open => baseChatId(open) === chat.id)
+        ? null
+        : h.div
+            .key('write')
+            .class('flex justify-center px-4 pb-3')
+            .children(
+              h.button
+                .class(
+                  'tg-profile-write cursor-pointer rounded-tg-pill border-0 bg-tg-primary px-4 py-1.5 text-[14px] font-medium text-tg-primary-text',
+                )
+                .attrs({ type: 'button' })
+                .on('click', Message.ClickedChat({ id: chat.id }))
+                .children(
+                  chat.kind === 'Dialog' ? t('Message##write') : t('Open chat'),
                 ),
-              h.div
-                .key('panel')
-                .class('tg-profile-tab pb-4')
+            ),
+      info === undefined && bio === ''
+        ? null
+        : h.div
+            .key('info')
+            .class('tg-profile-info pb-2')
+            .children(
+              bioRow(bio, profile.wholeBio === true, chat.kind === 'Dialog', h),
+              infoRow(
+                t('Username'),
+                (info?.username ?? '') === '' ? '' : `@${info?.username}`,
+              ),
+              infoRow(t('Phone'), phoneLabel(info?.phone ?? '')),
+              ...personFacts(model, chat.id).map(([label, value]) =>
+                infoRow(label, value),
+              ),
+            ),
+      // A private chat's person: what the account is to them, and
+      // their buttons (peopleView.ts).
+      chat.kind === 'Dialog' ? profilePerson(model, chat.id, h) : null,
+      // What they say about now, a note on them, a group's events.
+      profileAside(model, chat, h),
+      chat.kind === 'Dialog' ? chatKeyButton(model, chat.id, h) : null,
+      chat.kind === 'Dialog' ? chatThemeRow(model, chat.id, h) : null,
+      exportButton(model, chat.id, h),
+      shortcutButton(model, chat.id, h),
+      // What the account may look at and change here (roomsView.ts).
+      profileRooms(model, chat, h),
+      // Their other accounts, once joined (addressBookView.ts).
+      alsoOn(model, chat.id, h),
+      ghostSection(model, chat, h),
+      topic === undefined
+        ? null
+        : h.div
+            .key('topic')
+            .class(
+              'flex items-center gap-2 border-t border-tg-border px-4 py-2',
+            )
+            .children(
+              h.span
+                .class('min-w-0 flex-1 truncate text-[14px] text-tg-text')
+                .children(
+                  ...emojiText(
+                    t('Saved from {topic}', { topic: topic.title }),
+                    h,
+                  ),
+                ),
+              h.button
+                .class(
+                  'flex size-8 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                )
                 .attrs({
-                  role: 'tabpanel',
-                  'aria-label': t(TAB_LABELS[profile.tab]),
+                  type: 'button',
+                  'aria-label': t('Show all saved messages'),
                 })
-                .children(tabContent(model, h)),
-            ]),
-      ),
-    )
+                .on('click', Message.ClickedSavedTopic({}))
+                .children(closeIcon(h)),
+            ),
+      // The tabs stay at the top while their list scrolls.
+      ...(tabs.length === 0
+        ? []
+        : [
+            h.div
+              .key('tabs')
+              .class(
+                `sticky top-0 z-1 flex gap-1 overflow-x-auto border-y border-tg-border bg-tg-card px-2 ${SIDE_SCROLL}`,
+              )
+              .attrs({ role: 'tablist', 'aria-label': t('Shared media') })
+              .children(
+                ...tabs.map(tab => {
+                  const members = profile.info?.members ?? 0
+                  const count =
+                    tab === 'members'
+                      ? members > 0
+                        ? members
+                        : undefined
+                      : profile.counts[tab]
+                  return h.button
+                    .key(tab)
+                    .class(
+                      `shrink-0 cursor-pointer border-0 border-b-2 bg-transparent px-2.5 py-2.5 text-[14px] font-medium ${
+                        tab === profile.tab
+                          ? 'border-tg-primary text-tg-primary'
+                          : 'border-transparent text-tg-muted'
+                      }`,
+                    )
+                    .attrs({
+                      type: 'button',
+                      role: 'tab',
+                      'aria-selected': tab === profile.tab ? 'true' : 'false',
+                      'aria-label': t(TAB_LABELS[tab]),
+                    })
+                    .on('click', Message.ClickedProfileTab({ tab }))
+                    .children(
+                      t(TAB_LABELS[tab]),
+                      count === undefined || tab === 'chats'
+                        ? null
+                        : h.span
+                            .class('ml-1 text-[12px] opacity-70')
+                            .children(String(count)),
+                    )
+                }),
+              ),
+            h.div
+              .key('panel')
+              .class('tg-profile-tab pb-4')
+              .attrs({
+                role: 'tabpanel',
+                'aria-label': t(TAB_LABELS[profile.tab]),
+              })
+              .children(tabContent(model, h)),
+          ]),
+    ),
+  )
 }

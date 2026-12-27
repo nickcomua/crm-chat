@@ -13,6 +13,7 @@ import { App, BACK_EVENT, Message, type Model, initialModel } from './main'
 import { LoadOwnBio, RefreshOwnBio, SaveOwnBio, bioLength } from './ownBio'
 import { LoadPersonOfChat } from './people'
 import { bioOf, isLongBio } from './profileBio'
+import { LeavePlace } from './whoPlace'
 
 const seeded: Model = UiStruct.evolve(initialModel, {
   login: { _tag: 'Closed' },
@@ -191,13 +192,14 @@ test('a profile opened again shows what was last heard, and asks again', () => {
       .send(Message.LoadedChatProfile({ chatId: 'a:b', info }))
       .send(Message.ClickedChatInfo({ chatId: 'a:b' }))
     expect(Option.getOrThrow(s.model.profile).info).toEqual(info)
-    s.resolve(
-      LoadChatProfile,
-      Message.LoadedChatProfile({
-        chatId: 'a:b',
-        info: { ...info, bio: 'Coffee' },
-      }),
-    )
+    s.resolve(LeavePlace, Message.CompletedQuietly())
+      .resolve(
+        LoadChatProfile,
+        Message.LoadedChatProfile({
+          chatId: 'a:b',
+          info: { ...info, bio: 'Coffee' },
+        }),
+      )
       .resolve(
         LoadSharedMedia,
         Message.FailedSharedMedia({ chatId: 'a:b', tab: 'media' }),

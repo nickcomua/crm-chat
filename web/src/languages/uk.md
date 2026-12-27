@@ -732,7 +732,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Admins | Адміністратори |
 | Restricted *(people)* | Обмежені |
 | Banned *(people)* | Заблоковані |
-| Open {user} | Відкрити: {user} |
 | {user} (you) | {user} (ви) |
 | Change {user} | Змінити: {user} |
 | Change | Змінити |
@@ -1159,6 +1158,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Retract vote | Забрати голос |
 | Stop poll | Зупинити опитування |
 | Copy text | Копіювати текст |
+| Profile of {name} | Профіль: {name} |
 | Hide translation | Приховати переклад |
 | Translate | Перекласти |
 | Save to device | Зберегти на пристрій |
@@ -1212,6 +1212,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Move down | Перемістити вниз |
 | Unarchive | Повернути з архіву |
 | Archive | До архіву |
+| View profile | Відкрити профіль |
 | Notifications… | Сповіщення… |
 | Mark as read | Позначити прочитаним |
 | Mark as unread | Позначити непрочитаним |
@@ -1834,10 +1835,9 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Link {link} | Посилання {link} |
 | Video message · {duration} | Відеоповідомлення · {duration} |
 | Could not load these | Не вдалося це завантажити |
-| Profile | Профіль |
-| Close profile | Закрити профіль |
 | Profile photos | Фото профілю |
 | Change photo | Змінити фото |
+| Open chat | Відкрити чат |
 | Phone | Телефон |
 | Show all saved messages | Показати всі збережені повідомлення |
 | Shared media | Спільні медіа |
@@ -2389,7 +2389,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Build | Збірка |
 | Chat folders | Папки чатів |
 | {folder}: {count} unread | {folder}: непрочитаних {count} |
-| Open chat | Відкрити чат |
 | Select a chat to start messaging | Виберіть чат, щоб почати листування |
 | Chat info | Про чат |
 | muted | без звуку |
@@ -2763,6 +2762,21 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | English | Ukrainian |
 | --- | --- |
 | The app closed before it was sent | Програму закрито, перш ніж це було надіслано |
+
+## profileFrame
+
+| English | Ukrainian |
+| --- | --- |
+| Close profile | Закрити профіль |
+| Profile | Профіль |
+
+## who
+
+| English | Ukrainian |
+| --- | --- |
+| The network does not say who this is. | Мережа не каже, хто це. |
+| The network does not say who {name} is, so there is no profile. | Мережа не каже, хто такий {name}, тож профілю немає. |
+| The network tells no more about them. | Більше мережа про цю людину не розповідає. |
 
 ## Said by the core: Every network
 

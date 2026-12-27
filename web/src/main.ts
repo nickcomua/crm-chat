@@ -306,6 +306,8 @@ import * as Unsent from './unsentTexts'
 import { canRecordVideoNotes } from './videoRecorder'
 import * as VideoSizesOf from './videoSizes'
 import { VideoSizes } from './videoSizesSchema'
+import { type WhoSteps, openWho, whoUpdates } from './who'
+import { WhoState, noWho } from './whoSchema'
 import { english, locale, speak, t, told } from './words'
 import * as WritingRules from './writing'
 import { Writing } from './writingSchema'
@@ -556,6 +558,8 @@ export const Model = Schema.Struct({
   chatInfos: Schema.Record(Schema.String, ProfileInfo),
   // The open chat's profile, beside it or over it.
   profile: Schema.Option(ProfileState),
+  // The page of someone with no chat here, and where Back goes (who.ts).
+  who: WhoState,
   // The round video message playing (or paused) in its circle.
   roundVideo: Schema.Option(Player),
   // The player bar's speed, for every track (1, 1.5 or 2).
@@ -1049,6 +1053,7 @@ const leftChat = {
   linkField: Option.none(),
   unreadMark: Option.none(),
   profile: Option.none(),
+  who: noWho,
   // A round video plays in its thread: it stops when the chat is left.
   roundVideo: Option.none(),
   reply: Option.none(),
@@ -2942,7 +2947,7 @@ const loadProfileTab = (
   if (model.fixturePreview || model.selectedAccountId === '') {
     return next
   }
-  const accountId = model.selectedAccountId
+  const accountId = accountIdOf(model, profile.chatId)
   if (profile.tab === 'members') {
     return People.loadMembers(next, profile.chatId)
   }
@@ -2972,7 +2977,7 @@ const countShared = (
     ? $
     : $.run(
         Commands.LoadSharedCounts.make({
-          accountId: $.model.selectedAccountId,
+          accountId: accountIdOf($.model, profile.chatId),
           chatId: profile.chatId,
           ...(profile.topic === undefined ? {} : { topic: profile.topic }),
         }),
@@ -3033,7 +3038,7 @@ const openProfile = (
     ? shown
     : shown.run(
         Commands.LoadChatProfile.make({
-          accountId: model.selectedAccountId,
+          accountId: accountIdOf(model, chatId),
           chatId,
         }),
       )
@@ -3105,7 +3110,7 @@ const viewMedia = (
       mime: media.mime,
     })
   }
-  return retryFiles(opened, $.model.selectedAccountId, [
+  return retryFiles(opened, accountIdOf($.model, chatId), [
     {
       fileId: media.fileId,
       mime: media.kind === 'photo' ? 'image/jpeg' : media.mime,
@@ -4102,6 +4107,18 @@ const MESSAGE_NOT_FOUND = english(
   'That message could not be found in this chat.',
 )
 
+/** What opening someone's profile needs (who.ts). */
+const whoSteps: WhoSteps = {
+  openChatProfile: ($, chatId) =>
+    AsidePanels.askStatusText(
+      People.loadPersonOfChat(openProfile($, chatId), chatId),
+      chatId,
+    ),
+  loadTab: loadProfileTab,
+  loadPosts: Stories.loadPosts,
+  loadFiles,
+}
+
 /**
  * Opens where a forward's "Forwarded from" led: the chat joins the
  * account's list (a public channel not joined opens as a preview, as a
@@ -4116,6 +4133,7 @@ const openForwardTarget = (
   const accountId = accountIdOf($.model, face.id)
   const listed = $.evolve({
     profile: Option.none(),
+    who: noWho,
     viewer: Option.none(),
     faces: faces => mergeFaces(faces, [face]),
     accounts: accounts =>
@@ -4780,9 +4798,14 @@ export const update = AppDef.update({
   // Typing status (typing.ts), and joining chats and Telegram's links to
   // them (join.ts).
   ...activityHandlers,
-  ...Join.joinHandlers({ openChat: openForwardTarget, loadFiles }),
+  ...Join.joinHandlers({
+    openChat: openForwardTarget,
+    openWho: openWho(whoSteps),
+    loadFiles,
+  }),
   // People on the networks (people.ts).
   ...People.peopleHandlers({ openChat: openForwardTarget, loadFiles }),
+  ...whoUpdates(whoSteps),
   // Profile photos, stories and posts (stories.ts).
   ...Stories.storyUpdates({
     viewGallery,
@@ -4873,6 +4896,7 @@ export const update = AppDef.update({
         ? $.evolve({
             maybeOpenChatId: Option.some(chatId),
             profile: Option.none(),
+            who: noWho,
           })
         : $
       return accountId === undefined
@@ -5782,15 +5806,6 @@ export const update = AppDef.update({
       ? $
       : viewMedia($, chatId, next.id, profile === true, gallery === true)
   },
-  ClickedChatInfo: ($, { chatId }) =>
-    AsidePanels.askStatusText(
-      People.loadPersonOfChat(
-        openProfile($.evolve(closedMenus), chatId),
-        chatId,
-      ),
-      chatId,
-    ),
-  ClosedProfile: $ => $.evolve({ profile: Option.none() }),
   ClickedProfileTab: ($, { tab }) =>
     Option.match($.model.profile, {
       onNone: () => $,
@@ -5823,7 +5838,7 @@ export const update = AppDef.update({
               profile: Option.some({ ...profile, status: 'Loading' as const }),
             }).run(
               Commands.LoadSharedMedia.make({
-                accountId: $.model.selectedAccountId,
+                accountId: accountIdOf($.model, profile.chatId),
                 chatId: profile.chatId,
                 tab: profile.tab,
                 from: profile.next,
@@ -5845,6 +5860,13 @@ export const update = AppDef.update({
           ...current,
           wholeBio: current.wholeBio !== true,
         })),
+      who: who => ({
+        ...who,
+        page: Option.map(who.page, page => ({
+          ...page,
+          wholeBio: !page.wholeBio,
+        })),
+      }),
     }),
   LoadedChatProfile: ($, { chatId, info }) =>
     $.evolve({
@@ -5895,7 +5917,7 @@ export const update = AppDef.update({
     // Downloaded link media shows as the tab's own items (linkMedia.ts).
     const lines = sharedItems(tab, page)
     const items = more ? [...current.items, ...lines] : lines
-    const { selectedAccountId } = $.model
+    const accountId = accountIdOf($.model, chatId)
     // A GIF plays in its bubble, so its still is not asked for there; the
     // grid shows stills.
     return loadFiles(
@@ -5908,10 +5930,10 @@ export const update = AppDef.update({
             ...(next === undefined ? {} : { next }),
           }),
         }),
-        selectedAccountId,
+        accountId,
         lines,
       ),
-      selectedAccountId,
+      accountId,
       lines.map(({ media }) =>
         media?.kind === 'animation' && media.thumbFileId !== undefined
           ? { fileId: media.thumbFileId, mime: 'image/jpeg' }
@@ -7387,6 +7409,7 @@ export const update = AppDef.update({
         $.evolve({
           query: '',
           profile: Option.none(),
+          who: noWho,
           viewer: Option.none(),
         }),
         chatId,
@@ -8047,6 +8070,7 @@ export const initialModel: Model = {
   chatKey: Option.none(),
   chatInfos: {},
   profile: Option.none(),
+  who: noWho,
   roundVideo: Option.none(),
   playbackRate: 1,
   audio: Option.none(),
@@ -8388,7 +8412,7 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   }
   // Menus and dialogs show over the profile, what the chat has open beside
   // it, or under it on a phone.
-  if (Option.isSome(model.profile)) {
+  if (Option.isSome(model.profile) || Option.isSome(model.who.page)) {
     return Option.some(Message.ClosedProfile())
   }
   if (Option.isSome(model.recording)) {

@@ -166,6 +166,9 @@ async fn enrich_one(
     }
     if reply.chat_id.is_empty() {
         if let Some((sender, text, label)) = known.get(&reply.message_id) {
+            if reply.sender_id.is_empty() {
+                reply.sender_id.clone_from(sender);
+            }
             if reply.sender.is_empty() {
                 reply.sender = names.of(sender, client_id).await;
             }
@@ -190,8 +193,12 @@ async fn enrich_one(
     };
     match functions::get_message(chat, id, client_id).await {
         Ok(enums::Message::Message(original)) => {
+            let sender = sender_ref(&original.sender_id);
             if reply.sender.is_empty() {
-                reply.sender = names.of(&sender_ref(&original.sender_id), client_id).await;
+                reply.sender = names.of(&sender, client_id).await;
+            }
+            if reply.sender_id.is_empty() {
+                reply.sender_id = sender;
             }
             if reply.text.is_empty() {
                 reply.label = crate::is_label(&original.content);

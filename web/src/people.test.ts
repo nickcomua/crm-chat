@@ -18,6 +18,7 @@ import {
   Relate,
   asksFirst,
 } from './people'
+import { LeavePlace } from './whoPlace'
 
 const account = {
   id: 'a',
@@ -185,6 +186,7 @@ test("a group's profile opens on its members, page by page, and a tap writes to 
     expect(Option.getOrThrow(s.model.profile).tab).toBe('members')
     s.resolve(LoadSharedCounts, Message.CompletedQuietly())
     s.resolve(LoadChatProfile, Message.CompletedQuietly())
+    s.resolve(LeavePlace, Message.CompletedQuietly())
     expect(pendingArgs(s, 'LoadGroupMembers')).toEqual([
       { accountId: 'a', chatId: 'a:g' },
     ])

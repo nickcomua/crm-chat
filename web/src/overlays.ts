@@ -18,6 +18,7 @@ import { autoLoadSettings } from './autoLoad'
 import {
   type BackfillStatus,
   type ChatLine,
+  type Sender,
   type StoredFace,
   faceFor,
   facesById,
@@ -49,6 +50,7 @@ import {
   infoIcon,
   moonIcon,
   musicIcon,
+  personIcon,
   pinIcon,
   quoteIcon,
   readIcon,
@@ -103,8 +105,9 @@ import { speechSettings } from './speechView'
 import { stickerPanel } from './stickerShelf'
 import { switchRow } from './switchRow'
 import type { StickerItem } from './telegram'
-import { isTopic } from './topics'
+import { baseChatId, isTopic } from './topics'
 import { looping, silent } from './webKitGtk'
+import type { Who } from './whoSchema'
 import { english, t, tCount } from './words'
 import { closedChat, closedToReactions } from './writing'
 
@@ -174,6 +177,32 @@ const reactionsShown = (
  * Copy, Translate, Save, Forward, Select and Delete, as Telegram allows
  * them for the message.
  */
+/**
+ * Who a message is about besides what a tap on it does: its author, whose
+ * message it answers (a tap on the quote goes there) and whose it was before
+ * it was forwarded (a tap goes to the original).
+ */
+const profilesOf = (
+  chatId: string,
+  line: ChatLine,
+  sender: Sender | undefined,
+): ReadonlyArray<Who> => {
+  const seen = new Set<string>(['', 'me'])
+  return [
+    line.mine ? undefined : sender,
+    { id: line.reply?.senderId ?? '', name: line.reply?.sender ?? '' },
+    { id: line.forward?.source ?? '', name: line.forward?.from ?? '' },
+  ].flatMap(who => {
+    if (who === undefined || seen.has(who.id) || who.name === 'You') {
+      return []
+    }
+    seen.add(who.id)
+    return who.name === ''
+      ? []
+      : [{ id: who.id, name: who.name, accountId: chatId.split(':')[0] ?? '' }]
+  })
+}
+
 export const messageMenu = (model: Model, h: Html.H<Message>) => {
   if (Option.isNone(model.messageMenu)) {
     return null
@@ -351,6 +380,14 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
               Message.ClickedCopyText({ chatId, messageId }),
               h,
             ),
+        ...profilesOf(chatId, line, sender).map(who =>
+          item(
+            personIcon(h),
+            t('Profile of {name}', { name: who.name }),
+            Message.OpenedWho({ who }),
+            h,
+          ),
+        ),
         canTranslate
           ? item(
               translateIcon(h),
@@ -903,6 +940,17 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
           archiveIcon(h),
           archived ? t('Unarchive') : t('Archive'),
           Message.ClickedArchiveChat({ chatId, archived: !archived }),
+          h,
+        )
+      : null,
+    // The row opens the chat; this is what its picture and name lead to.
+    baseChatId(chatId) === chatId
+      ? item(
+          personIcon(h),
+          t('View profile'),
+          Message.OpenedWho({
+            who: { id: '', chatId, name: face.title ?? '' },
+          }),
           h,
         )
       : null,

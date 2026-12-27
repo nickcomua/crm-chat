@@ -20,9 +20,10 @@ import * as Commands from './commands'
 import type { Model } from './main'
 import { Message } from './message'
 import { detailRows, lineOf, serverNumber, shownId } from './messageInfo'
-import { networkOfChat } from './networks'
+import { accountIdOf, networkOfChat } from './networks'
 import { emojiText } from './richText'
 import { messageDetails } from './telegram'
+import { NAME, whoButton } from './whoButton'
 import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
@@ -170,7 +171,22 @@ export const detailsDialog = (model: Model, h: Html.H<Message>) => {
                     .class(
                       'm-0 min-w-0 flex-1 text-[14.5px] break-words select-text tabular-nums',
                     )
-                    .children(...emojiText(row.value, h)),
+                    .children(
+                      ...(row.who === undefined
+                        ? emojiText(row.value, h)
+                        : [
+                            whoButton(
+                              {
+                                accountId: accountIdOf(model, chatId),
+                                id: row.who.id,
+                                name: row.who.name,
+                              },
+                              `${NAME} text-tg-primary`,
+                              h,
+                              true,
+                            ).children(...emojiText(row.value, h)),
+                          ]),
+                    ),
                   row.copy === undefined
                     ? null
                     : h.button

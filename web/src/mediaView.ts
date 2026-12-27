@@ -32,7 +32,7 @@ import { PlayLottie, isLottie } from './lottie'
 import { type Model, customEmojiShown } from './main'
 import { Message } from './message'
 import { rowOf } from './messageRows'
-import { accountOfChat } from './networks'
+import { accountOfChat, ofAccount } from './networks'
 import { isPicked, withOutgoing } from './outgoing'
 import { trackOf } from './player'
 import { emojiText, richText } from './richText'
@@ -1348,16 +1348,17 @@ const VIEWER_SIDE = 'absolute top-1/2 z-2 -translate-y-1/2'
  * full size on a dark backdrop, with previous/next, save and close. Escape
  * and the arrow keys work too.
  */
-export const mediaViewer = (model: Model, h: Html.H<Message>) => {
-  if (model.viewer._tag === 'None') {
+export const mediaViewer = (whole: Model, h: Html.H<Message>) => {
+  if (whole.viewer._tag === 'None') {
     return null
   }
-  const { chatId, messageId } = model.viewer.value
-  const gallery = model.viewer.value.gallery === true
+  const { chatId, messageId } = whole.viewer.value
+  const model = ofAccount(whole, chatId)
+  const gallery = whole.viewer.value.gallery === true
   const items = viewerItems(
     model,
     chatId,
-    model.viewer.value.profile === true,
+    whole.viewer.value.profile === true,
     gallery,
   )
   const index = items.findIndex(line => line.id === messageId)

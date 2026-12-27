@@ -30,6 +30,7 @@ import { storyAccounts } from './ownStories'
 import { emojiText } from './richText'
 import { SIDE_SCROLL } from './sideScroll'
 import { type StoryAuthor, type StoryItem, isOwn, watched } from './storySchema'
+import { PRESS_WHOLE, whoButton, whoIn } from './whoButton'
 import { t } from './words'
 
 /** A file of an account's, once it is here. */
@@ -47,13 +48,6 @@ const fileUrl = (
 
 const miniUrl = (mini: string | undefined): string | undefined =>
   mini === undefined ? undefined : `data:image/jpeg;base64,${mini}`
-
-/**
- * For a button with a picture that comes in once loaded: a press stays the
- * button's own. The browser sends no click when what was pressed is replaced
- * before the pointer lifts.
- */
-export const PRESS_WHOLE = '*:pointer-events-none'
 
 /** Someone's round photo, or their letter. */
 const personFace = (
@@ -311,17 +305,24 @@ const storyContent = (
 }
 
 /** Under a story of one's own: who saw it, and taking it down. */
-const ownBar = (story: StoryItem, busy: boolean, h: Html.H<Message>) => {
+const ownBar = (
+  accountId: string,
+  story: StoryItem,
+  busy: boolean,
+  h: Html.H<Message>,
+) => {
   const seen = story.viewers
-  const names = seen?.names ?? []
+  const people = seen?.people ?? []
+  const names = people.map(person => person.name)
   return h.div
     .class('z-2 flex shrink-0 items-center gap-2 px-4 py-2 text-[14px]')
     .children(
       h.span
-        .class('tg-story-viewers min-w-0 flex-1 truncate')
-        .attr('title', names.join(', '))
+        .class(
+          'tg-story-viewers max-h-[4.5rem] min-w-0 flex-1 overflow-y-auto wrap-anywhere',
+        )
         .children(
-          ...emojiText(
+          ...whoIn(
             seen === undefined
               ? ''
               : seen.refusal !== ''
@@ -332,7 +333,10 @@ const ownBar = (story: StoryItem, busy: boolean, h: Html.H<Message>) => {
                       count: names.length,
                       names: names.join(', '),
                     }),
+            people,
             h,
+            undefined,
+            accountId,
           ),
         ),
       story.canDelete === true
@@ -428,18 +432,33 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
             )
             .children(
               author === undefined
-                ? null
-                : personFace(model, author, 'size-9 text-[15px]', h),
-              h.div
-                .class('flex min-w-0 flex-1 flex-col')
-                .children(
-                  h.span
-                    .class('tg-story-name truncate text-[15px] font-semibold')
-                    .children(...emojiText(name, h)),
-                  h.span
-                    .class('text-[12px] opacity-75')
-                    .children(story?.line.time ?? ''),
-                ),
+                ? h.span.class('flex-1')
+                : whoButton(
+                    {
+                      accountId: author.accountId,
+                      id: author.person.user,
+                      name: author.person.name,
+                      ...(author.person.chatId === undefined
+                        ? {}
+                        : { chatId: author.person.chatId }),
+                    },
+                    'flex min-w-0 flex-1 items-center gap-2 border-0 bg-transparent p-0 text-left text-inherit',
+                    h,
+                  ).children(
+                    personFace(model, author, 'size-9 text-[15px]', h),
+                    h.span
+                      .class('flex min-w-0 flex-1 flex-col')
+                      .children(
+                        h.span
+                          .class(
+                            'tg-story-name truncate text-[15px] font-semibold',
+                          )
+                          .children(...emojiText(name, h)),
+                        h.span
+                          .class('text-[12px] opacity-75')
+                          .children(story?.line.time ?? ''),
+                      ),
+                  ),
               roundButton(
                 viewer.paused ? t('Play') : t('Pause'),
                 viewer.paused ? playIcon(h) : pauseIcon(h),
@@ -518,7 +537,9 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
                 )
                 .attr('role', 'status')
                 .children(viewer.note),
-          story?.line.mine === true ? ownBar(story, viewer.sending, h) : null,
+          story?.line.mine === true
+            ? ownBar(place?.accountId ?? '', story, viewer.sending, h)
+            : null,
           story === undefined || (!story.canReply && !story.canReact)
             ? null
             : h.form

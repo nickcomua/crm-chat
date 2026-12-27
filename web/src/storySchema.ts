@@ -8,7 +8,7 @@
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
-import { ChatLine } from './chatFace'
+import { ChatLine, Sender } from './chatFace'
 
 /** Someone, as crates/core's `Person` has them (what stories need). */
 export const StoryPerson = Schema.Struct({
@@ -39,7 +39,7 @@ export const isOwn = (author: StoryAuthor): boolean =>
 
 /** Who saw a story of one's own, or why the network does not say. */
 export const StoryViewers = Schema.Struct({
-  names: Schema.Array(Schema.String),
+  people: Schema.Array(Sender),
   refusal: Schema.String,
 })
 export type StoryViewers = typeof StoryViewers.Type

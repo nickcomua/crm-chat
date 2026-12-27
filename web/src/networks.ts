@@ -887,6 +887,18 @@ export const accountOfChat = <A extends Listed>(
 export const accountIdOf = (model: Accounts, chatId: string): string =>
   accountOfChat(model.accounts, chatId)?.id ?? model.selectedAccountId
 
+/**
+ * The Model as what is a chat's own is drawn with: files and media are the
+ * selected account's (the open chat's), and a profile or a photo opened from
+ * elsewhere may be another's.
+ */
+export const ofAccount = <M extends Accounts>(model: M, chatId: string): M => {
+  const id = accountIdOf(model, chatId)
+  return id === model.selectedAccountId
+    ? model
+    : { ...model, selectedAccountId: id }
+}
+
 /** The networks the accounts are on, in `NETWORKS` order. */
 export const networksOf = (
   accounts: ReadonlyArray<{ readonly network: Network }>,
