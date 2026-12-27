@@ -71,13 +71,13 @@ type H = Html.H<Message>
 type Child = View.Input<Message>
 
 export const textButton =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-2 py-1 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
 export const danger = `${textButton} text-tg-danger`
 export const fieldClass =
-  'w-full min-w-0 rounded-lg border border-tg-border bg-transparent px-3 py-2 text-[15px] text-tg-text outline-none focus:border-tg-primary disabled:opacity-50'
+  'w-full min-w-0 rounded-tg-field border border-tg-border bg-transparent px-3 py-2 text-[15px] text-tg-text outline-none focus:border-tg-primary disabled:opacity-50'
 export const muted = 'm-0 text-[14px] text-tg-muted'
 const rowClass =
-  'tg-room-row flex w-full items-center gap-3 rounded-xl border-0 bg-transparent px-2 py-2 text-left text-tg-text'
+  'tg-room-row flex w-full items-center gap-3 rounded-tg-row border-0 bg-transparent px-2 py-2 text-left text-tg-text'
 export const listClass = 'm-0 flex list-none flex-col p-0'
 
 export const button = (
@@ -165,7 +165,7 @@ const tick = (panel: RoomPanel, pick: string, label: Child, h: H) =>
   h.li.key(pick).children(
     h.label
       .class(
-        'flex cursor-pointer items-center gap-3 rounded-lg px-2 py-1.5 text-[15px] hover:bg-tg-hover',
+        'flex cursor-pointer items-center gap-3 rounded-tg-item px-2 py-1.5 text-[15px] hover:bg-tg-hover',
       )
       .children(
         h.input
@@ -218,7 +218,7 @@ const face = (
 ) =>
   h.span
     .class(
-      `flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full text-[16px] font-medium text-white ${tintFor(kind)}`,
+      `flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-tg-avatar text-[16px] font-medium text-white ${tintFor(kind)}`,
     )
     .attr('aria-hidden', 'true')
     .children(
@@ -362,7 +362,7 @@ const membersView = (
             h.button
               .key(filter)
               .class(
-                `cursor-pointer rounded-full border-0 px-3 py-1 text-[13px] font-medium ${filter === panel.filter ? 'bg-tg-primary text-tg-primary-text' : 'bg-transparent text-tg-muted'}`,
+                `cursor-pointer rounded-tg-pill border-0 px-3 py-1 text-[13px] font-medium ${filter === panel.filter ? 'bg-tg-primary text-tg-primary-text' : 'bg-transparent text-tg-muted'}`,
               )
               .attrs({
                 type: 'button',
@@ -618,7 +618,7 @@ const linksView = (
         ...panel.links.map(link =>
           h.li
             .key(link.link)
-            .class('flex flex-col gap-0.5 rounded-xl px-2 py-2')
+            .class('flex flex-col gap-0.5 rounded-tg-row px-2 py-2')
             .attrs({ 'aria-label': link.name || link.link })
             .children(
               h.span
@@ -1193,7 +1193,7 @@ const topicView = (
               h.button
                 .key(icon.id)
                 .class(
-                  `flex size-10 cursor-pointer items-center justify-center rounded-lg border-0 text-[20px] ${field(panel, 'icon') === icon.id ? 'bg-tg-hover ring-2 ring-tg-primary' : 'bg-transparent'}`,
+                  `flex size-10 cursor-pointer items-center justify-center rounded-tg-button border-0 text-[20px] ${field(panel, 'icon') === icon.id ? 'bg-tg-hover ring-2 ring-tg-primary' : 'bg-transparent'}`,
                 )
                 .attrs({
                   type: 'button',
@@ -1301,7 +1301,7 @@ export const roomDialog = (model: Model, h: H) => {
   }
   const title = t(viewTitle[panel.view])
   const iconButton =
-    'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover'
+    'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover'
   return h.div
     .class(
       'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4',
@@ -1309,7 +1309,7 @@ export const roomDialog = (model: Model, h: H) => {
     .children(
       h.div
         .class(
-          'tg-room animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col gap-3 overflow-y-auto rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
+          'tg-room animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col gap-3 overflow-y-auto rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
         )
         .attrs({
           role: 'dialog',
@@ -1508,7 +1508,7 @@ export const nameBadge = (badge: Badge | undefined, h: H) => {
   return h.span
     .key('badge')
     .class(
-      `tg-name-badge ml-1 inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 align-[1px] text-[10px] leading-none font-bold ${look}`,
+      `tg-name-badge ml-1 inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-tg-badge px-1 align-[1px] text-[10px] leading-none font-bold ${look}`,
     )
     .attrs({ role: 'img', 'aria-label': label, title: label })
     .children(mark)
@@ -1550,7 +1550,7 @@ export const chosenBar = (model: Model, h: H) => {
       h.button
         .key('close')
         .class(
-          'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+          'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
         )
         .attrs({ type: 'button', 'aria-label': t('Stop choosing chats') })
         .on('click', Message.ClosedChosenChats())

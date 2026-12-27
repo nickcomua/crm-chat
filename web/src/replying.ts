@@ -254,7 +254,7 @@ const partStep = (model: Model, reply: ReplyTarget, h: Html.H<Message>) => [
     ),
   h.textarea
     .class(
-      'h-40 w-full resize-none rounded-lg border border-tg-border bg-transparent p-2 text-[15px] leading-6 text-tg-text outline-none focus:border-tg-primary',
+      'h-40 w-full resize-none rounded-tg-field border border-tg-border bg-transparent p-2 text-[15px] leading-6 text-tg-text outline-none focus:border-tg-primary',
     )
     .attrs({
       id: PART_FIELD,
@@ -300,7 +300,7 @@ const chatsStep = (
   return [
     h.input
       .class(
-        'mb-2 w-full rounded-full border-2 border-transparent bg-tg-hover px-4 py-[0.4rem] text-[15px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary pointer-coarse:text-[16px]',
+        'mb-2 w-full rounded-tg-search border-2 border-transparent bg-tg-hover px-4 py-[0.4rem] text-[15px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary pointer-coarse:text-[16px]',
       )
       .attrs({
         type: 'search',
@@ -320,7 +320,7 @@ const chatsStep = (
             h.li.key(chat.id).children(
               h.button
                 .class(
-                  'flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl border-0 bg-transparent px-2 py-1.5 text-left text-tg-text hover:bg-tg-hover',
+                  'flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-tg-row border-0 bg-transparent px-2 py-1.5 text-left text-tg-text hover:bg-tg-hover',
                 )
                 .attrs({
                   type: 'button',
@@ -358,7 +358,7 @@ export const replyDialog = (model: Model, h: Html.H<Message>) => {
           h.h2.class('m-0 flex-1 text-[17px] font-semibold').children(title),
           h.button
             .class(
-              'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+              'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
             )
             .attrs({ type: 'button', 'aria-label': t('Close') })
             .on('click', Message.ClosedReplyDialog())

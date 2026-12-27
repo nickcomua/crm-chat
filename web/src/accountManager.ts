@@ -148,7 +148,7 @@ const accountAvatar = (model: Model, account: Account, h: Html.H<Message>) => {
   const photo = photoOf(model, account)
   return h.span
     .class(
-      'flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-tg-primary text-[17px] font-medium text-tg-primary-text',
+      'flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-tg-avatar bg-tg-primary text-[17px] font-medium text-tg-primary-text',
     )
     .attr('aria-hidden', 'true')
     .children(
@@ -161,7 +161,7 @@ const accountAvatar = (model: Model, account: Account, h: Html.H<Message>) => {
 }
 
 const actionClass =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-2 py-1.5 text-[14px] font-semibold hover:bg-tg-hover'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1.5 text-[14px] font-semibold hover:bg-tg-hover'
 
 const toneClass = {
   good: 'bg-[#31b545]',
@@ -180,7 +180,7 @@ const accountRow = (model: Model, account: Account, h: Html.H<Message>) => {
   const removes = gone || twice
   return h.li
     .key(account.id)
-    .class('tg-account flex flex-col rounded-xl px-3 py-2')
+    .class('tg-account flex flex-col rounded-tg-row px-3 py-2')
     .attr(
       'aria-label',
       twice
@@ -339,7 +339,7 @@ export const accountsPage = (model: Model, h: Html.H<Message>) =>
     ),
     h.button
       .class(
-        'flex w-full cursor-pointer items-center gap-3 rounded-xl border-0 bg-transparent px-3 py-2 text-left text-[15px] font-medium text-tg-primary hover:bg-tg-hover disabled:opacity-50',
+        'flex w-full cursor-pointer items-center gap-3 rounded-tg-row border-0 bg-transparent px-3 py-2 text-left text-[15px] font-medium text-tg-primary hover:bg-tg-hover disabled:opacity-50',
       )
       .attrs({ type: 'button' })
       .disabled(model.status === 'Busy')
@@ -371,7 +371,7 @@ export const accountChooser = (model: Model, h: Html.H<Message>) => {
     .children(
       h.div
         .class(
-          'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col overflow-y-auto rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
+          'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col overflow-y-auto rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
         )
         .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': title })
         .children(
@@ -382,7 +382,7 @@ export const accountChooser = (model: Model, h: Html.H<Message>) => {
               h.button
                 .key(account.id)
                 .class(
-                  'flex w-full cursor-pointer items-center gap-3 rounded-xl border-0 bg-transparent px-2 py-2 text-left text-tg-text hover:bg-tg-hover',
+                  'flex w-full cursor-pointer items-center gap-3 rounded-tg-row border-0 bg-transparent px-2 py-2 text-left text-tg-text hover:bg-tg-hover',
                 )
                 .attrs({ type: 'button' })
                 .on('click', Message.ChoseAccount({ accountId: account.id }))
@@ -408,7 +408,7 @@ export const accountChooser = (model: Model, h: Html.H<Message>) => {
             .class('mt-3 flex justify-end')
             .children(
               h.button
-                .class(`${actionClass} uppercase text-tg-primary`)
+                .class(`${actionClass} case-tg-action text-tg-primary`)
                 .attrs({ type: 'button' })
                 .on('click', Message.ClosedAccountChooser())
                 .children(t('Cancel')),

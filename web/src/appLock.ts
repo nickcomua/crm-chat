@@ -531,7 +531,7 @@ export const lockScreen = (model: Model, h: H) => {
                   recovering ? t('Recovery code') : t('PIN'),
                   h.input
                     .class(
-                      'block w-full rounded-lg border-2 border-tg-border bg-transparent px-3 py-2 text-center text-[20px] text-tg-text outline-none focus:border-tg-primary',
+                      'block w-full rounded-tg-field border-2 border-tg-border bg-transparent px-3 py-2 text-center text-[20px] text-tg-text outline-none focus:border-tg-primary',
                     )
                     .attrs({
                       type: recovering ? 'text' : 'password',

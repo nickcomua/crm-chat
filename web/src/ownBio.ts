@@ -204,7 +204,7 @@ export const ownBioOn = (
 ): boolean => can(account.network, 'ownBio', model.reportedFeatures)
 
 const buttonClass =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[15px] font-semibold text-tg-primary hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[15px] font-semibold text-tg-primary hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
 
 /** The panel with the account's own bio, over everything, while open. */
 export const ownBioDialog = (model: Model, h: Html.H<Message>) => {
@@ -223,7 +223,7 @@ export const ownBioDialog = (model: Model, h: Html.H<Message>) => {
     .children(
       h.div
         .class(
-          'tg-own-bio animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col gap-3 overflow-y-auto rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
+          'tg-own-bio animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col gap-3 overflow-y-auto rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
         )
         .attrs({
           role: 'dialog',
@@ -241,7 +241,7 @@ export const ownBioDialog = (model: Model, h: Html.H<Message>) => {
               .children(t('Bio of {panel}', { panel: panel.title })),
             h.button
               .class(
-                'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
               )
               .attrs({ type: 'button', 'aria-label': t('Close bio') })
               .on('click', Message.ClosedOwnBio())
@@ -254,7 +254,7 @@ export const ownBioDialog = (model: Model, h: Html.H<Message>) => {
             ? h.div.key('field').children(
                 h.textarea
                   .class(
-                    `block max-h-[40dvh] w-full resize-none rounded-lg border-2 bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none [field-sizing:content] placeholder:text-tg-muted ${long ? 'border-tg-danger' : 'border-tg-border focus:border-tg-primary'} ${panel.saved.oneLine ? 'min-h-[4.5rem]' : 'min-h-[7rem]'}`,
+                    `block max-h-[40dvh] w-full resize-none rounded-tg-field border-2 bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none [field-sizing:content] placeholder:text-tg-muted ${long ? 'border-tg-danger' : 'border-tg-border focus:border-tg-primary'} ${panel.saved.oneLine ? 'min-h-[4.5rem]' : 'min-h-[7rem]'}`,
                   )
                   .attrs({
                     placeholder: t('A few words about you'),

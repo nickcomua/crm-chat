@@ -401,7 +401,7 @@ const replyQuote = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
         })
   return h.button
     .class(
-      'tg-reply-quote mb-1 flex w-full min-w-[9rem] cursor-pointer flex-col overflow-hidden rounded-[6px] border-0 border-l-[3px] border-l-tg-primary bg-[color-mix(in_srgb,var(--tg-primary)_10%,transparent)] px-2 py-[3px] text-left group-[.bubble-out]/bubble:border-l-tg-bubble-meta group-[.bubble-out]/bubble:bg-[color-mix(in_srgb,var(--tg-bubble-meta)_14%,transparent)] group-[.tg-bubble-visual]/bubble:mx-[0.375rem] group-[.tg-bubble-visual]/bubble:mt-[0.375rem] group-[.tg-bubble-visual]/bubble:w-[calc(100%-0.75rem)]',
+      'tg-reply-quote mb-1 flex w-full min-w-[9rem] cursor-pointer flex-col overflow-hidden rounded-tg-inset border-0 border-l-[3px] border-l-tg-primary bg-[color-mix(in_srgb,var(--tg-primary)_10%,transparent)] px-2 py-[3px] text-left group-[.bubble-out]/bubble:border-l-tg-bubble-meta group-[.bubble-out]/bubble:bg-[color-mix(in_srgb,var(--tg-bubble-meta)_14%,transparent)] group-[.tg-bubble-visual]/bubble:mx-[0.375rem] group-[.tg-bubble-visual]/bubble:mt-[0.375rem] group-[.tg-bubble-visual]/bubble:w-[calc(100%-0.75rem)]',
     )
     .attrs({
       type: 'button',
@@ -534,7 +534,7 @@ const reactionsRow = (
         h.button
           .key(reaction.custom ?? reaction.emoji)
           .class(
-            `tg-reaction flex h-[1.75rem] cursor-pointer items-center gap-1 rounded-full border-0 px-2 text-[13px] font-semibold ${
+            `tg-reaction flex h-[1.75rem] cursor-pointer items-center gap-1 rounded-tg-pill border-0 px-2 text-[13px] font-semibold ${
               reaction.chosen
                 ? 'bg-tg-primary text-tg-primary-text group-[.bubble-out]/bubble:bg-tg-bubble-meta'
                 : 'bg-[color-mix(in_srgb,var(--tg-primary)_14%,transparent)] text-tg-primary group-[.bubble-out]/bubble:bg-[color-mix(in_srgb,var(--tg-bubble-meta)_18%,transparent)] group-[.bubble-out]/bubble:text-tg-bubble-meta'
@@ -615,7 +615,7 @@ const fixtureCaption = (caption: string, h: Html.H<Message>) =>
           photoArt(h),
           h.span
             .class(
-              'absolute bottom-2 left-2 rounded-full bg-black/35 px-2 py-[0.1rem] text-[12px] text-white',
+              'absolute bottom-2 left-2 rounded-tg-pill bg-black/35 px-2 py-[0.1rem] text-[12px] text-white',
             )
             .children(caption),
         ),
@@ -697,7 +697,7 @@ const bigEmojiBubble = (
     content,
     h.span
       .class(
-        'tg-big-emoji-time pointer-events-none absolute right-0 bottom-0 z-2 rounded-full bg-[rgba(0,0,0,0.42)] px-[7px] py-[2px] [&_.bubble-time]:float-none [&_.bubble-time]:m-0 [&_.bubble-time]:text-white',
+        'tg-big-emoji-time pointer-events-none absolute right-0 bottom-0 z-2 rounded-tg-pill bg-[rgba(0,0,0,0.42)] px-[7px] py-[2px] [&_.bubble-time]:float-none [&_.bubble-time]:m-0 [&_.bubble-time]:text-white',
       )
       .children(timeOf(model, chat.id, line, h)),
     earlierTexts(model, chat.id, line, h),
@@ -849,7 +849,7 @@ const albumBubble = (
     caption === undefined
       ? h.span
           .class(
-            'pointer-events-none absolute right-[6px] bottom-[6px] z-2 rounded-full bg-[rgba(0,0,0,0.42)] px-[7px] py-[2px] [&_.bubble-time]:float-none [&_.bubble-time]:m-0 [&_.bubble-time]:text-white',
+            'pointer-events-none absolute right-[6px] bottom-[6px] z-2 rounded-tg-pill bg-[rgba(0,0,0,0.42)] px-[7px] py-[2px] [&_.bubble-time]:float-none [&_.bubble-time]:m-0 [&_.bubble-time]:text-white',
           )
           .children(timeOf(model, chat.id, last, h))
       : h.div
@@ -873,7 +873,7 @@ const albumBubble = (
 const selectMark = (selected: boolean, h: Html.H<Message>) =>
   h.span
     .class(
-      `flex size-[1.375rem] shrink-0 items-center justify-center self-center rounded-full border-2 ${
+      `flex size-[1.375rem] shrink-0 items-center justify-center self-center rounded-tg-tick border-2 ${
         selected
           ? 'border-tg-primary bg-tg-primary text-tg-primary-text'
           : 'border-white/80 bg-black/10'
@@ -907,7 +907,7 @@ const failedRow = (
     .children(
       h.span
         .class(
-          'inline-flex size-[18px] shrink-0 items-center justify-center rounded-full bg-tg-danger text-[12px] font-bold text-white',
+          'inline-flex size-[18px] shrink-0 items-center justify-center rounded-tg-badge bg-tg-danger text-[12px] font-bold text-white',
         )
         .attr('aria-hidden', 'true')
         .children('!'),
@@ -949,12 +949,12 @@ const wayBefore = (
 const dayPill = (date: number, h: Html.H<Message>) =>
   h.div
     .class(
-      'mx-auto mt-2 mb-[0.625rem] w-fit rounded-full bg-tg-pill px-[0.625rem] py-1 text-[14px] font-medium text-white',
+      'tg-day mx-auto mt-2 mb-[0.625rem] w-fit rounded-tg-pill bg-tg-pill px-[0.625rem] py-1 text-[14px] font-medium text-tg-pill-text',
     )
     .children(dayLabel(date))
 
 const serviceClass =
-  'tg-service mx-auto my-1 block w-fit max-w-[90%] rounded-2xl border-0 bg-tg-pill px-[0.625rem] py-1 text-center text-[13px] text-white [overflow-wrap:anywhere]'
+  'tg-service mx-auto my-1 block w-fit max-w-[90%] rounded-tg-service border-0 bg-tg-pill px-[0.625rem] py-1 text-center text-[13px] text-tg-pill-text [overflow-wrap:anywhere]'
 
 /** What happened in the chat, as a grey line; a pin's goes to its message. */
 const serviceLine = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
@@ -1081,6 +1081,7 @@ const rowView = (
             : bigEmoji(line) || line.extras?.dice !== undefined
               ? 'bare'
               : 'text',
+        { first, last: tail || isFirstInGroup(rows, index + 1) },
       ),
     )
     // A channel post's comments bar, at the bubble's foot (topicsView.ts).
@@ -1095,7 +1096,7 @@ const rowView = (
     messageId !== undefined &&
     isServerId(messageId, networkOfChat(model, chat.id))
   const holder = h.div.class(
-    `tg-message relative flex gap-2 pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] ${line.mine ? 'justify-end' : 'justify-start'}${line.failed === undefined ? '' : ' flex-col items-end'}${jumped ? ' tg-jumped animate-jump-highlight rounded-xl' : ''}${selection === undefined ? '' : ' cursor-pointer'}${line.deleted === true ? ' tg-deleted' : ''}`,
+    `tg-message relative flex gap-2 pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] ${line.mine ? 'justify-end' : 'justify-start'}${line.failed === undefined ? '' : ' flex-col items-end'}${jumped ? ' tg-jumped animate-jump-highlight rounded-tg-row' : ''}${selection === undefined ? '' : ' cursor-pointer'}${line.deleted === true ? ' tg-deleted' : ''}`,
   )
   const withAttrs = actionable
     ? holder.attrs({
@@ -1122,7 +1123,7 @@ const rowView = (
     unreadFrom
       ? h.div
           .class(
-            'tg-unread-mark -mx-3 mt-1 mb-2 bg-tg-pill py-1 text-center text-[14px] font-medium text-white md:-mx-4',
+            'tg-unread-mark -mx-3 mt-1 mb-2 bg-tg-pill py-1 text-center text-[14px] font-medium text-tg-pill-text md:-mx-4',
           )
           .attrs({ role: 'separator', 'aria-label': t('Unread messages') })
           .children(t('Unread messages'))
@@ -1131,7 +1132,7 @@ const rowView = (
       ? null
       : h.div
           .class(
-            'tg-carriage-turn mx-auto mt-1 mb-2 w-fit rounded-full bg-tg-pill px-[0.625rem] py-0.5 text-[13px] text-white',
+            'tg-carriage-turn mx-auto mt-1 mb-2 w-fit rounded-tg-pill bg-tg-pill px-[0.625rem] py-0.5 text-[13px] text-tg-pill-text',
           )
           .children(turn),
     interactive.children(
@@ -1142,7 +1143,7 @@ const rowView = (
         ? null
         : h.button
             .class(
-              'absolute inset-0 z-10 cursor-pointer rounded-xl border-0 bg-transparent',
+              'absolute inset-0 z-10 cursor-pointer rounded-tg-row border-0 bg-transparent',
             )
             .attrs({
               type: 'button',
@@ -1161,7 +1162,7 @@ const scrollClass =
   'tg-scroll overscroll-contain [scrollbar-color:color-mix(in_srgb,var(--tg-muted)_45%,transparent)_transparent] [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-[3px] [&::-webkit-scrollbar-thumb]:bg-[color-mix(in_srgb,var(--tg-muted)_45%,transparent)]'
 
 const statePill =
-  'rounded-full bg-black/35 px-[0.9rem] py-[0.45rem] text-[14px] text-white'
+  'rounded-tg-pill bg-tg-state px-[0.9rem] py-[0.45rem] text-[14px] text-tg-pill-text'
 
 /** Placeholder bubbles while a chat's history loads. */
 const loadingBubbles = (h: Html.H<Message>) =>
@@ -1186,7 +1187,7 @@ const loadingBubbles = (h: Html.H<Message>) =>
           .children(
             h.div
               .class(
-                'h-9 animate-skeleton-pulse rounded-[0.9375rem] bg-[color-mix(in_srgb,var(--tg-panel)_70%,transparent)] motion-reduce:animate-none',
+                'h-9 animate-skeleton-pulse rounded-tg-bubble bg-[color-mix(in_srgb,var(--tg-panel)_70%,transparent)] motion-reduce:animate-none',
               )
               .style({
                 width: `${String(width)}%`,
@@ -1204,7 +1205,7 @@ const loadingBubbles = (h: Html.H<Message>) =>
  * none yet). Scrolls to the newest, or to a message the page jumped to.
  */
 const FLOAT_BUTTON =
-  'flex size-12 cursor-pointer items-center justify-center rounded-full border-0 bg-tg-panel text-tg-muted shadow-tg-edge'
+  'flex size-12 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-tg-panel text-tg-muted shadow-tg-edge'
 
 /** The messages on the screen: those of the rows from `first` to `last`. */
 const shownBetween = (
@@ -1285,7 +1286,7 @@ export const threadView = (
                 .children(told(face.historyError)),
           h.button
             .class(
-              'cursor-pointer rounded-full border-0 bg-tg-primary px-4 py-2 text-[14px] font-semibold text-tg-primary-text',
+              'cursor-pointer rounded-tg-pill border-0 bg-tg-primary px-4 py-2 text-[14px] font-semibold text-tg-primary-text',
             )
             .attrs({ type: 'button' })
             .on('click', Message.ClickedRetryHistory({ id: chat.id }))
@@ -1416,8 +1417,8 @@ export const threadView = (
                       index === rows.length - 1
                         ? ''
                         : isLastInGroup(rows, index)
-                          ? 'pb-2'
-                          : 'pb-1',
+                          ? 'pb-(--tg-run-gap)'
+                          : 'pb-(--tg-line-gap)',
                     )
                     .children(
                       index === 0
@@ -1469,7 +1470,7 @@ export const threadView = (
     face.newer === 'Loading'
       ? h.div
           .class(
-            'pointer-events-none absolute bottom-3 left-1/2 z-5 -translate-x-1/2 rounded-full bg-black/45 px-3 py-1 text-[0.8125rem] text-white',
+            'pointer-events-none absolute bottom-3 left-1/2 z-5 -translate-x-1/2 rounded-tg-pill bg-black/45 px-3 py-1 text-[0.8125rem] text-white',
           )
           .attr('role', 'status')
           .children(t('Loading newer messages…'))

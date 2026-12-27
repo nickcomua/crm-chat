@@ -21,10 +21,10 @@ const panelBackdrop =
   'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
 
 const panelClass =
-  'animate-menu-in relative flex max-h-[min(36rem,calc(100dvh-2rem))] w-full max-w-[26rem] flex-col overflow-hidden rounded-2xl bg-tg-panel text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]'
+  'animate-menu-in relative flex max-h-[min(36rem,calc(100dvh-2rem))] w-full max-w-[26rem] flex-col overflow-hidden rounded-tg-panel bg-tg-panel text-tg-text shadow-tg-panel'
 
 const textButton =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold uppercase text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 
 /** A row's picture: the kept file, else the blurred preview Telegram sent. */
 const still = (model: Model, line: ChatLine, h: Html.H<Message>) => {
@@ -34,7 +34,7 @@ const still = (model: Model, line: ChatLine, h: Html.H<Message>) => {
   const { image } = stillOf(model, line.media)
   return h.span
     .class(
-      'flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-tg-hover text-[11px] text-tg-muted',
+      'flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-tg-thumb bg-tg-hover text-[11px] text-tg-muted',
     )
     .children(
       image === undefined

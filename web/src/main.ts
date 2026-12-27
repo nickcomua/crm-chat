@@ -8442,7 +8442,7 @@ export const backMessage = (model: Model): Option.Option<Message> => {
 const themeToggle = (model: Model, h: Html.H<Message>) =>
   h.button
     .class(
-      'fixed right-4 top-4 z-70 flex h-10 w-10 items-center justify-center rounded-[999px] bg-tg-card text-[18px] text-tg-primary shadow-[0_1px_4px_rgba(0,0,0,0.18)]',
+      'fixed right-4 top-4 z-70 flex h-10 w-10 items-center justify-center rounded-tg-round bg-tg-card text-[18px] text-tg-primary shadow-[0_1px_4px_rgba(0,0,0,0.18)]',
     )
     .attr(
       'aria-label',
@@ -8461,7 +8461,7 @@ export const view = (h: Html.H<Message>, model: Model) => {
   speak(model.settings.language)
   return h.div
     .class(model.theme === 'Night' ? 'theme-night' : 'theme-day')
-    .attrs({ lang: locale() })
+    .attrs({ lang: locale(), 'data-style': 'usual' })
     .children(
       h.div
         .key('app')
@@ -8477,7 +8477,7 @@ const appView = (h: Html.H<Message>, model: Model) =>
     .class(
       `app-wallpaper relative min-h-dvh ${model.theme === 'Night' ? 'theme-night' : 'theme-day'}`,
     )
-    .attrs({ style: lookStyle(model) })
+    .attrs({ style: lookStyle(model), 'data-style': 'usual' })
     .children(
       !model.starting && showLogin(model) ? themeToggle(model, h) : null,
       model.error === ''
@@ -8485,7 +8485,7 @@ const appView = (h: Html.H<Message>, model: Model) =>
         : h.p
             .attr('role', 'alert')
             .class(
-              'absolute left-1/2 top-3 z-50 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-xl bg-[#3a2428] px-4 py-2 text-center text-sm text-[#ffb4b4]',
+              'absolute left-1/2 top-3 z-50 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-tg-menu bg-[#3a2428] px-4 py-2 text-center text-sm text-[#ffb4b4]',
             )
             .children(model.error),
       model.starting

@@ -167,7 +167,7 @@ const gridCell = (model: Model, line: ChatLine, h: Html.H<Message>) => {
       media.kind === 'video'
         ? h.span
             .class(
-              'absolute right-1 bottom-1 rounded-full bg-black/50 px-1.5 text-[11px] text-white',
+              'absolute right-1 bottom-1 rounded-tg-pill bg-black/50 px-1.5 text-[11px] text-white',
             )
             .children(durationLabel(media.duration))
         : null,
@@ -199,11 +199,11 @@ const topicRow = (
       photo === undefined
         ? h.span
             .class(
-              'flex size-11 shrink-0 items-center justify-center rounded-full bg-tg-primary text-[1.1rem] font-semibold text-white',
+              'flex size-11 shrink-0 items-center justify-center rounded-tg-avatar bg-tg-primary text-[1.1rem] font-semibold text-tg-primary-text',
             )
             .children(...emojiText([...topic.title][0] ?? '?', h))
         : h.img
-            .class('size-11 shrink-0 rounded-full object-cover')
+            .class('size-11 shrink-0 rounded-tg-avatar object-cover')
             .attrs({ src: photo, alt: '' }),
       h.span
         .class('flex min-w-0 flex-1 flex-col')
@@ -318,7 +318,7 @@ const tabContent = (model: Model, h: Html.H<Message>) => {
                       .children(
                         h.span
                           .class(
-                            'flex size-11 shrink-0 items-center justify-center rounded-lg bg-tg-primary text-[1.1rem] font-semibold text-white uppercase',
+                            'flex size-11 shrink-0 items-center justify-center rounded-tg-thumb bg-tg-primary text-[1.1rem] font-semibold text-tg-primary-text uppercase',
                           )
                           .children(
                             link.label
@@ -363,10 +363,12 @@ const tabContent = (model: Model, h: Html.H<Message>) => {
                   .children(
                     image === undefined
                       ? h.span.class(
-                          'size-11 shrink-0 rounded-full bg-tg-hover',
+                          'size-11 shrink-0 rounded-tg-avatar bg-tg-hover',
                         )
                       : h.img
-                          .class('size-11 shrink-0 rounded-full object-cover')
+                          .class(
+                            'size-11 shrink-0 rounded-tg-avatar object-cover',
+                          )
                           .attrs({ src: image, alt: '' }),
                     h.span.class('text-[15px]').children(
                       t('Video message · {duration}', {
@@ -430,7 +432,7 @@ const withShowInChat = (
         ? null
         : h.button
             .class(
-              'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover hover:text-tg-primary',
+              'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover hover:text-tg-primary',
             )
             .attrs({
               type: 'button',
@@ -445,7 +447,7 @@ const withShowInChat = (
 const moreButton = (loading: boolean, h: Html.H<Message>) =>
   h.button
     .class(
-      'mx-auto my-3 block cursor-pointer rounded-full border-0 bg-tg-hover px-4 py-1.5 text-[14px] text-tg-primary',
+      'mx-auto my-3 block cursor-pointer rounded-tg-pill border-0 bg-tg-hover px-4 py-1.5 text-[14px] text-tg-primary',
     )
     .attrs({ type: 'button' })
     .on('click', Message.ClickedMoreShared())
@@ -517,7 +519,7 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
       h.div.class('flex shrink-0 items-center gap-2 px-2 py-2').children(
         h.button
           .class(
-            'flex size-10 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+            'flex size-10 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
           )
           .attrs({ type: 'button', 'aria-label': t('Close profile') })
           .on('click', Message.ClosedProfile())
@@ -536,7 +538,7 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
             canInChat(model, chat.id, 'profilePhotos') && chat.kind !== 'Saved'
               ? h.button
                   .class(
-                    `tg-profile-photo cursor-pointer rounded-full border-0 bg-transparent p-0 ${PRESS_WHOLE}`,
+                    `tg-profile-photo cursor-pointer rounded-tg-avatar border-0 bg-transparent p-0 ${PRESS_WHOLE}`,
                   )
                   .attrs({ type: 'button', 'aria-label': t('Profile photos') })
                   .on('click', Message.ClickedProfilePhotos())
@@ -561,7 +563,7 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
             chatPhotosOn(model, chat)
               ? h.button
                   .class(
-                    'mt-1 cursor-pointer rounded-lg border-0 bg-transparent px-2 py-1 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover',
+                    'mt-1 cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover',
                   )
                   .attrs({ type: 'button', 'aria-label': t('Change photo') })
                   .on('click', Message.ClickedChatOwnPhotos())
@@ -621,7 +623,7 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
                   ),
                 h.button
                   .class(
-                    'flex size-8 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                    'flex size-8 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
                   )
                   .attrs({
                     type: 'button',

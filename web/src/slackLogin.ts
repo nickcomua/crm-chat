@@ -36,13 +36,13 @@ export const SLACK_APP_PAGE = `https://api.slack.com/apps?new_app=1&manifest_jso
 const noteClass = 'text-tg-muted text-center text-[15px] leading-6'
 
 const stepClass =
-  'relative pl-[2.15rem] [counter-increment:step] before:absolute before:left-0 before:top-0 before:flex before:size-[1.4rem] before:items-center before:justify-center before:rounded-[999px] before:bg-[color-mix(in_srgb,var(--tg-primary)_16%,transparent)] before:text-[12px] before:font-semibold before:text-tg-primary before:content-[counter(step)]'
+  'relative pl-[2.15rem] [counter-increment:step] before:absolute before:left-0 before:top-0 before:flex before:size-[1.4rem] before:items-center before:justify-center before:rounded-tg-badge before:bg-[color-mix(in_srgb,var(--tg-primary)_16%,transparent)] before:text-[12px] before:font-semibold before:text-tg-primary before:content-[counter(step)]'
 
 const fieldClass =
-  'w-full rounded-xl border border-tg-border bg-transparent px-4 py-3 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary'
+  'w-full rounded-tg-field-lg border border-tg-border bg-transparent px-4 py-3 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary'
 
 const primaryClass =
-  'w-full rounded-xl bg-tg-primary px-4 py-[0.8rem] text-[15px] font-semibold uppercase tracking-[0.04em] text-tg-primary-text disabled:opacity-50'
+  'w-full rounded-tg-button-lg bg-tg-primary px-4 py-[0.8rem] text-[15px] font-semibold case-tg-action tracking-tg-action text-tg-primary-text disabled:opacity-50'
 
 const keyField = (
   model: Model,

@@ -262,7 +262,7 @@ export const sendHeading = (
 const remove = (item: SendItem, h: Html.H<Message>, className: string) =>
   h.button
     .class(
-      `flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 p-0 ${className}`,
+      `flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 p-0 ${className}`,
     )
     .attrs({
       type: 'button',
@@ -275,7 +275,7 @@ const picture = (item: SendItem, alone: boolean, h: Html.H<Message>) =>
   h.div
     .key(String(item.key))
     .class(
-      `tg-send-item relative overflow-hidden rounded-lg bg-black ${alone ? 'col-span-full flex max-h-[46dvh] justify-center' : 'aspect-square'}`,
+      `tg-send-item relative overflow-hidden rounded-tg-thumb bg-black ${alone ? 'col-span-full flex max-h-[46dvh] justify-center' : 'aspect-square'}`,
     )
     .children(
       item.kind === 'video'
@@ -304,7 +304,7 @@ const picture = (item: SendItem, alone: boolean, h: Html.H<Message>) =>
       canEdit(item)
         ? h.button
             .class(
-              'absolute top-1 right-9 flex size-7 cursor-pointer items-center justify-center rounded-full border-0 bg-black/55 p-0 text-white hover:bg-black/75',
+              'absolute top-1 right-9 flex size-7 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-black/55 p-0 text-white hover:bg-black/75',
             )
             .attrs({
               type: 'button',
@@ -328,11 +328,11 @@ const row = (item: SendItem, h: Html.H<Message>) =>
       item.url === ''
         ? h.span
             .class(
-              'flex size-11 shrink-0 items-center justify-center rounded-full bg-tg-primary text-white',
+              'flex size-11 shrink-0 items-center justify-center rounded-tg-avatar bg-tg-primary text-tg-primary-text',
             )
             .children(item.kind === 'music' ? musicIcon(h) : fileIcon(h))
         : h.img
-            .class('size-11 shrink-0 rounded-lg object-cover')
+            .class('size-11 shrink-0 rounded-tg-thumb object-cover')
             .attrs({ src: item.url, alt: '' }),
       h.span
         .class('flex min-w-0 flex-1 flex-col')
@@ -393,7 +393,7 @@ const choices = (how: SendHow, offered: HowOffered, h: Html.H<Message>) => {
             h.span.class('flex-1').children(t('Once it is opened')),
             h.select
               .class(
-                'min-w-0 cursor-pointer rounded-lg border-2 border-tg-border bg-tg-panel px-2 py-1 text-[15px] text-tg-text outline-none focus:border-tg-primary',
+                'min-w-0 cursor-pointer rounded-tg-field border-2 border-tg-border bg-tg-panel px-2 py-1 text-[15px] text-tg-text outline-none focus:border-tg-primary',
               )
               .attrs({ 'aria-label': t('Once it is opened') })
               .on('change', ({ value }) =>
@@ -438,7 +438,7 @@ export const sendPreviewDialog = (model: Model, h: Html.H<Message>) => {
     .children(
       h.div
         .class(
-          'tg-send-preview animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
+          'tg-send-preview animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
         )
         .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': heading })
         .children(
@@ -456,7 +456,7 @@ export const sendPreviewDialog = (model: Model, h: Html.H<Message>) => {
             ),
           h.textarea
             .class(
-              'mt-3 max-h-[7rem] min-h-[2.75rem] w-full shrink-0 resize-none rounded-lg border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary',
+              'mt-3 max-h-[7rem] min-h-[2.75rem] w-full shrink-0 resize-none rounded-tg-field border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary',
             )
             .attrs({
               rows: '1',
@@ -485,4 +485,4 @@ export const sendPreviewDialog = (model: Model, h: Html.H<Message>) => {
 }
 
 const textButton =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold uppercase text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'

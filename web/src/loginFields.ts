@@ -19,10 +19,10 @@ import { Message } from './message'
 import { t } from './words'
 
 const fieldClass =
-  'w-full rounded-xl border border-tg-border bg-transparent px-4 py-3 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary'
+  'w-full rounded-tg-field-lg border border-tg-border bg-transparent px-4 py-3 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary'
 
 const inlineFieldClass =
-  'w-full min-w-0 flex-1 rounded-xl border-0 bg-transparent px-4 py-3 text-[16px] text-tg-text outline-none placeholder:text-tg-muted'
+  'w-full min-w-0 flex-1 rounded-tg-field-lg border-0 bg-transparent px-4 py-3 text-[16px] text-tg-text outline-none placeholder:text-tg-muted'
 
 export const textField = (
   model: Model,
@@ -67,7 +67,7 @@ export const countryPicker = (model: Model, h: Html.H<Message>) => {
   return h.div.class('relative w-full').children(
     h.button
       .class(
-        'flex w-full items-center gap-3 rounded-xl border border-tg-border p-3 text-left text-[16px]',
+        'flex w-full items-center gap-3 rounded-tg-field-lg border border-tg-border p-3 text-left text-[16px]',
       )
       .attrs({
         type: 'button',
@@ -86,7 +86,7 @@ export const countryPicker = (model: Model, h: Html.H<Message>) => {
     model.countryOpen
       ? h.div
           .class(
-            'absolute left-0 right-0 top-full z-20 mt-1 max-h-64 overflow-y-auto rounded-xl bg-tg-menu px-0 py-1 text-tg-text shadow-[0_0.25rem_1rem_rgba(0,0,0,0.35)] backdrop-blur-[12px]',
+            'absolute left-0 right-0 top-full z-20 mt-1 max-h-64 overflow-y-auto rounded-tg-menu bg-tg-menu px-0 py-1 text-tg-text shadow-tg-menu backdrop-blur-[12px]',
           )
           .attrs({ role: 'listbox', 'aria-label': t('Country') })
           .children(
@@ -94,7 +94,7 @@ export const countryPicker = (model: Model, h: Html.H<Message>) => {
               h.button
                 .key(item.iso)
                 .class(
-                  'mx-[0.3rem] flex w-[calc(100%-0.6rem)] items-center gap-[1.1rem] rounded-lg px-3 py-[0.45rem] text-left text-[14px] font-medium [&:hover]:bg-tg-hover disabled:opacity-50',
+                  'mx-[0.3rem] flex w-[calc(100%-0.6rem)] items-center gap-[1.1rem] rounded-tg-item px-3 py-[0.45rem] text-left text-[14px] font-medium [&:hover]:bg-tg-hover disabled:opacity-50',
                 )
                 .attrs({ type: 'button', 'aria-label': countryName(item) })
                 .on('click', Message.SelectedCountry({ iso: item.iso }))
@@ -115,7 +115,7 @@ export const countryPicker = (model: Model, h: Html.H<Message>) => {
 export const phoneRow = (model: Model, onEnter: Message, h: Html.H<Message>) =>
   h.div
     .class(
-      'flex w-full items-center gap-2 rounded-xl border border-tg-primary px-3 py-0',
+      'flex w-full items-center gap-2 rounded-tg-field-lg border border-tg-primary px-3 py-0',
     )
     .children(
       h.span

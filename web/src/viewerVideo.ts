@@ -186,7 +186,7 @@ const ROOT =
 const VIDEO =
   'tg-viewer-media block max-h-[var(--tg-viewer-h,100dvh)] max-w-[var(--tg-viewer-w,100vw)] object-contain'
 const BIG_PLAY =
-  'pointer-events-none absolute top-1/2 left-1/2 flex size-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white transition-opacity duration-200'
+  'pointer-events-none absolute top-1/2 left-1/2 flex size-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-tg-round bg-black/45 text-white transition-opacity duration-200'
 // The shade under the controls, so white reads on a light picture.
 const SHADE =
   'pointer-events-none absolute inset-x-0 bottom-0 h-28 max-h-full bg-[linear-gradient(transparent,rgba(0,0,0,0.6))] transition-opacity duration-300'
@@ -203,16 +203,16 @@ const SEEK = [
 ].join(' ')
 const ROW = 'flex items-center gap-1 max-[350px]:gap-0'
 const BUTTON =
-  'flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-white hover:bg-white/15'
+  'flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent p-0 text-white hover:bg-white/15'
 const TIME =
   'shrink-0 px-1 text-[13px] whitespace-nowrap tabular-nums opacity-90'
 const SPEED =
-  'h-8 min-w-11 shrink-0 cursor-pointer rounded-full border-0 bg-transparent px-2 text-[13px] font-semibold text-white tabular-nums hover:bg-white/15'
+  'h-8 min-w-11 shrink-0 cursor-pointer rounded-tg-pill border-0 bg-transparent px-2 text-[13px] font-semibold text-white tabular-nums hover:bg-white/15'
 // Over the picture, and wider than a video of unknown size.
 export const NOTE =
-  'tg-viewer-video-note absolute top-1/2 left-1/2 flex w-max max-w-[80vw] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-2 rounded-xl bg-black/75 px-5 py-4 text-center text-[15px] text-white'
+  'tg-viewer-video-note absolute top-1/2 left-1/2 flex w-max max-w-[80vw] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-2 rounded-tg-card bg-black/75 px-5 py-4 text-center text-[15px] text-white'
 export const NOTE_BUTTON =
-  'h-9 cursor-pointer rounded-full border-0 bg-white/20 px-4 text-[14px] font-semibold text-white hover:bg-white/30'
+  'h-9 cursor-pointer rounded-tg-pill border-0 bg-white/20 px-4 text-[14px] font-semibold text-white hover:bg-white/30'
 export const NOTE_WORDS = english("This video doesn't play here.")
 export const NOTE_SAVE = english('Save video')
 // The controls while hidden.

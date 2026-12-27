@@ -478,7 +478,7 @@ const hourField = (what: 'from' | 'until', label: string, look: Look, h: H) =>
     label,
     h.input
       .class(
-        'rounded-lg border-2 border-tg-border bg-tg-panel px-2 py-1.5 text-[15px] text-tg-text outline-none focus:border-tg-primary',
+        'rounded-tg-field border-2 border-tg-border bg-tg-panel px-2 py-1.5 text-[15px] text-tg-text outline-none focus:border-tg-primary',
       )
       .attrs({ type: 'time' })
       .value(look[what])
@@ -546,7 +546,7 @@ export const lookSettings = (model: Model, h: H) => {
       ),
       h.label
         .class(
-          'flex cursor-pointer items-center self-start rounded-lg px-3 py-2 text-[15px] font-semibold text-tg-primary focus-within:bg-tg-hover hover:bg-tg-hover',
+          'flex cursor-pointer items-center self-start rounded-tg-button px-3 py-2 text-[15px] font-semibold text-tg-primary focus-within:bg-tg-hover hover:bg-tg-hover',
         )
         .children(
           t('Choose a picture'),

@@ -13,6 +13,7 @@ import {
   update,
   view,
 } from './main'
+import { stylesPreview } from './stylesPreview'
 import { topicsPreview } from './topicsPreview'
 
 const previewQrImage =
@@ -747,8 +748,13 @@ const previewModel = (screen: string): Model => {
             }),
     })
   }
-  // `?screen=topics`, `topic` and `comments` (topicsPreview.ts).
-  return topicsPreview(screen, shell(base)) ?? base
+  // `?screen=topics`, `topic` and `comments` (topicsPreview.ts); `talk`,
+  // `settings`, `message-menu` and `dialog` (stylesPreview.ts).
+  return (
+    topicsPreview(screen, shell(base)) ??
+    stylesPreview(screen, shell(base)) ??
+    base
+  )
 }
 
 export const PreviewApp = AppDef.make({

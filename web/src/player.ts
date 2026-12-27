@@ -103,7 +103,7 @@ export const currentPlayer = (model: Model) =>
   Option.orElse(model.audio, () => model.roundVideo)
 
 const BUTTON =
-  'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-primary hover:bg-tg-hover disabled:cursor-default disabled:opacity-35'
+  'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-primary hover:bg-tg-hover disabled:cursor-default disabled:opacity-35'
 
 /** The kind of a track, as the bar says it. */
 const kindLabel = (track: AudioTrack): string =>

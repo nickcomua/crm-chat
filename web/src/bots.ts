@@ -587,7 +587,7 @@ export const buttonsUnder = (
               return h.button
                 .key(`${place}`)
                 .class(
-                  `relative min-w-0 flex-1 cursor-pointer rounded-lg border-0 bg-[color-mix(in_srgb,var(--tg-primary)_14%,transparent)] px-3 py-2 text-[14px] font-medium text-inherit hover:bg-[color-mix(in_srgb,var(--tg-primary)_24%,transparent)]${waits ? ' animate-pulse' : ''}`,
+                  `relative min-w-0 flex-1 cursor-pointer rounded-tg-button border-0 bg-[color-mix(in_srgb,var(--tg-primary)_14%,transparent)] px-3 py-2 text-[14px] font-medium text-inherit hover:bg-[color-mix(in_srgb,var(--tg-primary)_24%,transparent)]${waits ? ' animate-pulse' : ''}`,
                 )
                 .attrs({
                   type: 'button',
@@ -617,7 +617,7 @@ export const buttonsUnder = (
 }
 
 const barClass =
-  'mx-auto mb-1 w-[calc(100%-1.5rem)] max-w-[calc(var(--tg-column)+1rem)] rounded-xl bg-tg-panel text-tg-text shadow-tg-edge md:w-[calc(100%-2rem)]'
+  'mx-auto mb-1 w-[calc(100%-1.5rem)] max-w-[calc(var(--tg-column)+1rem)] rounded-tg-bar bg-tg-panel text-tg-text shadow-tg-edge md:w-[calc(100%-2rem)]'
 
 /** The commands that fit what is typed: `/` for all of them. */
 export const fittingCommands = (
@@ -704,7 +704,7 @@ export const commandList = (model: Model, chat: Chat, h: Html.H<Message>) => {
 }
 
 const smallButton =
-  'flex h-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent px-2.5 text-[15px] font-semibold text-tg-muted hover:bg-tg-hover'
+  'flex h-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent px-2.5 text-[15px] font-semibold text-tg-muted hover:bg-tg-hover'
 
 /** The composer's buttons in a bot's chat: its commands, its keyboard. */
 export const composerBotButtons = (
@@ -765,7 +765,7 @@ export const botKeyboard = (model: Model, chat: Chat, h: Html.H<Message>) => {
                   h.button
                     .key(`${place}`)
                     .class(
-                      'min-h-10 min-w-0 flex-1 cursor-pointer rounded-lg border-0 bg-tg-hover px-2 py-2 text-[15px] text-tg-text [overflow-wrap:anywhere] hover:brightness-95',
+                      'min-h-10 min-w-0 flex-1 cursor-pointer rounded-tg-button border-0 bg-tg-hover px-2 py-2 text-[15px] text-tg-text [overflow-wrap:anywhere] hover:brightness-95',
                     )
                     .attrs({ type: 'button' })
                     .on(
@@ -799,7 +799,7 @@ export const startBar = (
         .children(
           h.button
             .class(
-              `${cardClass} tg-start-bot flex flex-1 cursor-pointer items-center justify-center border-0 text-[15px] font-semibold uppercase text-tg-primary hover:bg-tg-hover`,
+              `${cardClass} tg-start-bot flex flex-1 cursor-pointer items-center justify-center border-0 text-[15px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover`,
             )
             .attrs({ type: 'button' })
             .on('click', Message.ClickedStartBot({ chatId: chat.id }))
@@ -814,7 +814,7 @@ export const aboutBot = (model: Model, chatId: string, h: Html.H<Message>) => {
     ? null
     : h.div
         .class(
-          'tg-about-bot mb-3 max-w-[26rem] rounded-xl bg-tg-panel px-4 py-3 text-[15px] whitespace-pre-wrap text-tg-text shadow-tg-edge',
+          'tg-about-bot mb-3 max-w-[26rem] rounded-tg-bar bg-tg-panel px-4 py-3 text-[15px] whitespace-pre-wrap text-tg-text shadow-tg-edge',
         )
         .children(
           h.p
@@ -825,7 +825,7 @@ export const aboutBot = (model: Model, chatId: string, h: Html.H<Message>) => {
 }
 
 const answerClass =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[15px] font-semibold text-tg-primary hover:bg-tg-hover'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[15px] font-semibold text-tg-primary hover:bg-tg-hover'
 
 const question = (
   title: string,
@@ -841,7 +841,7 @@ const question = (
     .children(
       h.div
         .class(
-          'tg-bot-question animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col gap-3 overflow-y-auto rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
+          'tg-bot-question animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col gap-3 overflow-y-auto rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
         )
         .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': title })
         .children(
@@ -851,7 +851,7 @@ const question = (
               .children(title),
             h.button
               .class(
-                'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
               )
               .attrs({ type: 'button', 'aria-label': t('Close question') })
               .on('click', close)

@@ -21,16 +21,16 @@ import { english, t } from './words'
 const titleClass = 'text-center text-[1.6rem] font-semibold tracking-[-0.02em]'
 
 const primaryClass =
-  'w-full rounded-xl bg-tg-primary px-4 py-[0.8rem] text-[15px] font-semibold uppercase tracking-[0.04em] text-tg-primary-text disabled:opacity-50'
+  'w-full rounded-tg-button-lg bg-tg-primary px-4 py-[0.8rem] text-[15px] font-semibold case-tg-action tracking-tg-action text-tg-primary-text disabled:opacity-50'
 
 const linkClass =
-  'w-full rounded-xl bg-tg-link-bg px-4 py-3 text-[14px] font-semibold uppercase tracking-[0.04em] text-tg-primary disabled:opacity-50'
+  'w-full rounded-tg-button-lg bg-tg-link-bg px-4 py-3 text-[14px] font-semibold case-tg-action tracking-tg-action text-tg-primary disabled:opacity-50'
 
 const textLinkClass =
-  'bg-transparent px-2 py-[0.35rem] text-[15px] font-medium uppercase tracking-[0.04em] text-tg-primary'
+  'bg-transparent px-2 py-[0.35rem] text-[15px] font-medium case-tg-action tracking-tg-action text-tg-primary'
 
 const stepClass =
-  'flex gap-3 [counter-increment:step] before:flex before:size-[1.4rem] before:shrink-0 before:items-center before:justify-center before:rounded-[999px] before:bg-[color-mix(in_srgb,var(--tg-primary)_16%,transparent)] before:text-[12px] before:font-semibold before:text-tg-primary before:content-[counter(step)]'
+  'flex gap-3 [counter-increment:step] before:flex before:size-[1.4rem] before:shrink-0 before:items-center before:justify-center before:rounded-tg-badge before:bg-[color-mix(in_srgb,var(--tg-primary)_16%,transparent)] before:text-[12px] before:font-semibold before:text-tg-primary before:content-[counter(step)]'
 
 const logo = (h: Html.H<Message>) =>
   h.svg
@@ -311,7 +311,7 @@ export const loginScreen = (model: Model, h: Html.H<Message>) => {
     .children(
       h.section
         .class(
-          'flex w-full flex-col items-center justify-center gap-5 bg-tg-card px-6 pt-16 pb-8 text-tg-text md:max-w-[392px] md:rounded-[28px] md:py-8 md:shadow-[0_16px_40px_rgba(0,0,0,0.12)]',
+          'tg-login-card flex w-full flex-col items-center justify-center gap-5 bg-tg-card px-6 pt-16 pb-8 text-tg-text md:max-w-[392px] md:rounded-tg-login md:py-8 md:shadow-tg-login',
         )
         .attr('aria-label', cardLabel(model))
         .children(
@@ -338,7 +338,7 @@ export const loginScreen = (model: Model, h: Html.H<Message>) => {
                 .class('flex w-full flex-col items-center gap-4')
                 .children(
                   h.img
-                    .class('w-64 rounded-2xl bg-[#f4f8fb] p-3')
+                    .class('w-64 rounded-tg-panel bg-[#f4f8fb] p-3')
                     .attrs({ src: image, alt: t('Telegram login QR code') }),
                   h.h1.class(titleClass).children(t('Log in by QR Code')),
                   h.p

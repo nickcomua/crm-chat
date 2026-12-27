@@ -102,7 +102,7 @@ export const avatar = (
   const blur = photo === undefined ? miniUrl(face.mini) : undefined
   const image = photo ?? blur
   const round = h.div.class(
-    `tg-avatar flex ${sizeClass} shrink-0 items-center justify-center overflow-hidden rounded-full font-medium text-white ${tintFor(chat.kind)}`,
+    `tg-avatar flex ${sizeClass} shrink-0 items-center justify-center overflow-hidden rounded-tg-avatar font-medium text-white ${tintFor(chat.kind)}`,
   )
   return (
     face.photo === undefined ||
@@ -168,9 +168,9 @@ const PROGRESS_LENGTH = 2 * Math.PI * PROGRESS_RADIUS
 type TransferPlace = 'media' | 'button' | 'viewer'
 
 const TRANSFER_BOX: Record<TransferPlace, string> = {
-  media: 'size-[54px] rounded-full bg-black/45 backdrop-blur-sm',
+  media: 'size-[54px] rounded-tg-round bg-black/45 backdrop-blur-sm',
   button: 'size-full',
-  viewer: 'size-[76px] rounded-full bg-black/55',
+  viewer: 'size-[76px] rounded-tg-round bg-black/55',
 }
 
 // The ring inside its box: inset so the stroke clears the box's edge.
@@ -293,7 +293,7 @@ const secondsLeft = (
 
 // The secret pill's shape; its colours say open, running or gone.
 const SECRET =
-  'min-w-0 self-start truncate rounded-full border-0 px-[10px] py-[4px] text-[12.5px] leading-[1.4] font-semibold'
+  'min-w-0 self-start truncate rounded-tg-pill border-0 px-[10px] py-[4px] text-[12.5px] leading-[1.4] font-semibold'
 
 /**
  * Secret media shows like any other media. This pill starts Telegram's
@@ -393,11 +393,11 @@ const CENTER = 'absolute inset-0 flex items-center justify-center'
 
 /** The round play button over a video. */
 const TAP =
-  'flex size-[54px] cursor-pointer items-center justify-center rounded-full border-0 bg-[rgba(0,0,0,0.45)] text-[20px] text-white backdrop-blur-[6px]'
+  'flex size-[54px] cursor-pointer items-center justify-center rounded-tg-round border-0 bg-[rgba(0,0,0,0.45)] text-[20px] text-white backdrop-blur-[6px]'
 
 /** A pill over media: a video's length, or GIF. */
 const BADGE =
-  'absolute rounded-full bg-[rgba(0,0,0,0.45)] px-[7px] py-px text-[12px] text-white'
+  'absolute rounded-tg-pill bg-[rgba(0,0,0,0.45)] px-[7px] py-px text-[12px] text-white'
 
 /** Where the secret pill sits over media; gone when there is none. It
  *  stops short of the time in the corner, so on a narrow phone it truncates. */
@@ -514,7 +514,7 @@ const visual = (
       h.div
         .class(
           cell === undefined
-            ? `tg-media-clickable ${BOX} cursor-pointer rounded-[12px] bg-[rgba(0,0,0,0.08)]`
+            ? `tg-media-clickable ${BOX} cursor-pointer rounded-tg-media bg-[rgba(0,0,0,0.08)]`
             : 'tg-media-clickable relative size-full cursor-pointer overflow-hidden bg-[rgba(0,0,0,0.08)]',
         )
         .style(cell === undefined ? boxSize(media) : {})
@@ -763,14 +763,14 @@ const roundViewer = (
     roundCircle(model, chatId, line, media, 'viewer', h),
     h.div
       .class(
-        'tg-viewer-round-controls flex w-[min(80vw,62dvh)] items-center gap-3 rounded-full bg-[rgba(0,0,0,0.45)] px-2 py-1',
+        'tg-viewer-round-controls flex w-[min(80vw,62dvh)] items-center gap-3 rounded-tg-pill bg-[rgba(0,0,0,0.45)] px-2 py-1',
       )
       .attr('role', 'group')
       .attr('aria-label', t('Video message controls'))
       .children(
         h.button
           .class(
-            'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-white hover:bg-white/15',
+            'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-white hover:bg-white/15',
           )
           .attrs({
             type: 'button',
@@ -812,7 +812,7 @@ const sticker = (model: Model, media: Media, h: Html.H<Message>) => {
   )
   const box = h.div
     .class(
-      `tg-sticker ${BOX} rounded-[12px] bg-transparent [&:has([data-lottie=playing])>img]:invisible${media.setId === undefined ? '' : ' cursor-pointer'}`,
+      `tg-sticker ${BOX} rounded-tg-media bg-transparent [&:has([data-lottie=playing])>img]:invisible${media.setId === undefined ? '' : ' cursor-pointer'}`,
     )
     .style({
       width: `${Math.round(media.width > 0 ? media.width * scale : 180)}px`,
@@ -976,7 +976,7 @@ export const listen = (
     .children(
       h.button
         .class(
-          `flex size-[48px] shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-cover bg-center text-white [background-color:var(--listen-accent)] [transition:filter_0.15s] hover:brightness-[1.08] night:group-[.bubble-out]/bubble:text-tg-bubble-out [&_svg]:ml-px ${cover !== undefined && !voice ? '[&_svg]:[filter:drop-shadow(0_1px_2px_rgba(0,0,0,0.6))]' : ''}`,
+          `flex size-[48px] shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-cover bg-center text-white [background-color:var(--listen-accent)] [transition:filter_0.15s] hover:brightness-[1.08] night:group-[.bubble-out]/bubble:text-tg-bubble-out [&_svg]:ml-px ${cover !== undefined && !voice ? '[&_svg]:[filter:drop-shadow(0_1px_2px_rgba(0,0,0,0.6))]' : ''}`,
         )
         .attrs({
           type: 'button',
@@ -1094,7 +1094,7 @@ export const file = (
     .children(
       h.button
         .class(
-          'flex size-[46px] shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-[12px] border-0 bg-tg-primary text-[12px] font-bold text-white group-[.bubble-out]/bubble:bg-tg-bubble-meta',
+          'flex size-[46px] shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-tg-media border-0 bg-tg-primary text-[12px] font-bold text-tg-primary-text group-[.bubble-out]/bubble:bg-tg-bubble-meta',
         )
         .attrs({
           type: 'button',
@@ -1124,7 +1124,7 @@ export const file = (
                 ? '↓'
                 : extension.toUpperCase() || t('FILE')
             : h.img
-                .class('size-full rounded-lg object-cover')
+                .class('size-full rounded-tg-thumb object-cover')
                 .attrs({ src: thumb, alt: '' }),
         ),
       h.div.class('min-w-0 flex-1').children(
@@ -1200,7 +1200,7 @@ export const mediaBubble = (
   }
   const overlayTime = h.span
     .class(
-      'pointer-events-none absolute right-[6px] bottom-[6px] z-2 rounded-full bg-[rgba(0,0,0,0.42)] px-[7px] py-[2px] [&_.bubble-time]:float-none [&_.bubble-time]:m-0 [&_.bubble-time]:text-white',
+      'pointer-events-none absolute right-[6px] bottom-[6px] z-2 rounded-tg-pill bg-[rgba(0,0,0,0.42)] px-[7px] py-[2px] [&_.bubble-time]:float-none [&_.bubble-time]:m-0 [&_.bubble-time]:text-white',
     )
     .children(time)
   switch (layoutOf(line)) {
@@ -1325,7 +1325,7 @@ const viewerButton = (
   h.button
     .key(label)
     .class(
-      `flex cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-white hover:bg-[rgba(255,255,255,0.12)] ${
+      `flex cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-white hover:bg-[rgba(255,255,255,0.12)] ${
         size === 'side' ? 'size-[56px]' : 'size-[44px]'
       }`,
     )
@@ -1583,7 +1583,7 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
         ? null
         : h.div
             .class(
-              'absolute bottom-[18px] left-1/2 z-2 w-max max-w-[min(640px,calc(100vw_-_2rem))] -translate-x-1/2 rounded-[12px] bg-[rgba(0,0,0,0.5)] px-[14px] py-[8px] text-center text-[15px]',
+              'absolute bottom-[18px] left-1/2 z-2 w-max max-w-[min(640px,calc(100vw_-_2rem))] -translate-x-1/2 rounded-tg-media bg-[rgba(0,0,0,0.5)] px-[14px] py-[8px] text-center text-[15px]',
             )
             .children(media.caption),
     )

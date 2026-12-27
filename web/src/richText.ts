@@ -161,7 +161,7 @@ const wrap = (
       return [
         h.code
           .class(
-            'tg-code rounded-[4px] bg-black/8 night:bg-white/12 px-[3px] font-mono text-[0.9em]',
+            'tg-code rounded-tg-code bg-black/8 night:bg-white/12 px-[3px] font-mono text-[0.9em]',
           )
           .children(...content),
       ]
@@ -169,7 +169,7 @@ const wrap = (
       return [
         h.code
           .class(
-            'tg-pre my-1 block rounded-[6px] bg-black/8 night:bg-white/12 px-2 py-1 font-mono text-[0.9em] whitespace-pre-wrap',
+            'tg-pre my-1 block rounded-tg-inset bg-black/8 night:bg-white/12 px-2 py-1 font-mono text-[0.9em] whitespace-pre-wrap',
           )
           .children(...content),
       ]
