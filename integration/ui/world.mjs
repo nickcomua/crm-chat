@@ -467,6 +467,10 @@ export class World {
     const title = this.titleOf(chat)
     const index = async () => (await this.rows()).findIndex(row => row.title === title && this.ours(row))
     if ((await index()) < 0) {
+      // A page that has just started draws its list a while later on a busy
+      // machine. Until a row is there, B's is not missing from the list, and
+      // is not to be looked for in the Archive.
+      if (!(await this.inArchive())) await eventually(DEFAULT, async () => (await this.rows()).length > 0, 'the list has rows').catch(() => undefined)
       await this.calm(1000)
       if ((await index()) < 0) {
         if (await this.inArchive()) await this.leaveArchive()

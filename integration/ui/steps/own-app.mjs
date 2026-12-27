@@ -21,7 +21,8 @@ const settingsHere = async w => {
   const settings = w.page.getByRole('dialog', { name: either('Settings') })
   if ((await settings.count()) > 0) return settings
   // Not there: the page still starts, or a chat covers the list.
-  const seen = await menu.waitFor({ timeout: 5_000 }).then(() => true, () => false)
+  const covered = (await w.openTitle()) !== undefined
+  const seen = await menu.waitFor({ timeout: covered ? 5_000 : 30_000 }).then(() => true, () => false)
   if (!seen) return accountsTab(w)
   await menu.click()
   await w.entry(either('Settings')).click()
