@@ -3041,4 +3041,13 @@ export const words: Words = {
 
   // mediaFacts
   'The file did not open.': 'Файл не відкрився.',
+
+  // files that play
+  'Open {file}': 'Відкрити {file}',
+  'Open in another app': 'Відкрити в іншому застосунку',
+  'No app on this device opens this file.':
+    'На цьому пристрої жоден застосунок не відкриває цей файл.',
+  'Getting it ready to play… {percent}%': 'Готуємо до відтворення… {percent}%',
+  'Only the sound plays here.': 'Тут відтворюється лише звук.',
+  "This file doesn't play here.": 'Цей файл тут не відтворюється.',
 }

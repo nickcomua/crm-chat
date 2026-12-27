@@ -22,6 +22,7 @@ import { withLinkItems } from './linkMedia'
 import { type Model, isServerId } from './main'
 import { type AudioTrack, Message } from './message'
 import { networkOfChat } from './networks'
+import { playedLine } from './playFiles'
 import { emojiText } from './richText'
 import { t } from './words'
 
@@ -73,12 +74,14 @@ export const adjacentTrack = (
   }
   const kind = track.kind === 'audio' ? 'audio' : 'voice'
   const playableIn = (lines: ReadonlyArray<ChatLine>) =>
-    lines.filter(
-      line =>
-        line.id !== undefined &&
-        isServerId(line.id, networkOfChat(model, track.chatId)) &&
-        line.media?.kind === kind,
-    )
+    lines
+      .map(line => playedLine(model, line))
+      .filter(
+        line =>
+          line.id !== undefined &&
+          isServerId(line.id, networkOfChat(model, track.chatId)) &&
+          line.media?.kind === kind,
+      )
   // The thread's messages, oldest first; or, for a track played from the
   // chat's profile (its Voice or Music tab), the profile's, which come
   // newest first.

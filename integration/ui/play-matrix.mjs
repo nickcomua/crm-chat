@@ -7,7 +7,8 @@
 //   node integration/ui/play-matrix.mjs <folder> [part of a name, …]
 //
 // The environment is run.mjs's (CRM_CHAT_SHELL desktop or web). PLAY_AS
-// (default "media,document") says how they are sent.
+// (default "media,document") says how they are sent; "octet" is a plain file
+// of no known type, and "bare" one without an extension too.
 import { spawn } from 'node:child_process'
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { createServer } from 'node:net'
@@ -22,7 +23,7 @@ const [folder, ...parts] = process.argv.slice(2)
 const shell = process.env.CRM_CHAT_SHELL ?? 'desktop'
 const ways = (process.env.PLAY_AS ?? 'media,document').split(',')
 /** How long a file may take to play a second. */
-const PATIENCE = Number(process.env.PLAY_WITHIN_MS ?? 25_000)
+const PATIENCE = Number(process.env.PLAY_WITHIN_MS || 25_000)
 
 const need = name => {
   const value = process.env[name] ?? ''
@@ -40,7 +41,7 @@ const freePort = () =>
   })
 
 const VIDEO = /\.(mp4|m4v|mov|mkv|webm|avi|ts|mts|mpg|wmv|flv|3gp)$/iu
-const kindOf = name => (/\.gif$/iu.test(name) ? 'animation' : VIDEO.test(name) ? 'video' : 'audio')
+const kindOf = name => (/\.gif$/iu.test(name) ? 'animation' : /\.webp$/iu.test(name) ? 'photo' : VIDEO.test(name) ? 'video' : 'audio')
 
 /** The loudest sample of the app's private sound output in the next second and a half. */
 const loudness = (runtime, pulseaudio) =>
@@ -64,7 +65,11 @@ const readPlayer = () => {
   const video = viewer?.querySelector('video')
   const row = [...document.querySelectorAll('.tg-open-chat .tg-message')].at(-1)
   const listen = row?.querySelector('[data-time]')
+  const picture = viewer?.querySelector('img.tg-viewer-media:not(.tg-viewer-still)')
   return {
+    viewer: viewer !== null,
+    // A GIF or picture shows: it has no clock to look at.
+    picture: picture != null && picture.complete && picture.naturalWidth > 0,
     video: video == null ? null : {
       time: video.currentTime,
       length: Number.isFinite(video.duration) ? video.duration : 0,
@@ -85,7 +90,7 @@ const drawnAs = () => {
     : row.querySelector('[aria-label="Play audio"], [aria-label="Play voice message"]') !== null ? 'audio'
     : row.querySelector('[aria-label="Open GIF"]') !== null ? 'gif'
     : row.querySelector('[aria-label="Open photo"]') !== null ? 'photo'
-    : row.querySelector('[aria-label^="Download "], [aria-label^="Save "]') !== null ? 'file'
+    : row.querySelector('[aria-label^="Download "], [aria-label^="Save "], [aria-label^="Open "]') !== null ? 'file'
     : 'other'
 }
 
@@ -126,18 +131,21 @@ const ready = async () => {
 const play = async (name, way) => {
   const data = (await readFile(join(folder, name))).toString('base64')
   const kind = way === 'media' ? kindOf(name) : 'document'
+  // "octet": the type says nothing; "bare": nor does the name.
+  const sent = way === 'bare' ? 'recording' : name
+  const mime = way === 'octet' || way === 'bare' ? 'application/octet-stream' : undefined
   const newest = () => {
     const rows = [...document.querySelectorAll('.tg-open-chat .tg-message')]
     return [rows.length, rows.at(-1)?.closest('[id]')?.id ?? '', rows.at(-1)?.textContent ?? ''].join('|')
   }
   const before = await world.page.evaluate(newest)
-  await world.peer('b', 'send_media', { chat: 'direct', kind, name, duration: kind === 'document' ? 0 : 12, data })
+  await world.peer('b', 'send_media', { chat: 'direct', kind, name: sent, ...(mime === undefined ? {} : { mime }), duration: kind === 'document' ? 0 : 12, data })
   for (const until = Date.now() + 15_000; Date.now() < until; await delay(200)) {
     if ((await world.page.evaluate(newest)) !== before && !['nothing', 'other'].includes(await world.page.evaluate(drawnAs))) break
   }
   await delay(700)
   const drawn = await world.page.evaluate(drawnAs)
-  const button = drawn === 'video' ? '[aria-label="Play video"]' : drawn === 'audio' ? '[aria-label^="Play "]' : '[aria-label^="Download "], [aria-label="Open GIF"], [aria-label="Open photo"]'
+  const button = drawn === 'video' ? '[aria-label="Play video"]' : drawn === 'audio' ? '[aria-label^="Play "]' : '[aria-label^="Open "], [aria-label^="Download "]'
   await world.page.locator('.tg-open-chat .tg-message').last().locator(button).first().click()
   let last
   let first
@@ -150,19 +158,20 @@ const play = async (name, way) => {
       moved = true
       break
     }
-    if (last.says !== null || (drawn === 'file' && last.video === null && last.audio === null && Date.now() > until - PATIENCE + 6000)) break
+    if (last.picture || last.says !== null || (drawn === 'file' && last.video === null && last.audio === null && Date.now() > until - PATIENCE + 6000)) break
   }
   const sound = moved ? (shell === 'desktop' ? await loudness(world.shell.dirs.runtime, pulseaudio) : last.video?.sound) : 0
   const after = await world.page.evaluate(readPlayer)
   // It stops: the next file's sound must be its own.
-  if (last.video !== null && last.video !== undefined) await world.page.press('Escape')
+  if (last.viewer) await world.page.press('Escape')
   else if (moved) await world.page.getByRole('button', { name: 'Close player', exact: true }).click().catch(() => undefined)
   await delay(300)
   return {
     file: name,
     way,
     drawn,
-    plays: moved && (after.video?.time ?? after.audio?.time ?? 0) > 1,
+    // A video whose picture is not decoded has sound and no frames.
+    plays: after.picture || moved && (after.video?.time ?? after.audio?.time ?? 0) >= 1 && (after.video === null || !VIDEO.test(name) || after.video.frames > 0),
     ...(after.video === null ? {} : { frames: after.video.frames, size: after.video.size, length: Math.round(after.video.length * 10) / 10, error: after.video.error }),
     sound,
     says: after.says,

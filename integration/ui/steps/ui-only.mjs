@@ -14,7 +14,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { inflateSync } from 'node:zlib'
 
 import { attachFiles, holdAndLock } from '../../driver.mjs'
-import { CLIPS, CLIP_SECONDS, clip, colourAt } from '../clips.mjs'
+import { CLIPS, CLIP_SECONDS, FILES, clip, colourAt, sentAsFile } from '../clips.mjs'
 import { LINK_NAMES, putLink } from '../links.mjs'
 import { parseKind, parseMsg, showMsg } from '../sentence.mjs'
 import { DEFAULT, NETWORK_NAMES, Skip, eventually, stays } from '../world.mjs'
@@ -1413,6 +1413,13 @@ export const uiOnly = [
     if (chosen.join() !== 'false,true') throw new Error(`the smaller of two qualities is not the chosen one: ${chosen.join()}`)
   }],
   [new RegExp(`^B sends the link of (${LINK_NAMES.join('|')})$`, 'u'), async (w, a) => w.peer('b', 'send', { chat: 'direct', text: await putLink(w.mockRoot, a.text(0)) })],
+  [new RegExp(`^B sends (${FILES.join('|')}) as a plain file$`, 'u'), async (w, a) => w.peer('b', 'send_media', { chat: 'direct', ...(await sentAsFile(a.text(0))) })],
+  [/^B sends a plain file "([^"]*)" of no known type, which is text$/u, async (w, a) => w.peer('b', 'send_media', { chat: 'direct', kind: 'document', name: a.text(0), mime: 'application/octet-stream', data: Buffer.from('Only words.\n').toString('base64') })],
+  [/^A presses that file's button once$/u, async w => {
+    const button = w.page.locator('.tg-open-chat .tg-message').last().getByRole('button', { name: /^(Play|Open) / }).first()
+    await button.waitFor({ timeout: DEFAULT })
+    await button.click()
+  }],
   [/^A presses the link's play button once$/u, async w => {
     const button = w.page.locator('.tg-open-chat .tg-message').last().locator('.tg-link-media-button')
     await button.waitFor({ timeout: DEFAULT })

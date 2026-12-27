@@ -27,7 +27,7 @@ import { ghostSection } from './ghostView'
 import { closeIcon, showInChatIcon } from './icons'
 import { chatThemeRow } from './look'
 import { type Model, loadedFile } from './main'
-import { avatar, file, gridPicture, listen, stillOf } from './mediaView'
+import { avatar, fileOrPlayer, gridPicture, listen, stillOf } from './mediaView'
 import { membersTab } from './membersView'
 import { Message } from './message'
 import { accountOfChat, canInChat } from './networks'
@@ -387,7 +387,7 @@ const tabContent = (model: Model, h: Html.H<Message>) => {
                 .class('tg-shared-row min-w-0 flex-1 py-1.5 pl-3')
                 .children(
                   media.kind === 'document'
-                    ? file(model, media, false, h)
+                    ? fileOrPlayer(model, profile.chatId, line, media, h, true)
                     : listen(model, profile.chatId, line, media, h),
                 ),
               h,
