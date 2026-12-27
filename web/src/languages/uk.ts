@@ -3080,4 +3080,12 @@ export const words: Words = {
     'Мережа не каже, хто такий {name}, тож профілю немає.',
   'The network tells no more about them.':
     'Більше мережа про цю людину не розповідає.',
+
+  // stories, storyPlaces
+  'These stories are over.': 'Ці історії вже закінчилися.',
+  'Stories above the chat list': 'Історії над списком чатів',
+  'A bar with everyone who has stories. Off, a ring round someone’s picture shows they have some, and their profile has them.':
+    'Рядок з усіма, хто має історії. Якщо вимкнено, історії видно з кільця навколо фото, і вони є в профілі людини.',
+  'Your stories: {account}': 'Ваші історії: {account}',
+  'Story, {time}': 'Історія, {time}',
 }

@@ -13,11 +13,11 @@ const storyViewer = w => w.page.getByRole('dialog', { name: 'Stories' })
 const mediaViewer = w => w.page.getByRole('dialog', { name: 'Media viewer' })
 const profileOf = w => w.page.getByRole('complementary', { name: 'Profile' })
 
-/** B's stories, opened from the row above the chat list, shown. */
+/** B's stories, opened from the ring round B's picture in the chat list. */
 const openStories = async w => {
   await w.back()
   const circle = w.page.getByRole('button', { name: 'Stories of B', exact: true })
-  await eventually(DEFAULT, async () => (await circle.count()) > 0, 'B is in the stories row')
+  await eventually(DEFAULT, async () => (await circle.count()) > 0, 'B has a ring in the chat list')
   await circle.first().click()
   await eventually(
     DEFAULT,
@@ -123,7 +123,7 @@ export const stories = [
       eventually(
         a.bound(),
         async () => (await w.page.getByRole('button', { name: 'Stories of B', exact: true }).count()) > 0,
-        'B is in the stories row',
+        'B has a ring in the chat list',
       ),
   ],
   [

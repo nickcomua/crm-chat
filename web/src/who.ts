@@ -76,7 +76,7 @@ const bare = (id: string): string => id.replace(/^(?:user|chat):/, '')
 
 /** The chat here with whoever a name is of, if there is one. */
 export const chatOfWho = (
-  model: Model,
+  model: Pick<Model, 'accounts' | 'people'>,
   accountId: string,
   who: Pick<Who, 'id' | 'chatId'>,
 ) => {
@@ -133,6 +133,7 @@ export const leave = ($: Step): Step => {
     page: model.who.page,
     members: model.people.members,
     posts: model.stories.posts,
+    shown: model.stories.shown,
     viewer: model.stories.viewer,
     roster: model.roster,
     reactors: model.reactors,
@@ -155,7 +156,11 @@ export const leave = ($: Step): Step => {
     aside: Option.none(),
     accountPanel: Option.none(),
     settingsOpen: false,
-    stories: stories => ({ ...stories, viewer: Option.none() }),
+    stories: stories => ({
+      ...stories,
+      viewer: Option.none(),
+      shown: Option.none(),
+    }),
     rooms: rooms => ({ ...rooms, panel: Option.none() }),
     addressBook: book => ({ ...book, open: false }),
     who: () => ({
@@ -175,6 +180,7 @@ export type WhoSteps = {
   readonly openChatProfile: ($: Step, chatId: string) => Step
   readonly loadTab: ($: Step, profile: ProfileState) => Step
   readonly loadPosts: ($: Step, key: string, user: string) => Step
+  readonly askStories: ($: Step, accountId: string, person: Person) => Step
   readonly loadFiles: (
     $: Step,
     accountId: string,
@@ -223,6 +229,7 @@ export const closeProfile = ($: Step, steps: WhoSteps): Step => {
     stories: {
       ...stories,
       posts: place.posts,
+      shown: place.shown,
       // It waits: what was read meanwhile is no reason to go on.
       viewer: Option.map(place.viewer, viewer => ({ ...viewer, paused: true })),
     },
@@ -336,9 +343,17 @@ export const whoUpdates = (steps: WhoSteps) => {
         }),
       })
       return steps.loadFiles(
-        hasPosts($.model, accountId)
-          ? steps.loadPosts(shown, pageKey(accountId, person.user), person.user)
-          : shown,
+        steps.askStories(
+          hasPosts($.model, accountId)
+            ? steps.loadPosts(
+                shown,
+                pageKey(accountId, person.user),
+                person.user,
+              )
+            : shown,
+          accountId,
+          person,
+        ),
         accountId,
         person.photo === undefined
           ? []

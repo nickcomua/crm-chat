@@ -247,6 +247,7 @@ import { StarsState } from './starsSchema'
 import * as Shelf from './stickerShelf'
 import * as Stories from './stories'
 import * as StoriesView from './storiesView'
+import * as StoryPlaces from './storyPlaces'
 import { StoriesState, initialStories, storedSeen } from './storySchema'
 import * as Suggest from './suggest'
 import { Caret, Suggestions } from './suggestSchema'
@@ -357,6 +358,9 @@ export const Settings = Schema.Struct({
   language: Schema.optional(KeptLanguage),
   // Colours, background, text size, night by itself (look.ts).
   look: Schema.optional(Look),
+  // The bar with everyone's stories above the chat list; off unless turned
+  // on (storyPlaces.ts).
+  storyBar: Schema.optional(Schema.Boolean),
   // What a chat loads before a tap (autoLoad.ts).
   autoLoad: Schema.optional(AutoLoad),
 })
@@ -4169,9 +4173,13 @@ const MESSAGE_NOT_FOUND = english(
 const whoSteps: WhoSteps = {
   openChatProfile: ($, chatId) =>
     AsidePanels.askStatusText(
-      People.loadPersonOfChat(openProfile($, chatId), chatId),
+      StoryPlaces.askChatStories(
+        People.loadPersonOfChat(openProfile($, chatId), chatId),
+        chatId,
+      ),
       chatId,
     ),
+  askStories: StoryPlaces.askStories,
   loadTab: loadProfileTab,
   loadPosts: Stories.loadPosts,
   loadFiles,
@@ -4862,13 +4870,21 @@ export const update = AppDef.update({
     loadFiles,
   }),
   // People on the networks (people.ts).
-  ...People.peopleHandlers({ openChat: openForwardTarget, loadFiles }),
+  ...People.peopleHandlers({
+    openChat: openForwardTarget,
+    loadFiles,
+    knewPerson: ($, chatId) =>
+      Option.exists($.model.profile, open => open.chatId === chatId)
+        ? StoryPlaces.askChatStories($, chatId)
+        : $,
+  }),
   ...whoUpdates(whoSteps),
   // Profile photos, stories and posts (stories.ts).
   ...Stories.storyUpdates({
     viewGallery,
     loadFiles,
   }),
+  ...StoryPlaces.storyPlaceUpdates({ viewGallery, loadFiles, storeSettings }),
   // Putting up a story of one's own (ownStories.ts).
   ...OwnStories.ownStoryUpdates,
   // The account's own photos and a group's (ownPhotos.ts).

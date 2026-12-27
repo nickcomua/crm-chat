@@ -71,3 +71,36 @@ Where the row itself does something else (*):
 | "Also on …" and a contact's networks | opens the chat on the network named | on its header |
 | A post's signature | – | the network sends a name and no id |
 | "B is typing", the player's bar, notifications | belong to the chat | on the chat's header |
+
+## 2. Stories out of the way
+
+"I don't like stories as this crap on top of the app; I want to see stories
+just in profile of a user and around their avatar if there are any in the chat
+list."
+
+- **Settings → General → "Stories above the chat list"** is off for everyone
+  until switched on, also for those who had the bar before (`storyBar`). It is
+  there once an account's network has stories, and holds for all of them.
+- **A ring** is round the picture of whoever has stories, in the chat list, in
+  the archive and in the open chat's header: coloured until this device showed
+  the newest, then grey. The Terminal style has no picture in the header, and
+  so no ring there. A joined person's row has it for any of their chats.
+- **A press on a ringed picture** opens that person's stories and nothing
+  else; the rest of the row opens the chat, and the name in the header the
+  profile. The ring is a button of its own: Tab reaches it after its row,
+  Enter and Space press it, Up and Down go on to the next chat. While chats
+  are being chosen a press on the picture chooses, as on the rest of the row.
+- **A profile lists the stories** of whoever it is of, also of someone the
+  account has no chat with. They open at the one pressed.
+- **One's own** are in the main menu as "Your stories" while there are any,
+  above "Add a story", which was there already.
+- **What is asked of the networks**: who has stories, once for each account as
+  the app starts, as before; the rings need that. The pictures of everyone
+  with stories are asked for only with the bar on. Someone's stories are asked
+  for when their profile or their stories are opened. Nobody is told
+  either way.
+
+Not there: a ring shows what was known when the app started, or since their
+profile was opened. A story put up later shows after the next start, as it did
+in the bar. A press on a ring whose stories have ended says so, and the ring
+goes.

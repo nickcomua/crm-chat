@@ -15,7 +15,7 @@ import { Members, Person } from './peopleSchema'
 import { ReactorList } from './reactionsSchema'
 import { RoomPanel } from './roomsSchema'
 import { Roster } from './rosterSchema'
-import { PostsState, StoryViewer } from './storySchema'
+import { PostsState, ShownStories, StoryViewer } from './storySchema'
 
 /** Someone or something with a name, as the place that shows it knows it. */
 export const Who = Schema.Struct({
@@ -57,6 +57,7 @@ export const LeftPlace = Schema.Struct({
   page: Schema.Option(PersonPage),
   members: Schema.Option(Members),
   posts: Schema.Option(PostsState),
+  shown: Schema.Option(ShownStories),
   viewer: Schema.Option(StoryViewer),
   roster: Schema.Option(Roster),
   reactors: Schema.Option(ReactorList),

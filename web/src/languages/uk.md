@@ -2266,7 +2266,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 
 | English | Ukrainian |
 | --- | --- |
-| Your stories | Ваші історії |
 | Stories of {person} | Історії: {person} |
 | Nobody saw it yet | Ще ніхто не бачив |
 | Seen by {count}: {names} | Переглянули ({count}): {names} |
@@ -2287,6 +2286,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | English | Ukrainian |
 | --- | --- |
 | The network does not say who this chat is with. | Мережа не повідомляє, з ким цей чат. |
+| These stories are over. | Ці історії вже закінчилися. |
 | Reply sent | Відповідь надіслано |
 
 ## Telegram in the browser
@@ -2386,6 +2386,8 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Menu | Меню |
 | Starred messages | Повідомлення із зіркою |
 | Reminders and snoozed | Нагадування й відкладене |
+| Your stories | Ваші історії |
+| Your stories: {account} | Ваші історії: {account} |
 | Choose chats | Вибрати чати |
 | Mark all as read | Позначити все прочитаним |
 | Day mode | Денний режим |
@@ -2797,6 +2799,14 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | --- | --- |
 | Close profile | Закрити профіль |
 | Profile | Профіль |
+
+## storyPlaces
+
+| English | Ukrainian |
+| --- | --- |
+| Stories above the chat list | Історії над списком чатів |
+| A bar with everyone who has stories. Off, a ring round someone’s picture shows they have some, and their profile has them. | Рядок з усіма, хто має історії. Якщо вимкнено, історії видно з кільця навколо фото, і вони є в профілі людини. |
+| Story, {time} | Історія, {time} |
 
 ## stylePicker
 

@@ -15,6 +15,7 @@ import { profileFrame } from './profileFrame'
 import { phoneLabel } from './profileView'
 import { emojiText, richText } from './richText'
 import { postsGrid } from './storiesView'
+import { profileStories } from './storyPlaces'
 import { withLinks } from './textLinks'
 import { hasPosts } from './who'
 import { PRESS_WHOLE, whoFace } from './whoButton'
@@ -143,6 +144,7 @@ const content = (model: Model, page: PersonPage, h: Html.H<Message>) => {
             ),
             infoRow(t('Link'), person.link ?? '', h),
           ),
+    profileStories(model, h),
     person !== undefined && hasPosts(model, accountId)
       ? h.div
           .key('posts')

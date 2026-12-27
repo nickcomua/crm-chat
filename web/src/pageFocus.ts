@@ -153,8 +153,10 @@ const onKey = (page: Document, event: KeyboardEvent) => {
       onMenuArrow(event, menu)
       return
     }
-    if (activeElement?.matches('.chat-row') === true) {
-      onArrow(event, activeElement)
+    // From the ring in a row (storyPlaces.ts) too.
+    const row = activeElement?.closest('.chat-row')
+    if (row !== undefined && row !== null) {
+      onArrow(event, row)
     }
     return
   }

@@ -387,7 +387,7 @@ export const LoadPosts = Command.make(
 
 // Rules.
 
-const evolveStories = (
+export const evolveStories = (
   $: Step,
   change: (stories: Model['stories']) => Model['stories'],
 ): Step => $.evolve({ stories: change })
@@ -468,7 +468,7 @@ const filesOf = (lines: ReadonlyArray<ChatLine>) =>
  * Shows the viewer's story: noted as watched on this device (only), its
  * file loading, its time running.
  */
-const show = ($: Step, steps: StorySteps): Step => {
+export const show = ($: Step, steps: StorySteps): Step => {
   const viewer = Option.getOrUndefined($.model.stories.viewer)
   const place = viewer === undefined ? undefined : current(viewer)
   const story = viewer?.stories[viewer.index]
@@ -493,22 +493,35 @@ const show = ($: Step, steps: StorySteps): Step => {
     seen,
     viewer: Option.some({ ...viewer, timer, note: '' }),
   }))
-  return steps.loadFiles(next, place.accountId, filesOf([story.line])).run(
-    ...(viewer.paused ? [] : [StoryTimer.make({ timer, ms })]),
-    ...(story.line.mine && story.line.id !== undefined
-      ? [
-          LoadStoryViewers.make({
-            accountId: place.accountId,
-            story: story.line.id,
-          }),
-        ]
-      : []),
-    ...(marked ? [StoreSeenStories.make({ json: JSON.stringify(seen) })] : []),
-  )
+  const photo =
+    viewer.person?.photo ??
+    $.model.stories.authors.find(
+      ({ accountId, person }) =>
+        accountId === place.accountId && person.user === place.user,
+    )?.person.photo
+  return steps
+    .loadFiles(next, place.accountId, [
+      ...filesOf([story.line]),
+      ...(photo === undefined ? [] : [{ fileId: photo, mime: 'image/jpeg' }]),
+    ])
+    .run(
+      ...(viewer.paused ? [] : [StoryTimer.make({ timer, ms })]),
+      ...(story.line.mine && story.line.id !== undefined
+        ? [
+            LoadStoryViewers.make({
+              accountId: place.accountId,
+              story: story.line.id,
+            }),
+          ]
+        : []),
+      ...(marked
+        ? [StoreSeenStories.make({ json: JSON.stringify(seen) })]
+        : []),
+    )
 }
 
 /** Opens the viewer on the `at`-th author of `order`. */
-const openAt = (
+export const openAt = (
   $: Step,
   order: ReadonlyArray<StoryPlace>,
   at: number,
@@ -532,7 +545,7 @@ const openAt = (
       sending: false,
       note: '',
     }),
-  })).run(LoadStories.make(place))
+  })).run(LoadStories.make({ accountId: place.accountId, user: place.user }))
 }
 
 /** Closes the viewer; the row puts what was watched after the rest. */
@@ -580,8 +593,9 @@ export const storyUpdates = (steps: StorySteps) => ({
         authors: mergeAuthors(stories, accountId, authors),
       })),
       accountId,
+      // A ring is round the chat's own picture; only the bar shows theirs.
       authors.flatMap(author =>
-        author.person.photo === undefined
+        $.model.settings.storyBar !== true || author.person.photo === undefined
           ? []
           : [{ fileId: author.person.photo, mime: 'image/jpeg' }],
       ),
@@ -615,7 +629,17 @@ export const storyUpdates = (steps: StorySteps) => ({
       return $
     }
     if (stories.length === 0) {
-      return stepStory($, 1, steps)
+      // Over since the authors were asked for: no ring any more.
+      const over = evolveStories($, state => ({
+        ...state,
+        authors: state.authors.filter(
+          author =>
+            author.accountId !== accountId || author.person.user !== user,
+        ),
+      }))
+      return viewer?.order.length === 1
+        ? close(over).evolve({ notice: t('These stories are over.') })
+        : stepStory(over, 1, steps)
     }
     // From the first one not watched here, as Telegram's.
     const seen = $.model.stories.seen[seenKey(accountId, user)] ?? 0

@@ -43,6 +43,7 @@ import { nameBadge, personFacts, profileRooms } from './roomsView'
 import { shortcutButton } from './shareIn'
 import { SIDE_SCROLL } from './sideScroll'
 import { postsGrid } from './storiesView'
+import { profileStories } from './storyPlaces'
 import { withLinks } from './textLinks'
 import { baseChatId } from './topics'
 import { PRESS_WHOLE } from './whoButton'
@@ -571,6 +572,7 @@ export const profilePanel = (page: Model, h: Html.H<Message>) => {
                   chat.kind === 'Dialog' ? t('Message##write') : t('Open chat'),
                 ),
             ),
+      profileStories(model, h),
       info === undefined && bio === ''
         ? null
         : h.div

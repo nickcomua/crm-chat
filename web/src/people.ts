@@ -708,6 +708,8 @@ const askTop = ($: Step): Step => {
 
 /** What main.ts lends the handlers. */
 export type PeopleSteps = {
+  // Who a chat is with has come: its open profile shows their stories.
+  readonly knewPerson: (step: Step, chatId: string) => Step
   readonly openChat: (
     step: Step,
     face: StoredFace,
@@ -878,10 +880,13 @@ export const peopleHandlers = (steps: PeopleSteps) => ({
     $: Step,
     { chatId, person }: Of<'LoadedPersonOfChat'>,
   ): Step =>
-    evolvePeople($, state => ({
-      ...state,
-      ofChat: { ...state.ofChat, [chatId]: person },
-    })),
+    steps.knewPerson(
+      evolvePeople($, state => ({
+        ...state,
+        ofChat: { ...state.ofChat, [chatId]: person },
+      })),
+      chatId,
+    ),
   LoadedGroupMembers: (
     $: Step,
     { chatId, members, next, more }: Of<'LoadedGroupMembers'>,
