@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import androidx.core.app.ServiceCompat
 import java.util.concurrent.Executors
+import org.json.JSONObject
 
 /**
  * Runs what a push or a notification's button asks of the networks'
@@ -211,9 +212,25 @@ class PushWork : Service() {
               if (pushed.isNotEmpty()) {
                 Log.i(Pushes.LOG_TAG, "crm-chat:  push shown in ${System.currentTimeMillis() - started} ms")
               }
-              // The answer holds every chat to show: the account's others go,
-              // but not one just shown (the network may not count it yet).
-              Notices.show(app, TelegramPush.wake(data, network, account), network, instance, pushed)
+              // What came since the app was on screen, or last notified: a
+              // chat left unread before that is not news. What is read by now
+              // goes, but not one just shown (the network may not count it yet).
+              val since = Notified.since(app, instance)
+              val answer = TelegramPush.wake(data, network, account, since)
+              val told = try {
+                JSONObject(answer)
+              } catch (error: Exception) {
+                JSONObject()
+              }
+              val unread = told.optJSONArray("unread")
+              if (unread == null) {
+                // An error says nothing about what is read: leave what is up.
+                Notices.show(app, answer, network)
+              } else {
+                val keep = pushed + (0 until unread.length()).map { unread.optInt(it) }
+                Notices.show(app, answer, network, instance, keep, again = false)
+                Notified.until(app, instance, told.optLong("newest"))
+              }
             }
             Log.i(Pushes.LOG_TAG, "crm-chat: $network push handled in ${System.currentTimeMillis() - started} ms")
           }

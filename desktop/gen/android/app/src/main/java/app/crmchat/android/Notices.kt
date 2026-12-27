@@ -7,6 +7,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -26,6 +29,12 @@ object Notices {
   const val WORK_CHANNEL = "background"
   const val STAY_CHANNEL = "connected"
   private const val REMINDERS_CHANNEL = "reminders"
+
+  /** Marks a notification that has no words to take out. */
+  private const val IS_BARE = "app.crmchat.android.bare"
+
+  /** How long Android gets to take notifications down. */
+  private const val GONE_MS = 300L
 
   /** At most this many messages in a notification (as desktop/src/notices.rs). */
   private const val SHOWN = 5
@@ -220,6 +229,7 @@ object Notices {
       .setContentIntent(opens)
       .setAutoCancel(true)
       .setSilent(silent)
+      .addExtras(Bundle().apply { putBoolean(IS_BARE, true) })
       .build()
 
   /** Takes the words out of the notifications that are up: the app was locked. */
@@ -228,17 +238,29 @@ object Notices {
       return
     }
     val manager = context.getSystemService(NotificationManager::class.java)
-    for (active in manager.activeNotifications) {
-      val reminder = active.notification.category == NotificationCompat.CATEGORY_REMINDER
-      if (!reminder && active.notification.category != NotificationCompat.CATEGORY_MESSAGE) {
-        continue
-      }
-      try {
-        manager.notify(active.tag, active.id, bare(context, reminder, active.notification.contentIntent, true))
-      } catch (error: SecurityException) {
-        // Notifications are not allowed.
-      }
+    // Android takes about five updates of an app's notifications a second and
+    // drops the rest, which would keep their words. Taking one down is never
+    // dropped, so all go first and come back bare once they are gone.
+    val taken = manager.activeNotifications.filter {
+      val category = it.notification.category
+      (category == NotificationCompat.CATEGORY_REMINDER || category == NotificationCompat.CATEGORY_MESSAGE) &&
+        !it.notification.extras.getBoolean(IS_BARE)
     }
+    taken.forEach { manager.cancel(it.tag, it.id) }
+    if (taken.isEmpty()) {
+      return
+    }
+    Handler(Looper.getMainLooper()).postDelayed({
+      val up = manager.activeNotifications.map { it.tag to it.id }.toSet()
+      for (one in taken.filter { (it.tag to it.id) !in up }) {
+        val reminder = one.notification.category == NotificationCompat.CATEGORY_REMINDER
+        try {
+          manager.notify(one.tag, one.id, bare(context, reminder, one.notification.contentIntent, true))
+        } catch (error: SecurityException) {
+          // Notifications are not allowed.
+        }
+      }
+    }, GONE_MS)
   }
 
   /** The messages the chat's notification shows now, if it is up. */

@@ -57,8 +57,11 @@ object TelegramPush {
   // name for them): a push wakes the account. Instagram's push is first
   // shown as it says.
 
-  /** Wakes the account: every chat that should show a notification now, as [process]. */
-  @JvmStatic external fun wake(dataDir: String, network: String, account: String): String
+  /**
+   * Wakes the account and answers what came since `since` (Unix seconds, 0:
+   * nobody knows), as [unread] does.
+   */
+  @JvmStatic external fun wake(dataDir: String, network: String, account: String, since: Long): String
 
   /**
    * Waits up to `waitSeconds` for something to happen in an account of

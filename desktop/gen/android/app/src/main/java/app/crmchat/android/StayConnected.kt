@@ -183,6 +183,7 @@ class StayConnected : Service() {
       shown = now
       if (!now) {
         preferences(context).edit().putLong(SHOW_SINCE, seconds()).apply()
+        Notified.left(context)
       }
       sync(context)
     }
