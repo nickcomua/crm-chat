@@ -8,7 +8,7 @@ It is picked in Settings, Look, and kept on the device
 | Id | Shown as | What it is |
 |---|---|---|
 | `usual` | Usual | the look the app always had; the default |
-| `gallery` | Gallery | large round bubbles that join in a run, own ones in a gradient, a ring round unread chats and unseen stories, columns that touch, white or true black |
+| `gallery` | Gallery | large round bubbles that join in a run, own ones in a gradient, a gradient ring round unseen stories, columns that touch, white or true black |
 | `reference` | Reference | hairlines, 6 px corners, compact rows, Inter, times and counts in JetBrains Mono |
 | `terminal` | Terminal | a log in JetBrains Mono: no bubbles, everyone from the left edge, own lines after `>` |
 | `broadsheet` | Broadsheet | Literata on paper, rules instead of boxes, own words on a tinted slip |
@@ -29,6 +29,16 @@ It is picked in Settings, Look, and kept on the device
   A browser without `@scope` still gets all the tokens.
 - `looks/common.css` holds what every style but the usual one shares.
 - `web/src/looks.ts` lists the styles, and `stylePicker.ts` draws them.
+
+## The story ring
+
+A ring round a picture means stories, in every style, and nothing else.
+`tg-ring` on a box round the picture draws it, with `tg-ring-seen` once all
+are watched (grey). It follows the picture's shape. A style sets
+`--tg-ring-width`, `--tg-ring-gap`, `--tg-round-ring`, `--tg-ring-unseen` and
+`--tg-ring-seen`; for a gradient `--tg-ring-paint` with `--tg-ring-unseen:
+transparent` and `--tg-ring-ground`, the colour of what is behind the picture.
+`bg-tg-online` is the colour for a dot of who is online.
 
 ## To add one
 
@@ -61,7 +71,8 @@ From the weakest to the strongest:
 Inter, JetBrains Mono, Literata and Rubik, each under the SIL Open Font License
 1.1 (`web/public/font-licences.txt`), from the `@fontsource-variable` packages,
 Latin and Cyrillic only. All eight files are 252 KB in the build. The browser
-fetches them only for the style in use, 49 to 118 KB; the picker's samples
+fetches them only for the style in use, 49 to 118 KB, and JetBrains Mono also where another
+style but the usual one shows code; the picker's samples
 of other styles are set in the device's own letters for that reason.
 
 ## Rules for a new style

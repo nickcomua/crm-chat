@@ -53,7 +53,8 @@ const sample = (model: Model, id: string, chosen: boolean, h: H) =>
     .attrs({
       'data-style': id,
       'aria-hidden': 'true',
-      style: sampleStyle(model, id),
+      // Its own size of text, so that a large one still shows a chat.
+      style: `--tg-text-size: 16px; ${sampleStyle(model, id)}`,
     })
     .children(
       h.span

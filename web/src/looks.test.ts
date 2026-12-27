@@ -63,7 +63,7 @@ const tokensOf = (id: string, at: Time, over: string): Tokens => {
   return {
     ...rule(styles, ':where(:root, [data-style])'),
     ...rule(styles, `.theme-${at}`),
-    ...rule(common, "[data-style]:not([data-style='usual'])"),
+    ...rule(common, "[data-style]:where(:not([data-style='usual']))"),
     ...rule(
       common,
       `.theme-${at}.theme-${at}:where(:not([data-style='usual']))`,
@@ -184,6 +184,22 @@ test('each style is one file, and each file a style', () => {
   ).toEqual([...ids].sort())
   for (const id of ids) {
     expect(styles).toContain(`@import './looks/${id}.css';`)
+  }
+})
+
+test.each(ids)('the ring of %s and its dot are seen on the list', id => {
+  for (const at of TIMES) {
+    const tokens = tokensOf(id, at, '')
+    const panel = colour(tokens, 'var(--tg-panel)')
+    const seen = (value: string) => contrast(colour(tokens, value), panel) >= 3
+    expect(seen('var(--tg-online)')).toBe(true)
+    expect(seen('var(--tg-ring-seen)')).toBe(true)
+    // One colour, or a gradient whose lightest end may be paler than its rest.
+    const stops =
+      (tokens['--tg-ring-paint'] ?? 'none') === 'none'
+        ? ['var(--tg-ring-unseen)']
+        : ((tokens['--tg-ring-paint'] ?? '').match(/#[0-9a-f]{6}/gu) ?? [])
+    expect(stops.filter(seen).length * 2).toBeGreaterThan(stops.length)
   }
 })
 

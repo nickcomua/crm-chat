@@ -15,6 +15,7 @@
   --tg-icon-stroke: 1.5;
 
   --tg-round-avatar: 0.375rem;
+  --tg-round-ring: 0.625rem;
   --tg-round-badge: 0.25rem;
   --tg-round-tick: 0.25rem;
   --tg-round-check: 0.25rem;
@@ -65,6 +66,8 @@
   --tg-bubble-y: 0.4375rem;
   --tg-bubble-start: 0.75rem;
   --tg-bubble-end: 0.75rem;
+  --tg-ring-width: 2px;
+  --tg-ring-gap: 2px;
   --tg-line-gap: 0.3125rem;
   --tg-run-gap: 0.75rem;
 
@@ -100,6 +103,7 @@
   --tg-pill-text: #66666b;
   --tg-state: #5c5c61;
   --tg-ground: #fafafa;
+  --tg-ring-seen: #87878d;
 }
 
 .theme-night[data-style='reference'] {
@@ -131,6 +135,7 @@
   --tg-pill-text: #a0a0a6;
   --tg-state: #333338;
   --tg-ground: #050506;
+  --tg-ring-seen: #74747b;
 }
 
 @scope ([data-style='reference']) to ([data-style]) {

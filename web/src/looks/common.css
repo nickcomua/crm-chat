@@ -14,6 +14,7 @@
   --tg-name-7: #17727a;
   --tg-name-8: #a04c0e;
   --tg-danger: #b3261e;
+  --tg-online: #1c8a43;
   --tg-danger-text: #ffffff;
 }
 
@@ -27,15 +28,21 @@
   --tg-name-7: #7fd6d8;
   --tg-name-8: #fbb585;
   --tg-danger: #ff9b92;
+  --tg-online: #4fd27c;
   --tg-danger-text: #1d0a08;
 }
 
-[data-style]:not([data-style='usual']) {
+[data-style]:where(:not([data-style='usual'])) {
   --tg-tint-person: #3b6ea8;
   --tg-tint-group: #2f7a52;
   --tg-tint-channel: #a3591c;
   --tg-tint-saved: #2a74ad;
   --tg-tail: none;
+  /* Seen is grey, and still seen: the lines of some styles are too pale. */
+  --tg-ring-seen: var(--tg-muted);
+  /* Code is in letters of one width also where the device has none; they are
+     fetched when some code is shown. */
+  --font-mono: 'Style JetBrains Mono', ui-monospace, monospace;
   --tg-selected-meta: var(--tg-muted);
   --tg-selected-badge: var(--tg-primary);
   --tg-selected-badge-text: var(--tg-primary-text);

@@ -10,6 +10,7 @@
   --tg-icon-stroke: 2.4;
 
   --tg-round-avatar: 0.625rem;
+  --tg-round-ring: 0.875rem;
   --tg-round-badge: 0.375rem;
   --tg-round-tick: 0.25rem;
   --tg-round-check: 0.25rem;
@@ -47,6 +48,9 @@
   --tg-bubble-y: 0.4375rem;
   --tg-bubble-start: 0.75rem;
   --tg-bubble-end: 0.75rem;
+  --tg-ring-width: 3px;
+  --tg-ring-gap: 2px;
+  --tg-ring-unseen: var(--tg-ring-loud);
   --tg-line-gap: 0.5rem;
   --tg-run-gap: 1rem;
 
@@ -55,6 +59,7 @@
 
 .theme-day[data-style='blocks'] {
   --tg-line: #15131c;
+  --tg-ring-loud: #e8318f;
   --tg-drop: #15131c;
   --tg-text: #15131c;
   --tg-muted: #575263;
@@ -88,6 +93,7 @@
 
 .theme-night[data-style='blocks'] {
   --tg-line: #f1e9d8;
+  --tg-ring-loud: #ff9ed3;
   --tg-drop: #6a5cff;
   --tg-text: #f7f1e4;
   --tg-muted: #b9b1c4;

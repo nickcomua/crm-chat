@@ -30,6 +30,7 @@
 @theme inline {
   /* Who and what: people's pictures, counts, ticks. */
   --radius-tg-avatar: var(--tg-round-avatar);
+  --radius-tg-ring: var(--tg-round-ring);
   --radius-tg-badge: var(--tg-round-badge);
   --radius-tg-tick: var(--tg-round-tick);
   --radius-tg-check: var(--tg-round-check);
@@ -103,6 +104,7 @@
   --color-tg-state-text: var(--tg-state-text);
   --color-tg-faint: var(--tg-faint);
   --color-tg-danger: var(--tg-danger);
+  --color-tg-online: var(--tg-online);
   --color-tg-danger-text: var(--tg-danger-text);
   --color-tg-tint-person: var(--tg-tint-person);
   --color-tg-tint-group: var(--tg-tint-group);
@@ -134,6 +136,25 @@
 }
 
 /*
+ * Someone with stories: a box round their picture, which it holds inside the
+ * gap; `tg-ring-seen` too once all are watched. A chosen or hovered row sets
+ * `--tg-ring-ground` to its own colour.
+ */
+@utility tg-ring {
+  border: var(--tg-ring-width) solid var(--tg-ring-line, var(--tg-ring-unseen));
+  border-radius: var(--tg-round-ring);
+  padding: var(--tg-ring-gap);
+  background:
+    linear-gradient(var(--tg-ring-ground), var(--tg-ring-ground)) padding-box,
+    var(--tg-ring-paint) border-box;
+}
+
+@utility tg-ring-seen {
+  --tg-ring-line: var(--tg-ring-seen);
+  --tg-ring-paint: none;
+}
+
+/*
  * The usual style. The element with the theme's class has `data-style` too
  * (`usual`, or one of src/looks/), so a small preview of one style inside
  * another starts from here and not from what is around it.
@@ -155,6 +176,7 @@
   --tg-icon-stroke: 1.8;
 
   --tg-round-avatar: calc(infinity * 1px);
+  --tg-round-ring: calc(infinity * 1px);
   --tg-round-badge: calc(infinity * 1px);
   --tg-round-tick: calc(infinity * 1px);
   --tg-round-check: 0.3rem;
@@ -215,6 +237,17 @@
   --tg-column: 45.5rem;
   --tg-bar-width: var(--tg-column);
 
+  /* The ring round a picture, which means stories and nothing else: its
+     line, the gap inside it, and its colours. A style whose ring is a
+     gradient makes `unseen` transparent, puts the gradient in `paint`, and
+     what the picture is on in `ground`, which fills the gap over it. */
+  --tg-ring-width: 2.5px;
+  --tg-ring-gap: 2px;
+  --tg-ring-unseen: var(--tg-primary);
+  --tg-ring-seen: var(--tg-border);
+  --tg-ring-paint: none;
+  --tg-ring-ground: transparent;
+
   /* A bubble's tail (`none` takes it off), and what own bubbles are painted
      with over their colour. */
   --tg-tail: block;
@@ -227,6 +260,7 @@
   --tg-state-text: #ffffff;
   --tg-faint: #9a9aa8;
   --tg-danger: #e53935;
+  --tg-online: #2fa84f;
   --tg-danger-text: #ffffff;
   --tg-badge-text: #ffffff;
   /* In the chosen row, and on a chosen reaction in an own bubble. */

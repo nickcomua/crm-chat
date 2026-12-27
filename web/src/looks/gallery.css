@@ -1,7 +1,7 @@
 /*
  * Gallery: made for pictures and short lines. Round bubbles that close up
- * into one shape while a person goes on, own ones in a gradient, rings round
- * who has something new, and no boxes: the columns touch.
+ * into one shape while a person goes on, own ones in a gradient, a bright
+ * ring round who has a new story, and no boxes: the columns touch.
  */
 [data-style='gallery'] {
   --tg-action-case: none;
@@ -48,7 +48,11 @@
   --tg-line-gap: 0.125rem;
   --tg-run-gap: 0.875rem;
 
-  --tg-ring: linear-gradient(45deg, #ff9d3c, #ee3f72 45%, #9a3df0);
+  --tg-ring-width: 2px;
+  --tg-ring-gap: 3px;
+  --tg-ring-unseen: transparent;
+  --tg-ring-ground: var(--tg-panel);
+  --tg-ring-paint: linear-gradient(45deg, #ff9d3c, #ee3f72 45%, #9a3df0);
   --tg-bubble-out-paint: linear-gradient(120deg, #7f3ff2, #3f5be6);
 }
 
@@ -136,42 +140,6 @@
   .chat-row-unread .chat-row-meta {
     font-weight: 700;
     color: var(--tg-text);
-  }
-
-  /* The ring: a story not watched, a chat not read. */
-  .chat-row-unread .tg-avatar,
-  .tg-story-author[data-seen='false'] > span:first-child {
-    border: 2px solid transparent;
-    background-image:
-      linear-gradient(var(--tg-ring-fill), var(--tg-ring-fill)), var(--tg-ring);
-    background-origin: border-box;
-    background-clip: padding-box, border-box;
-    box-shadow: inset 0 0 0 2px var(--tg-panel);
-  }
-
-  .tg-story-author {
-    --tg-ring-fill: var(--tg-panel);
-  }
-
-  .bg-tg-tint-person {
-    --tg-ring-fill: var(--tg-tint-person);
-  }
-
-  .bg-tg-tint-group {
-    --tg-ring-fill: var(--tg-tint-group);
-  }
-
-  .bg-tg-tint-channel {
-    --tg-ring-fill: var(--tg-tint-channel);
-  }
-
-  .bg-tg-tint-saved {
-    --tg-ring-fill: var(--tg-tint-saved);
-  }
-
-  .chat-row-unread .tg-avatar img {
-    border: 2px solid var(--tg-panel);
-    border-radius: inherit;
   }
 
   /* One's own words and the other's close up while they go on. */

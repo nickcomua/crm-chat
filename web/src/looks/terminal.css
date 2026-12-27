@@ -13,6 +13,7 @@
   --tg-icon-stroke: 1.6;
 
   --tg-round-avatar: 0;
+  --tg-round-ring: 0;
   --tg-round-badge: 0;
   --tg-round-tick: 0;
   --tg-round-check: 0;
@@ -64,6 +65,8 @@
   --tg-bubble-y: 0.0625rem;
   --tg-bubble-start: 1.5em;
   --tg-bubble-end: 0.25rem;
+  --tg-ring-width: 2px;
+  --tg-ring-gap: 2px;
   --tg-line-gap: 0px;
   --tg-run-gap: 0.625rem;
 
@@ -101,6 +104,7 @@
   --tg-pill-text: #55665a;
   --tg-state: #3d5044;
   --tg-ground: #f7f8f1;
+  --tg-ring-seen: #7a8b7d;
 }
 
 .theme-night[data-style='terminal'] {
@@ -134,6 +138,7 @@
   --tg-pill-text: #82b091;
   --tg-state: #1c3525;
   --tg-ground: #060d08;
+  --tg-ring-seen: #5f8a6e;
 }
 
 @scope ([data-style='terminal']) to ([data-style]) {

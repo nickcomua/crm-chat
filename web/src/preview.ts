@@ -763,7 +763,7 @@ const previewModel = (screen: string): Model => {
     })
   }
   // `?screen=topics`, `topic` and `comments` (topicsPreview.ts); `talk`,
-  // `settings`, `message-menu` and `dialog` (stylesPreview.ts).
+  // `stories`, `settings`, `message-menu` and `dialog` (stylesPreview.ts).
   return (
     topicsPreview(screen, shell(base)) ??
     stylesPreview(screen, shell(base)) ??
