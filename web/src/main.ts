@@ -250,6 +250,7 @@ import * as StoriesView from './storiesView'
 import { StoriesState, initialStories, storedSeen } from './storySchema'
 import * as Suggest from './suggest'
 import { Caret, Suggestions } from './suggestSchema'
+import { Took, heardDraft, takeDraft, tookNothing } from './takenDraft'
 import {
   Account,
   MessageActions,
@@ -433,6 +434,10 @@ export const Model = Schema.Struct({
   // even when the page's draft looks unchanged (typed and sent before the
   // page drew the typing, it went from '' to '' again).
   draftTaken: Schema.Number,
+  // What the last of them took, and the field's text as it reported it while
+  // that still had it (takenDraft.ts).
+  draftTook: Took,
+  draftAhead: Schema.Option(Schema.String),
   // The number of the last text heard from the composer's field: with an
   // older one the field knows that `draft` lacks what was typed since.
   draftHeard: Schema.Number,
@@ -1787,8 +1792,7 @@ export const sendDraft = (
   if (Option.isSome(editing)) {
     const { messageId } = editing.value
     const next = $.evolve({
-      draft: draftFor(model, chatId),
-      draftTaken: taken => taken + 1,
+      ...takeDraft(model, draftFor(model, chatId)),
       editing: Option.none(),
       error: '',
       faces: faces =>
@@ -1845,8 +1849,7 @@ export const sendDraft = (
     (model.faces.find(face => face.id === chatId)?.draft ?? '') !== ''
   return WritingRules.wrote($, chatId)
     .evolve({
-      draft: '',
-      draftTaken: taken => taken + 1,
+      ...takeDraft(model),
       composerTool: 'Closed',
       reply: Option.none(),
       linkCard: () => initialLinkCard,
@@ -5112,16 +5115,19 @@ export const update = AppDef.update({
           }
         : {}),
     }),
-  UpdatedDraft: ($, { value, nonce, caret }) =>
-    Bots.typedCommand(
+  UpdatedDraft: ($, { value, nonce, taken, caret }) => {
+    const heard = heardDraft($.model, value, taken)
+    return Bots.typedCommand(
       Suggest.suggest(
         $.evolve({
-          draft: value,
-          draftHeard: heard => nonce ?? heard,
-          caret: Option.fromUndefinedOr(caret),
+          ...heard.changes,
+          draftHeard: before => nonce ?? before,
+          // A caret in the text with what was sent is none in this one.
+          caret: Option.fromUndefinedOr(heard.cut ? undefined : caret),
         }),
       ),
-    ),
+    )
+  },
   ClickedPhoneLogin: $ => startLogin($, false),
   ClickedQrLogin: $ =>
     startLogin(
@@ -5532,7 +5538,11 @@ export const update = AppDef.update({
   ClickedSend: $ => sendDraft($),
   // Enter in the composer: its text as it is then, which the field
   // reports with it so a keystroke just before is never lost.
-  SubmittedDraft: ($, { value }) => sendDraft($.evolve({ draft: value })),
+  SubmittedDraft: ($, { value, taken }) => {
+    const heard = heardDraft($.model, value, taken)
+    const next = $.evolve(heard.changes)
+    return heard.sends ? sendDraft(next) : next
+  },
   PausedTyping: $ => storeDraft($),
   CompletedSaveDraft: $ => $,
   // The sent message joins the thread's end and becomes the chat's preview.
@@ -8077,6 +8087,8 @@ export const initialModel: Model = {
   query: '',
   draft: '',
   draftTaken: 0,
+  draftTook: tookNothing,
+  draftAhead: Option.none(),
   draftHeard: 0,
   composerFocus: 0,
   maybeOpenChatId: Option.none(),

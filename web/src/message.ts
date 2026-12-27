@@ -238,10 +238,15 @@ export const Message = UiSchema.TaggedEnum({
   UpdatedDraft: {
     value: Schema.String,
     nonce: Schema.optional(Schema.Number),
+    // How many times its text had been taken by then (takenDraft.ts).
+    taken: Schema.optional(Schema.Number),
     caret: Schema.optional(Caret),
   },
   // Enter in the composer, with its text as it is then.
-  SubmittedDraft: { value: Schema.String },
+  SubmittedDraft: {
+    value: Schema.String,
+    taken: Schema.optional(Schema.Number),
+  },
   ClickedPhoneLogin: {},
   ClickedQrLogin: {},
   SubmittedAnswer: {},

@@ -35,6 +35,7 @@ import { OpenPersonChat } from './people'
 import { sendContact } from './placesCalls'
 import { openLocationPicker } from './placesView'
 import { emojiText } from './richText'
+import { takeDraft } from './takenDraft'
 import {
   accountCall,
   chatProfile,
@@ -235,8 +236,7 @@ export const runDraft = (
   commandIn($.model.extras.menus[chatId], text) === undefined
     ? undefined
     : $.evolve({
-        draft: '',
-        draftTaken: taken => taken + 1,
+        ...takeDraft($.model),
         error: '',
         jump: Option.none(),
       }).run(
@@ -299,8 +299,7 @@ const isGroup = (model: Model, chatId: string): boolean =>
 
 const writeDraft = ($: Step, draft: string): Step =>
   $.evolve({
-    draft,
-    draftTaken: taken => taken + 1,
+    ...takeDraft($.model, draft),
     composerFocus: focus => focus + 1,
   })
 
@@ -456,8 +455,7 @@ export const botUpdates = (steps: BotSteps) => ({
     evolveExtras($, state => ({ ...state, phoneFor: Option.none() })),
   ClickedCommands: ($: Step): Step =>
     $.evolve({
-      draft: $.model.draft.startsWith('/') ? '' : '/',
-      draftTaken: taken => taken + 1,
+      ...takeDraft($.model, $.model.draft.startsWith('/') ? '' : '/'),
       composerFocus: focus => focus + 1,
     }),
   ClickedCommand: ($: Step, { command }: Of<'ClickedCommand'>): Step =>
@@ -476,7 +474,7 @@ export const botUpdates = (steps: BotSteps) => ({
             )
           : (runDraft($, chatId, command) ??
               steps.send(
-                $.evolve({ draft: '', draftTaken: taken => taken + 1 }),
+                $.evolve(takeDraft($.model)),
                 chatId,
                 command,
                 undefined,
