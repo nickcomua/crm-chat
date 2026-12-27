@@ -20,6 +20,7 @@ import { PlayLottie, isLottie } from './lottie'
 import type { Model } from './main'
 import { Message } from './message'
 import { type Network, can, networkName } from './networks'
+import { silentLoop } from './onScreenVideo'
 import { tabClass } from './overlays'
 /**
  * The composer's stickers, of every network in one panel (across.ts): the
@@ -40,7 +41,6 @@ import {
   stickerPack,
   stickerPacks,
 } from './telegram'
-import { looping, silent } from './webKitGtk'
 import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
@@ -501,13 +501,7 @@ const picture = (
       )
   }
   return drawn.mime === 'video/webm'
-    ? h.video
-        // By its file, never another in the same element (mediaView.ts).
-        .key(`video:${url}`)
-        .class('block size-full object-contain')
-        .attrs({ src: url, autoplay: '', ...looping(), playsinline: '' })
-        .prop('muted', silent().muted)
-        .prop('volume', silent().volume)
+    ? silentLoop(`video:${url}`, url, h).class('block size-full object-contain')
     : h.img
         .class('block size-full object-contain')
         .attrs({ src: url, alt: drawn.label, draggable: 'false' })

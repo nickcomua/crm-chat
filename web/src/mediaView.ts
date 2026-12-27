@@ -33,6 +33,7 @@ import { type Model, customEmojiShown } from './main'
 import { Message } from './message'
 import { rowOf } from './messageRows'
 import { accountOfChat, ofAccount } from './networks'
+import { silentLoop } from './onScreenVideo'
 import { isPicked, withOutgoing } from './outgoing'
 import {
   doesNotSound,
@@ -444,15 +445,17 @@ const stillImage = (
 // app's page (mediaOpening.ts); an element that goes is let go of safely
 // (videoTeardown.ts).
 
-/** A looping, muted video: GIFs and video stickers. */
-export const loopVideo = (src: string, fit: Fit, h: Html.H<Message>) =>
-  h.video
-    .key(`video:${src}`)
+/** A looping, muted video: GIFs and video stickers. `still` shows until it
+ *  plays. */
+export const loopVideo = (
+  src: string,
+  fit: Fit,
+  h: Html.H<Message>,
+  still?: string,
+) =>
+  silentLoop(`video:${src}`, src, h)
     .class(FILL[fit])
-    .attrs({ src, autoplay: '', ...looping(), playsinline: '' })
-    // The property, not the attribute, is what lets autoplay start.
-    .prop('muted', silent().muted)
-    .prop('volume', silent().volume)
+    .attrs(still === undefined ? {} : { poster: still })
 
 /** A video's first frame, paused and silent: a video with no still yet
  *  (one still uploading, its file the page's own) shows this instead. */
@@ -503,7 +506,7 @@ const visual = (
     media.kind === 'animation' &&
     full !== undefined &&
     media.mime !== 'image/gif'
-      ? loopVideo(full, 'cover', h)
+      ? loopVideo(full, 'cover', h, loaded(model, media.thumbFileId))
       : media.kind === 'animation' && full !== undefined
         ? stillImage(full, false, media.caption || 'GIF', 'cover', h)
         : media.kind === 'video' && image === undefined && full !== undefined
@@ -843,7 +846,7 @@ const sticker = (model: Model, media: Media, h: Html.H<Message>) => {
           .on('click', Message.ClickedOpenPack({ setId: media.setId }))
   ).children(
     media.mime === 'video/webm' && full !== undefined
-      ? loopVideo(full, 'contain', h)
+      ? loopVideo(full, 'contain', h, loaded(model, media.thumbFileId))
       : stillImage(image, blurred, media.name || t('Sticker'), 'contain', h),
     animatedSticker(model, media, h),
   )
