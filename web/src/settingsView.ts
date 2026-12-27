@@ -55,6 +55,7 @@ import {
   panelNote,
 } from './panelParts'
 import { quickReactionSetting } from './reactions'
+import { folderAccounts, replyAccounts } from './rooms'
 import {
   SHAPE,
   TYPE,
@@ -471,6 +472,22 @@ const accountSettings = (model: Model): ReadonlyArray<Found> =>
       ...(ownStatusOn(model, account)
         ? [found(t('Status'), Message.OpenedOwnStatus({ accountId }))]
         : []),
+      ...(folderAccounts(model).includes(account)
+        ? [
+            found(
+              t('Folders'),
+              Message.OpenedRoom({ view: 'folders', chatId: '', accountId }),
+            ),
+          ]
+        : []),
+      ...(replyAccounts(model).includes(account)
+        ? [
+            found(
+              t('Quick replies'),
+              Message.OpenedRoom({ view: 'replies', chatId: '', accountId }),
+            ),
+          ]
+        : []),
       found(t('Log out'), own),
     ]
   })
@@ -541,6 +558,7 @@ const list = (model: Model, h: H) =>
                 value: valueOf(model, tab),
                 message: Message.ClickedSettingsTab({ tab }),
                 opens: tab,
+                loose: true,
                 current:
                   Option.isNone(model.accountPanel) &&
                   (model.settingsTab === tab ||

@@ -673,3 +673,10 @@ export const blockedIcon = <Message>(h: Html.H<Message>) =>
 
 export const logOutIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(h, 'M13.5 4.5h-8v15h8M10 12h10.5M16.5 8l4 4-4 4')
+
+/** Where one is named: an @. */
+export const mentionIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M15.8 12a3.8 3.8 0 1 1-7.6 0 3.8 3.8 0 0 1 7.6 0zM15.8 8.2v5a2.6 2.6 0 0 0 5.2 0V12a9 9 0 1 0-3.6 7.2',
+  )

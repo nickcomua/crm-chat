@@ -25,7 +25,18 @@ import {
   topicWays,
 } from './forumView'
 import type { Chat } from './generated/core'
-import { backIcon, closeIcon } from './icons'
+import {
+  backIcon,
+  channelIcon,
+  closeIcon,
+  editIcon,
+  linkIcon,
+  shieldIcon,
+  timerIcon,
+  trashIcon,
+  userPlusIcon,
+  usersIcon,
+} from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { type Feature, accountOfChat, canInChat } from './networks'
@@ -64,6 +75,7 @@ import type {
   RoomPanel,
   RoomView,
 } from './roomsSchema'
+import { actionRow, navRow } from './settingsParts'
 import { opensTopics } from './topics'
 import { english, t, tCount, told, toldDeed } from './words'
 
@@ -1362,7 +1374,21 @@ export const roomDialog = (model: Model, h: H) => {
 
 // The ways there.
 
-/** A profile's rows: what the account may look at and change there. */
+const roomIcons: Partial<Record<RoomView, (h: H) => View.Input<Message>>> = {
+  members: usersIcon,
+  edit: editIcon,
+  permissions: shieldIcon,
+  links: linkIcon,
+  asks: userPlusIcon,
+  log: timerIcon,
+  common: usersIcon,
+  similar: channelIcon,
+  clear: trashIcon,
+  dropForum: trashIcon,
+}
+
+/** A profile's rows: what the account may look at and change there, and
+ *  what of it is lost for good. */
 export const profileRooms = (model: Model, chat: Chat, h: H) => {
   const chatId = chat.id
   const offers = (feature: Feature) => canInChat(model, chatId, feature)
@@ -1435,24 +1461,20 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
     ],
     ['dropForum', t(viewTitle.dropForum), run?.delete === true],
   ]
-  const shown = rows.filter(([, , wanted]) => wanted)
-  return shown.length === 0
-    ? null
-    : h.div
-        .key('rooms')
-        .class('tg-profile-rooms flex flex-col border-t border-tg-border py-1')
-        .children(
-          ...shown.map(([view, label]) =>
-            h.button
-              .key(view)
-              .class(
-                `cursor-pointer border-0 bg-transparent px-4 py-2 text-left text-[15px] hover:bg-tg-hover ${view === 'clear' || view === 'dropForum' ? 'text-tg-danger' : 'text-tg-text'}`,
-              )
-              .attrs({ type: 'button' })
-              .on('click', Message.OpenedRoom({ view, chatId }))
-              .children(label),
-          ),
-        )
+  const shown = (losing: boolean) =>
+    rows
+      .filter(
+        ([view, , wanted]) =>
+          wanted && losing === (view === 'clear' || view === 'dropForum'),
+      )
+      .map(([view, label]) => {
+        const icon = roomIcons[view]?.(h)
+        const message = Message.OpenedRoom({ view, chatId })
+        return losing
+          ? actionRow({ icon, label, message, danger: true }, h)
+          : navRow({ icon, title: label, message }, h)
+      })
+  return { rows: shown(false), losses: shown(true) }
 }
 
 /** "Monday: all day", as the core writes it. */

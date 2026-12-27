@@ -67,6 +67,7 @@ const MOVED = [
   'loginView',
   'look',
   'lookPage',
+  'mainMenu',
   'mediaEditor',
   'mediaEditorView',
   'mediaView',

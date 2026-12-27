@@ -23,6 +23,7 @@ import {
   peopleAccounts,
   relationLabel,
 } from './people'
+import { headButton } from './profileParts'
 import { emojiText } from './richText'
 import { t } from './words'
 
@@ -229,7 +230,15 @@ export const askingList = (model: Model, h: Html.H<Message>) =>
 export const askingCount = (model: Model): number =>
   model.people.asking.filter(entry => entry.person.relation === 'asks').length
 
-/** A private chat's person in its profile: what the account is, buttons. */
+/** What the account is to a private chat's person: friends, asked, … */
+export const profileRelation = (model: Model, chatId: string): string => {
+  const person = model.people.ofChat[chatId]
+  return person === undefined || (person.actions ?? []).length === 0
+    ? ''
+    : t(relationLabel[person.relation])
+}
+
+/** The buttons under a person's name in their profile. */
 export const profilePerson = (
   model: Model,
   chatId: string,
@@ -242,25 +251,16 @@ export const profilePerson = (
   }
   return h.div
     .key('person')
-    .class(
-      'tg-profile-person flex flex-col gap-2 border-t border-tg-border px-4 py-3',
-    )
+    .class('tg-profile-person flex flex-wrap justify-center gap-2 pt-3')
     .children(
-      relationLabel[person.relation] === ''
-        ? null
-        : h.div
-            .class('text-[14px] text-tg-muted')
-            .children(t(relationLabel[person.relation])),
-      h.div.class('flex flex-wrap gap-2').children(
-        ...(person.actions ?? []).map(action =>
-          h.button
-            .key(action)
-            .class(smallButton)
-            .attrs({ type: 'button' })
-            .disabled(isBusy(model, accountId, person.user))
-            .on('click', pressed(accountId, person, action))
-            .children(t(actionLabel[action])),
-        ),
+      ...(person.actions ?? []).map(action =>
+        h.button
+          .key(action)
+          .class(headButton)
+          .attrs({ type: 'button' })
+          .disabled(isBusy(model, accountId, person.user))
+          .on('click', pressed(accountId, person, action))
+          .children(t(actionLabel[action])),
       ),
     )
 }

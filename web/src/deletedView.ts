@@ -12,6 +12,7 @@ import type { Html } from 'effect/ui/html'
 import { type ChatLine, dayLabel } from './chatFace'
 import type { Model } from './main'
 import { stillOf } from './mediaView'
+import { menuIcon } from './menuParts'
 import { Message } from './message'
 import { previewText } from './overlays'
 import { emojiText } from './richText'
@@ -223,7 +224,7 @@ export const deletedMenuItem = (
     .class(menuItemClass)
     .on('click', Message.ClickedDeletedMessages({ chatId }))
     .children(
-      h.span.class('flex shrink-0 text-tg-muted').children(
+      menuIcon(
         h.svg
           .class('size-5')
           .attrs({
@@ -241,6 +242,7 @@ export const deletedMenuItem = (
               'M3.5 12a8.5 8.5 0 1 0 2.5-6M3.5 4v4h4M9.5 9.5l5 5M14.5 9.5l-5 5',
             ),
           ),
+        h,
       ),
       h.span.children(t('Deleted messages')),
     )

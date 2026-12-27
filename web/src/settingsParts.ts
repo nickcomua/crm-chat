@@ -29,7 +29,7 @@ export const SHAPE = {
   group:
     'm-0 list-none divide-y divide-tg-border overflow-hidden rounded-tg-card bg-tg-panel p-0',
   /** A tap target of 44 px or more. */
-  row: 'flex min-h-12 w-full items-center gap-3 border-0 bg-transparent px-4 py-2 text-left text-tg-text',
+  row: 'flex min-h-12 w-full items-center gap-3 border-0 bg-transparent px-4 py-2 text-left',
   round:
     'flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
 } as const
@@ -55,6 +55,14 @@ const chevron = (h: H) =>
     .class('flex shrink-0 text-tg-muted')
     .attr('aria-hidden', 'true')
     .children(nextIcon(h, 'size-4'))
+
+const rowIcon = (icon: View.Input<Message>, h: H) =>
+  icon === undefined
+    ? null
+    : h.span
+        .class('flex size-6 shrink-0 items-center justify-center text-tg-muted')
+        .attr('aria-hidden', 'true')
+        .children(icon)
 
 /** A page: its groups under each other. */
 export const settingsPage = (key: string, children: Views, h: H) =>
@@ -127,6 +135,8 @@ export const navRow = (
     readonly value?: string
     /** The page it leads to is the one beside the list. */
     readonly current?: boolean
+    /** On its own, not in a group's card. */
+    readonly loose?: boolean
     readonly name?: string
     readonly disabled?: boolean
   },
@@ -135,7 +145,7 @@ export const navRow = (
   h.button
     .key(row.opens ?? row.title)
     .class(
-      `${SHAPE.row} ${pressed} ${off} ${row.current === true ? 'md:bg-tg-hover' : ''}`,
+      `${SHAPE.row} ${pressed} ${off} ${row.loose === true ? 'rounded-tg-row' : ''} ${row.current === true ? 'md:bg-tg-hover' : ''}`,
     )
     .attrs({
       type: 'button',
@@ -146,14 +156,7 @@ export const navRow = (
     .disabled(row.disabled ?? false)
     .on('click', row.message)
     .children(
-      row.icon === undefined
-        ? null
-        : h.span
-            .class(
-              'flex size-6 shrink-0 items-center justify-center text-tg-muted',
-            )
-            .attr('aria-hidden', 'true')
-            .children(row.icon),
+      rowIcon(row.icon, h),
       h.span
         .class(`min-w-0 flex-1 break-words ${TYPE.row}`)
         .children(row.title),
@@ -172,6 +175,9 @@ export const pickRow = (
     readonly value: string
     readonly options: ReadonlyArray<readonly [value: string, name: string]>
     readonly disabled?: boolean
+    readonly icon?: View.Input<Message>
+    // One short line under the name.
+    readonly hint?: string
   },
   chosen: (value: string) => Message,
   h: H,
@@ -182,9 +188,15 @@ export const pickRow = (
       `${SHAPE.row} relative ${row.disabled === true ? 'opacity-50' : 'cursor-pointer focus-within:bg-tg-hover hover:bg-tg-hover'}`,
     )
     .children(
+      rowIcon(row.icon, h),
       h.span
         .class(`min-w-0 flex-1 break-words ${TYPE.row}`)
-        .children(row.label),
+        .children(
+          row.label,
+          row.hint === undefined
+            ? null
+            : h.span.class(`block ${TYPE.hint}`).children(row.hint),
+        ),
       h.span
         .class(`max-w-[55%] shrink-0 truncate ${TYPE.value}`)
         .attr('aria-hidden', 'true')
@@ -197,7 +209,10 @@ export const pickRow = (
         .class(
           'absolute inset-0 size-full cursor-pointer appearance-none border-0 bg-tg-panel text-[16px] text-tg-text opacity-0',
         )
-        .attrs({ 'aria-label': row.label })
+        .attrs({
+          'aria-label': row.label,
+          ...(row.hint === undefined ? {} : { 'aria-description': row.hint }),
+        })
         .disabled(row.disabled ?? false)
         .on('change', ({ value }) => chosen(value))
         .children(

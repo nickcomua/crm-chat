@@ -11,7 +11,7 @@ import { Command, type Component, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { ChatKey, type ChatKeyPanel } from './chatKeySchema'
-import { closeIcon } from './icons'
+import { closeIcon, lockIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { canInChat } from './networks'
@@ -23,6 +23,7 @@ import {
   panelNote,
 } from './panelParts'
 import { faceOf } from './people'
+import { navRow } from './settingsParts'
 import { accountCall, desktopFailure } from './telegram'
 import { t } from './words'
 
@@ -350,15 +351,12 @@ export const chatKeyDialog = (model: Model, h: H): View.Input<Message> => {
 /** The profile's way in, in a private chat of a network that has keys. */
 export const chatKeyButton = (model: Model, chatId: string, h: H) =>
   canInChat(model, chatId, 'chatKeys')
-    ? h.div
-        .key('encryption')
-        .class('border-t border-tg-border px-2 py-2')
-        .children(
-          panelButton(
-            t('Encryption'),
-            Message.ClickedChatKey({ chatId }),
-            false,
-            h,
-          ),
-        )
+    ? navRow(
+        {
+          icon: lockIcon(h),
+          title: t('Encryption'),
+          message: Message.ClickedChatKey({ chatId }),
+        },
+        h,
+      )
     : null

@@ -15,6 +15,7 @@ import * as Stream from 'effect/Stream'
 import { Command, type Component, Subscription, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { paintIcon } from './icons'
 import {
   ChatTheme,
   type Look,
@@ -24,7 +25,7 @@ import {
 import type { Model, Settings } from './main'
 import { Message } from './message'
 import { accountOfChat, can, canInChat } from './networks'
-import { panelHint, panelSelect } from './panelParts'
+import { pickRow } from './settingsParts'
 import { accountCall, desktopFailure } from './telegram'
 import { english, t } from './words'
 
@@ -480,22 +481,18 @@ export const chatThemeRow = (
     themes.length === 0 ||
     !can(account.network, 'chatThemes', model.reportedFeatures)
     ? null
-    : h.div
-        .key('chat-theme')
-        .class('flex flex-col gap-1 border-t border-tg-border px-4 py-3')
-        .children(
-          panelSelect(
-            {
-              label: t('Chat theme'),
-              value: model.chatLooks.ofChat[chatId] ?? '',
-              options: [
-                ['', t('Usual##chat theme')],
-                ...themes.map(({ id, name }) => [id, name] as const),
-              ],
-            },
-            theme => Message.ChoseChatTheme({ chatId, theme }),
-            h,
-          ),
-          panelHint(t('Both of you see it.'), h),
-        )
+    : pickRow(
+        {
+          icon: paintIcon(h),
+          label: t('Chat theme'),
+          hint: t('Both of you see it.'),
+          value: model.chatLooks.ofChat[chatId] ?? '',
+          options: [
+            ['', t('Usual##chat theme')],
+            ...themes.map(({ id, name }) => [id, name] as const),
+          ],
+        },
+        theme => Message.ChoseChatTheme({ chatId, theme }),
+        h,
+      )
 }

@@ -76,6 +76,9 @@ export const accountsTab = async w => {
 /** Settings, on A's account's own page; the first of `network`, if named. */
 export const accountPage = async (w, network) => accountSettings(await accountsTab(w), network)
 
+/** The person's ghost mode, in the open chat's profile. */
+const profileGhost = w => w.page.getByRole('complementary', { name: 'Profile' }).getByRole('combobox', { name: 'Ghost mode with them', exact: true })
+
 const closeSettings = async w => closeWindow(w.page)
 
 /** The words to look for in the open chat. */
@@ -1255,10 +1258,10 @@ export const uiOnly = [
   [/^A switches "Download all chats in the background" on in Settings$/u, async w => switchSetting(w, 'Download all chats in the background', true, false)],
   [/^A switches it off$/u, async w => switchSetting(w, 'Download all chats in the background', false)],
   [/^the profile marks ghost mode with them "([^"]*)", and says what goes before what$/u, async (w, a) => {
-    const choice = w.page.getByRole('radiogroup', { name: 'Ghost mode with them' })
+    const choice = profileGhost(w)
     await eventually(DEFAULT, async () => {
-      const marked = await choice.locator('[role="radio"][aria-checked="true"]').allTextContents()
-      return (marked.length === 1 && marked[0] === a.text(0)) || { seen: marked }
+      const marked = await choice.evaluate(el => el.selectedOptions[0]?.textContent)
+      return marked === a.text(0) || { seen: marked }
     }, `${a.text(0)} is marked`)
     const text = (await w.page.getByRole('complementary', { name: 'Profile' }).textContent()) ?? ''
     for (const line of [/goes before this, and this before Settings/, /no longer see when the other is online|everybody sees it: only ghost mode in Settings/]) {
@@ -1266,8 +1269,7 @@ export const uiOnly = [
     }
   }],
   [/^A chooses "([^"]*)" for ghost mode in the profile$/u, async (w, a) => {
-    const choice = w.page.getByRole('radiogroup', { name: 'Ghost mode with them' })
-    await choice.getByRole('radio', { name: a.text(0), exact: true }).click()
+    await profileGhost(w).selectOption({ label: a.text(0) })
     await w.page.getByRole('button', { name: 'Close profile' }).click()
   }],
   [/^the chat menu says ghost mode with them is "([^"]*)"$/u, async (w, a) => {

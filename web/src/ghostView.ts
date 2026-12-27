@@ -8,9 +8,12 @@ import type { Html } from 'effect/ui/html'
 import { personOfChat } from './addressBookState'
 import type { Chat } from './generated/core'
 import { type GhostChoice, chatsWith, ghostWith } from './ghost'
+import { ghostIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { networkName, networkOfChat } from './networks'
+import { profileGroup } from './profileParts'
+import { pickRow } from './settingsParts'
 import { locale, t } from './words'
 
 const CHOICES: ReadonlyArray<GhostChoice> = ['General', 'Always', 'Never']
@@ -98,44 +101,41 @@ export const ghostSection = (model: Model, chat: Chat, h: Html.H<Message>) => {
   if (!hasGhostPerson(chat)) {
     return null
   }
-  const chosen = ghostWith(model, chat.id)
-  return h.div
-    .key('ghost')
-    .class('tg-profile-ghost border-t border-tg-border px-4 py-3')
-    .children(
-      h.div
-        .class('pb-2 text-[13px] text-tg-muted')
-        .children(t('Ghost mode with {name}', { name: nameOf(model, chat) })),
-      h.div
-        .class('flex gap-1 rounded-tg-well bg-tg-hover p-1')
-        .attrs({ role: 'radiogroup', 'aria-label': t('Ghost mode with them') })
-        .children(
-          ...CHOICES.map(choice =>
-            h.button
-              .key(choice)
-              .class(
-                `flex-1 cursor-pointer rounded-tg-button border-0 px-2 py-1.5 text-[14px] font-medium ${chosen === choice ? 'bg-tg-panel text-tg-primary' : 'bg-transparent text-tg-muted'}`,
-              )
-              .attrs({
-                type: 'button',
-                role: 'radio',
-                'aria-checked': chosen === choice ? 'true' : 'false',
-              })
-              .on('click', Message.ChoseGhostWith({ chatId: chat.id, choice }))
-              .children(ghostChoiceLabel(choice)),
+  return profileGroup(
+    {
+      key: 'ghost',
+      class: 'tg-profile-ghost',
+      hint: [
+        h.span.key('now').children(`${ghostExplained(model, chat)} `),
+        h.span
+          .key('order')
+          .children(
+            t(
+              '“Ghost mode here” in a chat goes before this, and this before Settings.',
+            ),
           ),
-        ),
-      h.p
-        .class('m-0 pt-2 text-[13px] text-tg-muted')
-        .children(ghostExplained(model, chat)),
-      h.p
-        .class('m-0 pt-1 text-[13px] text-tg-muted')
-        .children(
-          t(
-            '“Ghost mode here” in a chat goes before this, and this before Settings.',
+      ],
+    },
+    [
+      pickRow(
+        {
+          icon: ghostIcon(h),
+          label: t('Ghost mode with them'),
+          value: ghostWith(model, chat.id),
+          options: CHOICES.map(
+            choice => [choice, ghostChoiceLabel(choice)] as const,
           ),
-        ),
-    )
+        },
+        value =>
+          Message.ChoseGhostWith({
+            chatId: chat.id,
+            choice: CHOICES.find(choice => choice === value) ?? 'General',
+          }),
+        h,
+      ),
+    ],
+    h,
+  )
 }
 
 /** The three answers as a menu's entries. */

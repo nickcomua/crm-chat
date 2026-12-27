@@ -498,6 +498,8 @@ export const words: Words = {
   'Status of {named}': 'Статус: {named}',
   Status: 'Статус',
   'Bio of {named}': 'Про себе: {named}',
+  'Folders of {named}': 'Папки: {named}',
+  'Quick replies of {named}': 'Швидкі відповіді: {named}',
   'Settings of {named}': 'Налаштування: {named}',
   Settings: 'Налаштування',
   'Remove {named}': 'Прибрати: {named}',

@@ -12,11 +12,12 @@ import { Command, type Component, Subscription, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { type ExportPanel, ExportProgress } from './exportSchema'
-import { closeIcon } from './icons'
+import { closeIcon, downloadIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { Network, accountOfChat } from './networks'
 import { panelButton, panelHint, panelNote } from './panelParts'
+import { navRow } from './settingsParts'
 import { desktopFailure, invoke } from './telegram'
 import { t, tCount } from './words'
 
@@ -359,15 +360,12 @@ export const exportDialog = (model: Model, h: H): View.Input<Message> => {
 /** The profile's way in, in the apps. */
 export const exportButton = (model: Model, chatId: string, h: H) =>
   model.inApp
-    ? h.div
-        .key('export')
-        .class('border-t border-tg-border px-2 py-2')
-        .children(
-          panelButton(
-            t('Save chat to files'),
-            Message.ClickedExport({ chatId }),
-            false,
-            h,
-          ),
-        )
+    ? navRow(
+        {
+          icon: downloadIcon(h),
+          title: t('Save chat to files'),
+          message: Message.ClickedExport({ chatId }),
+        },
+        h,
+      )
     : null

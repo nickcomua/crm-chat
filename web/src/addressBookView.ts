@@ -54,6 +54,7 @@ import { closeIcon, networkIcon, searchIcon } from './icons'
 import { type Model, type Settings, openMessage } from './main'
 import { Message } from './message'
 import { type Network, networkName } from './networks'
+import { profileGroup } from './profileParts'
 import {
   SHAPE,
   TYPE,
@@ -956,18 +957,13 @@ export const alsoOn = (
   }
   const self = person.members.find(m => m.chat === chatId)
   const others = person.members.filter(m => m.chat !== chatId)
-  return h.div
-    .key('also-on')
-    .class('tg-profile-also border-t border-tg-border px-2 py-2')
-    .attrs({ role: 'group', 'aria-label': t('Also on') })
-    .children(
-      h.div.class('px-2 pb-1 text-[13px] text-tg-muted').children(t('Also on')),
+  return profileGroup(
+    { key: 'also-on', class: 'tg-profile-also', title: t('Also on') },
+    [
       ...others.map(member =>
         h.button
           .key(memberKey(member))
-          .class(
-            'flex w-full cursor-pointer items-center gap-3 rounded-tg-row border-0 bg-transparent px-2 py-1.5 text-left text-tg-text hover:bg-tg-hover',
-          )
+          .class(`${SHAPE.row} cursor-pointer hover:bg-tg-hover`)
           .attrs({
             type: 'button',
             'aria-label': t('Open {member}', {
@@ -991,16 +987,20 @@ export const alsoOn = (
       ),
       self === undefined
         ? null
-        : h.button
-            .class(`${rowButton} ml-1`)
-            .attrs({ type: 'button' })
-            .disabled(model.addressBook.busy)
-            .on(
-              'click',
-              Message.ClickedTakeOut({ person: person.id, member: self }),
-            )
-            .children(t('Not the same person')),
-    )
+        : actionRow(
+            {
+              label: t('Not the same person'),
+              disabled: model.addressBook.busy,
+              message: Message.ClickedTakeOut({
+                person: person.id,
+                member: self,
+              }),
+            },
+            h,
+          ),
+    ],
+    h,
+  )
 }
 
 /**

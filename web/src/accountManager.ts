@@ -33,6 +33,7 @@ import {
   devicesIcon,
   emojiIcon,
   eyeIcon,
+  folderIcon,
   infoIcon,
   keyIcon,
   logOutIcon,
@@ -40,6 +41,7 @@ import {
   nextIcon,
   passwordIcon,
   photoIcon,
+  quoteIcon,
   spamIcon,
   storeIcon,
   timerIcon,
@@ -60,6 +62,7 @@ import {
 import { ownBioOn } from './ownBio'
 import { ownPhotosOn } from './ownPhotos'
 import { proxyRow } from './proxy'
+import { folderAccounts, replyAccounts } from './rooms'
 import {
   SHAPE,
   TYPE,
@@ -228,6 +231,7 @@ const stateLine = (
   { text, tone }: ReturnType<typeof standing>,
   id: string,
   h: Html.H<Message>,
+  handle = '',
 ) =>
   h.span
     .class(
@@ -238,7 +242,9 @@ const stateLine = (
       h.span
         .class(`size-2 shrink-0 rounded-full ${toneClass[tone]}`)
         .attr('aria-hidden', 'true'),
-      h.span.class('min-w-0 break-words').children(text),
+      h.span
+        .class('min-w-0 break-words')
+        .children(handle === '' ? text : `${text} · ${handle}`),
     )
 
 /** What an account needs from the person before it works as it should. */
@@ -311,12 +317,12 @@ const accountCard = (model: Model, account: Account, h: Html.H<Message>) => {
               h.span
                 .class('block truncate text-[15px] font-medium')
                 .children(account.title),
-              handle === '' || handle === account.title
-                ? null
-                : h.span
-                    .class('block truncate text-[13px] text-tg-muted')
-                    .children(handle),
-              stateLine(state, stateId, h),
+              stateLine(
+                state,
+                stateId,
+                h,
+                handle === account.title ? '' : handle,
+              ),
             ),
           h.span
             .class('flex shrink-0 text-tg-muted')
@@ -526,6 +532,22 @@ export const accountPage = (
           'Passkeys',
         ),
       ),
+      group('chats', t('Chats'), [
+        ...own(
+          folderAccounts(model).includes(account),
+          t('Folders'),
+          t('Folders of {named}', { named }),
+          folderIcon(h),
+          Message.OpenedRoom({ view: 'folders', chatId: '', accountId }),
+        ),
+        ...own(
+          replyAccounts(model).includes(account),
+          t('Quick replies'),
+          t('Quick replies of {named}', { named }),
+          quoteIcon(h),
+          Message.OpenedRoom({ view: 'replies', chatId: '', accountId }),
+        ),
+      ]),
       group('here', t('This device'), rows('Storage')),
       removes ? null : carrierSwitch(model, account, h),
       proxyRow(model, account.network, h),

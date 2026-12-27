@@ -11,14 +11,15 @@ import type { Html } from 'effect/ui/html'
 
 import { closedChat } from './carriage'
 import { fileKey } from './chatFace'
-import { closeIcon, networkIcon } from './icons'
+import { closeIcon, networkIcon, plusIcon } from './icons'
 import type { Model } from './main'
 import { avatar } from './mediaView'
 import { Message } from './message'
 import { accountOfChat, networkName } from './networks'
 import { byOrder, dialogBackdrop, dialogClass } from './overlays'
-import { panelButton, panelHint } from './panelParts'
+import { panelHint } from './panelParts'
 import { emojiText } from './richText'
+import { navRow } from './settingsParts'
 import { opensTopics } from './topics'
 import { t, tCount } from './words'
 
@@ -340,15 +341,12 @@ export const sharedDialog = (model: Model, h: H) => {
 /** The profile's way to a home-screen icon, in the Android app. */
 export const shortcutButton = (model: Model, chatId: string, h: H) =>
   model.androidApp
-    ? h.div
-        .key('shortcut')
-        .class('border-t border-tg-border px-2 py-2')
-        .children(
-          panelButton(
-            t('Add to home screen'),
-            Message.ClickedAddShortcut({ chatId }),
-            false,
-            h,
-          ),
-        )
+    ? navRow(
+        {
+          icon: plusIcon(h),
+          title: t('Add to home screen'),
+          message: Message.ClickedAddShortcut({ chatId }),
+        },
+        h,
+      )
     : null

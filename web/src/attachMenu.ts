@@ -32,6 +32,7 @@ import type { Chat } from './generated/core'
 import { attachIcon, cameraIcon, fileIcon, musicIcon, photoIcon } from './icons'
 import { openLibrary } from './libraryUpdates'
 import type { Model } from './main'
+import { MENU, MENU_ITEM, menuLabel } from './menuParts'
 import { Message } from './message'
 import { canHere } from './networks'
 import { locationIcon, openLocationPicker } from './placesView'
@@ -162,13 +163,10 @@ export const attachUpdates = {
 export const attachBack = (model: Model): Option.Option<Message> =>
   isOpen(model) ? Option.some(Message.ClosedAttachMenu()) : Option.none()
 
-const itemClass =
-  'mx-[0.3rem] flex w-[calc(100%-0.6rem)] cursor-pointer items-center gap-[1.1rem] rounded-tg-item border-0 bg-transparent px-3 py-[0.45rem] text-left text-[14px] font-medium text-inherit hover:bg-tg-hover focus-within:bg-tg-hover pointer-coarse:py-[0.7rem]'
+const itemClass = `${MENU_ITEM} focus-within:bg-tg-hover`
 
-const itemLabel = (entry: AttachEntry, h: Html.H<Message>) => [
-  h.span.class('flex shrink-0 text-tg-muted').children(entry.icon(h)),
-  h.span.children(t(entry.label)),
-]
+const itemLabel = (entry: AttachEntry, h: Html.H<Message>) =>
+  menuLabel(entry.icon(h), t(entry.label), h)
 
 const menuEntry = (key: AttachKey, entry: AttachEntry, h: Html.H<Message>) =>
   'run' in entry
@@ -237,7 +235,7 @@ export const attachButton = (model: Model, chat: Chat, h: Html.H<Message>) => {
       ? h.div
           .key('attach-menu')
           .class(
-            'tg-attach-menu animate-menu-in absolute bottom-[calc(100%+0.75rem)] left-0 z-100 w-[13rem] rounded-tg-menu bg-tg-menu py-1.5 text-tg-text shadow-tg-menu backdrop-blur-[12px]',
+            `${MENU} tg-attach-menu animate-menu-in absolute bottom-[calc(100%+0.75rem)] left-0 z-100 w-[13rem]`,
           )
           .attrs({ role: 'menu', 'aria-label': t('Attach menu') })
           .children(

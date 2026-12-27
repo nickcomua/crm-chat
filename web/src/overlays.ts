@@ -64,6 +64,7 @@ import { isMusic } from './libraryUpdates'
 import { isLottie } from './lottie'
 import { type Model, isServerId, lineIn, loadedFile } from './main'
 import { animatedSticker } from './mediaView'
+import { MENU, MENU_ITEM, menuIcon, menuLabel } from './menuParts'
 import { Message } from './message'
 import { chatSearchKey } from './messageInfo'
 import {
@@ -96,11 +97,7 @@ import { looping, silent } from './webKitGtk'
 import { t, tCount } from './words'
 import { closedChat, closedToReactions } from './writing'
 
-const menuClass =
-  'animate-menu-in rounded-tg-menu bg-tg-menu py-1.5 text-tg-text shadow-tg-menu backdrop-blur-[12px]'
-
-const menuItemClass =
-  'mx-[0.3rem] flex w-[calc(100%-0.6rem)] cursor-pointer items-center gap-[1.1rem] rounded-tg-item border-0 bg-transparent px-3 py-[0.45rem] text-left text-[14px] font-medium text-tg-text hover:bg-tg-hover disabled:opacity-50'
+const menuClass = `animate-menu-in ${MENU}`
 
 const backdropClass =
   'fixed inset-0 z-90 cursor-default border-0 bg-transparent'
@@ -122,15 +119,10 @@ const item = (
   danger = false,
 ) =>
   h.button
-    .class(`${menuItemClass}${danger ? ' text-tg-danger' : ''}`)
+    .class(`${MENU_ITEM}${danger ? ' text-tg-danger' : ''}`)
     .attrs({ type: 'button', role: 'menuitem' })
     .on('click', message)
-    .children(
-      h.span
-        .class(`flex shrink-0 ${danger ? 'text-tg-danger' : 'text-tg-muted'}`)
-        .children(icon),
-      h.span.children(label),
-    )
+    .children(menuLabel(icon, label, h, danger))
 
 /** A menu at a point, kept on screen. */
 const placed = (x: number, y: number, width: string, height: string) => ({
@@ -413,11 +405,9 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
           ? // A label around a hidden file input opens the shell's picker.
             h.label
               .key('replace')
-              .class(menuItemClass)
+              .class(MENU_ITEM)
               .children(
-                h.span
-                  .class('flex shrink-0 text-tg-muted')
-                  .children(editIcon(h)),
+                menuIcon(editIcon(h), h),
                 h.span.children(
                   line.media?.kind === 'document'
                     ? t('Replace the file')

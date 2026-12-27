@@ -27,6 +27,7 @@ import { dateField, dateTimeRow, timeField } from './dateTimeRow'
 import { effectsFor, wantEffects } from './effects'
 import { sendsLater } from './later'
 import { type Model, mediaLabel, sendDraft } from './main'
+import { MENU, MENU_ITEM, menuLabel } from './menuParts'
 import { Message } from './message'
 import { canInChat } from './networks'
 import { emojiText, richText } from './richText'
@@ -582,10 +583,7 @@ const onlineIcon = (h: Html.H<Message>) =>
   )
 const closeIcon = (h: Html.H<Message>) => icon(h, 'M6 6l12 12M18 6 6 18')
 
-const menuClass =
-  'animate-menu-in rounded-tg-menu bg-tg-menu py-1.5 text-tg-text shadow-tg-menu backdrop-blur-[12px]'
-const menuItemClass =
-  'mx-[0.3rem] flex w-[calc(100%-0.6rem)] cursor-pointer items-center gap-[1.1rem] rounded-tg-item border-0 bg-transparent px-3 py-[0.45rem] text-left text-[14px] font-medium text-tg-text hover:bg-tg-hover'
+const menuClass = `animate-menu-in ${MENU}`
 const dialogBackdrop =
   'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
 const dialogClass =
@@ -600,13 +598,10 @@ const menuItem = (
   h: Html.H<Message>,
 ) =>
   h.button
-    .class(menuItemClass)
+    .class(MENU_ITEM)
     .attrs({ type: 'button', role: 'menuitem' })
     .on('click', message)
-    .children(
-      h.span.class('flex shrink-0 text-tg-muted').children(glyph),
-      label,
-    )
+    .children(menuLabel(glyph, label, h))
 
 const MENU_WIDTH = '14rem'
 

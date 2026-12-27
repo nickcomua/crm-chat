@@ -15,13 +15,15 @@ import type {
 } from './asideSchema'
 import { faceFor } from './chatFace'
 import { dateField, dateTimeRow, timeField } from './dateTimeRow'
-import { closeIcon } from './icons'
+import { closeIcon, dayIcon, editIcon, userIcon, usersIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { canInChat } from './networks'
 import { previewText } from './overlays'
+import { factRow } from './profileParts'
 import { emojiText } from './richText'
 import { atLabel } from './sendOptions'
+import { navRow } from './settingsParts'
 import { baseChatId } from './topics'
 import { english, t, tCount } from './words'
 
@@ -913,64 +915,63 @@ export const asideDialog = (model: Model, h: H) => {
     )
 }
 
-const profileRow = (label: string, message: Message, h: H) =>
-  h.button
-    .key(label)
-    .class(
-      'block w-full cursor-pointer border-0 bg-transparent px-4 py-2 text-left text-[15px] text-tg-primary hover:bg-tg-hover',
-    )
-    .attrs({ type: 'button' })
-    .on('click', message)
-    .children(label)
+const profileRow = (
+  label: string,
+  icon: View.Input<Message>,
+  message: Message,
+  h: H,
+) => navRow({ icon, title: label, message }, h)
 
-/** A profile's rows: what the person says about now, the note, the plans. */
+/** What the person says about now, among what is known of them. */
+export const statusFact = (
+  model: Model,
+  chat: { readonly id: string; readonly kind: string },
+  h: H,
+) => {
+  const text = chat.kind === 'Dialog' ? (model.statusTexts[chat.id] ?? '') : ''
+  return text === '' ? null : factRow(t('Status'), emojiText(text, h), h)
+}
+
+/** A profile's rows: the note, the name in a server, the plans. */
 export const profileAside = (
   model: Model,
   chat: { readonly id: string; readonly kind: string; readonly title: string },
   h: H,
-): View.Input<Message> => {
-  const text = chat.kind === 'Dialog' ? (model.statusTexts[chat.id] ?? '') : ''
-  const rows = [
-    text === ''
-      ? null
-      : h.div
-          .key('status')
-          .class('px-4 py-1.5')
-          .children(
-            h.div
-              .class('text-[15px] wrap-anywhere text-tg-text')
-              .children(...emojiText(text, h)),
-            h.div.class('text-[13px] text-tg-muted').children(t('Status')),
-          ),
-    chat.kind === 'Dialog' &&
-    model.people.ofChat[chat.id] !== undefined &&
-    canInChat(model, chat.id, 'personNotes')
-      ? profileRow(t('Note'), Message.OpenedNote({ chatId: chat.id }), h)
-      : null,
-    // In a server; a group DM has no names of its own.
-    faceFor(model.faces, baseChatId(chat.id)).forum === true &&
-    canInChat(model, chat.id, 'ownNames')
-      ? profileRow(
-          t('Your name here'),
-          Message.OpenedOwnName({ chatId: chat.id, title: chat.title }),
-          h,
-        )
-      : null,
-    chat.kind !== 'Dialog' && canInChat(model, chat.id, 'groupEvents')
-      ? profileRow(t('Events'), Message.OpenedPlans({ chatId: chat.id }), h)
-      : null,
-    chat.kind === 'Group' && canInChat(model, chat.id, 'communities')
-      ? profileRow(
-          t('Community'),
-          Message.OpenedCommunity({ chatId: chat.id }),
-          h,
-        )
-      : null,
-  ]
-  return rows.every(row => row === null)
-    ? null
-    : h.div
-        .key('aside')
-        .class('pb-2')
-        .children(...rows)
-}
+): ReadonlyArray<View.Input<Message>> => [
+  chat.kind === 'Dialog' &&
+  model.people.ofChat[chat.id] !== undefined &&
+  canInChat(model, chat.id, 'personNotes')
+    ? profileRow(
+        t('Note'),
+        editIcon(h),
+        Message.OpenedNote({ chatId: chat.id }),
+        h,
+      )
+    : null,
+  // In a server; a group DM has no names of its own.
+  faceFor(model.faces, baseChatId(chat.id)).forum === true &&
+  canInChat(model, chat.id, 'ownNames')
+    ? profileRow(
+        t('Your name here'),
+        userIcon(h),
+        Message.OpenedOwnName({ chatId: chat.id, title: chat.title }),
+        h,
+      )
+    : null,
+  chat.kind !== 'Dialog' && canInChat(model, chat.id, 'groupEvents')
+    ? profileRow(
+        t('Events'),
+        dayIcon(h),
+        Message.OpenedPlans({ chatId: chat.id }),
+        h,
+      )
+    : null,
+  chat.kind === 'Group' && canInChat(model, chat.id, 'communities')
+    ? profileRow(
+        t('Community'),
+        usersIcon(h),
+        Message.OpenedCommunity({ chatId: chat.id }),
+        h,
+      )
+    : null,
+]
