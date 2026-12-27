@@ -53,6 +53,12 @@ pub fn asked(query: &str) -> Option<Asked> {
     if !rest.chars().all(written) {
         return None;
     }
+    // "+44 (0)20": the 0 is for calls within the country, and no part of the
+    // whole number.
+    let rest = match whole {
+        true => rest.replacen("(0)", "", 1),
+        false => rest.to_owned(),
+    };
     let digits: String = rest.chars().filter(char::is_ascii_digit).collect();
     // The longest a number is anywhere, and shorter than any that is whole.
     if !(7..=15).contains(&digits.len()) {
@@ -175,7 +181,11 @@ impl Worker {
                 return Err(too_many());
             }
         };
+        // One that is not found comes as no entry at all.
+        let entries = found.len();
         let who = found.into_iter().find_map(|(_, who)| who);
+        let with_id = usize::from(who.is_some());
+        tracing::info!("asked for 1 number: {entries} entries, {with_id} with an id");
         let who = who.ok_or_else(|| {
             Error::new(
                 "Nobody can be found by this number. They may not be on Signal, or may not want to be found by it",
@@ -250,7 +260,16 @@ mod tests {
         for query in ["+15550100123", " +1 (555) 010-0123 ", "0015550100123"] {
             assert_eq!(asked(query), ada, "{query}");
         }
-        for query in ["5550100123", "050 010 01 23", "+0550100123"] {
+        let london = Some(Asked::Whole(whole("+442079460123")));
+        for query in ["+44 (0)20 7946 0123", "0044(0)2079460123"] {
+            assert_eq!(asked(query), london, "{query}");
+        }
+        for query in [
+            "5550100123",
+            "(0)50 010 01 23",
+            "050 010 01 23",
+            "+0550100123",
+        ] {
             assert_eq!(asked(query), Some(Asked::NoCountry), "{query}");
         }
         for query in [
