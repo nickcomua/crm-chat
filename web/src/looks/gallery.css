@@ -85,6 +85,8 @@
   --tg-pill-text: #62666f;
   --tg-state: #62666f;
   --tg-ground: #ffffff;
+  --tg-raised: #ffffff;
+  --tg-raised-hover: #f5f5f7;
 }
 
 .theme-night[data-style='gallery'] {
@@ -116,6 +118,8 @@
   --tg-pill-text: #a5a7b0;
   --tg-state: #33353c;
   --tg-ground: #000000;
+  --tg-raised: #151518;
+  --tg-raised-hover: #222327;
 }
 
 @scope ([data-style='gallery']) to ([data-style]) {
@@ -130,6 +134,12 @@
   .tg-header {
     border-bottom: 1px solid var(--tg-border);
     height: 4rem;
+  }
+
+  /* A dialog by night is lighter than the black it lies on. */
+  .shadow-tg-panel {
+    --tg-panel: var(--tg-raised);
+    --tg-hover: var(--tg-raised-hover);
   }
 
   .tg-row-title {
