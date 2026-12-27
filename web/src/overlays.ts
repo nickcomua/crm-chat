@@ -65,7 +65,14 @@ import { isMusic } from './libraryUpdates'
 import { isLottie } from './lottie'
 import { type Model, isServerId, lineIn, loadedFile } from './main'
 import { animatedSticker } from './mediaView'
-import { MENU, MENU_ITEM, menuIcon, menuLabel } from './menuParts'
+import {
+  MENU,
+  MENU_FITS,
+  MENU_ITEM,
+  menuAt,
+  menuIcon,
+  menuLabel,
+} from './menuParts'
 import { Message } from './message'
 import { chatSearchKey } from './messageInfo'
 import {
@@ -115,12 +122,6 @@ const item = (
     .attrs({ type: 'button', role: 'menuitem' })
     .on('click', message)
     .children(menuLabel(icon, label, h, danger))
-
-/** A menu at a point, kept on screen. */
-const placed = (x: number, y: number, width: string, height: string) => ({
-  left: `min(${Math.round(x)}px, calc(100vw - ${width} - 0.5rem))`,
-  top: `min(${Math.round(y)}px, calc(100dvh - ${height} - 0.5rem))`,
-})
 
 // With the arrow after them they fill the menu's width.
 const FIRST_REACTIONS = 8
@@ -187,349 +188,352 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
       .attrs({ type: 'button', 'aria-label': t('Close menu'), tabindex: '-1' })
       .on('click', Message.ClosedMessageMenu())
       .on('contextmenu', Message.ClosedMessageMenu(), { preventDefault: true }),
-    h.div
-      .class(`${menuClass} fixed z-100 ${every ? 'w-[19rem]' : 'w-[14.5rem]'}`)
-      .style(placed(x, y, width, '30rem'))
-      .attrs({
-        role: 'menu',
-        'aria-label': t('Message menu'),
-        // Busy until Telegram says what the message allows.
-        'aria-busy':
-          Option.isNone(actions) &&
-          isServerId(messageId, networkOfChat(model, chatId))
-            ? 'true'
-            : 'false',
-      })
-      .children(
-        reactions.length === 0 || line.deleted === true
-          ? null
-          : h.div
-              .class(
-                every
-                  ? 'flex max-h-[13rem] flex-wrap gap-0.5 overflow-y-auto px-2 pt-0.5 pb-1.5'
-                  : `flex gap-0.5 overflow-x-auto px-2 pt-0.5 pb-1.5 ${SIDE_SCROLL}`,
-              )
-              .attrs({ role: 'group', 'aria-label': t('React') })
-              .children(
-                anyEmoji || reactions.length > FIRST_REACTIONS
-                  ? h.button
-                      .key('every')
+    menuAt(
+      { x, y, width },
+      h.div
+        .class(`${menuClass} ${MENU_FITS}`)
+        .attrs({
+          role: 'menu',
+          'aria-label': t('Message menu'),
+          // Busy until Telegram says what the message allows.
+          'aria-busy':
+            Option.isNone(actions) &&
+            isServerId(messageId, networkOfChat(model, chatId))
+              ? 'true'
+              : 'false',
+        })
+        .children(
+          reactions.length === 0 || line.deleted === true
+            ? null
+            : h.div
+                .class(
+                  every
+                    ? 'flex max-h-[13rem] flex-wrap gap-0.5 overflow-y-auto px-2 pt-0.5 pb-1.5'
+                    : `flex gap-0.5 overflow-x-auto px-2 pt-0.5 pb-1.5 ${SIDE_SCROLL}`,
+                )
+                .attrs({ role: 'group', 'aria-label': t('React') })
+                .children(
+                  anyEmoji || reactions.length > FIRST_REACTIONS
+                    ? h.button
+                        .key('every')
+                        .class(
+                          'order-last flex size-[2.1rem] shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                        )
+                        .attrs({
+                          type: 'button',
+                          'aria-label': every
+                            ? t('Fewer reactions')
+                            : t('More reactions'),
+                          'aria-expanded': every ? 'true' : 'false',
+                        })
+                        .on('click', Message.ToggledEveryReaction())
+                        .children(every ? upIcon(h) : downIcon(h))
+                    : null,
+                  ...reactionsShown(reactions, every, anyEmoji).map(emoji =>
+                    h.button
+                      .key(emoji)
                       .class(
-                        'order-last flex size-[2.1rem] shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                        `flex size-[2.1rem] shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 text-[1.3rem] hover:bg-tg-hover ${
+                          (line.reactions ?? []).some(
+                            r => r.emoji === emoji && r.chosen,
+                          )
+                            ? 'bg-tg-hover'
+                            : 'bg-transparent'
+                        }`,
                       )
                       .attrs({
                         type: 'button',
-                        'aria-label': every
-                          ? t('Fewer reactions')
-                          : t('More reactions'),
-                        'aria-expanded': every ? 'true' : 'false',
+                        'aria-label': t('React {emoji}', { emoji }),
                       })
-                      .on('click', Message.ToggledEveryReaction())
-                      .children(every ? upIcon(h) : downIcon(h))
-                  : null,
-                ...reactionsShown(reactions, every, anyEmoji).map(emoji =>
-                  h.button
-                    .key(emoji)
-                    .class(
-                      `flex size-[2.1rem] shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 text-[1.3rem] hover:bg-tg-hover ${
-                        (line.reactions ?? []).some(
-                          r => r.emoji === emoji && r.chosen,
-                        )
-                          ? 'bg-tg-hover'
-                          : 'bg-transparent'
-                      }`,
-                    )
-                    .attrs({
-                      type: 'button',
-                      'aria-label': t('React {emoji}', { emoji }),
-                    })
-                    .on(
-                      'click',
-                      Message.ClickedReaction({ chatId, messageId, emoji }),
-                    )
-                    .children(
-                      ...emojiText(emoji, h, 'size-[1.5rem] object-contain'),
-                    ),
-                ),
-              ),
-        (line.reactions ?? []).length > 0 &&
-          line.deleted !== true &&
-          canInChat(model, chatId, 'whoReacted')
-          ? item(
-              heartIcon(h),
-              t('Reactions'),
-              Message.OpenedReactors({ chatId, messageId, emoji: '' }),
-              h,
-            )
-          : null,
-        canReply && line.deleted !== true
-          ? item(
-              replyIcon(h),
-              t('Reply'),
-              Message.ClickedReply({ chatId, messageId }),
-              h,
-            )
-          : null,
-        canReply &&
-          line.deleted !== true &&
-          line.text !== '' &&
-          canInChat(model, chatId, 'quoteReplies')
-          ? item(
-              quoteIcon(h),
-              t('Quote and reply'),
-              Message.ClickedReplyPart({ chatId, messageId }),
-              h,
-            )
-          : null,
-        canEdit &&
-          line.deleted !== true &&
-          line.poll === undefined &&
-          line.location === undefined &&
-          line.contacts === undefined
-          ? item(
-              editIcon(h),
-              t('Edit'),
-              Message.ClickedEdit({ chatId, messageId }),
-              h,
-            )
-          : null,
-        // A poll: take the vote back; its author closes it (pollView.ts).
-        line.poll?.revocable === true && line.deleted !== true
-          ? item(
-              retractIcon(h),
-              t('Retract vote'),
-              Message.ClickedRetractVote({ chatId, messageId }),
-              h,
-            )
-          : null,
-        line.poll !== undefined &&
-          !line.poll.closed &&
-          line.mine &&
-          canStopPoll(model) &&
-          canEdit &&
-          line.deleted !== true
-          ? item(
-              stopPollIcon(h),
-              t('Stop poll'),
-              Message.ClickedStopPoll({ chatId, messageId }),
-              h,
-            )
-          : null,
-        line.text === ''
-          ? null
-          : item(
-              copyIcon(h),
-              t('Copy text'),
-              Message.ClickedCopyText({ chatId, messageId }),
-              h,
-            ),
-        canTranslate
-          ? item(
-              translateIcon(h),
-              Object.hasOwn(model.translations, `${chatId}/${messageId}`)
-                ? t('Hide translation')
-                : t('Translate'),
-              Message.ClickedTranslate({ chatId, messageId }),
-              h,
-            )
-          : null,
-        canSave
-          ? item(
-              downloadIcon(h),
-              t('Save to device'),
-              Message.ClickedSaveMedia({ chatId, messageId }),
-              h,
-            )
-          : null,
-        // The music library (library.ts): a message's song, or its link.
-        canSave && isMusic(line.media)
-          ? item(
-              musicIcon(h),
-              t('Add to library'),
-              Message.ClickedKeepSong({ chatId, messageId }),
-              h,
-            )
-          : null,
-        musicLink === undefined
-          ? null
-          : item(
-              musicIcon(h),
-              t('Add link to library'),
-              Message.ClickedKeepLink({ chatId, messageId, url: musicLink }),
-              h,
-            ),
-        line.media?.kind === 'videoNote'
-          ? item(
-              searchIcon(h),
-              t('Open full screen'),
-              Message.ClickedRoundFullscreen({ chatId, messageId }),
-              h,
-            )
-          : null,
-        line.media?.kind === 'sticker' && line.media.setId !== undefined
-          ? item(
-              stickerIcon(h),
-              t('View sticker pack'),
-              Message.ClickedOpenPack({ setId: line.media.setId }),
-              h,
-            )
-          : null,
-        line.media?.kind === 'animation' &&
-          line.deleted !== true &&
-          line.sending !== true &&
-          canInChat(model, chatId, 'saveGifs')
-          ? item(
-              bookmarkIcon(h),
-              t('Save GIF'),
-              Message.ClickedSaveGif({ chatId, messageId }),
-              h,
-            )
-          : null,
-        line.media?.kind === 'sticker'
-          ? item(
-              bookmarkIcon(h),
-              t('Save sticker'),
-              Message.ClickedSaveSticker({ chatId, messageId }),
-              h,
-            )
-          : null,
-        loaded?.canReplace === true && line.deleted !== true
-          ? // A label around a hidden file input opens the shell's picker.
-            h.label
-              .key('replace')
-              .class(MENU_ITEM)
-              .children(
-                menuIcon(editIcon(h), h),
-                h.span.children(
-                  line.media?.kind === 'document'
-                    ? t('Replace the file')
-                    : t('Replace the photo or video'),
-                ),
-                h.input
-                  .class('sr-only')
-                  .attrs({
-                    type: 'file',
-                    'aria-label': t('Replace the file'),
-                    ...(line.media?.kind === 'document'
-                      ? {}
-                      : { accept: 'image/*,video/*' }),
-                  })
-                  .on('change', ({ files }) =>
-                    Message.ChoseReplacement({ chatId, messageId, files }),
+                      .on(
+                        'click',
+                        Message.ClickedReaction({ chatId, messageId, emoji }),
+                      )
+                      .children(
+                        ...emojiText(emoji, h, 'size-[1.5rem] object-contain'),
+                      ),
                   ),
+                ),
+          (line.reactions ?? []).length > 0 &&
+            line.deleted !== true &&
+            canInChat(model, chatId, 'whoReacted')
+            ? item(
+                heartIcon(h),
+                t('Reactions'),
+                Message.OpenedReactors({ chatId, messageId, emoji: '' }),
+                h,
               )
-          : null,
-        loaded?.canSeeReaders === true && line.deleted !== true
-          ? item(
-              readIcon(h),
-              t('Who read it'),
-              Message.ClickedRoster({
-                of: { chatId, messageId, title: t('Read by') },
-              }),
-              h,
-            )
-          : null,
-        loaded?.canPin === true && line.deleted !== true
-          ? item(
-              line.pinned === true ? unpinIcon(h) : pinIcon(h),
-              line.pinned === true ? t('Unpin') : t('Pin'),
-              // Whether members are told is asked first (pins.ts).
-              line.pinned !== true && canInChat(model, chatId, 'pinNotice')
-                ? Message.AskedPin({ chatId, messageId })
-                : Message.ClickedPinMessage({
-                    chatId,
-                    messageId,
-                    pinned: line.pinned !== true,
-                  }),
-              h,
-            )
-          : null,
-        canInChat(model, chatId, 'starMessages') &&
+            : null,
+          canReply && line.deleted !== true
+            ? item(
+                replyIcon(h),
+                t('Reply'),
+                Message.ClickedReply({ chatId, messageId }),
+                h,
+              )
+            : null,
+          canReply &&
+            line.deleted !== true &&
+            line.text !== '' &&
+            canInChat(model, chatId, 'quoteReplies')
+            ? item(
+                quoteIcon(h),
+                t('Quote and reply'),
+                Message.ClickedReplyPart({ chatId, messageId }),
+                h,
+              )
+            : null,
+          canEdit &&
+            line.deleted !== true &&
+            line.poll === undefined &&
+            line.location === undefined &&
+            line.contacts === undefined
+            ? item(
+                editIcon(h),
+                t('Edit'),
+                Message.ClickedEdit({ chatId, messageId }),
+                h,
+              )
+            : null,
+          // A poll: take the vote back; its author closes it (pollView.ts).
+          line.poll?.revocable === true && line.deleted !== true
+            ? item(
+                retractIcon(h),
+                t('Retract vote'),
+                Message.ClickedRetractVote({ chatId, messageId }),
+                h,
+              )
+            : null,
+          line.poll !== undefined &&
+            !line.poll.closed &&
+            line.mine &&
+            canStopPoll(model) &&
+            canEdit &&
+            line.deleted !== true
+            ? item(
+                stopPollIcon(h),
+                t('Stop poll'),
+                Message.ClickedStopPoll({ chatId, messageId }),
+                h,
+              )
+            : null,
+          line.text === ''
+            ? null
+            : item(
+                copyIcon(h),
+                t('Copy text'),
+                Message.ClickedCopyText({ chatId, messageId }),
+                h,
+              ),
+          canTranslate
+            ? item(
+                translateIcon(h),
+                Object.hasOwn(model.translations, `${chatId}/${messageId}`)
+                  ? t('Hide translation')
+                  : t('Translate'),
+                Message.ClickedTranslate({ chatId, messageId }),
+                h,
+              )
+            : null,
+          canSave
+            ? item(
+                downloadIcon(h),
+                t('Save to device'),
+                Message.ClickedSaveMedia({ chatId, messageId }),
+                h,
+              )
+            : null,
+          // The music library (library.ts): a message's song, or its link.
+          canSave && isMusic(line.media)
+            ? item(
+                musicIcon(h),
+                t('Add to library'),
+                Message.ClickedKeepSong({ chatId, messageId }),
+                h,
+              )
+            : null,
+          musicLink === undefined
+            ? null
+            : item(
+                musicIcon(h),
+                t('Add link to library'),
+                Message.ClickedKeepLink({ chatId, messageId, url: musicLink }),
+                h,
+              ),
+          line.media?.kind === 'videoNote'
+            ? item(
+                searchIcon(h),
+                t('Open full screen'),
+                Message.ClickedRoundFullscreen({ chatId, messageId }),
+                h,
+              )
+            : null,
+          line.media?.kind === 'sticker' && line.media.setId !== undefined
+            ? item(
+                stickerIcon(h),
+                t('View sticker pack'),
+                Message.ClickedOpenPack({ setId: line.media.setId }),
+                h,
+              )
+            : null,
+          line.media?.kind === 'animation' &&
+            line.deleted !== true &&
+            line.sending !== true &&
+            canInChat(model, chatId, 'saveGifs')
+            ? item(
+                bookmarkIcon(h),
+                t('Save GIF'),
+                Message.ClickedSaveGif({ chatId, messageId }),
+                h,
+              )
+            : null,
+          line.media?.kind === 'sticker'
+            ? item(
+                bookmarkIcon(h),
+                t('Save sticker'),
+                Message.ClickedSaveSticker({ chatId, messageId }),
+                h,
+              )
+            : null,
+          loaded?.canReplace === true && line.deleted !== true
+            ? // A label around a hidden file input opens the shell's picker.
+              h.label
+                .key('replace')
+                .class(MENU_ITEM)
+                .children(
+                  menuIcon(editIcon(h), h),
+                  h.span.children(
+                    line.media?.kind === 'document'
+                      ? t('Replace the file')
+                      : t('Replace the photo or video'),
+                  ),
+                  h.input
+                    .class('sr-only')
+                    .attrs({
+                      type: 'file',
+                      'aria-label': t('Replace the file'),
+                      ...(line.media?.kind === 'document'
+                        ? {}
+                        : { accept: 'image/*,video/*' }),
+                    })
+                    .on('change', ({ files }) =>
+                      Message.ChoseReplacement({ chatId, messageId, files }),
+                    ),
+                )
+            : null,
+          loaded?.canSeeReaders === true && line.deleted !== true
+            ? item(
+                readIcon(h),
+                t('Who read it'),
+                Message.ClickedRoster({
+                  of: { chatId, messageId, title: t('Read by') },
+                }),
+                h,
+              )
+            : null,
+          loaded?.canPin === true && line.deleted !== true
+            ? item(
+                line.pinned === true ? unpinIcon(h) : pinIcon(h),
+                line.pinned === true ? t('Unpin') : t('Pin'),
+                // Whether members are told is asked first (pins.ts).
+                line.pinned !== true && canInChat(model, chatId, 'pinNotice')
+                  ? Message.AskedPin({ chatId, messageId })
+                  : Message.ClickedPinMessage({
+                      chatId,
+                      messageId,
+                      pinned: line.pinned !== true,
+                    }),
+                h,
+              )
+            : null,
+          canInChat(model, chatId, 'starMessages') &&
+            isServerId(messageId, networkOfChat(model, chatId)) &&
+            line.deleted !== true
+            ? item(
+                starIcon(h),
+                line.extras?.starred === true ? t('Remove star') : t('Star'),
+                Message.ClickedStar({
+                  chatId,
+                  messageId,
+                  starred: line.extras?.starred !== true,
+                }),
+                h,
+              )
+            : null,
+          isServerId(messageId, networkOfChat(model, chatId))
+            ? item(
+                forwardIcon(h),
+                t('Forward'),
+                Message.ClickedForward({ chatId, messageIds: [messageId] }),
+                h,
+              )
+            : null,
           isServerId(messageId, networkOfChat(model, chatId)) &&
-          line.deleted !== true
-          ? item(
-              starIcon(h),
-              line.extras?.starred === true ? t('Remove star') : t('Star'),
-              Message.ClickedStar({
-                chatId,
-                messageId,
-                starred: line.extras?.starred !== true,
-              }),
-              h,
-            )
-          : null,
-        isServerId(messageId, networkOfChat(model, chatId))
-          ? item(
-              forwardIcon(h),
-              t('Forward'),
-              Message.ClickedForward({ chatId, messageIds: [messageId] }),
-              h,
-            )
-          : null,
-        isServerId(messageId, networkOfChat(model, chatId)) &&
-          line.deleted !== true
-          ? item(
-              timerIcon(h),
-              t('Remind me'),
-              Message.ClickedRemind({ chatId, messageId }),
-              h,
-            )
-          : null,
-        canInChat(model, chatId, 'keepMessages') &&
-          isServerId(messageId, networkOfChat(model, chatId)) &&
-          line.deleted !== true
-          ? item(
-              bookmarkIcon(h),
-              t('Keep'),
-              Message.ClickedKeepMessage({ chatId, messageId }),
-              h,
-            )
-          : null,
-        canInChat(model, chatId, 'startThreads') &&
-          isTopic(chatId) &&
-          isServerId(messageId, networkOfChat(model, chatId)) &&
-          line.deleted !== true
-          ? item(
-              replyIcon(h),
-              t('Start a thread'),
-              Message.OpenedNewThread({ chatId, messageId, post: false }),
-              h,
-            )
-          : null,
-        item(
-          selectIcon(h),
-          t('Select'),
-          Message.ClickedSelect({ chatId, messageId }),
-          h,
+            line.deleted !== true
+            ? item(
+                timerIcon(h),
+                t('Remind me'),
+                Message.ClickedRemind({ chatId, messageId }),
+                h,
+              )
+            : null,
+          canInChat(model, chatId, 'keepMessages') &&
+            isServerId(messageId, networkOfChat(model, chatId)) &&
+            line.deleted !== true
+            ? item(
+                bookmarkIcon(h),
+                t('Keep'),
+                Message.ClickedKeepMessage({ chatId, messageId }),
+                h,
+              )
+            : null,
+          canInChat(model, chatId, 'startThreads') &&
+            isTopic(chatId) &&
+            isServerId(messageId, networkOfChat(model, chatId)) &&
+            line.deleted !== true
+            ? item(
+                replyIcon(h),
+                t('Start a thread'),
+                Message.OpenedNewThread({ chatId, messageId, post: false }),
+                h,
+              )
+            : null,
+          item(
+            selectIcon(h),
+            t('Select'),
+            Message.ClickedSelect({ chatId, messageId }),
+            h,
+          ),
+          // A group member's messages, in the in-chat search (senderSearch.ts).
+          sender === undefined || !canInChat(model, chatId, 'search')
+            ? null
+            : item(
+                searchIcon(h),
+                t('Messages from {sender}', { sender: sender.name }),
+                Message.ClickedMessagesFrom({ chatId, sender }),
+                h,
+              ),
+          item(
+            infoIcon(h),
+            t('Details'),
+            Message.ClickedDetails({ chatId, messageId }),
+            h,
+          ),
+          canDelete &&
+            (line.deleted !== true ||
+              // Only here now; the network's client says when it can.
+              (line.expired === true && loaded?.canDeleteForSelf === true))
+            ? item(
+                trashIcon(h),
+                t('Delete'),
+                Message.ClickedDelete({ chatId, messageIds: [messageId] }),
+                h,
+                true,
+              )
+            : null,
         ),
-        // A group member's messages, in the in-chat search (senderSearch.ts).
-        sender === undefined || !canInChat(model, chatId, 'search')
-          ? null
-          : item(
-              searchIcon(h),
-              t('Messages from {sender}', { sender: sender.name }),
-              Message.ClickedMessagesFrom({ chatId, sender }),
-              h,
-            ),
-        item(
-          infoIcon(h),
-          t('Details'),
-          Message.ClickedDetails({ chatId, messageId }),
-          h,
-        ),
-        canDelete &&
-          (line.deleted !== true ||
-            // Only here now; the network's client says when it can.
-            (line.expired === true && loaded?.canDeleteForSelf === true))
-          ? item(
-              trashIcon(h),
-              t('Delete'),
-              Message.ClickedDelete({ chatId, messageIds: [messageId] }),
-              h,
-              true,
-            )
-          : null,
-      ),
+      h,
+    ),
   )
 }
 
@@ -921,11 +925,14 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
       .attrs({ type: 'button', 'aria-label': t('Close menu'), tabindex: '-1' })
       .on('click', Message.ClosedChatMenu())
       .on('contextmenu', Message.ClosedChatMenu(), { preventDefault: true }),
-    h.div
-      .class(`${menuClass} fixed z-100 w-[13.5rem]`)
-      .style(placed(x, y, '13.5rem', '24rem'))
-      .attrs({ role: 'menu', 'aria-label': t('Chat actions') })
-      .children(...items),
+    menuAt(
+      { x, y, width: '13.5rem' },
+      h.div
+        .class(`${menuClass} ${MENU_FITS}`)
+        .attrs({ role: 'menu', 'aria-label': t('Chat actions') })
+        .children(...items),
+      h,
+    ),
   )
 }
 

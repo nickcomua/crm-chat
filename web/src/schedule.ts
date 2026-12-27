@@ -627,10 +627,13 @@ export const sendMenu = (model: Model, h: Html.H<Message>) => {
       .on('click', Message.ClosedSendMenu())
       .on('contextmenu', Message.ClosedSendMenu(), { preventDefault: true }),
     h.div
-      .class(`${menuClass} fixed z-100 w-[14rem]`)
+      .class(
+        `${menuClass} fixed z-100 max-h-[calc(100dvh-1rem)] w-[14rem] overflow-y-auto`,
+      )
       .style({
         left: `max(0.5rem, min(${Math.round(menu.x)}px - ${MENU_WIDTH}, calc(100vw - ${MENU_WIDTH} - 0.5rem)))`,
-        top: `max(0.5rem, calc(${Math.round(menu.y)}px - ${online ? '8.5rem' : '6.25rem'}${effects.length === 0 ? '' : ' - 2.75rem'}))`,
+        // Its lower edge there, however many entries it has.
+        bottom: `max(0.5rem, calc(100dvh - ${Math.round(menu.y)}px))`,
       })
       .attrs({ role: 'menu', 'aria-label': t('Send options') })
       .children(
