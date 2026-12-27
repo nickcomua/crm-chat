@@ -4,18 +4,23 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 
 /**
@@ -23,7 +28,8 @@ import java.security.MessageDigest
  * recording), made into an MP4 it plays: `convert` in web/src/telegram.ts.
  * Media3 reads the file and the phone's own decoders do the work. Tracks an
  * MP4 can hold as they are (H.264, AAC) are copied, which takes seconds; the
- * rest are encoded anew.
+ * rest are encoded anew. So is an AVI's video: it keeps what its decoder needs
+ * first only inside the frames, and an MP4 of copied ones cannot be finished.
  *
  * One at a time, and only while someone waits for it. What was made is kept
  * in the app's cache, up to [LIMIT], for the next Play. All on the main
@@ -35,11 +41,29 @@ class MediaConvert(
   /** How far it is (0 to 100), then the file's name in [folder], or "". */
   private val tell: (ticket: String, percent: Int, name: String?) -> Unit,
 ) {
-  private class Work(val ticket: String, val transformer: Transformer, val part: File)
+  private class Work(val ticket: String, val transformer: Transformer, val part: File) {
+    var percent = 0
+    private val began = SystemClock.elapsedRealtime()
+    private val beganAwake = SystemClock.uptimeMillis()
+
+    /** For the log: a slow phone, one that slept, or a file that stalls. */
+    fun soFar(): String {
+      val all = (SystemClock.elapsedRealtime() - began) / 1000
+      val awake = (SystemClock.uptimeMillis() - beganAwake) / 1000
+      return "at $percent %, after $all s, $awake s of them awake"
+    }
+  }
 
   private val main = Handler(Looper.getMainLooper())
   private var work: Work? = null
   private val folder = File(context.cacheDir, FOLDER)
+
+  /** With the screen off the phone would sleep between two frames. */
+  private val awake =
+    context
+      .getSystemService(PowerManager::class.java)
+      .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "crm-chat:playable")
+      .apply { setReferenceCounted(false) }
 
   fun start(source: File, ticket: String) {
     stop()
@@ -52,22 +76,31 @@ class MediaConvert(
       tell(ticket, 100, made.name)
       return
     }
-    run(source, made, ticket, sound = true)
+    run(source, made, ticket, sound = true, copies = !isAvi(source))
   }
 
   /** Nobody waits for it any more. */
   fun stop() {
     val left = work ?: return
-    work = null
+    end()
     left.transformer.cancel()
     left.part.delete()
     tell(left.ticket, 0, "")
   }
 
-  private fun run(source: File, made: File, ticket: String, sound: Boolean) {
+  private fun end() {
+    work = null
+    if (awake.isHeld) {
+      awake.release()
+    }
+  }
+
+  /** `copies`: the picture may go into the MP4 as it is. */
+  private fun run(source: File, made: File, ticket: String, sound: Boolean, copies: Boolean) {
     val part = File(folder, made.name + PART)
     val transformer =
       Transformer.Builder(context)
+        .apply { if (!copies) setEncoderFactory(anew()) }
         .setVideoMimeType(MimeTypes.VIDEO_H264)
         .setAudioMimeType(MimeTypes.AUDIO_AAC)
         .addListener(
@@ -76,7 +109,8 @@ class MediaConvert(
               if (work?.part != part) {
                 return
               }
-              work = null
+              Log.i(TAG, "crm-chat: converted, ${work?.soFar()}")
+              end()
               val done = part.renameTo(made)
               clear(made)
               tell(ticket, 100, if (done) made.name else "")
@@ -90,12 +124,16 @@ class MediaConvert(
               if (work?.part != part) {
                 return
               }
-              work = null
+              val soFar = work?.soFar()
+              end()
               part.delete()
-              Log.w(TAG, "crm-chat: could not convert: ${exportException.errorCodeName}")
+              val how = if (copies) "copying" else "encoding"
+              Log.w(TAG, "crm-chat: could not convert, $how: ${exportException.errorCodeName}, $soFar")
               // The phone may lack only the sound's decoder (AC-3).
               if (sound && exportException.errorCode in NO_DECODER) {
-                run(source, made, ticket, sound = false)
+                run(source, made, ticket, sound = false, copies)
+              } else if (copies && exportException.errorCode == ExportException.ERROR_CODE_MUXING_FAILED) {
+                run(source, made, ticket, sound, copies = false)
               } else {
                 tell(ticket, 0, "")
               }
@@ -104,6 +142,7 @@ class MediaConvert(
         )
         .build()
     work = Work(ticket, transformer, part)
+    awake.acquire(AWAKE_AT_MOST_MS)
     try {
       val item =
         EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(source)))
@@ -112,7 +151,7 @@ class MediaConvert(
       transformer.start(item, part.path)
     } catch (error: RuntimeException) {
       Log.w(TAG, "crm-chat: could not convert: ${error.javaClass.simpleName}")
-      work = null
+      end()
       part.delete()
       tell(ticket, 0, "")
       return
@@ -120,11 +159,30 @@ class MediaConvert(
     report(ticket)
   }
 
+  /** Asked for anything but its usual settings, Media3 copies no picture. */
+  private fun anew() =
+    DefaultEncoderFactory.Builder(context)
+      .setRequestedVideoEncoderSettings(
+        VideoEncoderSettings.Builder().setiFrameIntervalSeconds(KEY_FRAME_EVERY_S).build()
+      )
+      .build()
+
+  private fun isAvi(source: File): Boolean =
+    try {
+      val head = ByteArray(12)
+      source.inputStream().use { it.read(head) } == head.size &&
+        String(head, 0, 4, Charsets.ISO_8859_1) == "RIFF" &&
+        String(head, 8, 4, Charsets.ISO_8859_1) == "AVI "
+    } catch (error: IOException) {
+      false
+    }
+
   private fun report(ticket: String) {
     val now = work?.takeIf { it.ticket == ticket } ?: return
     val holder = ProgressHolder()
     if (now.transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
-      tell(ticket, holder.progress.coerceIn(0, 99), null)
+      now.percent = holder.progress.coerceIn(0, 99)
+      tell(ticket, now.percent, null)
     }
     main.postDelayed({ if (work === now) report(ticket) }, REPORT_EVERY_MS)
   }
@@ -153,6 +211,8 @@ class MediaConvert(
     const val PART = ".part"
     const val LIMIT = 512L * 1024 * 1024
     const val REPORT_EVERY_MS = 500L
+    const val AWAKE_AT_MOST_MS = 10L * 60 * 1000
+    const val KEY_FRAME_EVERY_S = 2f
     val NO_DECODER =
       setOf(
         ExportException.ERROR_CODE_DECODER_INIT_FAILED,

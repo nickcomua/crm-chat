@@ -143,16 +143,24 @@ export const leaveMaking = ($: Step): Step =>
   })
 
 /** No way is left: the viewer says it of a video itself. */
-const giveUp = ($: Step, fileId: number, key: string): Step =>
-  Option.exists($.model.audio, now => now.track.fileId === fileId)
-    ? $.evolve({
+const giveUp = ($: Step, fileId: number, key: string): Step => {
+  // The next press may try again: the phone may have been in the way.
+  const next = $.evolve({
+    playFiles: state => ({
+      ...state,
+      asked: state.asked.filter(known => known !== key),
+    }),
+  })
+  return Option.exists($.model.audio, now => now.track.fileId === fileId)
+    ? next.evolve({
         audio: Option.none(),
         playFiles: state => ({
           ...state,
           mute: [...state.mute.filter(known => known !== key), key],
         }),
       })
-    : $
+    : next
+}
 
 /** The app makes a file playable, where it can and nobody asked before. */
 const make = ($: Step, fileId: number, key: string): Step =>

@@ -17,7 +17,9 @@ Checked on 2026-12-27 with 53 files made with ffmpeg, on the mock network.
   `gst-plugins-ugly`, built without its GPL plugins (LGPL-2.1+).
 - **Android** (`MediaConvert.kt`): what the WebView does not play is made
   into an MP4 on the phone by Media3 Transformer 1.8.0 (Apache-2.0), with
-  the phone's own decoders. Tracks an MP4 can hold are copied. Only after
+  the phone's own decoders. Tracks an MP4 can hold are copied, but an
+  AVI's picture is always encoded anew (it lacks the header an MP4 needs).
+  The phone is kept awake meanwhile. Only after
   Play, one at a time, stopped when left; the last 512 MB made are kept in
   the app's cache.
 - **Web**: the browser's own player. Nothing is converted: that would take a
@@ -33,7 +35,11 @@ Before, no plain file played in the desktop app. Plain files were not
 measured on the web before.
 
 **Android is judged from the documented formats of the WebView, Media3 and
-Android's required decoders. It was not checked on a phone.**
+Android's required decoders.** On a Pixel 9 Pro XL (2026-12-27, locked, so
+without real playing): MPEG-TS with H.264 converts in 5.5 s for 12 s of video,
+and the result loads and seeks; WMV is refused after 5 s. Both AVI files failed
+there, and are not checked again since the mend. Media3 1.8.0 does not reorder
+an AVI's B-frames, so H.264 in one may play unevenly.
 
 These play everywhere, both ways (desktop, files: no → yes):
 `aac.aac`, `aac.m4a`, `aac.mka`, `anim.gif`, `av1.mp4`, `av1.webm`,

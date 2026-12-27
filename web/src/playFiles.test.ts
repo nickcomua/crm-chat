@@ -210,6 +210,11 @@ test('the Android app makes a video its web view cannot play, once', () => {
     // What was made does not play either: not made a second time.
     s.send(failed)
     expect(makingOf(s.model, 5)).toBeUndefined()
+    // Pressed again later, it is tried again; one that could not be made too.
+    s.send(failed).send(Message.MadePlayable({ fileId: 5, key, url: '' }))
+    expect(makingOf(s.model, 5)).toBeUndefined()
+    s.send(failed)
+    expect(makingOf(s.model, 5)).toBe(0)
   }).pipe(Effect.scoped, Effect.runSync)
   vi.unstubAllGlobals()
 })
