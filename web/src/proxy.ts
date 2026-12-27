@@ -666,7 +666,7 @@ export const proxyButtons = (
       h.button
         .key(`proxy-${network}`)
         .class(
-          'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[15px] text-tg-primary hover:bg-tg-hover',
+          'min-h-11 cursor-pointer rounded-tg-button-lg border-0 bg-transparent px-4 py-1 text-[15px] font-medium case-tg-action tracking-tg-action text-tg-primary hover:bg-tg-hover',
         )
         .attrs({ type: 'button' })
         .on('click', Message.ClickedProxies({ network }))

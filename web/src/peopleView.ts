@@ -9,7 +9,7 @@ import { markFor, tintFor } from './chatFace'
  * profile, and the New group dialog. Every person's buttons come from
  * `Person.actions`, whatever the network.
  */
-import { DIALOG } from './dialogParts'
+import { DIALOG, closeButton } from './dialogParts'
 import { globeIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
@@ -409,14 +409,19 @@ export const newGroupDialog = (model: Model, h: Html.H<Message>) =>
         )
       return h.div.class(DIALOG.backdrop).children(
         h.div
-          .class(DIALOG.ask)
+          .class(DIALOG.form)
           .attrs({
             role: 'dialog',
             'aria-modal': 'true',
             'aria-label': t('New group'),
           })
           .children(
-            h.h2.class(DIALOG.titleAlone).children(t('New group')),
+            h.div
+              .class(DIALOG.head)
+              .children(
+                h.h2.class(DIALOG.title).children(t('New group')),
+                closeButton(t('Close'), Message.ClosedNewGroup(), h),
+              ),
             accounts.length < 2
               ? null
               : h.select
@@ -437,19 +442,23 @@ export const newGroupDialog = (model: Model, h: Html.H<Message>) =>
                         .children(accountName(model, known)),
                     ),
                   ),
-            h.input
-              .class(
-                'mb-3 rounded-tg-field border border-tg-border bg-transparent px-3 py-2 text-[15px] text-tg-text outline-none focus:border-tg-primary',
-              )
-              .attrs({
-                type: 'text',
-                placeholder: t('Group name'),
-                'aria-label': t('Group name'),
-              })
-              .value(group.title)
-              .disabled(group.busy)
-              .on('input', ({ value }) =>
-                Message.ChangedNewGroupTitle({ title: value }),
+            h.label
+              .class('mb-3 flex flex-col gap-1 text-[13px] text-tg-muted')
+              .children(
+                t('Group name'),
+                h.input
+                  .class(
+                    'w-full min-w-0 rounded-tg-field border border-tg-border bg-transparent px-3 py-2 text-[15px] text-tg-text outline-none focus:border-tg-primary',
+                  )
+                  .attrs({
+                    type: 'text',
+                    'aria-label': t('Group name'),
+                  })
+                  .value(group.title)
+                  .disabled(group.busy)
+                  .on('input', ({ value }) =>
+                    Message.ChangedNewGroupTitle({ title: value }),
+                  ),
               ),
             h.div
               .class('mb-1 text-[14px] font-semibold text-tg-muted')
@@ -485,12 +494,6 @@ export const newGroupDialog = (model: Model, h: Html.H<Message>) =>
                   .attr('role', 'alert')
                   .children(group.error),
             h.div.class(DIALOG.actions).children(
-              h.button
-                .class(DIALOG.button)
-                .attrs({ type: 'button' })
-                .disabled(group.busy)
-                .on('click', Message.ClosedNewGroup())
-                .children(t('Cancel')),
               h.button
                 .class(DIALOG.button)
                 .attrs({ type: 'button' })

@@ -15,8 +15,17 @@ import type {
 import { faceFor } from './chatFace'
 import { dateField, dateTimeRow, timeField } from './dateTimeRow'
 import { DIALOG } from './dialogParts'
+import { emptyState } from './emptyParts'
 /** The views of the panels in `aside.ts`, and the buttons that open them. */
-import { closeIcon, dayIcon, editIcon, userIcon, usersIcon } from './icons'
+import {
+  bookmarkIcon,
+  closeIcon,
+  dayIcon,
+  editIcon,
+  mentionIcon,
+  userIcon,
+  usersIcon,
+} from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { canInChat } from './networks'
@@ -73,11 +82,6 @@ const fieldClass =
   'block w-full min-w-0 rounded-tg-field border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary disabled:opacity-50'
 
 const headingClass = 'm-0 mt-1 text-[14px] font-semibold text-tg-muted'
-
-const empty = (text: string, h: H) =>
-  h.p
-    .class('m-0 px-3 py-6 text-center text-[14px] text-tg-muted')
-    .children(text)
 
 /** A choice of a few, one of which holds. */
 const choice = (
@@ -239,7 +243,13 @@ const found = (model: Model, panel: Panel<'Found'>, h: H) => {
         ),
       ),
     panel.rows.length === 0 && panel.status === 'Loaded'
-      ? h.div.key('none').children(empty(t(FOUND[panel.tab][1]), h))
+      ? emptyState(
+          {
+            icon: panel.tab === 'Kept' ? bookmarkIcon(h) : mentionIcon(h),
+            title: t(FOUND[panel.tab][1]),
+          },
+          h,
+        )
       : h.ul
           .key('rows')
           .class('m-0 flex list-none flex-col p-0')
@@ -549,7 +559,7 @@ const plans = (model: Model, panel: Panel<'Plans'>, h: H) => [
     : null,
   panel.events.length === 0
     ? panel.status === 'Loaded'
-      ? h.div.key('none').children(empty(t('Nothing is planned'), h))
+      ? emptyState({ icon: dayIcon(h), title: t('Nothing is planned') }, h)
       : null
     : h.ul
         .key('events')
@@ -664,18 +674,17 @@ const community = (panel: Panel<'Community'>, h: H) => {
   }
   if (roof === undefined) {
     return [
-      h.div
-        .key('none')
-        .children(
-          empty(
-            mayMake
-              ? t('This group is in no community')
-              : t(
-                  'This group is in no community. Its admins can put it into one.',
-                ),
-            h,
-          ),
-        ),
+      emptyState(
+        {
+          icon: usersIcon(h),
+          title: mayMake
+            ? t('This group is in no community')
+            : t(
+                'This group is in no community. Its admins can put it into one.',
+              ),
+        },
+        h,
+      ),
       mayMake
         ? action(
             t('New community with this group'),
@@ -751,7 +760,7 @@ const posts = (panel: Panel<'Posts'>, h: H) => [
     .children(t('New post')),
   panel.topics.length === 0
     ? panel.status === 'Loaded' && panel.next === undefined
-      ? h.div.key('none').children(empty(t('No posts yet'), h))
+      ? emptyState({ icon: editIcon(h), title: t('No posts yet') }, h)
       : null
     : h.ul
         .key('posts')

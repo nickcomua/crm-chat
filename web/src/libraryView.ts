@@ -6,6 +6,7 @@ import { durationLabel, sizeLabel } from './chatFace'
 /** The music library's dialog (library.ts). */
 import { DIALOG } from './dialogParts'
 import { shownAccounts } from './duplicates'
+import { emptyState } from './emptyParts'
 import {
   attachIcon,
   closeIcon,
@@ -410,9 +411,22 @@ export const libraryDialog = (model: Model, h: H) => {
           songs.length === 0
             ? h.div
                 .class(
-                  'flex flex-1 items-center justify-center px-8 text-center text-[14.5px] text-tg-muted',
+                  'flex flex-1 items-center justify-center px-4 text-center text-[14.5px] text-tg-muted',
                 )
-                .children(emptyText(library))
+                .children(
+                  library.loaded
+                    ? emptyState(
+                        {
+                          icon:
+                            library.query.trim() === ''
+                              ? musicIcon(h)
+                              : searchIcon(h),
+                          title: emptyText(library),
+                        },
+                        h,
+                      )
+                    : emptyText(library),
+                )
             : h.ul
                 .class(
                   'm-0 min-h-0 flex-1 list-none overflow-y-auto p-0 px-1.5 pb-2',

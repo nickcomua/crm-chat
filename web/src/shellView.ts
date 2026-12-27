@@ -41,9 +41,11 @@ import { type SwipeEvent, SwipeGestures } from './gestures'
 import { ghostWhy, ghostWith } from './ghost'
 import { ghostChoiceLabel, ghostMenuEntries, hasGhostPerson } from './ghostView'
 import {
+  archiveIcon,
   backIcon,
   bellIcon,
   bellOffIcon,
+  chatIcon,
   checkIcon,
   checksIcon,
   editIcon,
@@ -333,6 +335,23 @@ const skeletonClass =
 // for the `group/row` variants of what is inside.
 const chatRowBase =
   'chat-row group/row flex items-center gap-(--tg-row-gap) rounded-tg-row px-(--tg-row-x) py-(--tg-row-y) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-tg-primary pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none]'
+
+/** The list with no chats: what it says, with a sign once it is known. */
+const emptyList = (model: Model, h: Html.H<Message>) => {
+  const said = emptyListText(model, tabNetwork(activeFolder(model)))
+  return said === t('Loading chats…')
+    ? h.p
+        .class('px-4 py-6 text-sm text-tg-faint')
+        .attr('role', 'status')
+        .children(said)
+    : emptyState(
+        {
+          icon: model.archiveOpen ? archiveIcon(h) : chatIcon(h),
+          title: said,
+        },
+        h,
+      )
+}
 
 // A search result row: laid out as a chat row, but not one (no `chat-row`).
 const resultRowBase =
@@ -1363,12 +1382,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                     ? h.div
                         .class(`${scrollClass} min-h-0 flex-1 overflow-y-auto`)
                         .children(searchResults(model, chats, h))
-                    : h.p
-                        .class('px-4 py-6 text-sm text-tg-faint')
-                        .attr('role', 'status')
-                        .children(
-                          emptyListText(model, tabNetwork(activeFolder(model))),
-                        ),
+                    : emptyList(model, h),
                 onNonEmpty: items =>
                   VirtualList(h, {
                     key: 'chat-list',
