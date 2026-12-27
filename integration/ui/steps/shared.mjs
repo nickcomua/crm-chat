@@ -15,7 +15,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { attachFiles, chooseNetwork, chooseTelegram, giveCamera, holdAndLock } from '../../driver.mjs'
 import { mockChat, parseChat, parseKind, parseMsg, showChat, showMsg } from '../sentence.mjs'
 import { DEFAULT, NAMES_NO_ORIGIN, NETWORK_NAMES, QUIET, Skip, eventually, short, stays } from '../world.mjs'
-import { B_PHONE, contactsShared } from './contacts.mjs'
+import { contactsShared, phoneOfB } from './contacts.mjs'
 import { threadPlace } from './older.mjs'
 import { places } from './places.mjs'
 
@@ -961,7 +961,7 @@ export const shared = [
   ],
   // People: the page's "Search on networks" and each person's buttons.
   ['A looks for B on the network', async w => lookFor(w)],
-  ["A looks for B's number on the network", async w => lookFor(w, B_PHONE)],
+  ["A looks for B's number on the network", async w => lookFor(w, phoneOfB(w))],
   [
     'A writes {text} to B from the people found',
     async (w, a) => {

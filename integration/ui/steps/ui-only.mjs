@@ -17,7 +17,7 @@ import { attachFiles, holdAndLock } from '../../driver.mjs'
 import { CLIPS, CLIP_SECONDS, clip, colourAt } from '../clips.mjs'
 import { parseKind, parseMsg, showMsg } from '../sentence.mjs'
 import { DEFAULT, NETWORK_NAMES, Skip, eventually, stays } from '../world.mjs'
-import { B_PHONE } from './contacts.mjs'
+import { phoneOfB } from './contacts.mjs'
 import { bubbleOf, chatLayout, lookFor, openProfileTab, sendKind, withCamera } from './shared.mjs'
 
 /** The music library's dialog. */
@@ -871,7 +871,7 @@ export const uiOnly = [
     w.world('refuse', { what: { edit: 'edit', deletion: 'delete', pin: 'pin', reaction: 'react', bio: 'bio' }[a.text(0)], error: 'The network said no' })],
   [/^nobody can be found by the next number A looks for$/u, async w => w.world('refuse', { what: 'people', error: NOBODY_BY_NUMBER })],
   [/^A looks for "([^"]*)" on the network$/u, async (w, a) => lookFor(w, a.text(0))],
-  [/^A looks for B's number in New chat$/u, async w => lookInNewChat(w, B_PHONE)],
+  [/^A looks for B's number in New chat$/u, async w => lookInNewChat(w, phoneOfB(w))],
   [/^A looks for "([^"]*)" in New chat$/u, async (w, a) => lookInNewChat(w, a.text(0))],
   [/^New chat is closed$/u, async w => w.page.getByRole('dialog', { name: 'New chat', exact: true }).waitFor({ state: 'detached', timeout: DEFAULT })],
   [/^B is not among the people A found$/u, async w => {
