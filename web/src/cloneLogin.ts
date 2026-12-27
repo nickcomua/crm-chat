@@ -19,6 +19,7 @@ import type { Html } from 'effect/ui/html'
 import type { CloneDialog } from './cloneLoginSchema'
 import type { Model } from './main'
 import { Message } from './message'
+import { actionRow, navRow, settingsGroup } from './settingsParts'
 import { accountCall, desktopFailure } from './telegram'
 import { telegramApp } from './telegramApp'
 import { t } from './words'
@@ -270,49 +271,45 @@ const needsClone = (model: Model, accountId: string): boolean =>
 /** Under "Native notifications": some accounts need a new session. */
 export const cloneHint = (model: Model, h: Html.H<Message>) =>
   model.accounts.some(account => needsClone(model, account.id))
-    ? h.div
-        .key('clone-hint')
-        .class('flex flex-col items-start gap-1 pb-2 pl-[3.25rem] pr-3')
-        .children(
-          h.p
-            .class('m-0 text-[13px] text-tg-muted')
-            .children(t('Some accounts have to log in again for these.')),
-          h.button
-            .class(
-              'cursor-pointer border-0 bg-transparent p-0 text-[14px] font-semibold text-tg-primary',
-            )
-            .attrs({ type: 'button' })
-            .on('click', Message.ClickedSettingsTab({ tab: 'Accounts' }))
-            .children(t('Show accounts')),
-        )
+    ? settingsGroup(
+        {
+          key: 'clone-hint',
+          hint: t('Some accounts have to log in again for these.'),
+        },
+        navRow(
+          {
+            title: t('Show accounts'),
+            message: Message.ClickedSettingsTab({ tab: 'Home' }),
+          },
+          h,
+        ),
+        h,
+      )
     : null
 
-/** In the account manager, under an account that needs a new session. */
+/** With an account that needs a new session. */
 export const cloneOffer = (
   model: Model,
   account: { readonly id: string; readonly title: string },
   h: Html.H<Message>,
 ) =>
   needsClone(model, account.id)
-    ? h.div
-        .key('clone-offer')
-        .class('flex flex-col items-start gap-1 pt-1 pl-14')
-        .children(
-          h.p
-            .class('m-0 text-[13px] text-tg-muted')
-            .children(
-              t(
-                'Telegram does not send native notifications to the login it has here.',
-              ),
-            ),
-          h.button
-            .class(
-              'cursor-pointer rounded-tg-pill border-0 bg-tg-primary px-4 py-2 text-[14px] font-semibold text-tg-primary-text',
-            )
-            .attrs({ type: 'button' })
-            .on('click', Message.ClickedLogInAgain({ accountId: account.id }))
-            .children(t('Log in again for native notifications')),
-        )
+    ? settingsGroup(
+        {
+          key: 'clone-offer',
+          hint: t(
+            'Telegram does not send native notifications to the login it has here.',
+          ),
+        },
+        actionRow(
+          {
+            label: t('Log in again for native notifications'),
+            message: Message.ClickedLogInAgain({ accountId: account.id }),
+          },
+          h,
+        ),
+        h,
+      )
     : null
 
 const textButton =

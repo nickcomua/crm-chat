@@ -9,12 +9,8 @@ import * as Option from 'effect/Option'
 import type { View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { accountName, accountsPage } from './accountManager'
-import { SettingsTab } from './accountManagerSchema'
+import { accountName } from './accountManager'
 import { connectionLine } from './accountTrouble'
-import { contactsSettings } from './addressBookView'
-import { appLockSettings } from './appLock'
-import { autoLoadSettings } from './autoLoad'
 import {
   type BackfillStatus,
   type ChatLine,
@@ -24,7 +20,6 @@ import {
   fileKey,
   shownText,
 } from './chatFace'
-import { cloneHint } from './cloneLogin'
 import { isExtra } from './duplicates'
 import { emojiSections } from './emoji'
 import { packTab } from './emojiPacksSchema'
@@ -44,7 +39,6 @@ import {
   editIcon,
   filterIcon,
   forwardIcon,
-  ghostIcon,
   heartIcon,
   infoIcon,
   moonIcon,
@@ -57,7 +51,6 @@ import {
   selectIcon,
   starIcon,
   stickerIcon,
-  streamIcon,
   timerIcon,
   translateIcon,
   trashIcon,
@@ -65,11 +58,9 @@ import {
   unreadIcon,
   upIcon,
 } from './icons'
-import { languageSettings } from './languages'
-import { desktopSection, isSnoozed } from './later'
+import { isSnoozed } from './later'
 import { musicLinkOf } from './library'
 import { isMusic } from './libraryUpdates'
-import { lookSettings } from './look'
 import { isLottie } from './lottie'
 import { type Model, isServerId, lineIn, loadedFile } from './main'
 import { animatedSticker } from './mediaView'
@@ -85,7 +76,7 @@ import {
   takesStickers,
 } from './networks'
 import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
-import { QUICK_REACTIONS, quickReactionSetting } from './reactions'
+import { QUICK_REACTIONS } from './reactions'
 import { isUnread, shownFace } from './readHere'
 import { hasReplyDialog } from './replying'
 import { customEmojiView, emojiText, veiled } from './richText'
@@ -97,15 +88,12 @@ import {
   senderControl,
   senderOf,
 } from './senderSearch'
-import { shortcutsSettings } from './shortcutsView'
 import { SIDE_SCROLL } from './sideScroll'
-import { speechSettings } from './speechView'
 import { stickerPanel } from './stickerShelf'
-import { switchRow } from './switchRow'
 import type { StickerItem } from './telegram'
 import { isTopic } from './topics'
 import { looping, silent } from './webKitGtk'
-import { english, t, tCount } from './words'
+import { t, tCount } from './words'
 import { closedChat, closedToReactions } from './writing'
 
 const menuClass =
@@ -1309,183 +1297,6 @@ export const packDialog = (model: Model, h: Html.H<Message>) => {
       ),
   )
 }
-
-const TAB_NAMES: Readonly<Record<SettingsTab, string>> = {
-  General: english('General'),
-  Accounts: english('Accounts'),
-  Contacts: english('Contacts'),
-  Shortcuts: english('Shortcuts'),
-  Transcription: english('Transcription'),
-}
-
-const settingsTabs = (model: Model, h: Html.H<Message>) =>
-  h.div
-    .class('mb-2 flex shrink-0 flex-wrap gap-x-1 border-b border-tg-border')
-    .attrs({ role: 'tablist', 'aria-label': t('Settings') })
-    .children(
-      SettingsTab.literals.map(tab => {
-        const shown = tab === model.settingsTab
-        return h.button
-          .key(tab)
-          .class(
-            `cursor-pointer border-0 border-b-2 bg-transparent px-3 py-2 text-[14px] font-medium whitespace-nowrap ${shown ? 'border-tg-primary text-tg-primary' : 'border-transparent text-tg-muted'}`,
-          )
-          .attrs({
-            type: 'button',
-            role: 'tab',
-            'aria-selected': shown ? 'true' : 'false',
-          })
-          .on('click', Message.ClickedSettingsTab({ tab }))
-          .children(t(TAB_NAMES[tab]))
-      }),
-    )
-
-/** Settings: the page's own, kept on this device, and the accounts. */
-
-export const settingsDialog = (model: Model, h: Html.H<Message>) =>
-  !model.settingsOpen
-    ? null
-    : h.div.class(dialogBackdrop).children(
-        h.div
-          .class(
-            `${dialogClass} flex max-h-[calc(100dvh-2rem)] flex-col md:max-w-[28rem]`,
-          )
-          .attrs({
-            role: 'dialog',
-            'aria-modal': 'true',
-            'aria-label': t('Settings'),
-          })
-          .children(
-            h.div.class('mb-2 flex items-center justify-between').children(
-              h.h2
-                .class('m-0 text-[18px] font-semibold')
-                .children(t('Settings')),
-              h.button
-                .class(
-                  'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-                )
-                .attrs({ type: 'button', 'aria-label': t('Close settings') })
-                .on('click', Message.ClosedSettings())
-                .children(closeIcon(h)),
-            ),
-            settingsTabs(model, h),
-            h.div
-              .class('-mx-2 min-h-0 overflow-y-auto overscroll-contain')
-              .attrs({
-                role: 'tabpanel',
-                'aria-label': t(TAB_NAMES[model.settingsTab]),
-              })
-              .children(
-                model.settingsTab === 'Accounts'
-                  ? accountsPage(model, h)
-                  : model.settingsTab === 'Contacts'
-                    ? contactsSettings(model, h)
-                    : model.settingsTab === 'Shortcuts'
-                      ? shortcutsSettings(model, h)
-                      : model.settingsTab === 'Transcription'
-                        ? speechSettings(model, h)
-                        : generalSettings(model, h),
-              ),
-          ),
-      )
-
-const generalSettings = (model: Model, h: Html.H<Message>) =>
-  h.div.key('general').children(
-    switchRow(
-      ghostIcon(h),
-      t('Ghost mode'),
-      t(
-        'No read receipts, typing or online status while you read. Sending a message still shows you online, as Telegram requires.',
-      ),
-      model.settings.ghost,
-      Message.ToggledGhost(),
-      h,
-    ),
-    switchRow(
-      streamIcon(h),
-      t('Streamer mode'),
-      t(
-        'Hides the app from screenshots and screen capture where the device allows it (the Android app).',
-      ),
-      model.settings.streamer,
-      Message.ToggledStreamer(),
-      h,
-    ),
-    model.androidApp
-      ? switchRow(
-          bellIcon(h),
-          t('Native notifications'),
-          t(
-            "Through Google's push service (FCM), as the official apps get them, for the networks that send it; the others keep using UnifiedPush (Sunup).",
-          ),
-          model.settings.nativePush === true,
-          Message.ToggledNativePush(),
-          h,
-        )
-      : null,
-    quickReactionSetting(model, h),
-    cloneHint(model, h),
-    model.androidApp
-      ? switchRow(
-          bellIcon(h),
-          t('Stay connected to WhatsApp'),
-          t(
-            'WhatsApp sends this app no pushes, so the app stays connected by itself while it is closed and shows new messages. What that costs in battery is not measured yet. Off, it looks about every 15 minutes.',
-          ),
-          model.settings.stayConnected !== false,
-          Message.ToggledStayConnected(),
-          h,
-        )
-      : null,
-    desktopSection(model, h),
-    // The apps show notifications of their own (Android).
-    model.inApp
-      ? null
-      : switchRow(
-          bellIcon(h),
-          t('Notifications'),
-          t(
-            'Shows new messages while this site is closed. The browser asks for permission first.',
-          ),
-          model.settings.notify === true,
-          Message.ToggledNotifications(),
-          h,
-        ),
-    languageSettings(model, h),
-    lookSettings(model, h),
-    appLockSettings(model, h),
-    autoLoadSettings(model, h),
-    switchRow(
-      downloadIcon(h),
-      t('Download all chats in the background'),
-      t(
-        "Keeps every chat's messages on this device, a chat at a time and slowly. Nothing is marked as read.",
-      ),
-      model.settings.download === true,
-      Message.ToggledBackgroundDownload(),
-      h,
-    ),
-    model.settings.download === true
-      ? h.div
-          .class('pb-1 pl-[3.25rem] pr-3 text-[13px] text-tg-muted')
-          .attrs({
-            role: 'status',
-            'aria-label': t('Background download'),
-          })
-          .children(
-            model.accounts.map(account =>
-              h.p
-                .key(account.id)
-                .class('m-0')
-                .children(
-                  model.accounts.length > 1
-                    ? `${account.title}: ${backfillLabel(model.backfill[account.id])}`
-                    : backfillLabel(model.backfill[account.id]),
-                ),
-            ),
-          )
-      : null,
-  )
 
 /** Where an account's background download is, for Settings. */
 export const backfillLabel = (status: BackfillStatus | undefined): string => {

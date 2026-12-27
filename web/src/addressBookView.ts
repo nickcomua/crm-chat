@@ -50,10 +50,19 @@ import {
 import type { StoredFace } from './chatFace'
 import * as Commands from './commands'
 import { isGhost } from './ghost'
-import { closeIcon, networkIcon, searchIcon, usersIcon } from './icons'
+import { closeIcon, networkIcon, searchIcon } from './icons'
 import { type Model, type Settings, openMessage } from './main'
 import { Message } from './message'
 import { type Network, networkName } from './networks'
+import {
+  SHAPE,
+  TYPE,
+  actionRow,
+  emptyRow,
+  settingsBody,
+  settingsGroup,
+  settingsPage,
+} from './settingsParts'
 import { switchRow } from './switchRow'
 import { desktopFailure } from './telegram'
 import { english, t, tCount } from './words'
@@ -586,8 +595,8 @@ const contactRow = (
 }
 
 /** A label around a hidden input: the shell's own file picker. */
-const vcfPicker = (h: H) =>
-  h.label.class(`${rowButton} focus-within:bg-tg-hover`).children(
+const vcfPicker = (h: H, look: string) =>
+  h.label.class(`${look} focus-within:bg-tg-hover`).children(
     t('Import a .vcf file'),
     h.input
       .class('sr-only')
@@ -616,7 +625,7 @@ const importRow = (model: Model, h: H) =>
               : t('Import phone contacts'),
           )
       : null,
-    vcfPicker(h),
+    vcfPicker(h, rowButton),
   )
 
 const statusLines = (model: Model, h: H) => [
@@ -789,118 +798,149 @@ const matchingDetail = (model: Model, account: string, network: Network) => {
   )
 }
 
+/** Settings → Chats: a person's chats across networks as one row. */
+export const onePerPersonSetting = (model: Model, h: H) =>
+  settingsGroup(
+    {
+      key: 'people',
+      hint: t(
+        'Chats with someone you joined across networks show as one row, with their networks to switch between in the chat.',
+      ),
+    },
+    switchRow(
+      null,
+      t('One row per person'),
+      '',
+      model.settings.onePerPerson === true,
+      Message.ToggledOnePerPerson(),
+      h,
+    ),
+    h,
+  )
+
 /** Settings → Contacts. */
 export const contactsSettings = (model: Model, h: H) => {
-  const { book } = model.addressBook
+  const { book, busy } = model.addressBook
   const phone = book.contacts.filter(card => card.source === 'phone').length
   const files = book.contacts.filter(card => card.source === 'file').length
   const accounts = book.contacts.length - phone - files
   const holders = accountsWith(model, 'phoneBook')
   const matchers = accountsWith(model, 'matchContacts')
-  return h.div.key('contacts').children(
-    h.div.class('px-3 py-2').children(
-      h.div
-        .class('text-[15px] font-medium')
-        .children(
-          tCount(
-            book.contacts.length,
-            '{count} contact on this device',
-            '{count} contacts on this device',
-          ),
-        ),
-      h.div
-        .class(lineClass)
-        .children(
-          accounts === 0 && holders.length === 0
-            ? t(
-                'From the phone: {phone}. From files: {files}. They are sent nowhere unless a switch below is on.',
-                { phone, files },
-              )
-            : t(
-                'From the phone: {phone}. From accounts: {accounts}. From files: {files}. They are sent nowhere unless a switch below is on.',
-                { phone, accounts, files },
-              ),
-        ),
-      importRow(model, h),
-      ...statusLines(model, h),
-      book.contacts.length === 0
-        ? null
-        : h.div.class('-mx-2 flex flex-wrap gap-1').children(
-            phone === 0
-              ? null
-              : h.button
-                  .class(rowButton)
-                  .attrs({ type: 'button' })
-                  .disabled(model.addressBook.busy)
-                  .on(
-                    'click',
-                    Message.ClickedForgetContacts({ source: 'phone' }),
-                  )
-                  .children(t('Forget phone contacts')),
-            files === 0
-              ? null
-              : h.button
-                  .class(rowButton)
-                  .attrs({ type: 'button' })
-                  .disabled(model.addressBook.busy)
-                  .on(
-                    'click',
-                    Message.ClickedForgetContacts({ source: 'file' }),
-                  )
-                  .children(t('Forget imported files')),
-          ),
-    ),
-    ...holders.map(account =>
-      switchRow(
-        networkIcon(h, account.network, 'size-6'),
-        t('Contacts of {account}', { account: accountName(model, account) }),
-        hasBook(book, account.id)
-          ? t(
-              'The contacts of its phone are here too, and change as they change there.',
-            )
-          : t(
-              'Off. On, the contacts of its phone are kept on this device too.',
-            ),
-        hasBook(book, account.id),
-        Message.ToggledAccountBook({
-          network: account.network,
-          account: account.id,
-        }),
-        h,
-      ),
-    ),
-    h.h3.class(`${headingClass} px-3`).children(t('Find contacts on networks')),
-    matchers.length === 0
-      ? h.p
-          .class(`${lineClass} m-0 px-3 py-1`)
-          .children(t('None of your accounts’ networks can look for contacts.'))
-      : null,
-    ...matchers.map(account =>
-      switchRow(
-        networkIcon(h, account.network, 'size-6'),
-        t('Find contacts on {account}', {
-          account: accountName(model, account),
-        }),
-        matchingDetail(model, account.id, account.network),
-        isMatching(book, account.id),
-        Message.ToggledMatching({
-          network: account.network,
-          account: account.id,
-        }),
-        h,
-      ),
-    ),
-    h.h3.class(`${headingClass} px-3`).children(t('People')),
-    switchRow(
-      usersIcon(h),
-      t('One row per person'),
-      t(
-        'Chats with someone you joined across networks show as one row, with their networks to switch between in the chat.',
-      ),
-      model.settings.onePerPerson === true,
-      Message.ToggledOnePerPerson(),
+  const forget = (source: 'phone' | 'file', label: string) =>
+    actionRow(
+      {
+        label,
+        message: Message.ClickedForgetContacts({ source }),
+        disabled: busy,
+        danger: true,
+      },
       h,
-    ),
+    )
+  return settingsPage(
+    'contacts',
+    [
+      settingsGroup(
+        {
+          key: 'book',
+          hint:
+            accounts === 0 && holders.length === 0
+              ? t(
+                  'From the phone: {phone}. From files: {files}. They are sent nowhere unless a switch below is on.',
+                  { phone, files },
+                )
+              : t(
+                  'From the phone: {phone}. From accounts: {accounts}. From files: {files}. They are sent nowhere unless a switch below is on.',
+                  { phone, accounts, files },
+                ),
+        },
+        [
+          settingsBody(
+            'count',
+            [
+              tCount(
+                book.contacts.length,
+                '{count} contact on this device',
+                '{count} contacts on this device',
+              ),
+              ...statusLines(model, h),
+            ],
+            h,
+          ),
+          hasPhoneBook()
+            ? actionRow(
+                {
+                  label:
+                    model.addressBook.phone === 'On'
+                      ? t('Read phone contacts again')
+                      : t('Import phone contacts'),
+                  message: Message.ClickedImportPhone(),
+                  disabled: busy || model.addressBook.phone === 'Asking',
+                },
+                h,
+              )
+            : null,
+          vcfPicker(
+            h,
+            `${SHAPE.row} ${TYPE.row} ${TYPE.accent} cursor-pointer hover:bg-tg-hover`,
+          ),
+          phone === 0 ? null : forget('phone', t('Forget phone contacts')),
+          files === 0 ? null : forget('file', t('Forget imported files')),
+        ],
+        h,
+      ),
+      holders.length === 0
+        ? null
+        : settingsGroup(
+            { key: 'holders' },
+            holders.map(account =>
+              switchRow(
+                networkIcon(h, account.network, 'size-5'),
+                t('Contacts of {account}', {
+                  account: accountName(model, account),
+                }),
+                hasBook(book, account.id)
+                  ? t(
+                      'The contacts of its phone are here too, and change as they change there.',
+                    )
+                  : t(
+                      'Off. On, the contacts of its phone are kept on this device too.',
+                    ),
+                hasBook(book, account.id),
+                Message.ToggledAccountBook({
+                  network: account.network,
+                  account: account.id,
+                }),
+                h,
+              ),
+            ),
+            h,
+          ),
+      settingsGroup(
+        { title: t('Find contacts on networks') },
+        matchers.length === 0
+          ? emptyRow(
+              t('None of your accounts’ networks can look for contacts.'),
+              h,
+            )
+          : matchers.map(account =>
+              switchRow(
+                networkIcon(h, account.network, 'size-5'),
+                t('Find contacts on {account}', {
+                  account: accountName(model, account),
+                }),
+                matchingDetail(model, account.id, account.network),
+                isMatching(book, account.id),
+                Message.ToggledMatching({
+                  network: account.network,
+                  account: account.id,
+                }),
+                h,
+              ),
+            ),
+        h,
+      ),
+    ],
+    h,
   )
 }
 

@@ -5,7 +5,7 @@
 // them, `set_bio` B's own bio, `set_description` a group's.
 import { mockChat } from '../sentence.mjs'
 import { DEFAULT, eventually } from '../world.mjs'
-import { accountsTab } from './ui-only.mjs'
+import { accountPage } from './ui-only.mjs'
 
 const profileOf = w => w.page.getByRole('complementary', { name: 'Profile' })
 const shown = w => profileOf(w).locator('.tg-bio-text')
@@ -30,7 +30,7 @@ const closeProfile = async w => {
 /** Opens the panel with A's own bio, unless it is open. */
 const openPanel = async w => {
   if ((await panel(w).count()) === 0) {
-    const settings = await accountsTab(w)
+    const settings = await accountPage(w)
     await settings.getByRole('button', { name: /^Bio of / }).first().click()
     await panel(w).waitFor({ timeout: DEFAULT })
   }

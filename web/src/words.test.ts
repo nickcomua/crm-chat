@@ -66,6 +66,7 @@ const MOVED = [
   'loginFields',
   'loginView',
   'look',
+  'lookPage',
   'mediaEditor',
   'mediaEditorView',
   'mediaView',
@@ -110,6 +111,8 @@ const MOVED = [
   'senderSearch',
   'shareIn',
   'shellView',
+  'settingsParts',
+  'settingsView',
   'shortcuts',
   'shortcutsView',
   'sims',
@@ -264,8 +267,12 @@ describe('the choice', () => {
     })
     expect(model.notice).toBe('')
     HtmlScene.start(App, {})
-      .given({ ...signedIn, settings: model.settings })
-      .expect(HtmlLocator.role('combobox', { name: 'Language' }))
+      .given({
+        ...signedIn,
+        settings: model.settings,
+        settingsTab: 'Language',
+      })
+      .expect(HtmlLocator.role('radiogroup', { name: 'Language' }))
       .toExist()
   })
 
@@ -283,7 +290,9 @@ describe('the choice', () => {
       .given({ ...signedIn, settings })
       .expect(HtmlLocator.role('region', { name: 'Блокування програми' }))
       .toExist()
-      .expect(HtmlLocator.role('combobox', { name: 'Мова (Language)' }))
+    HtmlScene.start(App, {})
+      .given({ ...signedIn, settings, settingsTab: 'Language' })
+      .expect(HtmlLocator.role('radiogroup', { name: 'Мова (Language)' }))
       .toExist()
     HtmlScene.start(App, {})
       .given({
@@ -418,8 +427,8 @@ const bare = (file: string): ReadonlyArray<string> => {
 
 /** The screens of the reader's list; a file not named here has its own name. */
 const SCREENS: Readonly<Record<string, string>> = {
-  accountManager: 'Settings: the accounts',
-  accountPanel: 'Account settings: the menu',
+  accountManager: 'Settings: the accounts and the page of each',
+  accountPanel: 'Account settings: the names of the pages',
   accountTrouble: 'When an account is not connected',
   activity: 'Who is typing',
   addressBookState: 'Contacts: notices',
@@ -466,7 +475,8 @@ const SCREENS: Readonly<Record<string, string>> = {
   linkPreviewView: 'Link previews',
   loginFields: 'Login: the phone number',
   loginView: 'Login: Telegram',
-  look: 'Settings: the look',
+  look: 'The look: a picture as the background',
+  lookPage: 'Settings: appearance',
   main: 'The app as a whole: notices',
   mediaEditor: 'Editing: shapes and colours',
   mediaEditorView: 'Editing a photo or video',
@@ -477,7 +487,7 @@ const SCREENS: Readonly<Record<string, string>> = {
   networkLogin: 'Login: the other networks',
   newChatsPage: 'Account settings: timer of new chats',
   notices: 'Notifications of the page',
-  overlays: 'Menus, questions, Settings, search in a chat',
+  overlays: 'Menus, questions, search in a chat',
   ownBio: 'My bio',
   ownPhotos: 'My photos',
   ownStories: 'Adding a story',
@@ -512,6 +522,8 @@ const SCREENS: Readonly<Record<string, string>> = {
   senderSearch: 'Search by member',
   shareIn: 'Sharing into the app',
   shellView: 'The chat list, the head and menu of a chat',
+  settingsParts: 'Settings: the parts of every page',
+  settingsView: 'Settings: the list, privacy, notifications, data',
   shortcuts: 'Keyboard shortcuts',
   shortcutsView: 'Settings: keyboard shortcuts',
   sims: 'Google Messages: SIM cards',

@@ -1,15 +1,25 @@
 /**
  * Voice messages as text (speech.ts): the button beside a voice or round
- * video message, what it says under it, and Settings' Transcription tab.
+ * video message, what it says under it, and Settings' Transcription page.
  */
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { type ChatLine, sizeLabel } from './chatFace'
-import { speechIcon } from './icons'
+import { searchIcon, speechIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { accountIdOf, canInChat, networkName } from './networks'
+import {
+  TYPE,
+  actionRow,
+  emptyRow,
+  radioGroup,
+  radioRow,
+  searchField,
+  settingsGroup,
+  settingsPage,
+} from './settingsParts'
 import {
   type SpeechEntry,
   type SpeechLanguage,
@@ -245,9 +255,6 @@ export const speechText = (
 const together = (names: ReadonlyArray<string>): string =>
   new Intl.ListFormat(locale(), { type: 'conjunction' }).format(names)
 
-const NOTE = 'm-0 px-3 pb-2 text-[13px] text-tg-muted'
-const HEAD = 'm-0 px-3 pt-3 pb-1 text-[14px] font-semibold text-tg-primary'
-
 const progressLabel = (row: SpeechLanguage): string =>
   t('Downloading… {done} of {size}', {
     done: sizeLabel(row.downloading ?? 0),
@@ -276,20 +283,22 @@ const languageRow = (
           : t('{size}, with {others}', { size, others: others.join(', ') })
   const action = (label: string, message: Message) =>
     h.button
-      .class(`${LINK} shrink-0`)
+      .class(
+        `min-h-11 shrink-0 cursor-pointer border-0 bg-transparent px-2 text-[14px] font-medium ${TYPE.accent}`,
+      )
       .attrs({ type: 'button', 'aria-label': `${label} ${name}` })
       .on('click', message)
       .children(label)
   const { language } = row
   return h.div
     .key(language)
-    .class('rounded-xl px-3 py-2 hover:bg-tg-hover')
+    .class('px-4 py-2')
     .attrs({ role: 'listitem', 'data-language': language })
     .children(
       h.div.class('flex items-center gap-3').children(
         row.here
           ? h.input
-              .class('size-4 shrink-0 cursor-pointer accent-(--tg-primary)')
+              .class('size-5 shrink-0 cursor-pointer accent-(--tg-primary)')
               .attrs({
                 type: 'checkbox',
                 'aria-label': t('Only {name}', { name }),
@@ -328,7 +337,7 @@ const languageRow = (
                 h.button
                   .key(code)
                   .class(
-                    `cursor-pointer rounded-full border-0 px-2.5 py-1 text-[13px] ${code === row.variant ? 'bg-tg-primary text-white' : 'bg-tg-hover text-tg-text'}`,
+                    `min-h-9 cursor-pointer rounded-tg-pill border-0 px-3 py-1 text-[13px] ${code === row.variant ? 'bg-tg-primary text-tg-primary-text' : 'bg-tg-hover text-tg-text'}`,
                   )
                   .attrs({
                     type: 'button',
@@ -364,96 +373,93 @@ const sourceRow = (
   detail: string,
   h: Html.H<Message>,
 ) =>
-  h.button
-    .class(
-      'flex w-full cursor-pointer items-center gap-3 rounded-xl border-0 bg-transparent px-3 py-2 text-left text-tg-text hover:bg-tg-hover',
-    )
-    .attrs({
-      type: 'button',
-      role: 'radio',
-      'aria-checked': settings.source === source ? 'true' : 'false',
-      'aria-label': label,
-    })
-    .on('click', Message.ChoseSpeech({ choice: { kind: 'source', source } }))
-    .children(
-      h.span
-        .class(
-          `size-4 shrink-0 rounded-full border-2 ${settings.source === source ? 'border-[5px] border-tg-primary' : 'border-tg-muted'}`,
-        )
-        .attr('aria-hidden', 'true'),
-      h.span
-        .class('min-w-0 flex-1')
-        .children(
-          h.span.class('block text-[15px]').children(label),
-          h.span.class('block text-[13px] text-tg-muted').children(detail),
-        ),
-    )
+  radioRow(
+    {
+      label,
+      detail,
+      on: settings.source === source,
+      message: Message.ChoseSpeech({ choice: { kind: 'source', source } }),
+    },
+    h,
+  )
 
-const deleteRow = (
+const deleteRows = (
   model: Model,
   settings: SpeechSettings,
   h: Html.H<Message>,
 ) => {
-  const danger =
-    'cursor-pointer border-0 bg-transparent px-3 py-2 text-left text-[15px] text-tg-danger'
-  return h.div.class('flex flex-col items-start').children(
-    settings.used === 0
-      ? null
-      : model.speech.deleting
-        ? h.div.class('flex items-center').children(
-            h.button
-              .class(danger)
-              .attr('type', 'button')
-              .on('click', Message.ConfirmedDeleteSpeech())
-              .children(t('Delete {size}', { size: sizeLabel(settings.used) })),
-            h.button
-              .class(`${LINK} px-3 py-2`)
-              .attr('type', 'button')
-              .on('click', Message.CancelledDeleteSpeech())
-              .children(t('Cancel')),
-          )
-        : h.button
-            .class(danger)
-            .attr('type', 'button')
-            .on('click', Message.ClickedDeleteSpeech())
-            .children(t('Delete all languages')),
-    settings.kept === 0
-      ? null
-      : h.button
-          .class(danger)
-          .attr('type', 'button')
-          .on('click', Message.ClickedForgetTexts())
-          .children(
-            settings.kept === 1
-              ? t('Forget the text kept')
-              : tCount(
-                  settings.kept,
-                  'Forget the {count} text kept',
-                  'Forget the {count} texts kept',
-                ),
-          ),
-  )
+  const danger = (label: string, message: Message) =>
+    actionRow({ label, message, danger: true }, h)
+  return settings.used === 0 && settings.kept === 0
+    ? null
+    : settingsGroup(
+        { key: 'delete' },
+        [
+          ...(settings.used === 0
+            ? []
+            : model.speech.deleting
+              ? [
+                  danger(
+                    t('Delete {size}', { size: sizeLabel(settings.used) }),
+                    Message.ConfirmedDeleteSpeech(),
+                  ),
+                  actionRow(
+                    {
+                      label: t('Cancel'),
+                      message: Message.CancelledDeleteSpeech(),
+                    },
+                    h,
+                  ),
+                ]
+              : [
+                  danger(
+                    t('Delete all languages'),
+                    Message.ClickedDeleteSpeech(),
+                  ),
+                ]),
+          settings.kept === 0
+            ? null
+            : danger(
+                settings.kept === 1
+                  ? t('Forget the text kept')
+                  : tCount(
+                      settings.kept,
+                      'Forget the {count} text kept',
+                      'Forget the {count} texts kept',
+                    ),
+                Message.ClickedForgetTexts(),
+              ),
+        ],
+        h,
+      )
 }
 
-/** Settings' Transcription tab. */
+/** Settings' Transcription page. */
 export const speechSettings = (model: Model, h: Html.H<Message>) => {
   const { settings, query } = model.speech
   if (settings === null) {
-    return h.p
-      .class(`${NOTE} pt-3`)
-      .children(
-        t('Voice messages are read as text in the apps, not in a browser.'),
-      )
+    return settingsPage(
+      'speech',
+      settingsGroup(
+        {},
+        emptyRow(
+          t('Voice messages are read as text in the apps, not in a browser.'),
+          h,
+        ),
+        h,
+      ),
+      h,
+    )
   }
   const networks = recognisers(model)
   const source =
     networks.length === 0
-      ? []
-      : [
-          h.h3.class(HEAD).children(t('Voice messages are read by')),
-          h.div
-            .attrs({ role: 'radiogroup', 'aria-label': t('Who reads them') })
-            .children(
+      ? null
+      : settingsGroup(
+          { title: t('Voice messages are read by') },
+          radioGroup(
+            t('Who reads them'),
+            [
               sourceRow(
                 settings,
                 'device',
@@ -481,58 +487,87 @@ export const speechSettings = (model: Model, h: Html.H<Message>) => {
                   .join(' '),
                 h,
               ),
-            ),
-        ]
+            ],
+            h,
+          ),
+          h,
+        )
   if (!settings.available) {
-    return h.div
-      .key('speech')
-      .children(
-        ...source,
-        h.p
-          .class(`${NOTE} pt-3`)
-          .children(t('This build cannot read voice messages on the device.')),
-      )
+    return settingsPage(
+      'speech',
+      [
+        source,
+        settingsGroup(
+          { key: 'none' },
+          emptyRow(
+            t('This build cannot read voice messages on the device.'),
+            h,
+          ),
+          h,
+        ),
+      ],
+      h,
+    )
   }
   const rows = listedLanguages(settings, query)
-  return h.div.key('speech').children(
-    ...source,
-    h.h3.class(HEAD).children(t('Languages')),
-    h.p
-      .class(NOTE)
-      .children(
-        t(
-          'Downloaded from Telegram on Hugging Face when you press Download, and used on this device only.',
+  return settingsPage(
+    'speech',
+    [
+      source,
+      settingsGroup(
+        {
+          key: 'detect',
+          hint: t(
+            'Hears which language it is. Off: only the languages ticked below.',
+          ),
+        },
+        switchRow(
+          null,
+          t('Auto-Detect'),
+          '',
+          settings.autoDetect,
+          Message.ChoseSpeech({ choice: autoChoice(settings) }),
+          h,
         ),
+        h,
       ),
-    switchRow(
-      speechIcon(h),
-      t('Auto-Detect'),
-      t('Hears which language it is. Off: only the languages ticked below.'),
-      settings.autoDetect,
-      Message.ChoseSpeech({ choice: autoChoice(settings) }),
-      h,
-    ),
-    settings.failed === null
-      ? null
-      : h.p
-          .class('m-0 px-3 pb-2 text-[13px] text-tg-danger')
-          .attr('role', 'alert')
-          .children(settings.failed),
-    h.input
-      .class(
-        'mx-3 mb-1 w-[calc(100%-1.5rem)] rounded-lg border border-tg-border bg-transparent px-3 py-1.5 text-[15px] text-tg-text',
-      )
-      .attrs({
-        type: 'search',
-        placeholder: t('Search languages'),
-        'aria-label': t('Search languages'),
-      })
-      .value(query)
-      .on('input', ({ value }) => Message.ChangedSpeechQuery({ query: value })),
-    h.div
-      .attrs({ role: 'list', 'aria-label': t('Languages') })
-      .children(...rows.map(row => languageRow(settings, row, h))),
-    deleteRow(model, settings, h),
+      settingsGroup(
+        {
+          title: t('Languages'),
+          hint: t(
+            'Downloaded from Telegram on Hugging Face when you press Download, and used on this device only.',
+          ),
+        },
+        [
+          settings.failed === null
+            ? null
+            : h.p
+                .key('failed')
+                .class(`m-0 px-4 py-3 text-[14px] ${TYPE.danger}`)
+                .attr('role', 'alert')
+                .children(settings.failed),
+          h.div
+            .key('search')
+            .class('px-3 py-2')
+            .children(
+              searchField(
+                { label: t('Search languages'), value: query },
+                value => Message.ChangedSpeechQuery({ query: value }),
+                searchIcon(h),
+                h,
+              ),
+            ),
+          h.div
+            .key('languages')
+            .class('divide-y divide-tg-border')
+            .attrs({ role: 'list', 'aria-label': t('Languages') })
+            .children(...rows.map(row => languageRow(settings, row, h))),
+        ],
+        h,
+      ),
+      deleteRows(model, settings, h),
+    ],
+    h,
   )
 }
 

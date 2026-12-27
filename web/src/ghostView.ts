@@ -107,14 +107,14 @@ export const ghostSection = (model: Model, chat: Chat, h: Html.H<Message>) => {
         .class('pb-2 text-[13px] text-tg-muted')
         .children(t('Ghost mode with {name}', { name: nameOf(model, chat) })),
       h.div
-        .class('flex gap-1 rounded-lg bg-tg-hover p-1')
+        .class('flex gap-1 rounded-tg-well bg-tg-hover p-1')
         .attrs({ role: 'radiogroup', 'aria-label': t('Ghost mode with them') })
         .children(
           ...CHOICES.map(choice =>
             h.button
               .key(choice)
               .class(
-                `flex-1 cursor-pointer rounded-md border-0 px-2 py-1.5 text-[14px] font-medium ${chosen === choice ? 'bg-tg-panel text-tg-primary' : 'bg-transparent text-tg-muted'}`,
+                `flex-1 cursor-pointer rounded-tg-button border-0 px-2 py-1.5 text-[14px] font-medium ${chosen === choice ? 'bg-tg-panel text-tg-primary' : 'bg-transparent text-tg-muted'}`,
               )
               .attrs({
                 type: 'button',

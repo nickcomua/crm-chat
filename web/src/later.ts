@@ -21,7 +21,7 @@ import { type Html, HtmlSubscription } from 'effect/ui/html'
 
 import type { LiveEvent, StoredFace } from './chatFace'
 import { dateField, dateTimeRow, timeField } from './dateTimeRow'
-import { bellIcon, closeIcon, timerIcon, upIcon } from './icons'
+import { closeIcon, timerIcon } from './icons'
 import {
   changeLater,
   desktopSettings,
@@ -50,6 +50,7 @@ import {
   scheduleProblem,
   scheduledUnix,
 } from './sendOptions'
+import { settingsGroup } from './settingsParts'
 import { switchRow } from './switchRow'
 import { desktopFailure } from './telegram'
 import { baseChatId } from './topics'
@@ -984,44 +985,65 @@ export const laterList = (model: Model, h: Html.H<Message>) => {
   )
 }
 
-/** Settings' part for the desktop app: closing to the tray, open at login. */
+/** The desktop app: the notifications it shows. */
+export const desktopNotices = (model: Model, h: Html.H<Message>) =>
+  isDesktopApp(model)
+    ? settingsGroup(
+        {
+          key: 'notices',
+          hint: t(
+            'Shows new messages, but not those of muted and snoozed chats or of the chat you are reading.',
+          ),
+        },
+        switchRow(
+          null,
+          t('Notifications'),
+          '',
+          model.settings.notices !== false,
+          Message.ToggledNotices(),
+          h,
+        ),
+        h,
+      )
+    : null
+
+const isDesktopApp = (model: Model): boolean =>
+  model.inApp && !model.androidApp && Option.isSome(model.later.desktop)
+
+/** The desktop app: closing to the tray, open at login. */
 export const desktopSection = (model: Model, h: Html.H<Message>) => {
   const settings = Option.getOrUndefined(model.later.desktop)
-  if (settings === undefined || !model.inApp || model.androidApp) {
-    return null
-  }
-  return h.div
-    .key('desktop')
-    .children(
-      switchRow(
-        bellIcon(h),
-        t('Notifications'),
-        t(
-          'Shows new messages, but not those of muted and snoozed chats or of the chat you are reading.',
-        ),
-        model.settings.notices !== false,
-        Message.ToggledNotices(),
+  return settings === undefined || !isDesktopApp(model)
+    ? null
+    : settingsGroup(
+        {
+          title: t('This computer'),
+          hint: settings.tray
+            ? t(
+                'Closing the window hides it; the tray icon opens it again, or quits.',
+              )
+            : t(
+                'This desktop shows no tray icons, so closing the window quits.',
+              ),
+        },
+        [
+          switchRow(
+            null,
+            t('Keep running when closed'),
+            '',
+            settings.closeToTray,
+            Message.ToggledCloseToTray(),
+            h,
+          ),
+          switchRow(
+            null,
+            t('Open at login'),
+            '',
+            settings.openAtLogin,
+            Message.ToggledOpenAtLogin(),
+            h,
+          ),
+        ],
         h,
-      ),
-      switchRow(
-        closeIcon(h),
-        t('Keep running when closed'),
-        settings.tray
-          ? t(
-              'Closing the window hides it; the tray icon opens it again, or quits.',
-            )
-          : t('This desktop shows no tray icons, so closing the window quits.'),
-        settings.closeToTray,
-        Message.ToggledCloseToTray(),
-        h,
-      ),
-      switchRow(
-        upIcon(h),
-        t('Open at login'),
-        t('Starts crm-chat when you log in to this computer.'),
-        settings.openAtLogin,
-        Message.ToggledOpenAtLogin(),
-        h,
-      ),
-    )
+      )
 }

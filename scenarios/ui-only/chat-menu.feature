@@ -98,8 +98,8 @@ Feature: Menus, Details and Settings
   # what scrolls, and it took the clicks on the switches and buttons there.
   @shell:desktop
   Scenario: What stands at the right edge of Settings takes a click
-    Then every control at the right edge of Settings' General page takes a click
-    And every control at the right edge of Settings' Accounts page takes a click
+    Then every control at the right edge of Settings' Data page takes a click
+    And every control at the right edge of Settings' Appearance page takes a click
     And every control at the right edge of Settings' Shortcuts page takes a click
 
   @needs:firstMessage

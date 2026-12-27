@@ -4,16 +4,14 @@
 import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { closeSettings as closeWindow, settingsPage } from '../../settings-pages.mjs'
 import { DEFAULT, eventually } from '../world.mjs'
-import { accountsTab } from './ui-only.mjs'
+import { accountPage, accountsTab } from './ui-only.mjs'
 
 /** What is pressed while the app may be in Ukrainian (web/src/languages/uk.ts). */
 const UKRAINIAN = {
   Menu: 'Меню',
   Settings: 'Налаштування',
-  Accounts: 'Облікові записи',
-  General: 'Загальні',
-  'Close settings': 'Закрити налаштування',
 }
 const either = name => new RegExp(`^(?:${name}|${UKRAINIAN[name]})$`, 'u')
 
@@ -26,7 +24,7 @@ const settingsHere = async w => {
   const seen = await menu.waitFor({ timeout: 5_000 }).then(() => true, () => false)
   if (!seen) return accountsTab(w)
   await menu.click()
-  await w.entry(either('Accounts')).click()
+  await w.entry(either('Settings')).click()
   await settings.waitFor({ timeout: DEFAULT })
   return settings
 }
@@ -34,22 +32,13 @@ const settingsHere = async w => {
 const dialog = (w, name) => w.page.getByRole('dialog', { name, exact: true })
 const press = (where, name) => where.getByRole('button', { name, exact: true }).click()
 
-/** Settings, on the page with the app's own. */
-const general = async w => {
-  const settings = await settingsHere(w)
-  await settings.getByRole('tab', { name: either('General') }).click()
-  await settings.getByRole('region', { name: 'Look', exact: true }).waitFor({ timeout: DEFAULT })
-  return settings
-}
+const closeSettings = async w => closeWindow(w.page)
 
-const closeSettings = async w => {
-  const settings = w.page.getByRole('dialog', { name: either('Settings') })
-  await settings.getByRole('button', { name: either('Close settings') }).click()
-  await settings.waitFor({ state: 'detached', timeout: DEFAULT })
-}
+/** Settings, on one of its pages. */
+const onPage = async (w, page) => settingsPage(await settingsHere(w), page)
 
-const inSettings = async (w, work) => {
-  await work(await general(w))
+const inSettings = async (w, page, work) => {
+  await work(await onPage(w, page))
   await closeSettings(w)
 }
 
@@ -90,8 +79,8 @@ const proxies = w => w.page.locator('.tg-proxies')
 
 const openProxies = async w => {
   if ((await proxies(w).count()) === 0) {
-    const settings = await accountsTab(w)
-    await settings.getByRole('button', { name: /^Proxy for / }).first().click()
+    const settings = await accountPage(w)
+    await settings.getByRole('button', { name: /^Proxy for / }).click()
     await proxies(w).waitFor({ timeout: DEFAULT })
   }
   await answered(w)
@@ -149,6 +138,15 @@ const fillsScreen = async (w, full) => eventually(DEFAULT, async () => {
   return seen.full === full || { seen }
 }, full ? 'the video fills the screen' : 'the video left the full screen')
 
+/** Where each choice is, what it is called there, and how it is made. */
+const CHOICES = {
+  'Night mode': ['Appearance', 'Night mode', 'list'],
+  'Text size': ['Appearance', 'Text size', 'radios'],
+  Colours: ['Appearance', 'Colours', 'radios'],
+  Background: ['Appearance', 'Background', 'radios'],
+  'Load photos by themselves': ['Data', 'Photos', 'list'],
+}
+
 export const ownAppSteps = [
   [/^A sets the viewer's volume to (\d+) percent$/u, async (w, a) => {
     const volume = videoControls(w).getByRole('slider', { name: 'Volume' })
@@ -169,7 +167,7 @@ export const ownAppSteps = [
   [/^the viewer's video fills the screen$/u, async w => fillsScreen(w, true)],
   [/^the viewer's video no longer fills the screen$/u, async w => fillsScreen(w, false)],
   [/^A locks the app with the PIN "([^"]*)"$/u, async (w, a) => {
-    const part = lockPart(await general(w))
+    const part = lockPart(await onPage(w, 'Privacy'))
     await press(part, 'Set a PIN')
     await part.getByLabel('New PIN', { exact: true }).fill(a.text(0))
     await part.getByLabel('New PIN again', { exact: true }).fill(a.text(0))
@@ -182,7 +180,7 @@ export const ownAppSteps = [
     await closeSettings(w)
   }],
   [/^A locks the app now$/u, async w => {
-    await press(lockPart(await general(w)), 'Lock now')
+    await press(lockPart(await onPage(w, 'Privacy')), 'Lock now')
     await locked(w).waitFor({ timeout: DEFAULT })
   }],
   [/^the app is locked, and no chat can be seen or read$/u, async w => {
@@ -193,7 +191,9 @@ export const ownAppSteps = [
     if (reached > 0 || text.includes(w.titleOf({ kind: 'direct' }))) throw new Error(`behind the lock: ${reached} rows, ${JSON.stringify(text)}`)
   }],
   [/^A lets notifications show names while the app is locked$/u, async w => {
-    await lockPart(await general(w)).getByLabel('Show names and text in notifications while locked', { exact: true }).check()
+    const shows = lockPart(await onPage(w, 'Privacy')).getByRole('switch', { name: 'Show names and text in notifications while locked', exact: true })
+    if ((await shows.getAttribute('aria-checked')) !== 'true') await shows.click()
+    await eventually(DEFAULT, async () => (await shows.getAttribute('aria-checked')) === 'true', 'the names show')
     await closeSettings(w)
   }],
   [/^A enters the PIN "([^"]*)"$/u, async (w, a) => unlockWith(w, 'PIN', a.text(0))],
@@ -210,29 +210,36 @@ export const ownAppSteps = [
     await press(locked(w), 'Forgot the PIN?')
     await unlockWith(w, 'Recovery code', w.notes.recovery)
   }],
-  [/^the app has no lock$/u, async w => inSettings(w, async settings =>
+  [/^the app has no lock$/u, async w => inSettings(w, 'Privacy', async settings =>
     lockPart(settings).getByRole('button', { name: 'Set a PIN', exact: true }).waitFor({ timeout: DEFAULT }))],
   [/^the page's storage does not hold "([^"]*)"$/u, async (w, a) => {
     const kept = await w.page.locator('body').evaluateAll(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }))
     if (!kept.includes('crm-chat.lock')) throw new Error('no lock is kept')
     if (new RegExp(`(?<![0-9A-Za-z])${a.text(0)}(?![0-9A-Za-z])`, 'u').test(kept)) throw new Error('the PIN is kept as it is')
   }],
-  [/^A sets "([^"]*)" to "([^"]*)"$/u, async (w, a) => inSettings(w, async settings =>
-    settings.getByLabel(a.text(0), { exact: true }).selectOption({ label: a.text(1) }))],
-  [/^A sets night to last all day$/u, async w => inSettings(w, async settings => {
+  [/^A sets "([^"]*)" to "([^"]*)"$/u, async (w, a) => {
+    const [page, label, role] = CHOICES[a.text(0)]
+    await inSettings(w, page, async settings => {
+      if (role === 'list') return settings.getByLabel(label, { exact: true }).selectOption({ label: a.text(1) })
+      const one = settings.getByRole('radiogroup', { name: label, exact: true }).getByRole('radio', { name: a.text(1), exact: true })
+      await one.click()
+      await eventually(DEFAULT, async () => (await one.getAttribute('aria-checked')) === 'true', `${label} is ${a.text(1)}`)
+    })
+  }],
+  [/^A sets night to last all day$/u, async w => inSettings(w, 'Appearance', async settings => {
     await settings.getByLabel('From', { exact: true }).fill('00:00')
     await settings.getByLabel('Until', { exact: true }).fill('23:59')
   })],
   // Found in whatever language Settings are: its name has the English too.
   [/^A chooses the app's language "([^"]*)"$/u, async (w, a) => {
-    const settings = await settingsHere(w)
-    await settings.getByRole('tab', { name: either('General') }).click()
-    await settings.getByRole('combobox', { name: /Language/u }).selectOption({ label: a.text(0) })
+    const settings = await onPage(w, 'Language')
+    await settings.getByRole('radiogroup', { name: /Language/u }).getByRole('radio', { name: a.text(0), exact: true }).click()
   }],
   [/^Settings has the parts "([^"]*)" and "([^"]*)"$/u, async (w, a) => {
-    const settings = await settingsHere(w)
-    await settings.getByRole('tab', { name: either('General') }).click()
-    for (const at of [0, 1]) await settings.getByRole('region', { name: a.text(at), exact: true }).waitFor({ timeout: DEFAULT })
+    for (const [at, page] of ['Appearance', 'Privacy'].entries()) {
+      const settings = await onPage(w, page)
+      await settings.getByRole('region', { name: a.text(at), exact: true }).waitFor({ timeout: DEFAULT })
+    }
     await closeSettings(w)
   }],
   [/^the page is dark$/u, async w => eventually(DEFAULT, async () => {

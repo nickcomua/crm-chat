@@ -1,13 +1,15 @@
 /** The parts the settings' panels are made of: buttons, fields, notes. */
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import type { Message } from './message'
+import { TYPE } from './settingsParts'
 import { t } from './words'
 
 type H = Html.H<Message>
 
 const button =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[15px] font-semibold hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
+  'min-h-11 cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[15px] font-semibold hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
 
 /** A text button; `name` where the text alone does not say what it is for. */
 export const panelButton = (
@@ -18,7 +20,7 @@ export const panelButton = (
   name?: string,
 ) =>
   h.button
-    .class(`${button} text-tg-primary`)
+    .class(`${button} ${TYPE.accent}`)
     .attrs({
       type: 'button',
       ...(name === undefined ? {} : { 'aria-label': name }),
@@ -36,7 +38,7 @@ export const dangerButton = (
   name?: string,
 ) =>
   h.button
-    .class(`${button} text-tg-danger`)
+    .class(`${button} ${TYPE.danger}`)
     .attrs({
       type: 'button',
       ...(name === undefined ? {} : { 'aria-label': name }),
@@ -51,7 +53,7 @@ export const panelNote = (note: string, h: H) =>
     ? null
     : h.p
         .key('note')
-        .class('m-0 text-[14px] break-words text-tg-danger')
+        .class(`m-0 text-[14px] break-words ${TYPE.danger}`)
         .attr('role', 'alert')
         .children(note)
 
@@ -66,9 +68,7 @@ export const panelLoading = (h: H) =>
     .children(t('Loading…'))
 
 export const panelHeading = (text: string, h: H) =>
-  h.h3
-    .class('m-0 mt-2 text-[14px] font-semibold text-tg-primary')
-    .children(text)
+  h.h3.class(`m-0 mt-2 ${TYPE.heading} ${TYPE.accent}`).children(text)
 
 /** A one-line field with its label. */
 export const panelField = (
@@ -102,6 +102,10 @@ export const panelField = (
       .value(field.value)
       .on('input', ({ value }) => written(value)),
   )
+
+/** Cancel and what the form is for, at its end. */
+export const panelActions = (buttons: View.Input<Message>, h: H) =>
+  h.div.class('flex flex-wrap justify-end gap-1').children(buttons)
 
 /** One of several, as a drop-down list. */
 export const panelSelect = (

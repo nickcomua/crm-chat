@@ -97,6 +97,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { attachFiles, chooseTelegram, holdAndLock, shellFromEnv } from './driver.mjs'
+import { accountSettings, settingsOf, settingsPage } from './settings-pages.mjs'
 import { socksProxy } from './socks.mjs'
 
 const shots = process.env.CRM_CHAT_SHOTS ?? join(tmpdir(), 'crm-chat-features')
@@ -452,6 +453,7 @@ try {
     await menu.getByRole('button', { name: 'Settings', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
     await dialog.waitFor({ timeout: 5_000 })
+    await settingsPage(dialog, 'Privacy')
     const toggle = dialog.getByRole('switch', { name: 'Ghost mode', exact: true })
     const isOn = async () => (await toggle.getAttribute('aria-checked')) === 'true'
     if ((await isOn()) !== on) {
@@ -1537,7 +1539,7 @@ try {
       const menu = await listMenu()
       await menu.getByRole('button', { name: 'Accounts', exact: true }).click()
       const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
-      await settings.waitFor({ timeout: 5_000 })
+      await accountSettings(settings, 'Telegram')
       await settings.getByRole('button', { name: 'Proxy for Telegram', exact: true }).click()
       const proxies = page.locator('.tg-proxies')
       const answered = () => waitFor(async () => (await proxies.getAttribute('aria-busy')) === 'false', 30_000)
@@ -1635,6 +1637,7 @@ try {
         await setGhost(false)
         const menu = await listMenu()
         await menu.getByRole('button', { name: 'Accounts', exact: true }).click()
+        await accountSettings(settingsOf(page), 'Telegram')
         await page.getByRole('button', { name: 'Proxy for Telegram', exact: true }).click()
         await panel.getByRole('radio', { name: 'No proxy', exact: true }).click()
         await panel.getByRole('alertdialog').getByRole('button', { name: 'Go without', exact: true }).click()
@@ -4347,7 +4350,7 @@ try {
       if ((await settings.count()) > 0) return
       const menu = await listMenu()
       await menu.getByRole('button', { name: 'Settings', exact: true }).click()
-      await settings.waitFor({ timeout: 5_000 })
+      await settingsPage(settings, 'Data')
     }
     const closeSettings = async () => {
       if ((await settings.count()) > 0) {

@@ -8,6 +8,7 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { settingsPage } from '../../settings-pages.mjs'
 import { DEFAULT, eventually, stays } from '../world.mjs'
 
 export const B_PHONE = '+1 555 0102'
@@ -16,7 +17,7 @@ const B_ROW = { kind: 'direct' }
 const vcf = cards =>
   cards.map(([name, phone]) => `BEGIN:VCARD\r\nVERSION:3.0\r\nFN:${name}\r\nTEL;TYPE=CELL:${phone}\r\nEND:VCARD\r\n`).join('')
 
-/** Settings, open on its Contacts tab. */
+/** Settings, open on its Contacts page. */
 const contactsTab = async w => {
   const settings = w.page.getByRole('dialog', { name: 'Settings', exact: true })
   if ((await settings.count()) === 0) {
@@ -25,10 +26,7 @@ const contactsTab = async w => {
     await w.page.getByRole('button', { name: 'Menu', exact: true }).first().click()
     await w.entry('Settings').click()
   }
-  await settings.waitFor({ timeout: DEFAULT })
-  await settings.getByRole('tab', { name: 'Contacts', exact: true }).click()
-  await settings.getByRole('tabpanel', { name: 'Contacts' }).waitFor({ timeout: DEFAULT })
-  return settings
+  return settingsPage(settings, 'Contacts')
 }
 
 const closeSettings = async w => {

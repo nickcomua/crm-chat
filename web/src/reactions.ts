@@ -28,6 +28,7 @@ import { Message } from './message'
 import { can, canInChat, networkOfChat, selectedNetwork } from './networks'
 import { ReactorPage } from './reactionsSchema'
 import { emojiText } from './richText'
+import { settingsGroup } from './settingsParts'
 import { SIDE_SCROLL } from './sideScroll'
 import { accountCall, desktopFailure } from './telegram'
 import { reactionEmoji } from './threadView'
@@ -152,7 +153,7 @@ export const quickReactionOf = (model: Model): string | undefined =>
 /** Settings open where it shows: the account's own is asked for, once. */
 export const askQuickReaction = ($: Step): Step =>
   $.model.fixturePreview ||
-  $.model.settingsTab !== 'General' ||
+  $.model.settingsTab !== 'Chats' ||
   quickReactionOf($.model) !== undefined
     ? $
     : $.run(LoadQuickReaction.make({ accountId: $.model.selectedAccountId }))
@@ -502,32 +503,32 @@ export const reactorsDialog = (model: Model, h: Html.H<Message>) => {
     )
 }
 
-/** Settings: which reaction a double tap on a message gives. */
+/** Settings' part for it: the selected account's, or this device's. */
 export const quickReactionSetting = (model: Model, h: Html.H<Message>) => {
   const chosen = quickReactionOf(model)
   const choices = [
     ...new Set([...(chosen === undefined ? [] : [chosen]), ...QUICK_REACTIONS]),
   ]
-  return h.div
-    .class('px-3 py-2')
-    .attrs({ role: 'radiogroup', 'aria-label': t('Double tap reaction') })
-    .children(
-      h.p
-        .class('m-0 text-[15px] font-medium')
-        .children(t('Double tap reaction')),
-      h.p
-        .class('m-0 mb-1 text-[13px] text-tg-muted')
-        .children(
-          keepsQuick(model)
-            ? t('A double tap on a message adds it. Kept with the account.')
-            : t('A double tap on a message adds it. Kept on this device.'),
-        ),
-      h.div.class('flex flex-wrap gap-0.5').children(
+  return settingsGroup(
+    {
+      title: t('Double tap reaction'),
+      hint: keepsQuick(model)
+        ? t('A double tap on a message adds it. Kept with {account}.', {
+            account:
+              model.accounts.find(({ id }) => id === model.selectedAccountId)
+                ?.title ?? '',
+          })
+        : t('A double tap on a message adds it. Kept on this device.'),
+    },
+    h.div
+      .class('flex flex-wrap gap-1 px-3 py-2')
+      .attrs({ role: 'radiogroup', 'aria-label': t('Double tap reaction') })
+      .children(
         ...choices.map(emoji =>
           h.button
             .key(emoji)
             .class(
-              `flex size-[2.4rem] cursor-pointer items-center justify-center rounded-tg-round border-0 text-[1.3rem] hover:bg-tg-hover ${emoji === chosen ? 'bg-tg-hover outline-2 outline-tg-primary' : 'bg-transparent'}`,
+              `flex size-11 cursor-pointer items-center justify-center rounded-tg-round border-0 text-[1.3rem] hover:bg-tg-hover ${emoji === chosen ? 'bg-tg-hover outline-2 outline-tg-primary' : 'bg-transparent'}`,
             )
             .attrs({
               type: 'button',
@@ -539,5 +540,6 @@ export const quickReactionSetting = (model: Model, h: Html.H<Message>) => {
             .children(...emojiText(emoji, h, 'size-[1.5rem] object-contain')),
         ),
       ),
-    )
+    h,
+  )
 }

@@ -12,7 +12,7 @@ import * as Schema from 'effect/Schema'
 import { Command, type Component, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { closeIcon } from './icons'
+import { closeIcon, networkIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { NETWORKS, Network, can, networkName } from './networks'
@@ -33,6 +33,7 @@ import {
   ProxyList,
   type ProxyPanel,
 } from './proxySchema'
+import { navRow, settingsGroup } from './settingsParts'
 import { desktopFailure, invoke } from './telegram'
 import { t } from './words'
 
@@ -662,7 +663,7 @@ export const proxyDialog = (model: Model, h: H): View.Input<Message> => {
     )
 }
 
-/** A button per network that has proxies: Settings, and the login screen. */
+/** A button per network that has proxies, on the login screen. */
 export const proxyButtons = (
   model: Model,
   networks: ReadonlyArray<Network>,
@@ -680,3 +681,20 @@ export const proxyButtons = (
         .on('click', Message.ClickedProxies({ network }))
         .children(t('Proxy for {network}', { network: networkName[network] })),
     )
+
+/** An account's way to its network's proxies, in the settings. */
+export const proxyRow = (model: Model, network: Network, h: H) =>
+  proxyNetworks(model).includes(network)
+    ? settingsGroup(
+        { key: 'proxy' },
+        navRow(
+          {
+            icon: networkIcon(h, network, 'size-5'),
+            title: t('Proxy for {network}', { network: networkName[network] }),
+            message: Message.ClickedProxies({ network }),
+          },
+          h,
+        ),
+        h,
+      )
+    : null

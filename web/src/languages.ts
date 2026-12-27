@@ -8,7 +8,12 @@ import { Language } from './languageSchema'
 import { tellLanguage } from './languageTold'
 import type { Model, Settings } from './main'
 import { Message } from './message'
-import { panelHint, panelSelect } from './panelParts'
+import {
+  radioGroup,
+  radioRow,
+  settingsGroup,
+  settingsPage,
+} from './settingsParts'
 import { loadLanguage, t } from './words'
 
 type Step = Component.Step<Model, Message, never>
@@ -64,34 +69,46 @@ const names: Readonly<Record<Language, string>> = {
   uk: 'Українська',
 }
 
-/** Settings' row for it. */
+/** What the setting is called: in English too, for who got into a language
+ *  they do not read. */
+export const languageTitle = (model: Model): string =>
+  (model.settings.language ?? 'en') === 'en'
+    ? t('Language')
+    : `${t('Language')} (Language)`
+
+export const languageName = (model: Model): string =>
+  names[model.settings.language ?? 'en']
+
+/** Settings' page for it. */
 export const languageSettings = (model: Model, h: Html.H<Message>) => {
   const language = model.settings.language ?? 'en'
-  return h.div
-    .key('language')
-    .class('flex flex-col gap-2 px-3 py-2')
-    .children(
-      panelSelect(
-        {
-          // English too, for who got into a language they do not read.
-          label:
-            language === 'en' ? t('Language') : `${t('Language')} (Language)`,
-          value: language,
-          options: Language.literals.map(id => [id, names[id]] as const),
-        },
-        value =>
-          Message.ChoseLanguage({
-            language: Language.literals.find(id => id === value) ?? 'en',
-          }),
-        h,
-      ),
+  return settingsPage(
+    'language',
+    settingsGroup(
       language === 'en'
-        ? null
-        : panelHint(
-            t(
+        ? {}
+        : {
+            hint: t(
               'A machine made this translation; nobody who speaks the language has read it yet.',
             ),
+          },
+      radioGroup(
+        languageTitle(model),
+        Language.literals.map(id =>
+          radioRow(
+            {
+              label: names[id],
+              on: id === language,
+              lang: id,
+              message: Message.ChoseLanguage({ language: id }),
+            },
             h,
           ),
-    )
+        ),
+        h,
+      ),
+      h,
+    ),
+    h,
+  )
 }

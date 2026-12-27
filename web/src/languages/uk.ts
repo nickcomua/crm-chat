@@ -81,8 +81,7 @@ export const words: Words = {
   Always: 'Завжди',
   'Not on mobile data': 'Не через мобільний інтернет',
   Never: 'Ніколи',
-  'Load photos by themselves': 'Завантажувати фото автоматично',
-  'Load GIFs by themselves': 'Завантажувати GIF автоматично',
+  'Loading by itself': 'Автоматичне завантаження',
   'Everything else loads when you tap it.':
     'Решта завантажується, коли ви її торкнетеся.',
 
@@ -146,7 +145,8 @@ export const words: Words = {
   Largest: 'Найбільший',
   'This picture could not be read.': 'Не вдалося прочитати це зображення.',
   'This picture could not be used.': 'Не вдалося використати це зображення.',
-  Look: 'Вигляд',
+  'Is this how it should look?': 'Отак має бути?',
+  'Just like this': 'Саме так',
   'Night mode': 'Нічний режим',
   'By hand': 'Вручну',
   'As this device has it': 'Як на цьому пристрої',
@@ -208,8 +208,6 @@ export const words: Words = {
   Continue: 'Продовжити',
   'Are you sure?': 'Ви впевнені?',
   'Nobody was found.': 'Нікого не знайдено.',
-  'Settings of {account}': 'Налаштування: {account}',
-  'Close account settings': 'Закрити налаштування облікового запису',
   'Name and username': 'Ім’я та ім’я користувача',
   Privacy: 'Приватність',
   'Disappearing messages in new chats': 'Зникомі повідомлення в нових чатах',
@@ -453,6 +451,7 @@ export const words: Words = {
   'Send a code to the recovery address?':
     'Надіслати код на адресу для відновлення?',
   'Set a password': 'Установити пароль',
+  'Turn off the password': 'Вимкнути пароль',
   'It has no recovery address: if you forget it, nobody can bring it back.':
     'Адреси для відновлення немає: якщо ви забудете пароль, його ніхто не зможе відновити.',
   'The recovery address {to} waits for its code.':
@@ -494,6 +493,7 @@ export const words: Words = {
   'Waiting for network…': 'Очікування мережі…',
   'Added twice': 'Додано двічі',
   '{named}, {network}, added twice': '{named}, {network}, додано двічі',
+  'Privacy and security': 'Приватність і безпека',
   'Photos of {named}': 'Фото: {named}',
   'Status of {named}': 'Статус: {named}',
   Status: 'Статус',
@@ -1261,13 +1261,12 @@ export const words: Words = {
   'Shows new messages, but not those of muted and snoozed chats or of the chat you are reading.':
     'Показує нові повідомлення, крім тих, що в чатах без звуку, у відкладених чатах і в чаті, який ви читаєте.',
   'Keep running when closed': 'Працювати після закриття',
+  'This computer': 'Цей комп’ютер',
   'Closing the window hides it; the tray icon opens it again, or quits.':
     'Закриття вікна лише ховає його; значок у лотку відкриває його знову або завершує програму.',
   'This desktop shows no tray icons, so closing the window quits.':
     'Ця стільниця не показує значків у лотку, тож закриття вікна завершує програму.',
   'Open at login': 'Відкривати під час входу',
-  'Starts crm-chat when you log in to this computer.':
-    'Запускає crm-chat, коли ви входите в систему на цьому комп’ютері.',
 
   // recordButton
   'Hold to record audio. Click to switch to video.':
@@ -2378,10 +2377,21 @@ export const words: Words = {
   '{emoji} reactions': 'Реакції {emoji}',
   'Who reacted': 'Хто відреагував',
   'Double tap reaction': 'Реакція на подвійне натискання',
-  'A double tap on a message adds it. Kept with the account.':
-    'Подвійне натискання на повідомлення додає її. Зберігається в обліковому записі.',
+  'A double tap on a message adds it. Kept with {account}.':
+    'Подвійне натискання на повідомлення додає її. Зберігається в обліковому записі {account}.',
   'A double tap on a message adds it. Kept on this device.':
     'Подвійне натискання на повідомлення додає її. Зберігається на цьому пристрої.',
+
+  // settingsView
+  'Privacy and lock': 'Приватність і блокування',
+  Appearance: 'Вигляд',
+  'Data and downloads': 'Дані й завантаження',
+  Shortcuts: 'Клавіші',
+  Transcription: 'Мовлення',
+  'Storage of {account}': 'Сховище: {account}',
+  'Search settings': 'Пошук налаштувань',
+  'Settings found': 'Знайдені налаштування',
+  'No setting has this name.': 'Налаштування з такою назвою немає.',
 
   // shortcuts
   'Search all chats': 'Шукати в усіх чатах',
@@ -2895,9 +2905,6 @@ export const words: Words = {
   'Loading newer messages…': 'Завантаження новіших повідомлень…',
 
   // overlays
-  General: 'Загальні',
-  Shortcuts: 'Клавіші',
-  Transcription: 'Мовлення',
 
   // deleted
   'Deleted messages cleared': 'Видалені повідомлення очищено',

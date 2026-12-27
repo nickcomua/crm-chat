@@ -24,7 +24,7 @@ import {
 import type { Model, Settings } from './main'
 import { Message } from './message'
 import { accountOfChat, can, canInChat } from './networks'
-import { panelHeading, panelHint, panelSelect } from './panelParts'
+import { panelHint, panelSelect } from './panelParts'
 import { accountCall, desktopFailure } from './telegram'
 import { english, t } from './words'
 
@@ -56,7 +56,7 @@ type Pair = {
 }
 
 /** The accent and the own bubble: `accent bubble` of the day and the night. */
-const COLOURS: Readonly<Record<string, Pair>> = {
+export const COLOURS: Readonly<Record<string, Pair>> = {
   sea: {
     name: english('Sea'),
     day: '#0f7c8c #d3f1f3',
@@ -84,7 +84,7 @@ const COLOURS: Readonly<Record<string, Pair>> = {
   },
 }
 
-const WALLPAPERS: Readonly<Record<string, Pair>> = {
+export const WALLPAPERS: Readonly<Record<string, Pair>> = {
   mist: {
     name: english('Mist'),
     day: 'linear-gradient(160deg, #e6edf2, #c9d6df)',
@@ -104,7 +104,7 @@ const WALLPAPERS: Readonly<Record<string, Pair>> = {
   black: { name: english('Black and white'), day: '#ffffff', night: '#000000' },
 }
 
-const TEXT_SIZES: ReadonlyArray<readonly [string, string]> = [
+export const TEXT_SIZES: ReadonlyArray<readonly [string, string]> = [
   ['14', english('Small')],
   ['16', english('Usual##text size')],
   ['19', english('Large')],
@@ -467,103 +467,6 @@ export const chatStyle = (model: Model, chatId: string): string => {
 }
 
 // The views.
-
-const named = (
-  pairs: Readonly<Record<string, Pair>>,
-): ReadonlyArray<readonly [string, string]> =>
-  Object.entries(pairs).map(([id, { name }]) => [id, t(name)] as const)
-
-const hourField = (what: 'from' | 'until', label: string, look: Look, h: H) =>
-  h.label.class('flex items-center justify-between gap-3 text-[15px]').children(
-    label,
-    h.input
-      .class(
-        'rounded-tg-field border-2 border-tg-border bg-tg-panel px-2 py-1.5 text-[15px] text-tg-text outline-none focus:border-tg-primary',
-      )
-      .attrs({ type: 'time' })
-      .value(look[what])
-      .on('change', ({ value }) => Message.ChoseLook({ what, value })),
-  )
-
-/** Settings' part for it. */
-export const lookSettings = (model: Model, h: H) => {
-  const look = lookOf(model.settings)
-  const chosen = (what: Of<'ChoseLook'>['what']) => (value: string) =>
-    Message.ChoseLook({ what, value })
-  return h.section
-    .key('look')
-    .class('flex flex-col gap-2 px-3 py-2')
-    .attrs({ 'aria-label': t('Look') })
-    .children(
-      panelHeading(t('Look'), h),
-      panelSelect(
-        {
-          label: t('Night mode'),
-          value: look.night,
-          options: [
-            ['hand', t('By hand')],
-            ['device', t('As this device has it')],
-            ['hours', t('At night')],
-          ],
-        },
-        chosen('night'),
-        h,
-      ),
-      look.night === 'hours' ? hourField('from', t('From'), look, h) : null,
-      look.night === 'hours' ? hourField('until', t('Until'), look, h) : null,
-      panelSelect(
-        {
-          label: t('Text size'),
-          value: String(look.text),
-          options: TEXT_SIZES.map(([size, name]) => [size, t(name)] as const),
-        },
-        value => Message.ChoseTextSize({ size: Number(value) }),
-        h,
-      ),
-      panelSelect(
-        {
-          label: t('Colours'),
-          value: look.colour,
-          options: [['', t('Usual##colours')], ...named(COLOURS)],
-        },
-        chosen('colour'),
-        h,
-      ),
-      panelSelect(
-        {
-          label: t('Background'),
-          value: look.wallpaper,
-          options: [
-            ['', t('Plain')],
-            ...named(WALLPAPERS),
-            ...(model.wallpaper === ''
-              ? []
-              : [['picture', t('My picture')] as const]),
-          ],
-        },
-        chosen('wallpaper'),
-        h,
-      ),
-      h.label
-        .class(
-          'flex cursor-pointer items-center self-start rounded-tg-button px-3 py-2 text-[15px] font-semibold text-tg-primary focus-within:bg-tg-hover hover:bg-tg-hover',
-        )
-        .children(
-          t('Choose a picture'),
-          h.input
-            .class('sr-only')
-            .attrs({
-              type: 'file',
-              accept: 'image/*',
-              'aria-label': t('Background picture'),
-            })
-            .on('change', ({ files }) =>
-              Message.ChoseWallpaperPicture({ files }),
-            ),
-        ),
-      panelHint(t('Only on this device; nobody else sees it.'), h),
-    )
-}
 
 /** A private chat's look, in its profile, where its network keeps one. */
 export const chatThemeRow = (

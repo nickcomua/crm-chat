@@ -1,6 +1,7 @@
 /**
- * The account manager, Settings' Accounts tab: every account by network,
- * how each is doing, logging in again and out, and Add account.
+ * The accounts in the settings: every one by its network and how it is
+ * doing, at the top of the list, and the page of each, with what is set for
+ * it, logging in again and out.
  *
  * There is no "current" account to switch to: every account's chats share
  * the one list, and `Model.selectedAccountId` follows the open chat (main.ts,
@@ -9,11 +10,12 @@
  * it can be for, or asks which (`accountChooser`).
  */
 import * as Option from 'effect/Option'
-import type { Component } from 'effect/ui'
+import type { Component, View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import type { AccountChooser } from './accountManagerSchema'
-import { accountSettingsOn } from './accountPanel'
+import { pages as accountPages, pagesOf } from './accountPanel'
+import type { AccountPanel } from './accountPanelSchema'
 import { ownStatusOn } from './aside'
 import { carrierSwitch } from './carriage'
 import {
@@ -24,10 +26,30 @@ import {
   markFor,
 } from './chatFace'
 import { cloneOffer } from './cloneLogin'
+import { timerLabel } from './dates'
 import { isExtra, shownAccounts } from './duplicates'
-import { networkIcon, userPlusIcon } from './icons'
+import {
+  blockedIcon,
+  devicesIcon,
+  emojiIcon,
+  eyeIcon,
+  infoIcon,
+  keyIcon,
+  logOutIcon,
+  networkIcon,
+  nextIcon,
+  passwordIcon,
+  photoIcon,
+  spamIcon,
+  storeIcon,
+  timerIcon,
+  trashIcon,
+  userIcon,
+  userPlusIcon,
+} from './icons'
 import type { Model } from './main'
 import { Message } from './message'
+import { byteSize } from './messageInfo'
 import {
   type Feature,
   type Network,
@@ -37,7 +59,17 @@ import {
 } from './networks'
 import { ownBioOn } from './ownBio'
 import { ownPhotosOn } from './ownPhotos'
-import { proxyButtons } from './proxy'
+import { proxyRow } from './proxy'
+import {
+  SHAPE,
+  TYPE,
+  actionRow,
+  navRow,
+  settingsGroup,
+  settingsHint,
+  settingsPage,
+} from './settingsParts'
+import { opensPage } from './settingsSchema'
 import type { Account } from './telegram'
 import { t, told } from './words'
 
@@ -144,11 +176,16 @@ const photoOf = (model: Model, account: Account): string | undefined => {
     : url
 }
 
-const accountAvatar = (model: Model, account: Account, h: Html.H<Message>) => {
+const accountAvatar = (
+  model: Model,
+  account: Account,
+  h: Html.H<Message>,
+  size = 'size-11 text-[17px]',
+) => {
   const photo = photoOf(model, account)
   return h.span
     .class(
-      'flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-tg-avatar bg-tg-primary text-[17px] font-medium text-tg-primary-text',
+      `flex ${size} shrink-0 items-center justify-center overflow-hidden rounded-tg-avatar bg-tg-primary font-medium text-tg-primary-text`,
     )
     .attr('aria-hidden', 'true')
     .children(
@@ -163,159 +200,142 @@ const accountAvatar = (model: Model, account: Account, h: Html.H<Message>) => {
 const actionClass =
   'cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1.5 text-[14px] font-semibold hover:bg-tg-hover'
 
+/** The account is not usable as it is: its network ended it, or it is here
+ *  twice. All that is left to do is to log in again or to remove it. */
+const standing = (model: Model, account: Account) => {
+  const twice = isExtra(model, account.id)
+  return {
+    twice,
+    gone: model.connection[account.id] === 'LoggedOut',
+    ...(twice
+      ? { text: t('Added twice'), tone: 'bad' as const }
+      : accountState(model, account)),
+  }
+}
+
+const namedOf = (account: Account): string => {
+  const handle = account.handle ?? ''
+  return handle === '' ? account.title : `${account.title} ${handle}`
+}
+
 const toneClass = {
   good: 'bg-[#31b545]',
   wait: 'bg-tg-badge-muted',
   bad: 'bg-tg-danger',
 } as const
 
-const accountRow = (model: Model, account: Account, h: Html.H<Message>) => {
-  const twice = isExtra(model, account.id)
-  const { text, tone } = twice
-    ? { text: t('Added twice'), tone: 'bad' as const }
-    : accountState(model, account)
-  const gone = model.connection[account.id] === 'LoggedOut'
+const stateLine = (
+  { text, tone }: ReturnType<typeof standing>,
+  id: string,
+  h: Html.H<Message>,
+) =>
+  h.span
+    .class(
+      `flex items-baseline gap-1.5 text-[13px] ${tone === 'bad' ? TYPE.danger : 'text-tg-muted'}`,
+    )
+    .attr('id', id)
+    .children(
+      h.span
+        .class(`size-2 shrink-0 rounded-full ${toneClass[tone]}`)
+        .attr('aria-hidden', 'true'),
+      h.span.class('min-w-0 break-words').children(text),
+    )
+
+/** What an account needs from the person before it works as it should. */
+const needs = (model: Model, account: Account, h: Html.H<Message>) => {
+  const { twice, gone } = standing(model, account)
+  return twice
+    ? settingsHint(
+        t(
+          'Its chats are in the list once already. Removing it here leaves the other login as it is.',
+        ),
+        h,
+      )
+    : gone
+      ? settingsGroup(
+          { key: 'again' },
+          actionRow(
+            {
+              label: t('Log in again'),
+              message: Message.ClickedAccountLogin({ accountId: account.id }),
+            },
+            h,
+          ),
+          h,
+        )
+      : cloneOffer(model, account, h)
+}
+
+/** Whether the account's own page is the one that shows. */
+const isOpen = (model: Model, account: Account): boolean =>
+  Option.exists(model.accountPanel, panel => panel.accountId === account.id)
+
+const accountCard = (model: Model, account: Account, h: Html.H<Message>) => {
+  const state = standing(model, account)
   const handle = account.handle ?? ''
-  const named = handle === '' ? account.title : `${account.title} ${handle}`
-  const removes = gone || twice
+  const named = namedOf(account)
+  const open = isOpen(model, account)
+  const stateId = `account-state-${account.id}`
+  // The one it doubles has the same name.
+  const twiceName = state.twice
+    ? t('{named}, {network}, added twice', {
+        named,
+        network: networkName[account.network],
+      })
+    : undefined
   return h.li
     .key(account.id)
-    .class('tg-account flex flex-col rounded-tg-row px-3 py-2')
+    .class('tg-account flex flex-col gap-1.5')
     .attr(
       'aria-label',
-      twice
-        ? t('{named}, {network}, added twice', {
-            named,
-            network: networkName[account.network],
-          })
-        : `${named}, ${networkName[account.network]}`,
+      twiceName ?? `${named}, ${networkName[account.network]}`,
     )
     .children(
-      h.div.class('flex flex-wrap items-center gap-x-3').children(
-        accountAvatar(model, account, h),
-        h.div
-          .class('min-w-0 flex-1')
-          .children(
-            h.div
-              .class('truncate text-[15px] font-medium')
-              .children(account.title),
-            handle === '' || handle === account.title
-              ? null
-              : h.div
-                  .class('truncate text-[13px] text-tg-muted')
-                  .children(handle),
-            h.div
-              .class(
-                `flex items-baseline gap-1.5 text-[13px] ${tone === 'bad' ? 'text-tg-danger' : 'text-tg-muted'}`,
-              )
-              .children(
-                h.span
-                  .class(`size-2 shrink-0 rounded-full ${toneClass[tone]}`)
-                  .attr('aria-hidden', 'true'),
-                h.span.class('min-w-0').children(text),
-              ),
-          ),
-        // On a phone they have a line of their own, or the name has no room.
-        h.div
-          .class(
-            `flex items-center gap-3 ${removes ? 'shrink-0' : 'flex-wrap justify-end max-sm:w-full max-sm:gap-x-1'}`,
-          )
-          .children(
-            // Its own profile photos: set, added and deleted (ownPhotos.ts).
-            removes || !ownPhotosOn(model, account)
-              ? null
-              : h.button
-                  .class(`${actionClass} shrink-0 text-tg-primary`)
-                  .attrs({
-                    type: 'button',
-                    'aria-label': t('Photos of {named}', { named }),
-                  })
-                  .on(
-                    'click',
-                    Message.ClickedOwnPhotos({ accountId: account.id }),
-                  )
-                  .children(t('Photos')),
-            // As what it is shown (aside.ts).
-            removes || !ownStatusOn(model, account)
-              ? null
-              : h.button
-                  .class(`${actionClass} shrink-0 text-tg-primary`)
-                  .attrs({
-                    type: 'button',
-                    'aria-label': t('Status of {named}', { named }),
-                  })
-                  .on(
-                    'click',
-                    Message.OpenedOwnStatus({ accountId: account.id }),
-                  )
-                  .children(t('Status')),
-            // Its own bio (ownBio.ts).
-            removes || !ownBioOn(model, account)
-              ? null
-              : h.button
-                  .class(`${actionClass} shrink-0 text-tg-primary`)
-                  .attrs({
-                    type: 'button',
-                    'aria-label': t('Bio of {named}', { named }),
-                  })
-                  .on('click', Message.ClickedOwnBio({ accountId: account.id }))
-                  .children(t('Bio')),
-            // Its settings on its network (accountPanel.ts).
-            removes || !accountSettingsOn(model, account)
-              ? null
-              : h.button
-                  .class(`${actionClass} shrink-0 text-tg-primary`)
-                  .attrs({
-                    type: 'button',
-                    'aria-label': t('Settings of {named}', { named }),
-                  })
-                  .on(
-                    'click',
-                    Message.ClickedAccountSettings({ accountId: account.id }),
-                  )
-                  .children(t('Settings')),
-            h.button
-              .class(`${actionClass} shrink-0 text-tg-danger`)
-              .attrs({
-                type: 'button',
-                'aria-label': removes
-                  ? t('Remove {named}', { named })
-                  : t('Log out of {named}', { named }),
-              })
-              .on('click', Message.ClickedLogOut({ accountId: account.id }))
-              .children(removes ? t('Remove') : t('Log out')),
-          ),
-      ),
-      twice
-        ? h.p
-            .class('m-0 ml-14 text-[13px] text-tg-muted')
+      h.button
+        .class(
+          `${SHAPE.row} cursor-pointer rounded-tg-row hover:bg-tg-hover ${open ? 'md:bg-tg-hover' : ''}`,
+        )
+        .attrs({
+          type: 'button',
+          'aria-label': twiceName ?? t('Settings of {named}', { named }),
+          'aria-describedby': stateId,
+          'data-opens': opensPage(account.id),
+          ...(open ? { 'aria-current': 'page' } : {}),
+        })
+        .on('click', Message.ClickedAccountSettings({ accountId: account.id }))
+        .children(
+          accountAvatar(model, account, h),
+          h.span
+            .class('min-w-0 flex-1')
             .children(
-              t(
-                'Its chats are in the list once already. Removing it here leaves the other login as it is.',
-              ),
-            )
-        : null,
-      gone && !twice
-        ? h.button
-            .class(`${actionClass} ml-12 self-start text-tg-primary`)
-            .attrs({ type: 'button' })
-            .on('click', Message.ClickedAccountLogin({ accountId: account.id }))
-            .children(t('Log in again'))
-        : null,
-      removes ? null : carrierSwitch(model, account, h),
-      twice ? null : cloneOffer(model, account, h),
+              h.span
+                .class('block truncate text-[15px] font-medium')
+                .children(account.title),
+              handle === '' || handle === account.title
+                ? null
+                : h.span
+                    .class('block truncate text-[13px] text-tg-muted')
+                    .children(handle),
+              stateLine(state, stateId, h),
+            ),
+          h.span
+            .class('flex shrink-0 text-tg-muted')
+            .attr('aria-hidden', 'true')
+            .children(nextIcon(h, 'size-4')),
+        ),
+      // Beside the account's page it is there.
+      open ? null : needs(model, account, h),
     )
 }
 
 const networkSection = (model: Model, network: Network, h: Html.H<Message>) =>
   h.section
     .key(network)
-    .class('mb-2')
     .attr('aria-label', networkName[network])
     .children(
       h.h3
         .class(
-          'm-0 flex items-center gap-2 px-3 py-1 text-[14px] font-semibold text-tg-muted',
+          `m-0 flex items-center gap-2 px-4 py-1 ${TYPE.heading} text-tg-muted`,
         )
         .children(
           networkIcon(h, network, 'size-4 shrink-0'),
@@ -326,31 +346,209 @@ const networkSection = (model: Model, network: Network, h: Html.H<Message>) =>
         .children(
           model.accounts
             .filter(account => account.network === network)
-            .map(account => accountRow(model, account, h)),
+            .map(account => accountCard(model, account, h)),
         ),
-      ...proxyButtons(model, [network], h),
     )
 
-/** Settings' Accounts tab. */
-export const accountsPage = (model: Model, h: Html.H<Message>) =>
-  h.div.key('accounts').children(
-    ...networksOf(model.accounts).map(network =>
-      networkSection(model, network, h),
-    ),
-    h.button
-      .class(
-        'flex w-full cursor-pointer items-center gap-3 rounded-tg-row border-0 bg-transparent px-3 py-2 text-left text-[15px] font-medium text-tg-primary hover:bg-tg-hover disabled:opacity-50',
-      )
-      .attrs({ type: 'button' })
-      .disabled(model.status === 'Busy')
-      .on('click', Message.ClickedAddAccount())
-      .children(
-        h.span
-          .class('flex size-11 shrink-0 items-center justify-center')
-          .children(userPlusIcon(h)),
-        t('Add account'),
+/** The accounts, at the top of the settings: each leads to its own page. */
+export const accountCards = (model: Model, h: Html.H<Message>) =>
+  h.div
+    .key('accounts')
+    .class('flex flex-col gap-2')
+    .children(
+      ...networksOf(model.accounts).map(network =>
+        networkSection(model, network, h),
       ),
+      actionRow(
+        {
+          label: t('Add account'),
+          icon: userPlusIcon(h),
+          message: Message.ClickedAddAccount(),
+          disabled: model.status === 'Busy',
+        },
+        h,
+      ),
+    )
+
+const pageIcons = {
+  Details: userIcon,
+  Privacy: eyeIcon,
+  NewChats: timerIcon,
+  Blocked: blockedIcon,
+  Spam: spamIcon,
+  Devices: devicesIcon,
+  Password: passwordIcon,
+  Passkeys: keyIcon,
+  Storage: storeIcon,
+} as const
+
+type PageName = keyof typeof pageIcons
+
+/** What the network said of a page's settings when it was last open. */
+const known = (panel: AccountPanel): Partial<Record<PageName, string>> => ({
+  ...Option.match(panel.devices, {
+    onNone: () => ({}),
+    onSome: ({ devices }) => ({ Devices: `${devices.length}` }),
+  }),
+  ...Option.match(panel.blocked, {
+    onNone: () => ({}),
+    onSome: ({ blocked, next }) => ({
+      Blocked: `${blocked.length}${next === undefined ? '' : '+'}`,
+    }),
+  }),
+  ...Option.match(panel.newChatTimer, {
+    onNone: () => ({}),
+    onSome: seconds => ({ NewChats: timerLabel(seconds) }),
+  }),
+  ...Option.match(panel.password, {
+    onNone: () => ({}),
+    onSome: ({ on }) => ({ Password: on ? t('On##switch') : t('Off##switch') }),
+  }),
+  ...Option.match(panel.passkeys, {
+    onNone: () => ({}),
+    onSome: ({ length }) => ({ Passkeys: `${length}` }),
+  }),
+  ...Option.match(panel.storage, {
+    onNone: () => ({}),
+    onSome: ({ parts }) => ({
+      Storage: byteSize(parts.reduce((sum, part) => sum + part.size, 0)),
+    }),
+  }),
+})
+
+const profileCard = (model: Model, account: Account, h: Html.H<Message>) => {
+  const handle = account.handle ?? ''
+  return h.div
+    .key('card')
+    .class('flex items-center gap-4 px-4')
+    .children(
+      accountAvatar(model, account, h, 'size-16 text-[24px]'),
+      h.div
+        .class('min-w-0 flex-1')
+        .children(
+          h.div
+            .class('truncate text-[18px] font-semibold')
+            .children(account.title),
+          h.div
+            .class(`truncate ${TYPE.hint}`)
+            .children(
+              [networkName[account.network], handle]
+                .filter(text => text !== '' && text !== account.title)
+                .join(' · '),
+            ),
+          stateLine(standing(model, account), 'account-page-state', h),
+        ),
+    )
+}
+
+/** An account's own page: all that is set for it, on its network and here. */
+export const accountPage = (
+  model: Model,
+  panel: AccountPanel,
+  h: Html.H<Message>,
+) => {
+  const account = model.accounts.find(({ id }) => id === panel.accountId)
+  if (account === undefined) {
+    return null
+  }
+  const accountId = account.id
+  const named = namedOf(account)
+  const { twice, gone } = standing(model, account)
+  const removes = gone || twice
+  const pages = removes ? [] : pagesOf(model, account.network)
+  const values = known(panel)
+  const rows = (...names: ReadonlyArray<PageName>) =>
+    names
+      .filter(page => pages.includes(page))
+      .map(page =>
+        navRow(
+          {
+            icon: pageIcons[page](h),
+            title: t(accountPages[page].name),
+            value: values[page] ?? '',
+            message: Message.OpenedAccountPage({ page }),
+            opens: opensPage(accountId, page),
+          },
+          h,
+        ),
+      )
+  const own = (
+    offered: boolean,
+    title: string,
+    name: string,
+    icon: View.Input<Message>,
+    message: Message,
+  ) => (removes || !offered ? [] : [navRow({ icon, title, name, message }, h)])
+  const group = (
+    key: string,
+    title: string,
+    all: ReadonlyArray<ReturnType<typeof navRow>>,
+  ) => (all.length === 0 ? null : settingsGroup({ key, title }, all, h))
+  return settingsPage(
+    'account',
+    [
+      profileCard(model, account, h),
+      needs(model, account, h),
+      group('profile', t('Profile'), [
+        ...rows('Details'),
+        ...own(
+          ownPhotosOn(model, account),
+          t('Photos'),
+          t('Photos of {named}', { named }),
+          photoIcon(h),
+          Message.ClickedOwnPhotos({ accountId }),
+        ),
+        ...own(
+          ownBioOn(model, account),
+          t('Bio'),
+          t('Bio of {named}', { named }),
+          infoIcon(h),
+          Message.ClickedOwnBio({ accountId }),
+        ),
+        ...own(
+          ownStatusOn(model, account),
+          t('Status'),
+          t('Status of {named}', { named }),
+          emojiIcon(h),
+          Message.OpenedOwnStatus({ accountId }),
+        ),
+      ]),
+      group(
+        'safety',
+        t('Privacy and security'),
+        rows(
+          'Privacy',
+          'Blocked',
+          'Spam',
+          'NewChats',
+          'Devices',
+          'Password',
+          'Passkeys',
+        ),
+      ),
+      group('here', t('This device'), rows('Storage')),
+      removes ? null : carrierSwitch(model, account, h),
+      proxyRow(model, account.network, h),
+      settingsGroup(
+        { key: 'out' },
+        actionRow(
+          {
+            icon: removes ? trashIcon(h) : logOutIcon(h),
+            label: removes ? t('Remove') : t('Log out'),
+            name: removes
+              ? t('Remove {named}', { named })
+              : t('Log out of {named}', { named }),
+            message: Message.ClickedLogOut({ accountId }),
+            danger: true,
+          },
+          h,
+        ),
+        h,
+      ),
+    ],
+    h,
   )
+}
 
 /** Asks which account something is for. */
 export const accountChooser = (model: Model, h: Html.H<Message>) => {
