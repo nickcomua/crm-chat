@@ -85,7 +85,10 @@ const readRows = () => {
     }
     return out
   }
-  return [...document.querySelectorAll('.chat-row')].map((row, index) => {
+  // The bars shown while the accounts are read look like rows and are none
+  // (`loadingShell`, web/src/shellView.ts).
+  const rows = [...document.querySelectorAll('.chat-row')].filter(row => row.closest('[aria-busy=true]') === null)
+  return rows.map((row, index) => {
     const body = row.querySelector('.min-w-0.flex-1')
     const [top, bottom] = body === null ? [] : body.children
     const marks = [...(bottom?.querySelectorAll('[role=img]') ?? [])].map(el => el.getAttribute('aria-label'))
@@ -400,8 +403,8 @@ export class World {
     return (await this.rows()).find(row => row.title === title && this.ours(row))
   }
 
-  /** Waits for the chat list (no login page). */
-  async chatList(bound = DEFAULT) {
+  /** Waits for the chat list (no login page): as long as a page may take to start. */
+  async chatList(bound = 30_000) {
     await eventually(
       bound,
       async () => {
