@@ -2363,6 +2363,11 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                   : {
                                                       taken: model.draftTaken,
                                                     }),
+                                                ...(model.draftHeard === 0
+                                                  ? {}
+                                                  : {
+                                                      heard: model.draftHeard,
+                                                    }),
                                                 ...(model.composerFocus === 0
                                                   ? {}
                                                   : {

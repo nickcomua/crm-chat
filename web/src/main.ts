@@ -427,6 +427,9 @@ export const Model = Schema.Struct({
   // even when the page's draft looks unchanged (typed and sent before the
   // page drew the typing, it went from '' to '' again).
   draftTaken: Schema.Number,
+  // The number of the last text heard from the composer's field: with an
+  // older one the field knows that `draft` lacks what was typed since.
+  draftHeard: Schema.Number,
   // Times the composer was asked to take the focus: a message was chosen to
   // answer or edit (composerFocus.ts).
   composerFocus: Schema.Number,
@@ -5023,10 +5026,14 @@ export const update = AppDef.update({
           }
         : {}),
     }),
-  UpdatedDraft: ($, { value, caret }) =>
+  UpdatedDraft: ($, { value, nonce, caret }) =>
     Bots.typedCommand(
       Suggest.suggest(
-        $.evolve({ draft: value, caret: Option.fromUndefinedOr(caret) }),
+        $.evolve({
+          draft: value,
+          draftHeard: heard => nonce ?? heard,
+          caret: Option.fromUndefinedOr(caret),
+        }),
       ),
     ),
   ClickedPhoneLogin: $ => startLogin($, false),
@@ -7996,6 +8003,7 @@ export const initialModel: Model = {
   query: '',
   draft: '',
   draftTaken: 0,
+  draftHeard: 0,
   composerFocus: 0,
   maybeOpenChatId: Option.none(),
   menuOpen: false,

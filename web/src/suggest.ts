@@ -319,6 +319,7 @@ export const written = (event: FieldEvent): Message => {
     case 'input':
       return Message.UpdatedDraft({
         value: event.text,
+        ...(event.nonce === undefined ? {} : { nonce: event.nonce }),
         ...(event.caret === undefined ? {} : { caret: event.caret }),
       })
     case 'send':
