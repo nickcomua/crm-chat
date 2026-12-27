@@ -149,19 +149,22 @@ export const storagePage = (panel: AccountPanel, h: H) => {
         ],
         h,
       ),
-      settingsGroup(
-        { title: t('By kind'), list: t('By kind') },
-        use.parts.map(part =>
-          row(
-            part.kind,
-            t(kindName[part.kind]),
-            part.size,
-            part.count,
-            clear(t(kindName[part.kind]), { kinds: [part.kind] }),
+      // With no files there are no kinds of them.
+      use.parts.length === 0
+        ? null
+        : settingsGroup(
+            { title: t('By kind'), list: t('By kind') },
+            use.parts.map(part =>
+              row(
+                part.kind,
+                t(kindName[part.kind]),
+                part.size,
+                part.count,
+                clear(t(kindName[part.kind]), { kinds: [part.kind] }),
+              ),
+            ),
+            h,
           ),
-        ),
-        h,
-      ),
       settingsGroup(
         {
           title: t('By chat'),
