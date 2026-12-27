@@ -505,6 +505,7 @@ pub(crate) mod tests {
                     count("people muted", one.muted_until_timestamp > 0);
                     count("people blocked", one.blocked);
                     count("people archived", one.archived);
+                    count("people accepted", one.whitelisted);
                 }
                 Some(Record::GroupV2(one)) => {
                     count("groups muted", one.muted_until_timestamp > 0);
