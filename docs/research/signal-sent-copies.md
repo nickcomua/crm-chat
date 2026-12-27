@@ -21,16 +21,27 @@ messages, edits, reactions, deletions, polls, timers and group messages all
 pass through it. Stories, read marks, typing, receipts and what the devices
 tell each other do not. Our own code never fills it.
 
-**Until it is mended** nothing is sent on Signal: `crates/signal/src/sending.rs`
-refuses it with a sentence, and so also changes to groups, which end in a
-message. Reading, read marks, mute, pins of chats and folders stay. The feature
-`library-mended` of `crm-chat-signal` takes the refusal away and is only for a
-build whose library is changed.
+**The mend** is one condition in the library: the key only for a PNI. It is in
+the owner's public fork, https://github.com/nickcomua/libsignal-service-rs,
+branch `sent-transcript-pni-key`, commit
+8214f3e6a6cfb1328132415a9ec7cbfa8b944231, which is the library's e4b545d and
+that change alone. The workspace's `Cargo.toml` puts it in the place of the
+library with a `[patch]`, so presage has it too and there is one copy. Nothing
+of its code is in this repository. Tested offline; that a phone now makes no
+wrong person is not proven.
 
-**The mend** is one condition: the key only for a PNI. It is made and tested in
-a clone on the build machine; nothing of it is in this repository or published.
+**No sending with another library.** `crates/signal/src/sending.rs` refuses to
+send, with a sentence, in a build without the feature `library-mended`.
+`agpl-signal` brings that feature, and `crates/signal/build.rs` stops a build
+that has it when `Cargo.lock` names any other libsignal-service than that
+commit, or two of them. Whoever moves presage or the library to another version
+moves the fork, the `[patch]` and that check with it. The `[patch]` goes when
+the authors have the change.
 
 ## The owner's choice
+
+The owner took the first on 2026-12-27, and the fork is public since then. The
+change has not been offered to the authors yet: no issue, no pull request.
 
 1. **A public fork** of libsignal-service under the owner's account, with
    `Cargo.toml` pointing to it (a `[patch]`), and the same change offered to the

@@ -30,6 +30,13 @@ members = [
 ]
 resolver = "2"
 
+# Signal only (crates/signal, off by default). presage names the library's own
+# repository; this is the owner's public fork of that very commit with one
+# change: a sent message's copy has an identity key only for a PNI recipient
+# (docs/research/signal-sent-copies.md). crates/signal/build.rs checks it.
+[patch."https://github.com/whisperfish/libsignal-service-rs"]
+libsignal-service = { git = "https://github.com/nickcomua/libsignal-service-rs", rev = "8214f3e6a6cfb1328132415a9ec7cbfa8b944231" }
+
 [profile.dev]
 # No debug info: much smaller build cache and faster links; nobody runs a
 # debugger on these builds. Panics still show file:line backtraces.

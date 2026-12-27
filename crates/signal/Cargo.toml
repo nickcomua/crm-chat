@@ -11,6 +11,7 @@ description = "Signal accounts: a linked device, on Signal's own library. Compil
 # them must be offered under the AGPL too, which is the owner's decision
 # (docs/plans/new-networks.md, "Signal's licence"). Needs protoc to build.
 agpl-signal = [
+    "library-mended",
     "dep:aes-gcm",
     "dep:base64",
     "dep:chrono",
@@ -36,7 +37,8 @@ agpl-signal = [
 ]
 testing = ["crm-chat-account-kit?/testing"]
 # The build has a libsignal-service whose copies of what was sent are right.
-# Without it nothing is sent (src/sending.rs).
+# Without it nothing is sent (src/sending.rs). With another library than the
+# fork the workspace's Cargo.toml names, build.rs stops the build.
 library-mended = []
 
 [dependencies]
