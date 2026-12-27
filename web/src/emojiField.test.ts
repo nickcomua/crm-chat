@@ -57,12 +57,12 @@ test('a letter typed stays while the page has not heard of it', () => {
   const node = field()
   const shared = sharedText(node, { text: '' })
   node.textContent = 's'
-  const nonce = shared.report('s')
+  const { nonce } = shared.input('s')
   // A busy page draws what it had before.
   shared.show({ text: '' })
   expect(fieldText(node)).toBe('s')
   node.textContent = 'st'
-  const next = shared.report('st')
+  const { nonce: next } = shared.input('st')
   shared.show({ text: 's', heard: nonce })
   expect(fieldText(node)).toBe('st')
   shared.show({ text: 'st', heard: next })
@@ -85,7 +85,7 @@ test('a send empties the field, though the page heard nothing of it', () => {
   const node = field()
   const shared = sharedText(node, { text: '' })
   node.textContent = 'hello'
-  shared.report('hello')
+  shared.input('hello')
   shared.show({ text: '', taken: 1 })
   expect(fieldText(node)).toBe('')
 })
@@ -94,7 +94,7 @@ test('a field put back goes on with the numbers of the one before', () => {
   const node = field()
   const shared = sharedText(node, { text: '', heard: 7 })
   node.textContent = 's'
-  expect(shared.report('s')).toBe(8)
+  expect(shared.input('s').nonce).toBe(8)
   shared.show({ text: '', heard: 7 })
   expect(fieldText(node)).toBe('s')
 })

@@ -14,6 +14,7 @@ import { Mount } from 'effect/ui'
 
 import { focusComposer } from './composerFocus'
 import { pieces } from './emoji'
+import { Took, typedSince } from './takenDraft'
 
 const EMOJI_CLASS =
   'tg-emoji inline-block size-[1.25em] align-[-0.25em] object-contain'
@@ -187,10 +188,12 @@ export type FieldEvent =
       readonly text: string
       // Its number among this field's texts, which comes back as `heard`.
       readonly nonce?: number
+      // How many times the page had taken the field's text by then.
+      readonly taken?: number
       // Where the caret is, unless at the text's end.
       readonly caret?: Chosen
     }
-  | { readonly kind: 'send'; readonly text: string }
+  | { readonly kind: 'send'; readonly text: string; readonly taken?: number }
   | { readonly kind: 'caret'; readonly start: number; readonly end: number }
   | {
       readonly kind: 'suggestion'
@@ -212,6 +215,7 @@ type PageText = {
   readonly text: string
   readonly taken?: number | undefined
   readonly heard?: number | undefined
+  readonly took?: Took | undefined
 }
 
 /**
@@ -224,33 +228,40 @@ export const sharedText = (node: HTMLElement, first: PageText) => {
   // How many texts were reported; a field put back goes on from the last's.
   let sent = first.heard ?? 0
   // How many sends the page has taken the field's text for.
-  let { taken } = first
+  let taken = first.taken ?? 0
   // The text both had last.
   let known = first.text
   render(node, first.text)
   return {
-    /** The field's text goes to the page, with this number. */
-    report: (text: string): number => {
+    /** What tells the page of the field's text. */
+    input: (text: string) => {
       known = text
       sent += 1
-      return sent
+      return { kind: 'input' as const, text, nonce: sent, taken }
     },
+    /** What tells the page of Enter. */
+    send: (text: string) => ({ kind: 'send' as const, text, taken }),
     /** Shows the page's text, if the page changed it. */
     show: (page: PageText): void => {
       // A send took the text: what the page has now shows, whatever was
       // reported before it.
-      const took = page.taken !== taken
-      if (!took && ((page.heard ?? 0) < sent || page.text === known)) {
+      const took = (page.taken ?? 0) !== taken
+      const behind = (page.heard ?? 0) < sent
+      if (!took && (behind || page.text === known)) {
         return
       }
-      ;({ taken } = page)
-      known = page.text
-      if (page.text === fieldText(node)) {
+      taken = page.taken ?? 0
+      const now = fieldText(node)
+      // What was typed since, which the page is yet to hear, stays.
+      const since = behind ? typedSince(page.took, now) : undefined
+      known =
+        since === undefined ? page.text : `${page.took?.left ?? ''}${since}`
+      if (known === now) {
         return
       }
-      render(node, page.text)
+      render(node, known)
       if (node.ownerDocument.activeElement === node) {
-        placeCaret(node, page.text.length)
+        placeCaret(node, known.length)
       }
     },
   }
@@ -271,6 +282,8 @@ export const EmojiField = Mount.makeStream(
       text: Schema.String,
       // How many sends took the field's text (left out before the first).
       taken: Schema.optional(Schema.Number),
+      // What the last of them took.
+      took: Schema.optional(Took),
       // The number of the last text the page heard from the field (left out
       // before the first).
       heard: Schema.optional(Schema.Number),
@@ -304,12 +317,10 @@ export const EmojiField = Mount.makeStream(
         let caret: Chosen | undefined
         const report = () => {
           const text = tidyField(node)
-          const nonce = shared.report(text)
+          const event = shared.input(text)
           caret = awayFromEnd(text)
           Queue.offerUnsafe(queue, {
-            kind: 'input',
-            text,
-            nonce,
+            ...event,
             ...(caret === undefined ? {} : { caret }),
           })
         }
@@ -358,10 +369,7 @@ export const EmojiField = Mount.makeStream(
             event.keyCode !== 229
           ) {
             event.preventDefault()
-            Queue.offerUnsafe(queue, {
-              kind: 'send',
-              text: fieldText(node),
-            })
+            Queue.offerUnsafe(queue, shared.send(fieldText(node)))
           }
         }
         // While an input method composes, the text is not final.

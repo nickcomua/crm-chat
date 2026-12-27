@@ -51,6 +51,7 @@ import {
   scheduledUnix,
 } from './sendOptions'
 import { switchRow } from './switchRow'
+import { takeDraft } from './takenDraft'
 import { desktopFailure } from './telegram'
 import { baseChatId } from './topics'
 import { t, tCount } from './words'
@@ -317,8 +318,7 @@ const putOff = ($: Step, when: number | undefined): Step => {
       ? $
       : closed
           .evolve({
-            draft: '',
-            draftTaken: taken => taken + 1,
+            ...takeDraft(model),
             faces: faces =>
               faces.map(face =>
                 face.id === chatId && face.draft !== undefined

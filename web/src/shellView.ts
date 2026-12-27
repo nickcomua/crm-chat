@@ -2362,6 +2362,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                   ? {}
                                                   : {
                                                       taken: model.draftTaken,
+                                                      took: model.draftTook,
                                                     }),
                                                 ...(model.draftHeard === 0
                                                   ? {}
