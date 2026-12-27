@@ -53,9 +53,15 @@ pub trait Devices: MaybeSendSync {
 pub trait OwnProfile: MaybeSendSync {
     async fn own_details(&self, id: &str) -> Result<OwnDetails>;
 
-    /// Whether a last name, a username and a birthday can be changed too
+    /// Whether a last name and a birthday can be changed too
     /// (`moreDetails`), not the name alone. By default they cannot.
     fn more_details(&self) -> bool {
+        false
+    }
+
+    /// Whether the account has a username that can be set, changed and given
+    /// up (`ownUsername`). By default it cannot.
+    fn own_username(&self) -> bool {
         false
     }
 

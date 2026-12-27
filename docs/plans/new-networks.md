@@ -136,6 +136,17 @@ wants to be left alone is kept over a restart. Signal's own client for this
 needs `boring-sys`; the app has its BoringSSL as `btls-sys`, and two do not
 link, so `crates/signal/boring-sys` is the one under the other's name.
 
+**The account's own username.** Set, changed and given up under "Name and
+username", with its link to copy (`crates/signal/src/own_username.rs`), as
+Signal's app for computers does on a linked device. The server keeps only a
+hash and a locked copy for the link, so the username itself goes into the
+account's shared record. A phone whose record does not fit the server calls the
+username broken after a few looks. So a change is refused while the two differ
+or the phone shares no record. It is noted before it is asked for, and
+finished at the next look if an answer or the write was lost. Other capitals keep the
+digits and the link; another name gets a new link. Tested against a posed
+server only, never at Signal.
+
 **TLS.** Signal's servers have certificates of Signal's own authority. The
 library carries it and trusts nothing else, so the phone's certificate store
 is not used. Link previews, the one thing that would use it, are not made.

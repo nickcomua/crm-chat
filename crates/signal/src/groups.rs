@@ -96,15 +96,14 @@ impl Worker {
         })
     }
 
-    /// Signal's service with this account's login, which presage does not
-    /// hand out.
-    pub(crate) async fn service(&self) -> Result<PushService> {
+    /// What this device logs in to Signal with.
+    pub(crate) async fn credentials(&self) -> Result<ServiceCredentials> {
         let data = self.store.load_registration_data().await;
         let data = data.ok().flatten().ok_or_else(not_read)?;
         // presage shows the password only where it saves it.
         let saved = serde_json::to_value(&data).map_err(|_| not_read())?;
         let password = saved.get("password").and_then(|value| value.as_str());
-        let credentials = ServiceCredentials {
+        Ok(ServiceCredentials {
             aci: Some(data.service_ids.aci),
             pni: Some(data.service_ids.pni),
             phonenumber: (&data.phone_number)
@@ -112,7 +111,13 @@ impl Worker {
                 .map_err(|_| not_read())?,
             password: Some(password.ok_or_else(not_read)?.to_owned()),
             device_id: data.device_id.and_then(|id| id.try_into().ok()),
-        };
+        })
+    }
+
+    /// Signal's service with this account's login, which presage does not
+    /// hand out.
+    pub(crate) async fn service(&self) -> Result<PushService> {
+        let credentials = self.credentials().await?;
         let servers = SignalServers::Production;
         Ok(PushService::new(servers, Some(credentials), AGENT))
     }

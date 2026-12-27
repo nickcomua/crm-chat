@@ -891,7 +891,8 @@ From the vocabulary:
 | `groupMembers` | who is in a group | `GroupMembers` |
 | `devices` | see where A is logged in, and log a device out | `Devices` |
 | `ownDetails` | see and change A's own name, and what else the network lets | `OwnProfile` |
-| `moreDetails` | a last name, a username and a birthday among them | `OwnProfile::more_details` |
+| `moreDetails` | a last name and a birthday among them | `OwnProfile::more_details` |
+| `ownUsername` | set, change and give up A's own username, and copy the link to it | `OwnProfile::own_username` |
 | `privacy` | who may see and reach A | `Privacy` |
 | `blockedList` | list the people A blocked | `BlockedList` |
 | `reportSpam` | report a chat as spam, list those held as spam, let one go | `SpamReports` |

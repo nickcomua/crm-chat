@@ -134,6 +134,7 @@
 //! | `devices` | [`Devices`](crate::Devices) | yes |
 //! | `ownDetails` | [`OwnProfile`](crate::OwnProfile) | yes |
 //! | `moreDetails` | [`OwnProfile::more_details`](crate::OwnProfile::more_details) | |
+//! | `ownUsername` | [`OwnProfile::own_username`](crate::OwnProfile::own_username) | |
 //! | `privacy` | [`Privacy`](crate::Privacy) | yes |
 //! | `privacyNames` | [`Privacy::names_people`](crate::Privacy::names_people) | |
 //! | `blockedList` | [`BlockedList`](crate::BlockedList) | yes |
@@ -354,6 +355,7 @@ pub const REPLY_ELSEWHERE: &str = "replyElsewhere";
 pub const DEVICES: &str = "devices";
 pub const OWN_DETAILS: &str = "ownDetails";
 pub const MORE_DETAILS: &str = "moreDetails";
+pub const OWN_USERNAME: &str = "ownUsername";
 pub const PRIVACY: &str = "privacy";
 pub const PRIVACY_NAMES: &str = "privacyNames";
 pub const BLOCKED_LIST: &str = "blockedList";
@@ -587,6 +589,7 @@ pub const ALL: &[&str] = &[
     DEVICES,
     OWN_DETAILS,
     MORE_DETAILS,
+    OWN_USERNAME,
     PRIVACY,
     BLOCKED_LIST,
     REPORT_SPAM,
@@ -1040,6 +1043,10 @@ impl Capabilities {
             (
                 MORE_DETAILS,
                 network.own_profile().is_some_and(|own| own.more_details()),
+            ),
+            (
+                OWN_USERNAME,
+                network.own_profile().is_some_and(|own| own.own_username()),
             ),
             (PRIVACY, network.privacy_rules().is_some()),
             (

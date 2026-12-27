@@ -114,6 +114,18 @@ const username = (details: OwnDetails, panel: AccountPanel, h: H) => {
             ),
         h,
       ),
+      details.link === undefined || details.link === ''
+        ? null
+        : h.div
+            .class('flex justify-end')
+            .children(
+              panelButton(
+                t('Copy link'),
+                Message.ClickedCopyDetail({ text: details.link }),
+                panel.busy,
+                h,
+              ),
+            ),
       save(
         panel,
         t('Save the username'),

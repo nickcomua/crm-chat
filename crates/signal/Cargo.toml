@@ -35,6 +35,7 @@ agpl-signal = [
     "dep:tokio",
     "dep:tracing",
     "dep:url",
+    "dep:usernames",
 ]
 testing = ["crm-chat-account-kit?/testing"]
 # The build has a libsignal-service whose copies of what was sent are right.
@@ -69,6 +70,8 @@ thiserror = { version = "2", optional = true }
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"], optional = true }
 tracing = { version = "0.1", optional = true }
 url = { version = "2", optional = true }
+# Its hashes, proofs and links, from the same libsignal. AGPL-3.0-only.
+usernames = { git = "https://github.com/signalapp/libsignal", tag = "v0.108.2", optional = true }
 
 [dev-dependencies]
 crm-chat-account-kit = { path = "../account-kit", features = ["testing"] }

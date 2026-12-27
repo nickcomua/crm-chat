@@ -481,10 +481,50 @@ export const settingsUiSteps = [
     await button(w, 'Save the username').click()
     await settled(w)
   }],
-  [/^A's username is still "([^"]*)"$/u, async (w, a) => {
+  [/^A's username is "([^"]*)"$/u, async (w, a) => {
     await openPage(w, 'Details')
     const now = await field(w, 'Username').inputValue()
     if (now !== a.text(0)) throw new Error(`the username is ${JSON.stringify(now)}`)
+    await closePanel(w)
+  }],
+  [/^A copies the link to A's username$/u, async w => {
+    await openPage(w, 'Details')
+    // A driven browser may have no clipboard to read: what the page puts there
+    // is kept instead.
+    await w.page.evaluate(() => {
+      globalThis.copiedText = ''
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async text => {
+            globalThis.copiedText = text
+          },
+        },
+      })
+    })
+    await button(w, 'Copy link').click()
+  }],
+  [/^the link copied leads to "([^"]*)"$/u, async (w, a) =>
+    eventually(
+      DEFAULT,
+      async () => {
+        const seen = await w.page.evaluate(() => globalThis.copiedText)
+        return (seen.startsWith('https://') && seen.endsWith(`/${a.text(0)}`)) || { seen }
+      },
+      'the link to the username copied',
+    )],
+  [/^A gives up A's username$/u, async w => {
+    await openPage(w, 'Details')
+    await field(w, 'Username').fill('')
+    await button(w, 'Save the username').click()
+    await panel(w).getByRole('alertdialog').getByRole('button', { name: 'Give it up', exact: true }).click()
+    await settled(w)
+  }],
+  [/^A has no username, and no link to one$/u, async w => {
+    await openPage(w, 'Details')
+    const now = await field(w, 'Username').inputValue()
+    if (now !== '') throw new Error(`the username is ${JSON.stringify(now)}`)
+    if ((await button(w, 'Copy link').count()) > 0) throw new Error('there is a link to a username still')
     await closePanel(w)
   }],
   [/^A sets the password "([^"]*)" with the recovery address "([^"]*)"$/u, async (w, a) => setPassword(w, a.text(0), a.text(1))],

@@ -30,6 +30,7 @@ use serde_json::json;
 use crate::client::{say, Worker, PROFILE_WAIT};
 use crate::convert::BASE64;
 use crate::groups::not_read;
+use crate::own_username;
 use crate::phone;
 use crate::vault;
 use crate::wire;
@@ -206,6 +207,18 @@ impl Worker {
         std::future::pending().await
     }
 
+    /// Whether each of the account's devices knows the word that the username
+    /// changed.
+    pub(crate) async fn all_hear_usernames(&self) -> Result<bool> {
+        let me = Aci::from(self.me);
+        let version = version(&self.own_key().await?, me)?;
+        let path = format!("/v1/profile/{}/{version}", me.service_id_string());
+        let service = self.service().await?;
+        let profile = ask(&service, Method::GET, &path, None).await?;
+        let profile: SignalServiceProfile = serde_json::from_slice(&profile).map_err(failed)?;
+        Ok(profile.capabilities.username_change_sync_message)
+    }
+
     pub(crate) async fn change_profile(&self, change: Change) -> Result<()> {
         let me = Aci::from(self.me);
         vault::may_write()?;
@@ -319,25 +332,28 @@ impl Worker {
         let name = name.unwrap_or_else(nameless);
         let data = self.store.load_registration_data().await;
         let data = data.ok().flatten().ok_or_else(not_read)?;
-        let (username, link) = phone::username(&self.hub);
+        let (username, link) = own_username::username(&self.hub);
         Ok(OwnDetails {
             name: name.given_name,
             last_name: name.family_name.unwrap_or_default(),
             username,
             link,
             number: data.phone_number.to_string(),
-            can: vec![DetailKey::Name, DetailKey::LastName],
-            note: "Signal's username is changed on your phone".to_owned(),
+            can: vec![DetailKey::Name, DetailKey::LastName, DetailKey::Username],
+            note: "A Signal username ends in a dot and digits, like ada.42. Leave them out, and Signal picks some".to_owned(),
             ..OwnDetails::default()
         })
     }
 
     pub(crate) async fn change_details(&self, change: DetailChange) -> Result<OwnDetails> {
-        let DetailChange::Name { name, last_name } = change else {
-            return Err(Error::new("Signal has that on your phone only"));
-        };
-        self.change_profile(Change::Name(named(&name, &last_name)?))
-            .await?;
+        match change {
+            DetailChange::Name { name, last_name } => {
+                let name = Change::Name(named(&name, &last_name)?);
+                self.change_profile(name).await?;
+            }
+            DetailChange::Username { username } => self.change_username(&username).await?,
+            _ => return Err(Error::new("Signal has that on your phone only")),
+        }
         self.own_details().await
     }
 

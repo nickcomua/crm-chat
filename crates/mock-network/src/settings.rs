@@ -250,6 +250,10 @@ fn more_details(pose: crm_chat_core::Network) -> bool {
     crate::poses::has(pose, crm_chat_network::vocabulary::MORE_DETAILS)
 }
 
+fn own_username(pose: crm_chat_core::Network) -> bool {
+    crate::poses::has(pose, crm_chat_network::vocabulary::OWN_USERNAME)
+}
+
 /// The settings of the network the mock poses as.
 fn privacy_of(pose: crm_chat_core::Network) -> &'static [(PrivacyKey, Audience)] {
     match pose {
@@ -396,16 +400,15 @@ impl State {
             birthday: own.birthday,
             colour: own.colour.clone(),
             colours: colours(),
-            can: if more_details(self.pose) {
-                vec![
-                    DetailKey::Name,
-                    DetailKey::LastName,
-                    DetailKey::Username,
-                    DetailKey::Birthday,
-                    DetailKey::Colour,
-                ]
-            } else {
-                vec![DetailKey::Name]
+            can: {
+                let mut can = vec![DetailKey::Name];
+                if more_details(self.pose) {
+                    can.extend([DetailKey::LastName, DetailKey::Birthday, DetailKey::Colour]);
+                }
+                if own_username(self.pose) {
+                    can.push(DetailKey::Username);
+                }
+                can
             },
             name_limit: Some(NAME_LIMIT),
             note: String::new(),
@@ -583,6 +586,10 @@ impl OwnProfile for MockNetwork {
         more_details(self.inner.pose)
     }
 
+    fn own_username(&self) -> bool {
+        own_username(self.inner.pose)
+    }
+
     async fn own_details(&self, id: &str) -> Result<OwnDetails> {
         self.read(|state| {
             Self::signed_in(state, id)?;
@@ -594,8 +601,13 @@ impl OwnProfile for MockNetwork {
         self.write(|state| {
             Self::signed_in(state, id)?;
             state.refuse("details")?;
-            if !more_details(state.pose) && !matches!(change, DetailChange::Name { .. }) {
-                return Err(Error::new("Only the name is changed here"));
+            let may = match change {
+                DetailChange::Name { .. } => true,
+                DetailChange::Username { .. } => own_username(state.pose),
+                _ => more_details(state.pose),
+            };
+            if !may {
+                return Err(Error::new("This is not changed here"));
             }
             match change {
                 DetailChange::Name { name, last_name } => {
@@ -611,6 +623,7 @@ impl OwnProfile for MockNetwork {
                     own.last_name = last_name.trim().to_owned();
                 }
                 DetailChange::Username { username } => {
+                    let username = username.trim_start_matches('@').to_owned();
                     if username.is_empty() {
                         state.own().username.clear();
                     } else if username == "b_mock" || username == "c_mock" {

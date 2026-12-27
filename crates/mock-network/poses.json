@@ -329,6 +329,7 @@
       "ownBio",
       "ownDetails",
       "ownPhotos",
+      "ownUsername",
       "people",
       "personNotes",
       "photos",

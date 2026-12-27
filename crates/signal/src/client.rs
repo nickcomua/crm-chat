@@ -155,6 +155,7 @@ static FEATURES: Features = Features {
     own_photos: true,
     devices: true,
     own_details: true,
+    own_username: true,
     blocked_list: true,
     group_members: true,
     // "About"; the limit as Signal's apps have it (from memory).
@@ -1212,6 +1213,8 @@ pub(crate) struct Worker {
     manager: RefCell<Option<SignalManager>>,
     /// One look at, or change to, what the devices share at a time.
     pub(crate) sharing: tokio::sync::Mutex<()>,
+    /// One change of the account's username at a time.
+    pub(crate) naming: tokio::sync::Mutex<()>,
     /// Another device changed something of it.
     look: tokio::sync::Notify,
     /// The account has a new profile key, and `manager` still the old one:
@@ -1238,6 +1241,7 @@ impl Worker {
             me,
             manager: RefCell::new(None),
             sharing: tokio::sync::Mutex::new(()),
+            naming: tokio::sync::Mutex::new(()),
             look: tokio::sync::Notify::new(),
             new_key: Cell::new(false),
             renew: tokio::sync::Notify::new(),
@@ -1383,6 +1387,9 @@ impl Worker {
             let mut done = self.look().await;
             if done.is_ok() {
                 done = self.write_waiting().await;
+            }
+            if done.is_ok() {
+                done = self.finish_username().await;
             }
             // Also where the list could not be read.
             done = done.and(self.try_offered().await);

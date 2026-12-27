@@ -198,6 +198,25 @@ pub fn username(hub: &Hub) -> (String, String) {
     (known.username, known.link)
 }
 
+/// Keeps the username this device wrote to what the devices share.
+pub fn note_username(hub: &Hub, username: &str, link: &str) -> Result<()> {
+    let mut known = known(hub);
+    username.clone_into(&mut known.username);
+    link.clone_into(&mut known.link);
+    keep(hub, &known)
+}
+
+/// Whether the phone shares the account's own record.
+pub fn shares_account(hub: &Hub) -> bool {
+    known(hub).ids.contains_key(ACCOUNT)
+}
+
+/// The link to a username, from its key and its place at Signal.
+pub fn link_to(key: &[u8], place: &[u8]) -> String {
+    let both = [key, place].concat();
+    format!("https://signal.me/#eu/{}", BASE64URL.encode(both))
+}
+
 impl Shared {
     pub fn put(&self, row: &mut Chat, now: i64) {
         row.archived = self.archived;
@@ -451,10 +470,10 @@ fn understood(me: Uuid, records: &[(Vec<u8>, Vec<u8>)]) -> Known {
                 known.keep_archived = one.keep_muted_chats_archived;
                 known.ids.insert(ACCOUNT.to_owned(), hex(id));
                 known.username.clone_from(&one.username);
-                known.link = one.username_link.as_ref().map_or_else(String::new, |link| {
-                    let both = [&link.entropy[..], &link.server_id[..]].concat();
-                    format!("https://signal.me/#eu/{}", BASE64URL.encode(both))
-                });
+                known.link = one
+                    .username_link
+                    .as_ref()
+                    .map_or_else(String::new, |link| link_to(&link.entropy, &link.server_id));
                 let shared = Shared {
                     archived: one.note_to_self_archived,
                     unread: one.note_to_self_marked_unread,
