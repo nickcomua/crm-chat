@@ -22,6 +22,9 @@ export const shortcutSteps = [
   [
     /^A presses "([^"]*)" in the message field$/u,
     async (w, a) => {
+      // The one above is answered once it is there: a chat just opened may
+      // still load its messages.
+      if (a.text(0) === 'Control+ArrowUp') await eventually(DEFAULT, async () => (await w.thread()).messages.length > 0, 'the chat has messages')
       await w.field().click()
       await w.page.press(a.text(0))
     },
