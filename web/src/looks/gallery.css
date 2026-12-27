@@ -51,6 +51,7 @@
   --tg-ring-width: 2px;
   --tg-ring-gap: 3px;
   --tg-ring-unseen: transparent;
+  --tg-ring-chosen: transparent;
   --tg-ring-ground: var(--tg-panel);
   --tg-ring-paint: linear-gradient(45deg, #ff9d3c, #ee3f72 45%, #9a3df0);
   --tg-bubble-out-paint: linear-gradient(120deg, #7f3ff2, #3f5be6);

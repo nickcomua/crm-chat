@@ -94,12 +94,16 @@ const addStory = (h: Html.H<Message>) =>
 
 /**
  * The row of people with stories, every account's together, one's own first,
- * then the newest. A circle watched on this device is grey. Without any the
- * row is not there: "Add a story" is in the main menu too.
+ * then the newest. A circle watched on this device is grey. Only with its
+ * switch in Settings on (storyPlaces.ts), and without any it is not there: "Add a story" is in the main menu too.
  */
 export const storyRow = (model: Model, h: Html.H<Message>) => {
   const authors = model.stories.authors
-  if (authors.length === 0 || model.query.trim() !== '') {
+  if (
+    model.settings.storyBar !== true ||
+    authors.length === 0 ||
+    model.query.trim() !== ''
+  ) {
     return null
   }
   return h.div
@@ -357,10 +361,20 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
     return null
   }
   const place = viewer.order[viewer.at]
-  const author = model.stories.authors.find(
-    known =>
-      known.accountId === place?.accountId && known.person.user === place.user,
-  )
+  const author =
+    model.stories.authors.find(
+      known =>
+        known.accountId === place?.accountId &&
+        known.person.user === place.user,
+    ) ??
+    (viewer.person === undefined || place === undefined
+      ? undefined
+      : {
+          accountId: place.accountId,
+          person: viewer.person,
+          count: viewer.stories.length,
+          newest: 0,
+        })
   const story = viewer.stories[viewer.index]
   const name =
     author === undefined

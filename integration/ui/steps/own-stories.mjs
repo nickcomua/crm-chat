@@ -29,20 +29,25 @@ const putUp = async (w, text, file) => {
   await dialog.waitFor({ state: 'detached', timeout: DEFAULT })
 }
 
-/** Opens A's own stories on the one with these words. */
+/** Opens A's own stories, from the main menu, on the one with these words. */
 const openOwn = async (w, text, tries = 4) => {
-  const circle = w.page.getByRole('button', { name: 'Your stories', exact: true })
   const viewer = viewerOf(w)
   await w.back()
-  await eventually(DEFAULT, async () => (await circle.count()) > 0, "A's stories are in the row")
-  await circle.click()
+  await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
+  // It comes once the network has the story.
+  const entry = w.entry('Your stories')
+  await entry.waitFor({ timeout: DEFAULT })
+  await entry.click()
   await eventually(
     DEFAULT,
     async () => {
+      // Which one it is first: words read before it came are not its own,
+      // and Next on the last one closes them all.
+      const story = (await viewer.getAttribute('data-story')) ?? ''
       const shown = (await viewer.textContent()) ?? ''
       if (shown.includes(text)) return true
       const next = viewer.getByRole('button', { name: 'Next story', exact: true })
-      if (shown.includes('Your stories') && (await viewer.getAttribute('data-story')) !== '') await next.click()
+      if (shown.includes('Your stories') && story !== '') await next.click()
       return { seen: shown }
     },
     `A's story ${text} shows`,

@@ -103,6 +103,7 @@ import { shortcutsSettings } from './shortcutsView'
 import { SIDE_SCROLL } from './sideScroll'
 import { speechSettings } from './speechView'
 import { stickerPanel } from './stickerShelf'
+import { storyBarSetting } from './storyPlaces'
 import { switchRow } from './switchRow'
 import type { StickerItem } from './telegram'
 import { baseChatId, isTopic } from './topics'
@@ -1501,6 +1502,7 @@ const generalSettings = (model: Model, h: Html.H<Message>) =>
         ),
     languageSettings(model, h),
     lookSettings(model, h),
+    storyBarSetting(model, h),
     appLockSettings(model, h),
     autoLoadSettings(model, h),
     switchRow(

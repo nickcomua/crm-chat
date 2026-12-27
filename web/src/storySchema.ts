@@ -105,6 +105,9 @@ export const StoryViewer = Schema.Struct({
   // The authors in the row's order, and which one is shown.
   order: Schema.Array(StoryPlace),
   at: Schema.Number,
+  // Whose they are, for someone who is not among the authors: opened from
+  // their profile.
+  person: Schema.optional(StoryPerson),
   status: Schema.Literals(['Loading', 'Loaded', 'Failed']),
   stories: Schema.Array(StoryItem),
   index: Schema.Number,
@@ -135,6 +138,13 @@ export const PostsState = Schema.Struct({
 })
 export type PostsState = typeof PostsState.Type
 
+/** The stories the open profile lists (storyPlaces.ts). */
+export const ShownStories = Schema.Struct({
+  author: StoryAuthor,
+  stories: Schema.Array(StoryItem),
+})
+export type ShownStories = typeof ShownStories.Type
+
 /**
  * Messages the media viewer steps through that are no chat's: someone's
  * profile photos, or a post's photos and videos. `link` is what "Send to
@@ -162,6 +172,7 @@ export const StoriesState = Schema.Struct({
   draft: Schema.Option(StoryDraft),
   gallery: Schema.Option(Gallery),
   posts: Schema.Option(PostsState),
+  shown: Schema.Option(ShownStories),
   // A profile's photos on their way, by chat.
   photosFor: Schema.Option(Schema.String),
 })
@@ -195,6 +206,7 @@ export const initialStories = (
   draft: Option.none(),
   gallery: Option.none(),
   posts: Option.none(),
+  shown: Option.none(),
   photosFor: Option.none(),
 })
 
@@ -233,6 +245,16 @@ export const storyMessages = {
     authors: Schema.Array(StoryAuthor),
   },
   FailedStoryAuthors: { accountId: Schema.String },
+  // A ring round someone's picture, or one's own in the menu: theirs alone.
+  ClickedStoriesOf: { accountId: Schema.String, user: Schema.String },
+  // The strip in a profile.
+  LoadedProfileStories: {
+    accountId: Schema.String,
+    user: Schema.String,
+    stories: Schema.Array(StoryItem),
+  },
+  ClickedProfileStory: { index: Schema.Number },
+  ToggledStoryBar: {},
   ClickedStoryAuthor: { accountId: Schema.String, user: Schema.String },
   LoadedStories: {
     accountId: Schema.String,

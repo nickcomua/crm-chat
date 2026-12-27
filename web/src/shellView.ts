@@ -69,6 +69,7 @@ import {
   settingsIcon,
   spamIcon,
   starIcon,
+  storyIcon,
   sunIcon,
   switchCameraIcon,
   timerIcon,
@@ -142,6 +143,7 @@ import { SIDE_SCROLL } from './sideScroll'
 import { simBar } from './sims'
 import { canReportSpam, reportSpamLabel } from './spam'
 import { storyRow } from './storiesView'
+import { ownAuthors, ringedAvatar, storiesOfChat } from './storyPlaces'
 import { offered, suggestionList, written } from './suggest'
 import { threadView } from './threadView'
 import {
@@ -375,10 +377,14 @@ const resultRowBase =
 const DARK_EMOJI =
   '[&_.tg-emoji]:[filter:drop-shadow(0_0_1px_var(--tg-selected-text))_drop-shadow(0_0_1px_var(--tg-selected-text))]'
 
+// What a story ring (storyPlaces.ts) is drawn on there, and its colours.
+const RING_ON_CHOSEN =
+  '[--tg-ring-ground:var(--tg-selected)] [--tg-ring-seen:var(--tg-ring-chosen-seen)] [--tg-ring-unseen:var(--tg-ring-chosen)]'
+
 const chatRowClass = (selected: boolean, unread: boolean): string =>
   selected
-    ? `${chatRowBase} chat-row-selected cursor-pointer bg-tg-selected text-tg-selected-text ${DARK_EMOJI}`
-    : `${chatRowBase}${unread ? ' chat-row-unread' : ''} cursor-pointer hover:bg-tg-hover`
+    ? `${chatRowBase} ${RING_ON_CHOSEN} chat-row-selected cursor-pointer bg-tg-selected text-tg-selected-text ${DARK_EMOJI}`
+    : `${chatRowBase}${unread ? ' chat-row-unread' : ''} cursor-pointer hover:bg-tg-hover hover:[--tg-ring-ground:var(--tg-hover)]`
 
 const rowMetaClass =
   'chat-row-meta text-tg-muted group-[.chat-row-selected]/row:text-tg-selected-meta'
@@ -930,7 +936,13 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
     withBadge(
       model,
       chat,
-      avatar(model, chat, 'size-(--tg-row-avatar) text-[1.25rem]', h),
+      ringedAvatar(
+        model,
+        chat,
+        'size-(--tg-row-avatar) text-[1.25rem]',
+        h,
+        Option.isSome(model.rooms.chosen),
+      ),
       h,
     ),
     h.div.class('min-w-0 flex-1').children(
@@ -1380,6 +1392,21 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                               h,
                             )
                           : null,
+                        ...ownAuthors(model).map(author =>
+                          menuButton(
+                            storyIcon(h),
+                            ownAuthors(model).length === 1
+                              ? t('Your stories')
+                              : t('Your stories: {account}', {
+                                  account: author.person.name,
+                                }),
+                            Message.ClickedStoriesOf({
+                              accountId: author.accountId,
+                              user: author.person.user,
+                            }),
+                            h,
+                          ),
+                        ),
                         storyAccounts(model).length > 0
                           ? menuButton(
                               plusIcon(h),
@@ -1806,7 +1833,23 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                 'relative flex min-w-0 flex-1 items-center',
                               )
                               .children(
+                                // Round it, their stories; the name beside it
+                                // still opens the profile.
+                                storiesOfChat(model, chat.id) === undefined
+                                  ? null
+                                  : h.span
+                                      .key('stories')
+                                      .class('mr-2 flex shrink-0')
+                                      .children(
+                                        ringedAvatar(
+                                          model,
+                                          chat,
+                                          'size-10 text-sm',
+                                          h,
+                                        ),
+                                      ),
                                 h.button
+                                  .key('info')
                                   .class(
                                     'tg-chat-info flex min-w-0 flex-1 cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left text-inherit',
                                   )
@@ -1823,7 +1866,14 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                     }),
                                   )
                                   .children(
-                                    avatar(model, chat, 'size-10 text-sm', h),
+                                    storiesOfChat(model, chat.id) === undefined
+                                      ? avatar(
+                                          model,
+                                          chat,
+                                          'size-10 text-sm',
+                                          h,
+                                        )
+                                      : null,
                                     h.div.class('min-w-0 flex-1').children(
                                       h.div
                                         .class(
