@@ -8,6 +8,8 @@
  *   found come grouped by account, each with Message (their private chat,
  *   made when there is none, then opened) and the buttons of what can be
  *   done about them now (`Person.actions`).
+ * - New chat, in the menu: the same search in a dialog of its own, by name,
+ *   username or number.
  * - Those who ask the account to be friends, and those it asked, wait with
  *   the message requests, with the same buttons.
  * - A private chat's profile shows its person's buttons.
@@ -148,6 +150,8 @@ export const PeopleState = Schema.Struct({
   ofChat: Schema.Record(Schema.String, Person),
   // Taps under way: `<account> <user>`.
   busy: Schema.Array(Schema.String),
+  // The New chat dialog: what is typed in it.
+  newChat: Schema.Option(Schema.String),
   newGroup: Schema.Option(NewGroup),
   question: Schema.Option(PersonQuestion),
   // The message request (its chat) about to be deleted: asked first.
@@ -165,6 +169,7 @@ export const noPeople: PeopleState = {
   askingStarted: [],
   ofChat: {},
   busy: [],
+  newChat: Option.none(),
   newGroup: Option.none(),
   question: Option.none(),
   deletingRequest: Option.none(),
@@ -229,6 +234,11 @@ export const peopleMessages = {
     chatId: Schema.String,
     error: Schema.optional(Schema.String),
   },
+  // New chat: the field, and Find.
+  ClickedNewChat: {},
+  ChangedNewChat: { query: Schema.String },
+  SubmittedNewChat: {},
+  ClosedNewChat: {},
   // New group.
   ClickedNewGroup: {},
   ChangedNewGroupAccount: { accountId: Schema.String },
@@ -756,6 +766,35 @@ const askTop = ($: Step): Step => {
     : $.run(LoadTopPeople.make({ accountId }))
 }
 
+/** Asks the picked accounts' networks who goes by `query`. */
+const searchNetworks = ($: Step, query: string): Step => {
+  const { model } = $
+  const accounts = peopleAccounts(model).filter(
+    account => model.people.where === '' || account.id === model.people.where,
+  )
+  if (query === '' || accounts.length === 0 || model.fixturePreview) {
+    return $
+  }
+  return evolvePeople($, state => ({
+    ...state,
+    query,
+    found: accounts.map(account => ({
+      accountId: account.id,
+      status: 'Loading' as const,
+      people: [],
+    })),
+  })).run(
+    ...accounts.map(account =>
+      FindPeople.make({ accountId: account.id, query }),
+    ),
+  )
+}
+
+/** Whether what a search asked for is still being looked for. */
+export const isSearching = (state: PeopleState, query: string): boolean =>
+  state.query === query &&
+  state.found.some(({ status }) => status === 'Loading')
+
 /** What main.ts lends the handlers. */
 export type PeopleSteps = {
   readonly openChat: (
@@ -778,29 +817,24 @@ export const peopleHandlers = (steps: PeopleSteps) => ({
     $: Step,
     { accountId }: Of<'ChangedPeopleWhere'>,
   ): Step => evolvePeople($, state => ({ ...state, where: accountId })),
-  ClickedSearchNetworks: ($: Step): Step => {
-    const { model } = $
-    const query = model.query.trim()
-    const accounts = peopleAccounts(model).filter(
-      account => model.people.where === '' || account.id === model.people.where,
-    )
-    if (query === '' || accounts.length === 0 || model.fixturePreview) {
-      return $
-    }
-    return evolvePeople($, state => ({
+  ClickedSearchNetworks: ($: Step): Step =>
+    searchNetworks($, $.model.query.trim()),
+  ClickedNewChat: ($: Step): Step =>
+    peopleAccounts($.model).length === 0
+      ? $
+      : evolvePeople($, state => ({ ...state, newChat: Option.some('') })),
+  ChangedNewChat: ($: Step, { query }: Of<'ChangedNewChat'>): Step =>
+    evolvePeople($, state => ({
       ...state,
-      query,
-      found: accounts.map(account => ({
-        accountId: account.id,
-        status: 'Loading' as const,
-        people: [],
-      })),
-    })).run(
-      ...accounts.map(account =>
-        FindPeople.make({ accountId: account.id, query }),
-      ),
-    )
+      newChat: Option.map(state.newChat, () => query),
+    })),
+  // Enter while the same is looked for already asks nobody twice.
+  SubmittedNewChat: ($: Step): Step => {
+    const query = Option.getOrElse($.model.people.newChat, () => '').trim()
+    return isSearching($.model.people, query) ? $ : searchNetworks($, query)
   },
+  ClosedNewChat: ($: Step): Step =>
+    evolvePeople($, state => ({ ...state, newChat: Option.none() })),
   FoundPeople: (
     $: Step,
     { accountId, query, people, error }: Of<'FoundPeople'>,
@@ -841,7 +875,10 @@ export const peopleHandlers = (steps: PeopleSteps) => ({
     return face === undefined
       ? idle.evolve({ notice: error ?? t('Could not open the chat') })
       : steps.openChat(
-          idle.evolve({ query: '', chatKey: Option.none() }),
+          evolvePeople(idle, state => ({
+            ...state,
+            newChat: Option.none(),
+          })).evolve({ query: '', chatKey: Option.none() }),
           face,
           undefined,
         )

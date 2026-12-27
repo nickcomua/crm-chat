@@ -140,7 +140,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | No one is named. | Нікого не вказано. |
 | Remove {person} | Прибрати: {person} |
 | Name someone | Додати виняток |
-| Name, username or number | Ім’я, ім’я користувача або номер |
 | Always *(allowed)* | Завжди |
 | Always allow {person} | Завжди дозволяти: {person} |
 | Never *(allowed)* | Ніколи |
@@ -1656,13 +1655,15 @@ says when something fails: that is in `fromRust.uk.json`, and in
 
 | English | Ukrainian |
 | --- | --- |
-| Search on networks for “{query}” | Шукати «{query}» у мережах |
 | Where to search | Де шукати |
 | All networks | Усі мережі |
 | People on the networks | Люди в мережах |
 | People on {account} | Люди через {account} |
 | The search failed | Пошук не вдався |
 | Nobody found | Нікого не знайдено |
+| New chat | Новий чат |
+| Name, username or number | Ім’я, ім’я користувача або номер |
+| Search on networks for “{query}” | Шукати «{query}» у мережах |
 | Friend requests | Запити в друзі |
 | {name} will not be able to write to you on {network}. | {name} не зможе писати вам у {network}. |
 | You and {name} will no longer be connected on {network}. | Ви й {name} більше не будете пов’язані в {network}. |

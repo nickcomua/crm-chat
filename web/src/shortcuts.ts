@@ -72,6 +72,7 @@ const chats = {
   savedMessages: { title: english('Saved messages'), keys: ['ctrl+0'] },
   archive: { title: english('Archived chats'), keys: ['ctrl+9'] },
   contacts: { title: english('Contacts'), keys: ['ctrl+j'] },
+  newChat: { title: english('New chat'), keys: [] },
   newGroup: { title: english('New group'), keys: [] },
 } satisfies Record<string, Shortcut>
 

@@ -60,6 +60,7 @@ import {
   moreIcon,
   musicIcon,
   networkIcon,
+  pencilIcon,
   pinIcon,
   plusIcon,
   quoteIcon,
@@ -114,7 +115,7 @@ import {
   selectionHeader,
 } from './overlays'
 import { storyAccounts } from './ownStories'
-import { groupAccounts } from './people'
+import { groupAccounts, peopleAccounts } from './people'
 import { networkSearch } from './peopleView'
 import { pinnedBar } from './pins'
 import { sharingBar, sharingList } from './placesView'
@@ -1371,6 +1372,14 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                           Message.ClickedContacts(),
                           h,
                         ),
+                        peopleAccounts(model).length > 0
+                          ? menuButton(
+                              pencilIcon(h),
+                              t('New chat'),
+                              Message.ClickedNewChat(),
+                              h,
+                            )
+                          : null,
                         groupAccounts(model).length > 0
                           ? menuButton(
                               usersIcon(h),

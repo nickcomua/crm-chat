@@ -1565,6 +1565,7 @@ export const words: Words = {
   'New community with this group': 'Нова спільнота з цією групою',
   'Put into {community}': 'Додати до спільноти «{community}»',
   'Groups of the community': 'Групи спільноти',
+  'New chat': 'Новий чат',
   'New group': 'Нова група',
   'Take this group out': 'Вилучити цю групу',
   'New community': 'Нова спільнота',

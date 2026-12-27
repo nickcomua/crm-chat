@@ -1,6 +1,6 @@
 /**
  * What people.ts shows: "Search on networks" and the people it found, the
- * people asking with the message requests, a private chat's person in its
+ * same in the New chat dialog, the people asking with the message requests, a private chat's person in its
  * profile, and the New group dialog. Every person's buttons come from
  * `Person.actions`, whatever the network.
  */
@@ -20,6 +20,7 @@ import {
   asksFirst,
   groupAccounts,
   isBusy,
+  isSearching,
   peopleAccounts,
   relationLabel,
 } from './people'
@@ -107,6 +108,149 @@ export const personCard = (
     )
 }
 
+/** Which account's network to ask; nothing where there is but one. */
+const whereToSearch = (model: Model, h: Html.H<Message>) => {
+  const accounts = peopleAccounts(model)
+  const { people } = model
+  return accounts.length < 2
+    ? null
+    : h.select
+        .class(
+          'max-w-[10rem] rounded-lg border border-tg-border bg-tg-panel px-2 py-1 text-[13px] text-tg-text',
+        )
+        .attrs({ 'aria-label': t('Where to search') })
+        .on('change', ({ value }) =>
+          Message.ChangedPeopleWhere({ accountId: value }),
+        )
+        .children(
+          h.option
+            .attrs({ value: '' })
+            .prop('selected', people.where === '')
+            .children(t('All networks')),
+          ...accounts.map(account =>
+            h.option
+              .key(account.id)
+              .attrs({ value: account.id })
+              .prop('selected', people.where === account.id)
+              .children(accountName(model, account)),
+          ),
+        )
+}
+
+/** What each account's network answered to the last search. */
+const foundPeople = (model: Model, h: Html.H<Message>) =>
+  h.div
+    .attrs({
+      role: 'region',
+      'aria-label': t('People on the networks'),
+    })
+    .children(
+      ...model.people.found.map(found =>
+        h.div.key(found.accountId).children(
+          h.div.class(sectionTitle).children(
+            t('People on {account}', {
+              account: accountLabel(model, found.accountId),
+            }),
+          ),
+          found.status === 'Loading'
+            ? h.p
+                .class('m-0 px-4 py-1 text-[14px] text-tg-muted')
+                .attr('role', 'status')
+                .children(t('Searching…'))
+            : found.status === 'Failed'
+              ? h.p
+                  .class('m-0 px-4 py-1 text-[14px] text-tg-danger')
+                  .children(found.error ?? t('The search failed'))
+              : found.people.length === 0
+                ? h.p
+                    .class('m-0 px-4 py-1 text-[14px] text-tg-muted')
+                    .children(t('Nobody found'))
+                : h.ul
+                    .class('m-0 list-none px-2 py-0')
+                    .children(
+                      ...found.people.map(person =>
+                        personCard(model, found.accountId, person, true, h),
+                      ),
+                    ),
+        ),
+      ),
+    )
+
+/**
+ * The New chat dialog: someone by name, username or number, on the picked
+ * networks, asked at Find and not while it is typed. Message opens the chat.
+ */
+export const newChatDialog = (model: Model, h: Html.H<Message>) =>
+  Option.match(model.people.newChat, {
+    onNone: () => null,
+    onSome: typed => {
+      const query = typed.trim()
+      const { people } = model
+      return h.div.class(dialogBackdrop).children(
+        h.div
+          .class(dialogClass)
+          .attrs({
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-label': t('New chat'),
+          })
+          .children(
+            h.div
+              .class('mb-3 flex items-center gap-2')
+              .children(
+                h.h2
+                  .class('m-0 flex-1 text-[18px] font-semibold')
+                  .children(t('New chat')),
+                whereToSearch(model, h),
+              ),
+            h.form
+              .class('flex items-center gap-1')
+              .on('submit', Message.SubmittedNewChat(), {
+                preventDefault: true,
+              })
+              .children(
+                h.input
+                  .class(
+                    'min-w-0 flex-1 rounded-lg border border-tg-border bg-transparent px-3 py-2 text-[15px] text-tg-text outline-none focus:border-tg-primary',
+                  )
+                  .attrs({
+                    type: 'text',
+                    autofocus: '',
+                    autocomplete: 'off',
+                    placeholder: t('Name, username or number'),
+                    'aria-label': t('Name, username or number'),
+                  })
+                  .value(typed)
+                  .on('input', ({ value }) =>
+                    Message.ChangedNewChat({ query: value }),
+                  ),
+                h.button
+                  .class(primaryButton)
+                  .attrs({ type: 'submit' })
+                  .disabled(query === '' || isSearching(people, query))
+                  .children(t('Find')),
+              ),
+            h.div
+              .class('-mx-2 min-h-0 overflow-y-auto')
+              .children(
+                query !== '' && people.query === query
+                  ? foundPeople(model, h)
+                  : null,
+              ),
+            h.div
+              .class('mt-3 flex justify-end')
+              .children(
+                h.button
+                  .class(primaryButton)
+                  .attrs({ type: 'button' })
+                  .on('click', Message.ClosedNewChat())
+                  .children(t('Cancel')),
+              ),
+          ),
+      )
+    },
+  })
+
 /**
  * "Search on networks" under the search's own results, then what each
  * account's network found. Shown while something is typed and an account
@@ -114,92 +258,26 @@ export const personCard = (
  */
 export const networkSearch = (model: Model, h: Html.H<Message>) => {
   const query = model.query.trim()
-  const accounts = peopleAccounts(model)
-  if (query === '' || accounts.length === 0) {
+  if (query === '' || peopleAccounts(model).length === 0) {
     return null
   }
-  const { people } = model
-  const current = people.query === query
   return h.div
     .key('network-search')
     .class('tg-network-search')
     .children(
-      h.div.class('flex items-center gap-2 px-4 pt-2').children(
-        h.button
-          .class(
-            'tg-search-networks min-w-0 flex-1 cursor-pointer truncate rounded-lg border-0 bg-transparent px-0 py-2 text-left text-[15px] font-medium text-tg-primary hover:underline',
-          )
-          .attrs({ type: 'button' })
-          .on('click', Message.ClickedSearchNetworks())
-          .children(t('Search on networks for “{query}”', { query })),
-        accounts.length < 2
-          ? null
-          : h.select
-              .class(
-                'max-w-[10rem] rounded-lg border border-tg-border bg-tg-panel px-2 py-1 text-[13px] text-tg-text',
-              )
-              .attrs({ 'aria-label': t('Where to search') })
-              .on('change', ({ value }) =>
-                Message.ChangedPeopleWhere({ accountId: value }),
-              )
-              .children(
-                h.option
-                  .attrs({ value: '' })
-                  .prop('selected', people.where === '')
-                  .children(t('All networks')),
-                ...accounts.map(account =>
-                  h.option
-                    .key(account.id)
-                    .attrs({ value: account.id })
-                    .prop('selected', people.where === account.id)
-                    .children(accountName(model, account)),
-                ),
-              ),
-      ),
-      current
-        ? h.div
-            .attrs({
-              role: 'region',
-              'aria-label': t('People on the networks'),
-            })
-            .children(
-              ...people.found.map(found =>
-                h.div.key(found.accountId).children(
-                  h.div.class(sectionTitle).children(
-                    t('People on {account}', {
-                      account: accountLabel(model, found.accountId),
-                    }),
-                  ),
-                  found.status === 'Loading'
-                    ? h.p
-                        .class('m-0 px-4 py-1 text-[14px] text-tg-muted')
-                        .attr('role', 'status')
-                        .children(t('Searching…'))
-                    : found.status === 'Failed'
-                      ? h.p
-                          .class('m-0 px-4 py-1 text-[14px] text-tg-danger')
-                          .children(found.error ?? t('The search failed'))
-                      : found.people.length === 0
-                        ? h.p
-                            .class('m-0 px-4 py-1 text-[14px] text-tg-muted')
-                            .children(t('Nobody found'))
-                        : h.ul
-                            .class('m-0 list-none px-2 py-0')
-                            .children(
-                              ...found.people.map(person =>
-                                personCard(
-                                  model,
-                                  found.accountId,
-                                  person,
-                                  true,
-                                  h,
-                                ),
-                              ),
-                            ),
-                ),
-              ),
+      h.div
+        .class('flex items-center gap-2 px-4 pt-2')
+        .children(
+          h.button
+            .class(
+              'tg-search-networks min-w-0 flex-1 cursor-pointer truncate rounded-lg border-0 bg-transparent px-0 py-2 text-left text-[15px] font-medium text-tg-primary hover:underline',
             )
-        : null,
+            .attrs({ type: 'button' })
+            .on('click', Message.ClickedSearchNetworks())
+            .children(t('Search on networks for “{query}”', { query })),
+          whereToSearch(model, h),
+        ),
+      model.people.query === query ? foundPeople(model, h) : null,
     )
 }
 

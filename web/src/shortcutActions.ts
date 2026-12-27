@@ -228,6 +228,7 @@ const SENDS: Readonly<Record<ShortcutId, Sends>> = {
   savedMessages: always(Message.ClickedSavedMessages),
   archive: always(Message.ClickedArchive),
   contacts: always(Message.ClickedContacts),
+  newChat: always(Message.ClickedNewChat),
   newGroup: always(Message.ClickedNewGroup),
   folder1: model => folderAt(model, 0),
   folder2: model => folderAt(model, 1),
