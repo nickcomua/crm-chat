@@ -581,6 +581,9 @@ export const pollIcon = (h: Html.H<Message>) =>
   icon(h, 'M6 20V13M12 20V4M18 20v-9')
 
 const RIGHT = 'text-[#31b545]'
+/** What is drawn on a mark filled with it. */
+const ON_ACCENT =
+  'text-tg-primary-text group-[.bubble-out]/bubble:text-tg-chosen-text'
 const ACCENT = 'text-tg-primary group-[.bubble-out]/bubble:text-tg-bubble-meta'
 
 /** A picture of the poll's, small beside an option or wide over it all. */
@@ -650,7 +653,7 @@ const voteOption = (
         .attr('aria-hidden', 'true')
         .children(
           ticked
-            ? h.span.class('flex text-white').children(tick(h, 'size-3'))
+            ? h.span.class(`flex ${ON_ACCENT}`).children(tick(h, 'size-3'))
             : null,
         ),
       h.span
@@ -711,12 +714,14 @@ const resultOption = (
         chosen || right === true
           ? h.span
               .class(
-                `flex size-[1.1rem] shrink-0 items-center justify-center rounded-tg-tick text-white ${wrong ? 'bg-tg-danger' : right === true ? 'bg-[#31b545]' : `${ACCENT} bg-current`}`,
+                `flex size-[1.1rem] shrink-0 items-center justify-center rounded-tg-tick ${wrong ? 'bg-tg-danger' : right === true ? 'bg-[#31b545]' : `${ACCENT} bg-current`}`,
               )
               .attr('aria-hidden', 'true')
               .children(
                 h.span
-                  .class('flex text-white')
+                  .class(
+                    `flex ${wrong ? 'text-tg-danger-text' : right === true ? 'text-white' : ON_ACCENT}`,
+                  )
                   .children(wrong ? cross(h) : tick(h)),
               )
           : null,
@@ -761,7 +766,7 @@ const waitingOption = (model: Model, option: PollOption, h: Html.H<Message>) =>
         .attr('aria-hidden', 'true')
         .children(
           option.chosen
-            ? h.span.class('flex text-white').children(tick(h))
+            ? h.span.class(`flex ${ON_ACCENT}`).children(tick(h))
             : null,
         ),
       h.span

@@ -5,6 +5,7 @@ import { UiStruct } from 'effect/ui'
 import { type ChatLine, type Media, fileKey } from './chatFace'
 import { fixtureChats, fixtureFaces } from './fixture'
 import { Login } from './login'
+import { lookOf } from './look'
 import {
   AppDef,
   type Model,
@@ -223,6 +224,19 @@ const previewModel = (screen: string): Model => {
   const base = UiStruct.evolve(initialModel, {
     // `&theme=night` previews the night theme.
     theme: () => (readParam('theme') === 'night' ? 'Night' : 'Day'),
+    // `&style=gallery` a style (looks.ts), `&colour=`, `&wallpaper=` and
+    // `&text=` what goes with it, `&language=uk` the words.
+    settings: settings => ({
+      ...settings,
+      look: {
+        ...lookOf(settings),
+        colour: readParam('colour') ?? '',
+        wallpaper: readParam('wallpaper') ?? '',
+        text: Number(readParam('text') ?? 16),
+        style: readParam('style') ?? '',
+      },
+      language: readParam('language') === 'uk' ? ('uk' as const) : undefined,
+    }),
     fixturePreview: true,
   })
   if (screen === 'code') {

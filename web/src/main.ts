@@ -139,6 +139,7 @@ import { loginCancels, loginScreen } from './loginView'
 import {
   byHand,
   lookStyle,
+  styleNow,
   lookSubscriptions,
   lookUpdates,
   startTheme,
@@ -8461,7 +8462,7 @@ export const view = (h: Html.H<Message>, model: Model) => {
   speak(model.settings.language)
   return h.div
     .class(model.theme === 'Night' ? 'theme-night' : 'theme-day')
-    .attrs({ lang: locale(), 'data-style': 'usual' })
+    .attrs({ lang: locale(), 'data-style': styleNow(model) })
     .children(
       h.div
         .key('app')
@@ -8477,7 +8478,7 @@ const appView = (h: Html.H<Message>, model: Model) =>
     .class(
       `app-wallpaper relative min-h-dvh ${model.theme === 'Night' ? 'theme-night' : 'theme-day'}`,
     )
-    .attrs({ style: lookStyle(model), 'data-style': 'usual' })
+    .attrs({ style: lookStyle(model), 'data-style': styleNow(model) })
     .children(
       !model.starting && showLogin(model) ? themeToggle(model, h) : null,
       model.error === ''

@@ -1,0 +1,74 @@
+/*
+ * What every style but the usual one starts from: its own file, imported
+ * after this one, says the rest. How a style is made: docs/plans/styles.md.
+ */
+
+/* Names in a group and the pictures' tints, read on light and dark paper. */
+.theme-day.theme-day:where(:not([data-style='usual'])) {
+  --tg-name-1: #b23a35;
+  --tg-name-2: #2f7428;
+  --tg-name-3: #835c00;
+  --tg-name-4: #1f689f;
+  --tg-name-5: #6b52c4;
+  --tg-name-6: #ab2f76;
+  --tg-name-7: #17727a;
+  --tg-name-8: #a04c0e;
+  --tg-danger: #b3261e;
+  --tg-danger-text: #ffffff;
+}
+
+.theme-night.theme-night:where(:not([data-style='usual'])) {
+  --tg-name-1: #f49a95;
+  --tg-name-2: #8fd67a;
+  --tg-name-3: #ecd07c;
+  --tg-name-4: #86c1f2;
+  --tg-name-5: #beb0f6;
+  --tg-name-6: #f79ac6;
+  --tg-name-7: #7fd6d8;
+  --tg-name-8: #fbb585;
+  --tg-danger: #ff9b92;
+  --tg-danger-text: #1d0a08;
+}
+
+[data-style]:not([data-style='usual']) {
+  --tg-tint-person: #3b6ea8;
+  --tg-tint-group: #2f7a52;
+  --tg-tint-channel: #a3591c;
+  --tg-tint-saved: #2a74ad;
+  --tg-tail: none;
+  --tg-selected-meta: var(--tg-muted);
+  --tg-selected-badge: var(--tg-primary);
+  --tg-selected-badge-text: var(--tg-primary-text);
+}
+
+@scope ([data-style]:not([data-style='usual'])) to ([data-style]) {
+  /* What is inside an own message takes that message's colours. */
+  .tg-shape.bubble-out {
+    --tg-bubble-text: var(--tg-bubble-out-text);
+    --tg-bubble-meta: var(--tg-bubble-out-meta);
+    --tg-text: var(--tg-bubble-out-text);
+    --tg-muted: var(--tg-bubble-out-meta);
+    --tg-faint: var(--tg-bubble-out-meta);
+    --tg-danger: var(--tg-bubble-out-text);
+    --tg-danger-text: var(--tg-bubble-out);
+    --tg-chosen-text: var(--tg-bubble-out);
+    --tg-hover: color-mix(in srgb, var(--tg-own-tint) 14%, transparent);
+  }
+
+  /* One's own without a bubble (a sticker) is on what is behind them all. */
+  .tg-bare.bubble-out {
+    --tg-own-tint: var(--tg-bubble-meta);
+    --tg-chosen-text: var(--tg-bubble-in);
+  }
+
+  /* Menus are opaque: there is nothing to blur behind them. */
+  .rounded-tg-menu {
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-style]:not([data-style='usual']) {
+    --tg-motion-menu: none !important;
+  }
+}

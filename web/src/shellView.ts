@@ -323,19 +323,19 @@ const menuItemClass =
 const menuDividerClass = 'my-[0.3rem] border-t border-tg-border'
 
 const emptyPillClass =
-  'rounded-tg-pill bg-tg-state px-[0.9rem] py-[0.45rem] text-[14px] text-tg-pill-text'
+  'rounded-tg-pill bg-tg-state px-[0.9rem] py-[0.45rem] text-[14px] text-tg-state-text'
 
 // Header, messages and composer share one centred column, as in Telegram
 // Web; on a desktop the chat list floats as a card over the wallpaper. The
 // height is the visible one (`dvh`): on a phone `100vh` reaches under the
 // browser's address bar and hides the composer.
 const shellClass =
-  'flex h-dvh text-tg-text [--tg-column:45.5rem] md:py-4 md:pl-4'
+  'flex h-dvh text-tg-text md:py-(--tg-shell-pad) md:pl-(--tg-shell-pad)'
 
 // No overflow clipping on the card: the menus open past its edge. The
 // list's scroll area carries the bottom corners instead.
 const listClass =
-  'tg-list min-h-0 bg-tg-panel text-tg-text md:rounded-tg-panel md:shadow-tg-list'
+  'tg-list min-h-0 bg-tg-panel text-tg-text md:rounded-tg-list md:shadow-tg-list'
 
 // Below `md` a submenu opens under its item, as wide as the menu, instead
 // of beside the menu, which a phone's width has no room for.
@@ -374,13 +374,13 @@ const resultRowBase =
 const DARK_EMOJI =
   '[&_.tg-emoji]:[filter:drop-shadow(0_0_1px_var(--tg-selected-text))_drop-shadow(0_0_1px_var(--tg-selected-text))]'
 
-const chatRowClass = (selected: boolean): string =>
+const chatRowClass = (selected: boolean, unread: boolean): string =>
   selected
     ? `${chatRowBase} chat-row-selected cursor-pointer bg-tg-selected text-tg-selected-text ${DARK_EMOJI}`
-    : `${chatRowBase} cursor-pointer hover:bg-tg-hover`
+    : `${chatRowBase}${unread ? ' chat-row-unread' : ''} cursor-pointer hover:bg-tg-hover`
 
 const rowMetaClass =
-  'chat-row-meta text-tg-muted group-[.chat-row-selected]/row:text-tg-selected-text'
+  'chat-row-meta text-tg-muted group-[.chat-row-selected]/row:text-tg-selected-meta'
 
 /**
  * Every account's chats, on every network: they share the one chat list.
@@ -462,7 +462,7 @@ const receipt = (
     // Muted chats count in grey, as Telegram does.
     return h.div
       .class(
-        `flex h-5 min-w-5 shrink-0 items-center justify-center rounded-tg-badge px-1.5 text-[11px] font-medium text-tg-primary-text group-[.chat-row-selected]/row:bg-tg-selected-text group-[.chat-row-selected]/row:text-tg-selected ${muted ? 'bg-tg-badge-muted' : 'bg-tg-primary'}`,
+        `flex h-5 min-w-5 shrink-0 items-center justify-center rounded-tg-badge px-1.5 text-[11px] font-medium group-[.chat-row-selected]/row:bg-tg-selected-badge group-[.chat-row-selected]/row:text-tg-selected-badge-text ${muted ? 'bg-tg-badge-muted text-tg-badge-text' : 'bg-tg-primary text-tg-primary-text'}`,
       )
       .attrs(
         atLeast === true
@@ -976,7 +976,7 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
           unread > 0 && (face.mentions ?? 0) > 0
             ? h.span
                 .class(
-                  'flex size-5 shrink-0 items-center justify-center rounded-tg-badge bg-tg-primary text-[12px] font-semibold text-tg-primary-text group-[.chat-row-selected]/row:bg-tg-selected-text group-[.chat-row-selected]/row:text-tg-selected',
+                  'flex size-5 shrink-0 items-center justify-center rounded-tg-badge bg-tg-primary text-[12px] font-semibold text-tg-primary-text group-[.chat-row-selected]/row:bg-tg-selected-badge group-[.chat-row-selected]/row:text-tg-selected-badge-text',
                 )
                 .attrs({ role: 'img', 'aria-label': t('Mentioned') })
                 .children('@')
@@ -985,7 +985,7 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
             ? // Marked unread by hand: Telegram's badge without a count.
               h.span
                 .class(
-                  `size-5 shrink-0 rounded-tg-badge ${face.muted === true ? 'bg-tg-badge-muted' : 'bg-tg-primary'} group-[.chat-row-selected]/row:bg-tg-selected-text`,
+                  `size-5 shrink-0 rounded-tg-badge ${face.muted === true ? 'bg-tg-badge-muted' : 'bg-tg-primary'} group-[.chat-row-selected]/row:bg-tg-selected-badge`,
                 )
                 .attrs({ role: 'img', 'aria-label': t('Marked unread') })
             : receipt(
@@ -1574,7 +1574,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                             `min-w-[1.1rem] rounded-tg-badge px-1 text-center text-[11px] leading-[1.1rem] ${
                               shown
                                 ? 'bg-tg-primary-text text-tg-primary'
-                                : 'bg-tg-badge-muted text-white'
+                                : 'bg-tg-badge-muted text-tg-badge-text'
                             }`,
                           )
                           .attr('aria-hidden', 'true')
@@ -1622,7 +1622,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                       virtualList
                         .viewport(
                           h.div.class(
-                            `${scrollClass} min-h-0 flex-1 overflow-y-auto px-2 py-2 md:rounded-b-tg-panel`,
+                            `${scrollClass} min-h-0 flex-1 overflow-y-auto px-2 py-2 md:rounded-b-tg-list`,
                           ),
                         )
                         .children(
@@ -1648,7 +1648,12 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                 return (
                                   virtualList
                                     .item({ element: h.li.key(chat.id), index })
-                                    .class(chatRowClass(selected))
+                                    .class(
+                                      chatRowClass(
+                                        selected,
+                                        isUnread(shownFace(model, chat.id)),
+                                      ),
+                                    )
                                     .attrs({
                                       tabindex: '0',
                                       ...chosenAttrs(model, chat.id),
@@ -1714,7 +1719,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
         ),
       h.section
         .class(
-          `${paneHidden(isOpen)} relative min-w-0 flex-1 flex-col md:-my-4`,
+          `${paneHidden(isOpen)} relative min-w-0 flex-1 flex-col md:-my-(--tg-shell-pad)`,
         )
         .attr('aria-label', t('Open chat'))
         .children(
@@ -1779,7 +1784,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                       : h.header
                           .key('header')
                           .class(
-                            'tg-header relative z-30 flex h-14 w-full shrink-0 items-center gap-2 bg-tg-panel px-2 text-tg-text shadow-tg-edge md:mx-auto md:mt-2 md:w-[calc(100%-2rem)] md:max-w-(--tg-column) md:rounded-tg-bar',
+                            'tg-header relative z-30 flex h-14 w-full shrink-0 items-center gap-2 bg-tg-panel px-2 text-tg-text shadow-tg-edge md:mx-auto md:mt-(--tg-bar-gap) md:w-[calc(100%-2*var(--tg-bar-side))] md:max-w-(--tg-bar-width) md:rounded-tg-header',
                           )
                           .children(
                             // In a topic or comments Back goes to the topic

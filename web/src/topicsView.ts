@@ -33,7 +33,7 @@ const iconButtonClass =
   'flex size-10 shrink-0 items-center justify-center rounded-tg-round text-tg-muted hover:bg-tg-hover'
 
 const statePill =
-  'rounded-tg-pill bg-tg-state px-[0.9rem] py-[0.45rem] text-[14px] text-tg-pill-text'
+  'rounded-tg-pill bg-tg-state px-[0.9rem] py-[0.45rem] text-[14px] text-tg-state-text'
 
 // Rows from the list's end at which the next page of topics loads.
 const MORE_THRESHOLD = 5
@@ -318,7 +318,7 @@ export const topicListPane = (model: Model, chat: Chat, h: Html.H<Message>) => {
       h.header
         .key('header')
         .class(
-          'tg-header relative z-30 flex h-14 w-full shrink-0 items-center gap-2 bg-tg-panel px-2 text-tg-text shadow-tg-edge md:mx-auto md:mt-2 md:w-[calc(100%-2rem)] md:max-w-(--tg-column) md:rounded-tg-bar',
+          'tg-header relative z-30 flex h-14 w-full shrink-0 items-center gap-2 bg-tg-panel px-2 text-tg-text shadow-tg-edge md:mx-auto md:mt-(--tg-bar-gap) md:w-[calc(100%-2*var(--tg-bar-side))] md:max-w-(--tg-bar-width) md:rounded-tg-header',
         )
         .children(
           h.button

@@ -1,0 +1,205 @@
+/*
+ * Reference: like good documentation. Hairlines instead of shadows, small
+ * corners, tight type, a monospaced hand for what is counted, and the accent
+ * only where one is.
+ */
+[data-style='reference'] {
+  --tg-font: 'Style Inter', ui-sans-serif, system-ui, sans-serif;
+  --tg-font-plain: ui-sans-serif, system-ui, sans-serif;
+  --tg-font-meta: 'Style JetBrains Mono', ui-monospace, monospace;
+  --tg-font-meta-plain: ui-monospace, monospace;
+  --font-mono: var(--tg-font-meta);
+  --tg-tracking: -0.006em;
+  --tg-action-case: none;
+  --tg-action-tracking: 0;
+  --tg-icon-stroke: 1.5;
+
+  --tg-round-avatar: 0.375rem;
+  --tg-round-badge: 0.25rem;
+  --tg-round-tick: 0.25rem;
+  --tg-round-check: 0.25rem;
+  --tg-round-icon: 0.375rem;
+  --tg-round-pill: 0.375rem;
+  --tg-round-button: 0.375rem;
+  --tg-round-button-lg: 0.375rem;
+  --tg-round-field: 0.375rem;
+  --tg-round-field-lg: 0.375rem;
+  --tg-round-search: 0.375rem;
+  --tg-round-row: 0.375rem;
+  --tg-round-item: 0.25rem;
+  --tg-round-bar: 0.5rem;
+  --tg-round-menu: 0.5rem;
+  --tg-round-panel: 0.625rem;
+  --tg-round-card: 0.5rem;
+  --tg-round-well: 0.375rem;
+  --tg-round-login: 0.625rem;
+  --tg-round-bubble: 0.5rem;
+  --tg-round-tail: 0.5rem;
+  --tg-round-service: 0.375rem;
+  --tg-round-media: 0.5rem;
+  --tg-round-thumb: 0.25rem;
+  --tg-round-inset: 0.25rem;
+  --tg-round-code: 0.25rem;
+  --radius-md: 0.25rem;
+  --radius-lg: 0.375rem;
+  --radius-xl: 0.375rem;
+  --radius-2xl: 0.5rem;
+
+  --tg-edge: 0 0 0 1px var(--tg-border);
+  --tg-edge-list: none;
+  --tg-edge-menu: 0 0 0 1px var(--tg-border), 0 2px 6px rgb(0 0 0 / 0.12);
+  --tg-edge-panel: 0 0 0 1px var(--tg-border), 0 2px 8px rgb(0 0 0 / 0.14);
+  --tg-edge-login: 0 0 0 1px var(--tg-border);
+
+  --tg-round-header: 0;
+  --tg-round-list: 0;
+  --tg-shell-pad: 0px;
+  --tg-bar-gap: 0px;
+  --tg-bar-side: 0px;
+  --tg-bar-width: none;
+
+  --tg-row-x: 0.625rem;
+  --tg-row-y: 0.4375rem;
+  --tg-row-gap: 0.625rem;
+  --tg-row-avatar: 2.5rem;
+  --tg-bubble-y: 0.4375rem;
+  --tg-bubble-start: 0.75rem;
+  --tg-bubble-end: 0.75rem;
+  --tg-line-gap: 0.3125rem;
+  --tg-run-gap: 0.75rem;
+
+  --tg-motion-menu: tg-menu-in 0.08s ease-out both;
+}
+
+.theme-day[data-style='reference'] {
+  --tg-text: #0f0f10;
+  --tg-muted: #66666b;
+  --tg-faint: #6b6b70;
+  --tg-primary: #ab1a77;
+  --tg-primary-text: #ffffff;
+  --tg-card: #ffffff;
+  --tg-panel: #fafafa;
+  --tg-border: #e2e2e5;
+  --tg-hover: #f0f0f2;
+  --tg-selected: color-mix(in srgb, var(--tg-primary) 9%, #fafafa);
+  --tg-selected-text: var(--tg-primary);
+  --tg-selected-meta: #66666b;
+  --tg-menu: #ffffff;
+  --tg-bubble-in: #ffffff;
+  --tg-bubble-out: #f1f1f3;
+  --tg-bubble-text: #0f0f10;
+  --tg-bubble-meta: #66666b;
+  --tg-bubble-out-text: #0f0f10;
+  --tg-bubble-out-meta: #606065;
+  --tg-own-tint: #ffffff;
+  --tg-link: var(--tg-primary);
+  --tg-link-out: var(--tg-primary);
+  --tg-link-bg: #f4f4f6;
+  --tg-badge-muted: #6f6f75;
+  --tg-pill: #fafafa;
+  --tg-pill-text: #66666b;
+  --tg-state: #5c5c61;
+  --tg-ground: #fafafa;
+}
+
+.theme-night[data-style='reference'] {
+  --tg-text: #ededef;
+  --tg-muted: #a0a0a6;
+  --tg-faint: #93939a;
+  --tg-primary: #ff8fd8;
+  --tg-primary-text: #1f0614;
+  --tg-card: #0e0e10;
+  --tg-panel: #0a0a0b;
+  --tg-border: #27272a;
+  --tg-hover: #18181b;
+  --tg-selected: color-mix(in srgb, var(--tg-primary) 14%, #0a0a0b);
+  --tg-selected-text: var(--tg-primary);
+  --tg-selected-meta: #b3a3ad;
+  --tg-menu: #111113;
+  --tg-bubble-in: #0f0f11;
+  --tg-bubble-out: #1e1e22;
+  --tg-bubble-text: #ededef;
+  --tg-bubble-meta: #a0a0a6;
+  --tg-bubble-out-text: #f4f4f5;
+  --tg-bubble-out-meta: #acacb3;
+  --tg-own-tint: #000000;
+  --tg-link: var(--tg-primary);
+  --tg-link-out: var(--tg-primary);
+  --tg-link-bg: #18181b;
+  --tg-badge-muted: #66666d;
+  --tg-pill: #050506;
+  --tg-pill-text: #a0a0a6;
+  --tg-state: #333338;
+  --tg-ground: #050506;
+}
+
+@scope ([data-style='reference']) to ([data-style]) {
+  .tg-list {
+    border-right: 1px solid var(--tg-border);
+  }
+
+  .tg-header {
+    border-bottom: 1px solid var(--tg-border);
+    box-shadow: none;
+  }
+
+  .bubble-time,
+  .chat-row-meta.text-xs,
+  .tg-day,
+  .rounded-tg-badge {
+    font-family: var(--tg-font-meta);
+    font-feature-settings: 'zero';
+    letter-spacing: -0.02em;
+  }
+
+  .bubble-time {
+    font-size: 10.5px;
+  }
+
+  .tg-row-title {
+    font-size: 14.5px;
+    font-weight: 550;
+  }
+
+  .chat-row-meta:not(.text-xs) {
+    font-size: 13.5px;
+  }
+
+  .chat-row:not(.chat-row-selected) .tg-avatar,
+  .tg-avatar {
+    font-weight: 600;
+  }
+
+  .tg-tab {
+    padding: 0.25rem 0.5rem;
+    font-size: 13px;
+  }
+
+  .tg-tab[aria-selected='true'] {
+    background-color: var(--tg-selected);
+    color: var(--tg-selected-text);
+  }
+
+  .tg-tab .rounded-tg-badge {
+    background-color: transparent;
+    color: inherit;
+    box-shadow: inset 0 0 0 1px var(--tg-border);
+  }
+
+  .tg-list input {
+    border-color: var(--tg-border);
+    border-width: 1px;
+    background-color: transparent;
+    font-size: 14px;
+  }
+
+  h2,
+  h3 {
+    letter-spacing: -0.015em;
+  }
+
+  .tg-day {
+    font-size: 11px;
+    border: 1px solid var(--tg-border);
+  }
+}
