@@ -14,7 +14,7 @@ import { PlayLottie } from './lottie'
 import { MARKS } from './marks'
 import { Message } from './message'
 import type { Markup } from './networks'
-import { looping, silent } from './webKitGtk'
+import { silentLoop } from './onScreenVideo'
 import { t } from './words'
 
 /** A custom emoji's file, once it is here: its object URL and type. */
@@ -66,18 +66,9 @@ export const customEmojiView = (
       )
   }
   if (shown.mime === 'video/webm') {
-    return h.video
-      .key(`custom:${shown.src}`)
+    return silentLoop(`custom:${shown.src}`, shown.src, h)
       .class(`tg-custom-emoji ${size}`)
-      .attrs({
-        src: shown.src,
-        autoplay: '',
-        ...looping(),
-        playsinline: '',
-        'aria-label': emoji,
-      })
-      .prop('muted', silent().muted)
-      .prop('volume', silent().volume)
+      .attrs({ 'aria-label': emoji })
   }
   return h.img
     .class(`tg-custom-emoji ${size}`)

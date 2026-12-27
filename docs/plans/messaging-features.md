@@ -743,6 +743,22 @@ thread, the viewer closed) is stopped at once and lets go of its file
 (`web/src/videoTeardown.ts`), rather than when the garbage collector gets
 to it.
 
+A video that plays by itself (a GIF, a video sticker, a custom emoji) gets its
+file only once it has been on the screen for 150 ms (`silentLoop` in
+`web/src/onScreenVideo.ts`); until then its still shows. The message list draws
+rows past both ends of the screen, and each used to open a player at once. On a
+busy machine 14 of them held the Linux app's page up for 1 to 8 s. The list then
+heard of each scroll that late (up to 17 s), and drew, one after another, places
+it had long left, with 14 more players each: the chat stood blank at its end.
+Measured on the mock, old and new app side by side at a load of up to 73
+(2026-12-27, 6 runs each of "A chat full of GIFs scrolls while more arrive"):
+
+| | before | now |
+|---|---|---|
+| runs that passed | 4 | 6 |
+| players opened in the last step | 192 | 66 |
+| looks at the chat's end that found it blank | 19 of 79 | 3 of 105 |
+
 WebKitGTK 2.54.1 with GStreamer 1.28.7 can take the desktop app's page down
 in a chat full of GIFs, in four ways. The stacks were read from stuck web
 processes; each is a thread of the player and the page waiting for each

@@ -84,6 +84,7 @@ import {
   selectedNetwork,
   takesStickers,
 } from './networks'
+import { silentLoop } from './onScreenVideo'
 import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
 import { QUICK_REACTIONS, quickReactionSetting } from './reactions'
 import { isUnread, shownFace } from './readHere'
@@ -104,7 +105,6 @@ import { stickerPanel } from './stickerShelf'
 import { switchRow } from './switchRow'
 import type { StickerItem } from './telegram'
 import { isTopic } from './topics'
-import { looping, silent } from './webKitGtk'
 import { english, t, tCount } from './words'
 import { closedChat, closedToReactions } from './writing'
 
@@ -937,7 +937,12 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
       : item(moonIcon(h), t('Snooze'), Message.ClickedSnooze({ chatId }), h),
     item(timerIcon(h), t('Remind me'), Message.ClickedRemind({ chatId }), h),
     canBeChosen(model, chatId)
-      ? item(checkIcon(h), t('Choose'), Message.ClickedChooseChats({ chatId }), h)
+      ? item(
+          checkIcon(h),
+          t('Choose'),
+          Message.ClickedChooseChats({ chatId }),
+          h,
+        )
       : null,
   ]
   return h.div.children(
@@ -991,13 +996,7 @@ export const stickerImage = (
       )
   }
   return sticker.mime === 'video/webm'
-    ? h.video
-        // By its file, never another in the same element (mediaView.ts).
-        .key(`video:${url}`)
-        .class('block size-full object-contain')
-        .attrs({ src: url, autoplay: '', ...looping(), playsinline: '' })
-        .prop('muted', silent().muted)
-        .prop('volume', silent().volume)
+    ? silentLoop(`video:${url}`, url, h).class('block size-full object-contain')
     : h.img
         .class('block size-full object-contain')
         .attrs({ src: url, alt: sticker.emoji, draggable: 'false' })
