@@ -1,3 +1,12 @@
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
+import { Command, type Component, Subscription } from 'effect/ui'
+import { type Html, HtmlSubscription } from 'effect/ui/html'
+
+import type { LiveEvent, StoredFace } from './chatFace'
+import { dateField, dateTimeRow, timeField } from './dateTimeRow'
 /**
  * Reminders and snoozed chats, on every network, kept on this device
  * (crates/core's `later.rs`). "Remind me" is in a message's and a chat
@@ -12,16 +21,9 @@
  *
  * State and messages are in `laterState.ts`.
  */
-import * as Effect from 'effect/Effect'
-import * as Option from 'effect/Option'
-import * as Schema from 'effect/Schema'
-import * as Stream from 'effect/Stream'
-import { Command, type Component, Subscription } from 'effect/ui'
-import { type Html, HtmlSubscription } from 'effect/ui/html'
-
-import type { LiveEvent, StoredFace } from './chatFace'
-import { dateField, dateTimeRow, timeField } from './dateTimeRow'
-import { closeIcon, timerIcon } from './icons'
+import { DIALOG, closeButton } from './dialogParts'
+import { emptyState } from './emptyParts'
+import { moonIcon, timerIcon } from './icons'
 import {
   changeLater,
   desktopSettings,
@@ -616,14 +618,8 @@ export const laterSubscriptions = (model: Model) => {
 
 // Views
 
-const dialogBackdrop =
-  'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
-const dialogClass =
-  'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel'
-const textButton =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 const rowButton =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1 text-[13px] font-semibold text-tg-primary hover:bg-tg-hover'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1 text-[13px] font-semibold text-tg-primary hover:bg-tg-hover pointer-coarse:min-h-11 pointer-coarse:min-w-11'
 const choiceClass =
   'flex w-full cursor-pointer items-baseline justify-between gap-3 rounded-tg-item border-0 bg-transparent px-3 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover'
 
@@ -644,12 +640,12 @@ export const laterPicker = (model: Model, h: Html.H<Message>) => {
     : sending
       ? t('Send later')
       : t('Remind me')
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.div
-      .class(dialogClass)
+      .class(DIALOG.ask)
       .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': label })
       .children(
-        h.h2.class('m-0 text-[18px] font-semibold').children(label),
+        h.h2.class(DIALOG.titleAlone).children(label),
         h.p.class('m-0 mt-1 mb-2 text-[13px] text-tg-muted').children(
           snoozing
             ? t(
@@ -720,15 +716,15 @@ export const laterPicker = (model: Model, h: Html.H<Message>) => {
               .children(picker.error),
         h.div
           .key('buttons')
-          .class('mt-3 flex justify-end gap-1')
+          .class(DIALOG.actions)
           .children(
             h.button
-              .class(textButton)
+              .class(DIALOG.button)
               .attrs({ type: 'button' })
               .on('click', Message.ClosedLaterPicker())
               .children(t('Cancel')),
             h.button
-              .class(textButton)
+              .class(DIALOG.button)
               .attrs({ type: 'button' })
               .on('click', Message.ConfirmedLater())
               .children(
@@ -858,37 +854,35 @@ export const laterList = (model: Model, h: Html.H<Message>) => {
   }
   const now = new Date()
   const { reminders, snoozes, sends, readAt } = model.later
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.div
-      .class(`${dialogClass} max-w-[28rem]`)
+      .class(DIALOG.form)
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
         'aria-label': t('Reminders and snoozed chats'),
       })
       .children(
-        h.div.class('mb-1 flex items-center gap-2').children(
-          h.h2
-            .class('m-0 flex-1 text-[18px] font-semibold')
-            .children(t('Reminders and snoozed chats')),
-          h.button
-            .class(
-              'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-            )
-            .attrs({ type: 'button', 'aria-label': t('Close') })
-            .on('click', Message.ClosedLaterList())
-            .children(closeIcon(h)),
-        ),
+        h.div
+          .class(DIALOG.head)
+          .children(
+            h.h2.class(DIALOG.title).children(t('Reminders and snoozed chats')),
+            closeButton(t('Close'), Message.ClosedLaterList(), h),
+          ),
         h.div.class('overflow-y-auto').children(
           h.h3.class(headingClass).children(t('Reminders')),
           reminders.length === 0
-            ? h.p
-                .class('m-0 text-[14px] text-tg-muted')
-                .children(
-                  t(
+            ? emptyState(
+                {
+                  icon: timerIcon(h),
+                  title: t(
                     'None. Choose Remind me in the menu of a message or a chat.',
                   ),
-                )
+                  key: 'no-reminders',
+                  small: true,
+                },
+                h,
+              )
             : h.ul
                 .class(listClass)
                 .attr('aria-label', t('Reminders'))
@@ -950,9 +944,15 @@ export const laterList = (model: Model, h: Html.H<Message>) => {
               ),
           h.h3.class(headingClass).children(t('Snoozed chats')),
           snoozes.length === 0
-            ? h.p
-                .class('m-0 text-[14px] text-tg-muted')
-                .children(t('None. Choose Snooze in the menu of a chat.'))
+            ? emptyState(
+                {
+                  icon: moonIcon(h),
+                  title: t('None. Choose Snooze in the menu of a chat.'),
+                  key: 'no-snoozes',
+                  small: true,
+                },
+                h,
+              )
             : h.ul
                 .class(listClass)
                 .attr('aria-label', t('Snoozed chats'))

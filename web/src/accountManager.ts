@@ -1,14 +1,3 @@
-/**
- * The accounts in the settings: every one by its network and how it is
- * doing, at the top of the list, and the page of each, with what is set for
- * it, logging in again and out.
- *
- * There is no "current" account to switch to: every account's chats share
- * the one list, and `Model.selectedAccountId` follows the open chat (main.ts,
- * `openChatStep`). What belongs to an account and no chat (Saved Messages,
- * a Telegram link tapped in another network's chat) takes the only account
- * it can be for, or asks which (`accountChooser`).
- */
 import * as Option from 'effect/Option'
 import type { Component, View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
@@ -27,6 +16,18 @@ import {
 } from './chatFace'
 import { cloneOffer } from './cloneLogin'
 import { timerLabel } from './dates'
+/**
+ * The accounts in the settings: every one by its network and how it is
+ * doing, at the top of the list, and the page of each, with what is set for
+ * it, logging in again and out.
+ *
+ * There is no "current" account to switch to: every account's chats share
+ * the one list, and `Model.selectedAccountId` follows the open chat (main.ts,
+ * `openChatStep`). What belongs to an account and no chat (Saved Messages,
+ * a Telegram link tapped in another network's chat) takes the only account
+ * it can be for, or asks which (`accountChooser`).
+ */
+import { DIALOG } from './dialogParts'
 import { isExtra, shownAccounts } from './duplicates'
 import {
   blockedIcon,
@@ -199,9 +200,6 @@ const accountAvatar = (
             .attrs({ src: photo, alt: '', draggable: 'false' }),
     )
 }
-
-const actionClass =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1.5 text-[14px] font-semibold hover:bg-tg-hover'
 
 /** The account is not usable as it is: its network ended it, or it is here
  *  twice. All that is left to do is to log in again or to remove it. */
@@ -584,55 +582,49 @@ export const accountChooser = (model: Model, h: Html.H<Message>) => {
       : chooser.what._tag === 'Starred'
         ? t('Starred messages of')
         : t('Open with')
-  return h.div
-    .class(
-      'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4',
-    )
-    .children(
-      h.div
-        .class(
-          'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col overflow-y-auto rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
-        )
-        .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': title })
-        .children(
-          h.h2.class('m-0 mb-2 text-[18px] font-semibold').children(title),
-          ...model.accounts
-            .filter(account => chooser.accountIds.includes(account.id))
-            .map(account =>
-              h.button
-                .key(account.id)
-                .class(
-                  'flex w-full cursor-pointer items-center gap-3 rounded-tg-row border-0 bg-transparent px-2 py-2 text-left text-tg-text hover:bg-tg-hover',
-                )
-                .attrs({ type: 'button' })
-                .on('click', Message.ChoseAccount({ accountId: account.id }))
-                .children(
-                  accountAvatar(model, account, h),
-                  h.span
-                    .class('min-w-0 flex-1')
-                    .children(
-                      h.span
-                        .class('block truncate text-[15px] font-medium')
-                        .children(account.title),
-                      h.span
-                        .class('block truncate text-[13px] text-tg-muted')
-                        .children(
-                          [networkName[account.network], account.handle ?? '']
-                            .filter(text => text !== '')
-                            .join(' · '),
-                        ),
-                    ),
-                ),
-            ),
-          h.div
-            .class('mt-3 flex justify-end')
-            .children(
-              h.button
-                .class(`${actionClass} case-tg-action text-tg-primary`)
-                .attrs({ type: 'button' })
-                .on('click', Message.ClosedAccountChooser())
-                .children(t('Cancel')),
-            ),
-        ),
-    )
+  return h.div.class(DIALOG.backdrop).children(
+    h.div
+      .class(DIALOG.ask)
+      .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': title })
+      .children(
+        h.h2.class(DIALOG.titleAlone).children(title),
+        ...model.accounts
+          .filter(account => chooser.accountIds.includes(account.id))
+          .map(account =>
+            h.button
+              .key(account.id)
+              .class(
+                'flex w-full cursor-pointer items-center gap-3 rounded-tg-row border-0 bg-transparent px-2 py-2 text-left text-tg-text hover:bg-tg-hover',
+              )
+              .attrs({ type: 'button' })
+              .on('click', Message.ChoseAccount({ accountId: account.id }))
+              .children(
+                accountAvatar(model, account, h),
+                h.span
+                  .class('min-w-0 flex-1')
+                  .children(
+                    h.span
+                      .class('block truncate text-[15px] font-medium')
+                      .children(account.title),
+                    h.span
+                      .class('block truncate text-[13px] text-tg-muted')
+                      .children(
+                        [networkName[account.network], account.handle ?? '']
+                          .filter(text => text !== '')
+                          .join(' · '),
+                      ),
+                  ),
+              ),
+          ),
+        h.div
+          .class(DIALOG.actions)
+          .children(
+            h.button
+              .class(DIALOG.button)
+              .attrs({ type: 'button' })
+              .on('click', Message.ClosedAccountChooser())
+              .children(t('Cancel')),
+          ),
+      ),
+  )
 }

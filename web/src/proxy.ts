@@ -1,3 +1,9 @@
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import { Command, type Component, type View } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+
 /**
  * Going to a network through a proxy (`proxy`, crates/network/src/settings.rs):
  * the kept ones, the one in use, a form for a new one. It holds for every
@@ -6,13 +12,8 @@
  * A proxy's name is looked up only when the person says so: the DNS server
  * learns it. Schemas in `proxySchema.ts`; `main.ts` spreads the handlers.
  */
-import * as Effect from 'effect/Effect'
-import * as Option from 'effect/Option'
-import * as Schema from 'effect/Schema'
-import { Command, type Component, type View } from 'effect/ui'
-import type { Html } from 'effect/ui/html'
-
-import { closeIcon, networkIcon } from './icons'
+import { DIALOG, closeButton } from './dialogParts'
+import { networkIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { NETWORKS, Network, can, networkName } from './networks'
@@ -468,7 +469,7 @@ const formView = (panel: ProxyPanel, form: ProxyForm, h: H) => {
                   h,
                 ),
                 h.div
-                  .class('flex justify-end gap-1')
+                  .class(DIALOG.partActions)
                   .children(
                     panelButton(
                       t('Cancel'),
@@ -500,7 +501,7 @@ const formView = (panel: ProxyPanel, form: ProxyForm, h: H) => {
         ? null
         : field('password', t('Password'), form.password, 'password'),
       h.div
-        .class('flex justify-end gap-1')
+        .class(DIALOG.partActions)
         .children(
           panelButton(t('Cancel'), Message.ClosedProxyForm(), panel.busy, h),
           panelButton(t('Save and use'), Message.SavedProxy(), panel.busy, h),
@@ -546,7 +547,7 @@ const listView = (panel: ProxyPanel, list: ProxyList, h: H) => {
                   ),
                 ),
               h.div
-                .class('flex justify-end gap-1')
+                .class(DIALOG.partActions)
                 .children(
                   panelButton(
                     t('Cancel'),
@@ -611,56 +612,46 @@ export const proxyDialog = (model: Model, h: H): View.Input<Message> => {
   const name = networkName[panel.network]
   const form = Option.getOrUndefined(panel.form)
   const list = Option.getOrUndefined(panel.list)
-  return h.div
-    .class(
-      'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4',
-    )
-    .children(
-      h.div
-        .class(
-          'tg-proxies animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[28rem] flex-col gap-3 overflow-y-auto rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
-        )
-        .attrs({
-          role: 'dialog',
-          'aria-modal': 'true',
-          'aria-label': t('Proxy for {network}', { network: name }),
-          'aria-busy': panel.busy ? 'true' : 'false',
-        })
-        .children(
-          h.div.class('flex items-center gap-2').children(
+  return h.div.class(DIALOG.backdrop).children(
+    h.div
+      .class(`tg-proxies ${DIALOG.form} gap-3`)
+      .attrs({
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-label': t('Proxy for {network}', { network: name }),
+        'aria-busy': panel.busy ? 'true' : 'false',
+      })
+      .children(
+        h.div
+          .class(DIALOG.head)
+          .children(
             h.h2
-              .class('m-0 min-w-0 flex-1 truncate text-[18px] font-semibold')
+              .class(DIALOG.title)
               .children(t('Proxy for {network}', { network: name })),
-            h.button
-              .class(
-                'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-              )
-              .attrs({ type: 'button', 'aria-label': t('Close proxies') })
-              .on('click', Message.ClosedProxies())
-              .children(closeIcon(h)),
+            closeButton(t('Close proxies'), Message.ClosedProxies(), h),
           ),
-          panelHint(
-            t(
-              "For all your {network} accounts, and for {network} only: other networks, maps, links and a phone's push service go without it. While the proxy does not answer, {network} stays offline. That was checked on Linux, connection by connection, and not yet on a phone.",
-              { network: name },
-            ),
-            h,
+        panelHint(
+          t(
+            "For all your {network} accounts, and for {network} only: other networks, maps, links and a phone's push service go without it. While the proxy does not answer, {network} stays offline. That was checked on Linux, connection by connection, and not yet on a phone.",
+            { network: name },
           ),
-          panelNote(panel.note, h),
-          panel.good === ''
-            ? null
-            : h.p
-                .key('good')
-                .class('m-0 text-[14px]')
-                .attr('role', 'status')
-                .children(panel.good),
-          form === undefined
-            ? list === undefined
-              ? panelLoading(h)
-              : listView(panel, list, h)
-            : formView(panel, form, h),
+          h,
         ),
-    )
+        panelNote(panel.note, h),
+        panel.good === ''
+          ? null
+          : h.p
+              .key('good')
+              .class('m-0 text-[14px]')
+              .attr('role', 'status')
+              .children(panel.good),
+        form === undefined
+          ? list === undefined
+            ? panelLoading(h)
+            : listView(panel, list, h)
+          : formView(panel, form, h),
+      ),
+  )
 }
 
 /** A button per network that has proxies, on the login screen. */

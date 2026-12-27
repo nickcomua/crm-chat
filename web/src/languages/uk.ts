@@ -150,6 +150,7 @@ export const words: Words = {
   Style: 'Стиль',
   'Usual##style': 'Звичайний',
   'Rounded cards over a background': 'Заокруглені картки на тлі',
+  'Story##under the plus': 'Історія',
   Gallery: 'Галерея',
   'Soft bubbles in a gradient, rings and room':
     'М’які бульбашки з переливом, кільця й простір',
@@ -619,7 +620,6 @@ export const words: Words = {
     'Не вдалося зберегти режим привида. Зараз він діє, але після перезапуску програми може бути вимкнений.',
   'Ghost mode is on in Settings.': 'У налаштуваннях режим привида ввімкнено.',
   'Ghost mode is off in Settings.': 'У налаштуваннях режим привида вимкнено.',
-  'Ghost mode with {name}': 'Режим привида: {name}',
   'Ghost mode with them': 'Режим привида з цією людиною',
   '“Ghost mode here” in a chat goes before this, and this before Settings.':
     '«Режим привида тут» у чаті важить більше за це, а це — більше за налаштування.',

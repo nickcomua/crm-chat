@@ -1,16 +1,3 @@
-/**
- * Sending without sound and scheduled messages, as Telegram's apps offer
- * them. A right click or a long press on Send opens its menu: "Send
- * without sound", "Schedule message" (a date and time picker) and, in a
- * private chat whose user's last seen is shared, "Send when online". A
- * chat with scheduled messages has a Scheduled messages button in its
- * header: the list, in the order they go out, each with Send now,
- * Reschedule and Delete. Scheduled messages never show in the thread; a
- * sent one arrives there as a new message.
- *
- * State and messages are in `scheduled.ts`, dates in `sendOptions.ts`, the
- * client's side in crates/telegram's `schedule.rs`.
- */
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
@@ -24,7 +11,23 @@ import {
   shownText,
 } from './chatFace'
 import { dateField, dateTimeRow, timeField } from './dateTimeRow'
+/**
+ * Sending without sound and scheduled messages, as Telegram's apps offer
+ * them. A right click or a long press on Send opens its menu: "Send
+ * without sound", "Schedule message" (a date and time picker) and, in a
+ * private chat whose user's last seen is shared, "Send when online". A
+ * chat with scheduled messages has a Scheduled messages button in its
+ * header: the list, in the order they go out, each with Send now,
+ * Reschedule and Delete. Scheduled messages never show in the thread; a
+ * sent one arrives there as a new message.
+ *
+ * State and messages are in `scheduled.ts`, dates in `sendOptions.ts`, the
+ * client's side in crates/telegram's `schedule.rs`.
+ */
+import { DIALOG, closeButton } from './dialogParts'
 import { effectsFor, wantEffects } from './effects'
+import { emptyState } from './emptyParts'
+import { timerIcon } from './icons'
 import { sendsLater } from './later'
 import { type Model, mediaLabel, sendDraft } from './main'
 import { MENU, MENU_ITEM, menuLabel } from './menuParts'
@@ -581,15 +584,8 @@ const onlineIcon = (h: Html.H<Message>) =>
     h,
     'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 12.5-6.6M19 16v6M16 19h6',
   )
-const closeIcon = (h: Html.H<Message>) => icon(h, 'M6 6l12 12M18 6 6 18')
 
 const menuClass = `animate-menu-in ${MENU}`
-const dialogBackdrop =
-  'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
-const dialogClass =
-  'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel'
-const textButton =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 
 const menuItem = (
   label: string,
@@ -710,9 +706,9 @@ export const schedulePicker = (model: Model, h: Html.H<Message>) => {
   const now = new Date()
   const at = scheduledUnix(picker.date, picker.time)
   const moving = picker.messageId !== undefined
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.div
-      .class(dialogClass)
+      .class(DIALOG.ask)
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
@@ -720,7 +716,7 @@ export const schedulePicker = (model: Model, h: Html.H<Message>) => {
       })
       .children(
         h.h2
-          .class('m-0 mb-3 text-[18px] font-semibold')
+          .class(DIALOG.titleAlone)
           .children(moving ? t('Reschedule message') : t('Schedule message')),
         h.div.class(dateTimeRow).children(
           h.input
@@ -748,15 +744,15 @@ export const schedulePicker = (model: Model, h: Html.H<Message>) => {
               .children(picker.error),
         h.div
           .key('buttons')
-          .class('mt-3 flex justify-end gap-1')
+          .class(DIALOG.actions)
           .children(
             h.button
-              .class(textButton)
+              .class(DIALOG.button)
               .attrs({ type: 'button' })
               .on('click', Message.ClosedSchedulePicker())
               .children(t('Cancel')),
             h.button
-              .class(textButton)
+              .class(DIALOG.button)
               .attrs({ type: 'button' })
               .on('click', Message.ConfirmedSchedule())
               .children(
@@ -773,7 +769,7 @@ export const schedulePicker = (model: Model, h: Html.H<Message>) => {
 }
 
 const rowButton =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1 text-[13px] font-semibold text-tg-primary hover:bg-tg-hover'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1 text-[13px] font-semibold text-tg-primary hover:bg-tg-hover pointer-coarse:min-h-11 pointer-coarse:min-w-11'
 
 /** The open chat's scheduled messages, each with what can be done to it. */
 export const scheduledList = (model: Model, h: Html.H<Message>) => {
@@ -786,27 +782,21 @@ export const scheduledList = (model: Model, h: Html.H<Message>) => {
   }
   const now = new Date()
   const { chatId } = list
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.div
-      .class(`${dialogClass} max-w-[28rem]`)
+      .class(DIALOG.form)
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
         'aria-label': t('Scheduled messages'),
       })
       .children(
-        h.div.class('mb-2 flex items-center gap-2').children(
-          h.h2
-            .class('m-0 flex-1 text-[18px] font-semibold')
-            .children(t('Scheduled messages')),
-          h.button
-            .class(
-              'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-            )
-            .attrs({ type: 'button', 'aria-label': t('Close') })
-            .on('click', Message.ClosedScheduledMessages())
-            .children(closeIcon(h)),
-        ),
+        h.div
+          .class(DIALOG.head)
+          .children(
+            h.h2.class(DIALOG.title).children(t('Scheduled messages')),
+            closeButton(t('Close'), Message.ClosedScheduledMessages(), h),
+          ),
         list.status === 'Loading' && list.lines.length === 0
           ? h.p
               .key('loading')
@@ -820,10 +810,14 @@ export const scheduledList = (model: Model, h: Html.H<Message>) => {
                 .attr('role', 'status')
                 .children(t('Could not load scheduled messages'))
             : list.lines.length === 0
-              ? h.p
-                  .key('empty')
-                  .class('m-0 py-4 text-center text-[14px] text-tg-muted')
-                  .children(t('No scheduled messages here yet'))
+              ? emptyState(
+                  {
+                    icon: timerIcon(h),
+                    title: t('No scheduled messages here yet'),
+                    key: 'empty',
+                  },
+                  h,
+                )
               : h.ul
                   .key('rows')
                   .class(

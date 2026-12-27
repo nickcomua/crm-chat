@@ -1,13 +1,3 @@
-/**
- * Long posts read in the app (`articles`, crates/core `article.rs`): a web
- * page the network made readable (Telegram's Instant View), opened from its
- * link's card, and a message that is one itself. The site is not asked for
- * anything: text and pictures come from the network.
- *
- * Pictures and files load when the reader opens. Something that lives on
- * another site (a video player, a map) is a link to it, which asks as any
- * link does.
- */
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
@@ -23,7 +13,18 @@ import {
 } from './articleSchema'
 import { evolveExtras } from './bots'
 import { type ChatLine, type Media, clockTime, dayLabel } from './chatFace'
-import { closeIcon, playIcon } from './icons'
+/**
+ * Long posts read in the app (`articles`, crates/core `article.rs`): a web
+ * page the network made readable (Telegram's Instant View), opened from its
+ * link's card, and a message that is one itself. The site is not asked for
+ * anything: text and pictures come from the network.
+ *
+ * Pictures and files load when the reader opens. Something that lives on
+ * another site (a video player, a map) is a link to it, which asks as any
+ * link does.
+ */
+import { closeButton } from './dialogParts'
+import { playIcon } from './icons'
 import { type Model, customEmojiShown as customIn } from './main'
 import { stillOf } from './mediaView'
 import { Message } from './message'
@@ -655,13 +656,7 @@ export const articleReader = (model: Model, h: Html.H<Message>) => {
                     .on('click', Message.ClickedLink({ url }))
                     .children(t('Open the site'))
                 : null,
-              h.button
-                .class(
-                  'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-                )
-                .attrs({ type: 'button', 'aria-label': t('Close article') })
-                .on('click', Message.ClosedArticle())
-                .children(closeIcon(h)),
+              closeButton(t('Close article'), Message.ClosedArticle(), h),
             ),
           h.div
             .class(

@@ -8507,7 +8507,7 @@ const appView = (h: Html.H<Message>, model: Model) =>
         : h.p
             .attr('role', 'alert')
             .class(
-              'absolute left-1/2 top-3 z-50 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-tg-menu bg-[#3a2428] px-4 py-2 text-center text-sm text-[#ffb4b4]',
+              'absolute left-1/2 top-[4.5rem] z-50 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-tg-menu bg-[#3a2428] px-4 py-2 text-center text-sm text-[#ffb4b4]',
             )
             .children(model.error),
       model.starting

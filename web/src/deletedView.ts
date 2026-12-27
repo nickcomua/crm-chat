@@ -1,3 +1,8 @@
+import * as Option from 'effect/Option'
+import type { Html } from 'effect/ui/html'
+
+import { type ChatLine, dayLabel } from './chatFace'
+import { DIALOG } from './dialogParts'
 /**
  * A chat's deleted messages, as AyuGram's "View deleted": the open chat's
  * menu lists the messages Telegram deleted that this client kept (KAM-50,
@@ -6,10 +11,6 @@
  * around it loads, kept copies in their places). Clear forgets them and
  * their kept files, after asking. Nothing leaves the device.
  */
-import * as Option from 'effect/Option'
-import type { Html } from 'effect/ui/html'
-
-import { type ChatLine, dayLabel } from './chatFace'
 import type { Model } from './main'
 import { stillOf } from './mediaView'
 import { menuIcon } from './menuParts'
@@ -17,15 +18,6 @@ import { Message } from './message'
 import { previewText } from './overlays'
 import { emojiText } from './richText'
 import { t, tCount } from './words'
-
-const panelBackdrop =
-  'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
-
-const panelClass =
-  'animate-menu-in relative flex max-h-[min(36rem,calc(100dvh-2rem))] w-full max-w-[26rem] flex-col overflow-hidden rounded-tg-panel bg-tg-panel text-tg-text shadow-tg-panel'
-
-const textButton =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 
 /** A row's picture: the kept file, else the blurred preview Telegram sent. */
 const still = (model: Model, line: ChatLine, h: Html.H<Message>) => {
@@ -54,7 +46,7 @@ export const deletedPanel = (model: Model, h: Html.H<Message>) => {
   const { chatId, status, lines, confirming, clearing } =
     model.deletedList.value
   const shown = lines.filter(line => line.id !== undefined)
-  return h.div.class(panelBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.button
       .class('fixed inset-0 cursor-default border-0 bg-transparent')
       .attrs({
@@ -64,7 +56,7 @@ export const deletedPanel = (model: Model, h: Html.H<Message>) => {
       })
       .on('click', Message.ClosedDeleted()),
     h.div
-      .class(panelClass)
+      .class(`${DIALOG.list} relative`)
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
@@ -72,10 +64,8 @@ export const deletedPanel = (model: Model, h: Html.H<Message>) => {
         'aria-busy': status === 'Loading' || clearing ? 'true' : 'false',
       })
       .children(
-        h.div.class('flex items-center gap-2 px-4 pt-4 pb-2').children(
-          h.h2
-            .class('m-0 min-w-0 flex-1 text-[18px] font-semibold')
-            .children(t('Deleted messages')),
+        h.div.class(DIALOG.listHead).children(
+          h.h2.class(DIALOG.title).children(t('Deleted messages')),
           h.span
             .class('text-[13px] text-tg-muted tabular-nums')
             .attr('role', 'status')
@@ -180,15 +170,15 @@ export const deletedPanel = (model: Model, h: Html.H<Message>) => {
                     ),
                   ),
                 h.div
-                  .class('flex justify-end gap-1')
+                  .class(DIALOG.partActions)
                   .children(
                     h.button
-                      .class(textButton)
+                      .class(DIALOG.button)
                       .attrs({ type: 'button' })
                       .on('click', Message.CancelledClearDeleted())
                       .children(t('Cancel')),
                     h.button
-                      .class(`${textButton} text-tg-danger`)
+                      .class(DIALOG.danger)
                       .attrs({ type: 'button' })
                       .on('click', Message.ConfirmedClearDeleted())
                       .children(t('Clear')),
@@ -196,16 +186,16 @@ export const deletedPanel = (model: Model, h: Html.H<Message>) => {
               )
           : h.div
               .key('actions')
-              .class('flex justify-end gap-1 px-2 py-2')
+              .class(DIALOG.listActions)
               .children(
                 h.button
-                  .class(`${textButton} text-tg-danger`)
+                  .class(DIALOG.danger)
                   .attrs({ type: 'button' })
                   .disabled(shown.length === 0 || clearing)
                   .on('click', Message.ClickedClearDeleted())
                   .children(clearing ? t('Clearing…') : t('Clear')),
                 h.button
-                  .class(textButton)
+                  .class(DIALOG.button)
                   .attrs({ type: 'button' })
                   .on('click', Message.ClosedDeleted())
                   .children(t('Close')),

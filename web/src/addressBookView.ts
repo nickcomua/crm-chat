@@ -1,16 +1,3 @@
-/**
- * Contacts and one person across networks (docs/plans/people.md), in the
- * page: Settings → Contacts (importing the phone's address book or a .vcf
- * file, and a switch per account whose network can say which contacts it
- * has, off at first), the Contacts panel (suggestions of who is the same
- * person, the people joined, the contacts and where they were found), the
- * other accounts in a person's profile, and, with "One row per person",
- * the switch between a joined person's networks in the chat's header.
- *
- * The contacts stay in the shell's file (crates/share's `people`); a
- * network is asked about them only where its switch is on. Schemas and
- * rules are in `addressBookState.ts`, the calls in `addressBookCalls.ts`.
- */
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
@@ -49,8 +36,23 @@ import {
 } from './addressBookState'
 import type { StoredFace } from './chatFace'
 import * as Commands from './commands'
+/**
+ * Contacts and one person across networks (docs/plans/people.md), in the
+ * page: Settings → Contacts (importing the phone's address book or a .vcf
+ * file, and a switch per account whose network can say which contacts it
+ * has, off at first), the Contacts panel (suggestions of who is the same
+ * person, the people joined, the contacts and where they were found), the
+ * other accounts in a person's profile, and, with "One row per person",
+ * the switch between a joined person's networks in the chat's header.
+ *
+ * The contacts stay in the shell's file (crates/share's `people`); a
+ * network is asked about them only where its switch is on. Schemas and
+ * rules are in `addressBookState.ts`, the calls in `addressBookCalls.ts`.
+ */
+import { DIALOG, closeButton } from './dialogParts'
+import { emptyState } from './emptyParts'
 import { isGhost } from './ghost'
-import { closeIcon, networkIcon, searchIcon } from './icons'
+import { networkIcon, searchIcon, usersIcon } from './icons'
 import { type Model, type Settings, openMessage } from './main'
 import { Message } from './message'
 import { type Network, networkName } from './networks'
@@ -436,12 +438,8 @@ export const addressBookSubscriptions = (model: Model) => {
 
 type H = Html.H<Message>
 
-const dialogBackdrop =
-  'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
-const dialogClass =
-  'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[28rem] flex-col rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel'
 const rowButton =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1 text-[13px] font-semibold text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1 text-[13px] font-semibold text-tg-primary hover:bg-tg-hover disabled:opacity-50 pointer-coarse:min-h-11 pointer-coarse:min-w-11'
 const headingClass = 'm-0 mt-3 mb-1 text-[14px] font-semibold text-tg-muted'
 const listClass = 'm-0 flex list-none flex-col gap-1 p-0'
 const lineClass = 'text-[13px] text-tg-muted'
@@ -666,27 +664,21 @@ export const contactsPanel = (model: Model, h: H) => {
   }
   const { book } = model.addressBook
   const contacts = shownContacts(model)
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.div
-      .class(dialogClass)
+      .class(DIALOG.form)
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
         'aria-label': t('Contacts'),
       })
       .children(
-        h.div.class('mb-1 flex items-center gap-2').children(
-          h.h2
-            .class('m-0 flex-1 text-[18px] font-semibold')
-            .children(t('Contacts')),
-          h.button
-            .class(
-              'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-            )
-            .attrs({ type: 'button', 'aria-label': t('Close') })
-            .on('click', Message.ClosedContacts())
-            .children(closeIcon(h)),
-        ),
+        h.div
+          .class(DIALOG.head)
+          .children(
+            h.h2.class(DIALOG.title).children(t('Contacts')),
+            closeButton(t('Close'), Message.ClosedContacts(), h),
+          ),
         importRow(model, h),
         ...statusLines(model, h),
         h.div.class('min-h-0 overflow-y-auto').children(
@@ -719,18 +711,20 @@ export const contactsPanel = (model: Model, h: H) => {
                 : t('Contacts ({length})', { length: book.contacts.length }),
             ),
           book.contacts.length === 0
-            ? h.p
-                .key('none')
-                .class('m-0 text-[14px] text-tg-muted')
-                .children(
-                  accountsWith(model, 'phoneBook').length > 0
-                    ? t(
-                        'None yet. Turn on the contacts of an account’s phone in Settings → Contacts, or import a .vcf file: they stay on this device.',
-                      )
-                    : t(
-                        'None yet. Import your phone’s contacts or a .vcf file: they stay on this device. Settings → Contacts says which networks may look for them.',
-                      ),
-                )
+            ? emptyState(
+                {
+                  icon: usersIcon(h),
+                  title:
+                    accountsWith(model, 'phoneBook').length > 0
+                      ? t(
+                          'None yet. Turn on the contacts of an account’s phone in Settings → Contacts, or import a .vcf file: they stay on this device.',
+                        )
+                      : t(
+                          'None yet. Import your phone’s contacts or a .vcf file: they stay on this device. Settings → Contacts says which networks may look for them.',
+                        ),
+                },
+                h,
+              )
             : h.div.key('list').children(
                 h.label
                   .class(

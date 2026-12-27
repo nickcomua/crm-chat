@@ -9,7 +9,7 @@ import { t } from './words'
 type H = Html.H<Message>
 
 const button =
-  'min-h-11 cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[15px] font-semibold hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
+  'min-h-11 cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[15px] font-semibold case-tg-action tracking-tg-action hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
 
 /** A text button; `name` where the text alone does not say what it is for. */
 export const panelButton = (

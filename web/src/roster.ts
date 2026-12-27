@@ -1,8 +1,3 @@
-/**
- * Who read a message and when, and who voted for a poll's option: a list
- * over the page, asked for when it opens. Where the network does not say,
- * the list says why in its words.
- */
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
@@ -10,6 +5,14 @@ import { Command, type Component } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { clockTime, dayLabel } from './chatFace'
+import { DIALOG } from './dialogParts'
+import { emptyState } from './emptyParts'
+import { eyeIcon } from './icons'
+/**
+ * Who read a message and when, and who voted for a poll's option: a list
+ * over the page, asked for when it opens. Where the network does not say,
+ * the list says why in its words.
+ */
 import type { Model } from './main'
 import { Message } from './message'
 import { accountIdOf } from './networks'
@@ -160,78 +163,66 @@ export const rosterDialog = (model: Model, h: Html.H<Message>) => {
     return null
   }
   const { of, people, status, note, next } = roster
-  return h.div
-    .class(
-      'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4',
-    )
-    .children(
-      h.div
-        .class(
-          'tg-roster animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
-        )
-        .attrs({
-          role: 'dialog',
-          'aria-modal': 'true',
-          'aria-label': of.title,
-          'aria-busy': status === 'Loading' ? 'true' : 'false',
-        })
-        .children(
-          h.h2
-            .class('m-0 mb-2 text-[18px] font-semibold')
-            .children(...emojiText(of.title, h)),
-          h.ul
-            .class('m-0 flex min-h-0 list-none flex-col overflow-y-auto p-0')
-            .children(
-              ...people.map(({ who, at }, index) =>
-                h.li.key(`${who.id}/${index}`).children(
-                  h.button
-                    .class(
-                      'flex w-full cursor-pointer items-baseline justify-between gap-3 rounded-tg-item border-0 bg-transparent px-2 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover disabled:cursor-default',
-                    )
-                    .attrs({ type: 'button' })
-                    // Some networks give only the name.
-                    .disabled(who.id === '')
-                    .on('click', Message.ClickedRosterPerson({ who }))
-                    .children(
-                      h.span
-                        .class('min-w-0 truncate')
-                        .children(...emojiText(who.name || t('Someone'), h)),
-                      h.span
-                        .class('shrink-0 text-[13px] text-tg-muted')
-                        .children(when(at)),
-                    ),
-                ),
+  return h.div.class(DIALOG.backdrop).children(
+    h.div
+      .class(`tg-roster ${DIALOG.ask}`)
+      .attrs({
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-label': of.title,
+        'aria-busy': status === 'Loading' ? 'true' : 'false',
+      })
+      .children(
+        h.h2.class(DIALOG.titleAlone).children(...emojiText(of.title, h)),
+        h.ul
+          .class('m-0 flex min-h-0 list-none flex-col overflow-y-auto p-0')
+          .children(
+            ...people.map(({ who, at }, index) =>
+              h.li.key(`${who.id}/${index}`).children(
+                h.button
+                  .class(
+                    'flex w-full cursor-pointer items-baseline justify-between gap-3 rounded-tg-item border-0 bg-transparent px-2 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover disabled:cursor-default',
+                  )
+                  .attrs({ type: 'button' })
+                  // Some networks give only the name.
+                  .disabled(who.id === '')
+                  .on('click', Message.ClickedRosterPerson({ who }))
+                  .children(
+                    h.span
+                      .class('min-w-0 truncate')
+                      .children(...emojiText(who.name || t('Someone'), h)),
+                    h.span
+                      .class('shrink-0 text-[13px] text-tg-muted')
+                      .children(when(at)),
+                  ),
               ),
             ),
-          status === 'Loading'
-            ? h.p.class(quiet).attr('role', 'status').children(t('Loading…'))
-            : note !== ''
-              ? h.p.class(quiet).attr('role', 'status').children(note)
-              : people.length === 0
-                ? h.p
-                    .class(quiet)
-                    .attr('role', 'status')
-                    .children(t('Nobody yet'))
-                : null,
-          h.div
-            .class('mt-2 flex justify-end gap-1')
-            .children(
-              next === undefined || status === 'Loading'
-                ? null
-                : h.button
-                    .class(button)
-                    .attrs({ type: 'button' })
-                    .on('click', Message.ClickedMoreRoster())
-                    .children(t('Show more')),
-              h.button
-                .class(button)
-                .attrs({ type: 'button' })
-                .on('click', Message.ClosedRoster())
-                .children(t('Close')),
-            ),
-        ),
-    )
+          ),
+        status === 'Loading'
+          ? h.p.class(quiet).attr('role', 'status').children(t('Loading…'))
+          : note !== ''
+            ? h.p.class(quiet).attr('role', 'status').children(note)
+            : people.length === 0
+              ? emptyState({ icon: eyeIcon(h), title: t('Nobody yet') }, h)
+              : null,
+        h.div
+          .class(DIALOG.actions)
+          .children(
+            next === undefined || status === 'Loading'
+              ? null
+              : h.button
+                  .class(button)
+                  .attrs({ type: 'button' })
+                  .on('click', Message.ClickedMoreRoster())
+                  .children(t('Show more')),
+            h.button
+              .class(button)
+              .attrs({ type: 'button' })
+              .on('click', Message.ClosedRoster())
+              .children(t('Close')),
+          ),
+      ),
+  )
 }
 
-const button =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover'
+const button = DIALOG.button

@@ -1,10 +1,3 @@
-/**
- * What opens over the chat shell: a message's context menu (with its
- * reactions), the delete dialog, the forward picker, a chat row's menu, the
- * composer's emoji and sticker panel, a sticker pack, settings and notices.
- * Also the bars the open chat adds: replying or editing above the composer,
- * the search bar under the header, and the header in selection mode.
- */
 import * as Option from 'effect/Option'
 import type { View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -20,6 +13,14 @@ import {
   fileKey,
   shownText,
 } from './chatFace'
+/**
+ * What opens over the chat shell: a message's context menu (with its
+ * reactions), the delete dialog, the forward picker, a chat row's menu, the
+ * composer's emoji and sticker panel, a sticker pack, settings and notices.
+ * Also the bars the open chat adds: replying or editing above the composer,
+ * the search bar under the header, and the header in selection mode.
+ */
+import { DIALOG, closeButton } from './dialogParts'
 import { isExtra } from './duplicates'
 import { emojiSections } from './emoji'
 import { packTab } from './emojiPacksSchema'
@@ -101,15 +102,6 @@ const menuClass = `animate-menu-in ${MENU}`
 
 const backdropClass =
   'fixed inset-0 z-90 cursor-default border-0 bg-transparent'
-
-export const dialogBackdrop =
-  'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
-
-export const dialogClass =
-  'animate-menu-in w-full max-w-[24rem] rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel'
-
-export const primaryButton =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 
 const item = (
   icon: View.Input<Message>,
@@ -562,9 +554,9 @@ export const deleteDialog = (model: Model, h: Html.H<Message>) => {
   const network = networkName[networkOfChat(model, chatId)]
   // Not every network deletes for oneself alone, nor what others wrote.
   const refused = !canForAll && !canForSelf
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.div
-      .class(dialogClass)
+      .class(DIALOG.ask)
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
@@ -572,7 +564,7 @@ export const deleteDialog = (model: Model, h: Html.H<Message>) => {
       })
       .children(
         h.h2
-          .class('m-0 mb-2 text-[18px] font-semibold')
+          .class(DIALOG.titleAlone)
           .children(
             many
               ? tCount(
@@ -637,16 +629,16 @@ export const deleteDialog = (model: Model, h: Html.H<Message>) => {
                   : t('Delete for everyone'),
               )
           : null,
-        h.div.class('flex justify-end gap-1').children(
+        h.div.class(DIALOG.actions).children(
           h.button
-            .class(primaryButton)
+            .class(DIALOG.button)
             .attrs({ type: 'button' })
             .on('click', Message.ClosedDeleteDialog())
             .children(refused ? t('Close') : t('Cancel')),
           refused
             ? null
             : h.button
-                .class(`${primaryButton} text-tg-danger`)
+                .class(DIALOG.danger)
                 .attrs({ type: 'button' })
                 .disabled(asking)
                 .on('click', Message.ConfirmedDelete())
@@ -685,12 +677,12 @@ export const deleteChatDialog = (model: Model, h: Html.H<Message>) => {
         : t('Are you sure you want to delete the chat with {title}?', { title })
   const canForAll =
     kind === 'Dialog' && faceFor(model.faces, chatId).canDeleteForAll === true
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.div
-      .class(dialogClass)
+      .class(DIALOG.ask)
       .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': heading })
       .children(
-        h.h2.class('m-0 mb-2 text-[18px] font-semibold').children(heading),
+        h.h2.class(DIALOG.titleAlone).children(heading),
         h.p.class('m-0 mb-3 text-[15px]').children(question),
         canForAll
           ? h.label
@@ -705,15 +697,15 @@ export const deleteChatDialog = (model: Model, h: Html.H<Message>) => {
               )
           : null,
         h.div
-          .class('flex justify-end gap-1')
+          .class(DIALOG.actions)
           .children(
             h.button
-              .class(primaryButton)
+              .class(DIALOG.button)
               .attrs({ type: 'button' })
               .on('click', Message.ClosedDeleteChatDialog())
               .children(t('Cancel')),
             h.button
-              .class(`${primaryButton} text-tg-danger`)
+              .class(DIALOG.danger)
               .attrs({ type: 'button' })
               .on('click', Message.ConfirmedDeleteChat())
               .children(heading),
@@ -733,12 +725,12 @@ export const logOutDialog = (model: Model, h: Html.H<Message>) => {
   const twice = isExtra(model, accountId)
   const gone = twice || model.connection[accountId] === 'LoggedOut'
   const action = gone ? t('Remove') : t('Log out')
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.div
-      .class(dialogClass)
+      .class(DIALOG.ask)
       .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': action })
       .children(
-        h.h2.class('m-0 mb-2 text-[18px] font-semibold').children(action),
+        h.h2.class(DIALOG.titleAlone).children(action),
         h.p
           .class('m-0 mb-3 text-[15px]')
           .children(
@@ -756,15 +748,15 @@ export const logOutDialog = (model: Model, h: Html.H<Message>) => {
                     )
                   : t('Are you sure you want to log out of {name}?', { name }),
           ),
-        h.div.class('flex justify-end gap-1').children(
+        h.div.class(DIALOG.actions).children(
           h.button
-            .class(primaryButton)
+            .class(DIALOG.button)
             .attrs({ type: 'button' })
             .disabled(busy)
             .on('click', Message.ClosedLogOutDialog())
             .children(t('Cancel')),
           h.button
-            .class(`${primaryButton} text-tg-danger`)
+            .class(DIALOG.danger)
             .attrs({ type: 'button' })
             .disabled(busy)
             .on('click', Message.ConfirmedLogOut())
@@ -1206,9 +1198,9 @@ export const packDialog = (model: Model, h: Html.H<Message>) => {
   const { setId, pack, busy } = model.pack.value
   const loaded = Option.getOrUndefined(pack)
   const chatOpen = Option.isSome(model.maybeOpenChatId)
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.div
-      .class(`${dialogClass} flex max-h-[min(36rem,85dvh)] flex-col p-0`)
+      .class(DIALOG.list)
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
@@ -1216,18 +1208,12 @@ export const packDialog = (model: Model, h: Html.H<Message>) => {
       })
       .children(
         h.div
-          .class('flex items-center gap-2 border-b border-tg-border px-3 py-2')
+          .class(DIALOG.listHead)
           .children(
-            h.button
-              .class(
-                'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-              )
-              .attrs({ type: 'button', 'aria-label': t('Close') })
-              .on('click', Message.ClosedPack())
-              .children(closeIcon(h)),
-            h.div
-              .class('min-w-0 flex-1 truncate text-[16px] font-semibold')
+            h.h2
+              .class(DIALOG.title)
               .children(loaded?.title ?? t('Sticker pack')),
+            closeButton(t('Close'), Message.ClosedPack(), h),
           ),
         h.div.class('min-h-0 flex-1 overflow-y-auto').children(
           loaded === undefined
@@ -1336,9 +1322,9 @@ export const firstLoadDialog = (model: Model, h: Html.H<Message>) =>
       onNone: () => null,
       onSome: ({ loaded, total, wait }) => {
         const known = total > 0 && loaded <= total
-        return h.div.class(dialogBackdrop).children(
+        return h.div.class(DIALOG.backdrop).children(
           h.div
-            .class(dialogClass)
+            .class(DIALOG.ask)
             .attrs({
               role: 'dialog',
               'aria-modal': 'true',
@@ -1346,7 +1332,7 @@ export const firstLoadDialog = (model: Model, h: Html.H<Message>) =>
             })
             .children(
               h.h2
-                .class('m-0 mb-2 text-[18px] font-semibold')
+                .class(DIALOG.titleAlone)
                 .children(t('Going to the first message')),
               h.p
                 .class('m-0 mb-3 text-[14px]')
@@ -1380,10 +1366,10 @@ export const firstLoadDialog = (model: Model, h: Html.H<Message>) =>
                   )
                 : null,
               h.div
-                .class('mt-3 flex justify-end')
+                .class(DIALOG.actions)
                 .children(
                   h.button
-                    .class(primaryButton)
+                    .class(DIALOG.button)
                     .attrs({ type: 'button' })
                     .on('click', Message.ClickedCancelFirstLoad())
                     .children(t('Cancel')),
@@ -1727,13 +1713,7 @@ export const selectionHeader = (
     )
     .attrs({ 'aria-label': t('Selected messages') })
     .children(
-      h.button
-        .class(
-          'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-        )
-        .attrs({ type: 'button', 'aria-label': t('Cancel selection') })
-        .on('click', Message.ClickedCancelSelection())
-        .children(closeIcon(h)),
+      closeButton(t('Cancel selection'), Message.ClickedCancelSelection(), h),
       h.div
         .class('min-w-0 flex-1 truncate text-[16px] font-semibold')
         .attr('role', 'status')

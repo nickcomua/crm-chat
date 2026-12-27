@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import { Command, type Component, type View } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+
+import type { ChatLine, LiveEvent, Media, StoredFace } from './chatFace'
 /**
  * Polls and quizzes in the thread, as Telegram's apps show them: the
  * question, "Anonymous poll", "Public poll" or "Quiz", and the options. A
@@ -12,13 +19,7 @@
  * Schemas and pure rules are in `poll.ts`; the client's side is
  * each network crate's `polls.rs`.
  */
-import * as Effect from 'effect/Effect'
-import * as Option from 'effect/Option'
-import * as Schema from 'effect/Schema'
-import { Command, type Component, type View } from 'effect/ui'
-import type { Html } from 'effect/ui/html'
-
-import type { ChatLine, LiveEvent, Media, StoredFace } from './chatFace'
+import { DIALOG } from './dialogParts'
 import type { Chat } from './generated/core'
 import { type Model, customEmojiShown, isServerId, lineIn } from './main'
 import { stillOf } from './mediaView'
@@ -1028,12 +1029,6 @@ export const pollView = (
 
 // Dialogs
 
-const dialogBackdrop =
-  'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
-const dialogClass =
-  'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col overflow-y-auto rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel'
-const textButton =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 const fieldClass =
   'w-full min-w-0 rounded-tg-field border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary'
 
@@ -1126,9 +1121,9 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
   const opens = canInChat(model, draft.chatId, 'openPolls')
   const pictures = canInChat(model, draft.chatId, 'pollPhotos')
   const left = rules.options - draft.options.filter(o => o.trim() !== '').length
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.div
-      .class(dialogClass)
+      .class(DIALOG.ask)
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
@@ -1136,7 +1131,7 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
       })
       .children(
         h.h2
-          .class('m-0 mb-3 text-[18px] font-semibold')
+          .class(DIALOG.titleAlone)
           .children(draft.quiz ? t('New quiz') : t('New poll')),
         h.input
           .class(fieldClass)
@@ -1313,15 +1308,15 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
               .children(draft.error),
         h.div
           .key('buttons')
-          .class('mt-3 flex justify-end gap-1')
+          .class(DIALOG.actions)
           .children(
             h.button
-              .class(textButton)
+              .class(DIALOG.button)
               .attrs({ type: 'button' })
               .on('click', Message.ClosedPollDialog())
               .children(t('Cancel')),
             h.button
-              .class(textButton)
+              .class(DIALOG.button)
               .attrs({ type: 'button' })
               .on('click', Message.SubmittedPoll())
               .children(t('Create')),
@@ -1334,18 +1329,16 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
 export const stopPollDialog = (model: Model, h: Html.H<Message>) =>
   Option.isNone(model.polls.stopping)
     ? null
-    : h.div.class(dialogBackdrop).children(
+    : h.div.class(DIALOG.backdrop).children(
         h.div
-          .class(dialogClass)
+          .class(DIALOG.ask)
           .attrs({
             role: 'dialog',
             'aria-modal': 'true',
             'aria-label': t('Stop poll'),
           })
           .children(
-            h.h2
-              .class('m-0 mb-2 text-[18px] font-semibold')
-              .children(t('Stop poll')),
+            h.h2.class(DIALOG.titleAlone).children(t('Stop poll')),
             h.p
               .class('m-0 mb-3 text-[15px]')
               .children(
@@ -1354,15 +1347,15 @@ export const stopPollDialog = (model: Model, h: Html.H<Message>) =>
                 ),
               ),
             h.div
-              .class('flex justify-end gap-1')
+              .class(DIALOG.actions)
               .children(
                 h.button
-                  .class(textButton)
+                  .class(DIALOG.button)
                   .attrs({ type: 'button' })
                   .on('click', Message.ClosedStopPoll())
                   .children(t('Cancel')),
                 h.button
-                  .class(`${textButton} text-tg-danger`)
+                  .class(DIALOG.danger)
                   .attrs({ type: 'button' })
                   .on('click', Message.ConfirmedStopPoll())
                   .children(t('Stop')),

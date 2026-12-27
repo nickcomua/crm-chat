@@ -1,20 +1,20 @@
-/**
- * Reporting the open chat as spam (`reportSpam`, Google Messages): asked
- * first, as nothing takes a report back. A person is blocked with it, a
- * group only reported; the chat goes to "Spam" in the account's settings
- * (spamPage.ts), out of the chat list.
- */
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { Command, type Component } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+/**
+ * Reporting the open chat as spam (`reportSpam`, Google Messages): asked
+ * first, as nothing takes a report back. A person is blocked with it, a
+ * group only reported; the chat goes to "Spam" in the account's settings
+ * (spamPage.ts), out of the chat list.
+ */
+import { DIALOG } from './dialogParts'
 import type { Chat } from './generated/core'
 import type { Model } from './main'
 import { Message } from './message'
 import { accountIdOf, canInChat, networkName, networkOfChat } from './networks'
-import { dialogBackdrop, dialogClass, primaryButton } from './overlays'
 import { accountCall, desktopFailure } from './telegram'
 import { t } from './words'
 
@@ -109,13 +109,13 @@ export const reportSpamDialog = (model: Model, h: Html.H<Message>) => {
           { network },
         ),
   ]
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.div
-      .class(dialogClass)
+      .class(DIALOG.ask)
       .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': label })
       .children(
         h.h2
-          .class('m-0 mb-2 text-[18px] font-semibold wrap-anywhere')
+          .class(DIALOG.titleAlone)
           .children(
             kind === 'Group'
               ? t('Report {name}?', { name })
@@ -129,16 +129,16 @@ export const reportSpamDialog = (model: Model, h: Html.H<Message>) => {
               .attr('role', 'alert')
               .children(note),
         h.div
-          .class('flex justify-end gap-1')
+          .class(DIALOG.actions)
           .children(
             h.button
-              .class(primaryButton)
+              .class(DIALOG.button)
               .attrs({ type: 'button' })
               .disabled(busy)
               .on('click', Message.ClosedReportSpam())
               .children(t('Cancel')),
             h.button
-              .class(`${primaryButton} text-tg-danger`)
+              .class(DIALOG.danger)
               .attrs({ type: 'button' })
               .disabled(busy)
               .on('click', Message.ConfirmedReportSpam())

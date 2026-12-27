@@ -1,3 +1,9 @@
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import { Command, type Component } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+
 /**
  * The account's own bio (`ownBio`, docs/plans/people.md): the calls, the
  * Commands, the handlers `main.ts` spreads into its update, and the panel.
@@ -7,13 +13,7 @@
  * too long cannot be saved, and is never cut. What the network refuses it
  * says: the panel stays, with what was written.
  */
-import * as Effect from 'effect/Effect'
-import * as Option from 'effect/Option'
-import * as Schema from 'effect/Schema'
-import { Command, type Component } from 'effect/ui'
-import type { Html } from 'effect/ui/html'
-
-import { closeIcon } from './icons'
+import { DIALOG, closeButton } from './dialogParts'
 import type { Model } from './main'
 import { Message } from './message'
 import { can } from './networks'
@@ -216,99 +216,89 @@ export const ownBioDialog = (model: Model, h: Html.H<Message>) => {
   const long = tooLong(panel)
   const known = panel.status === 'Loaded' || panel.status === 'Busy'
   const length = bioLength(panel.text)
-  return h.div
-    .class(
-      'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4',
-    )
-    .children(
-      h.div
-        .class(
-          'tg-own-bio animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col gap-3 overflow-y-auto rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
-        )
-        .attrs({
-          role: 'dialog',
-          'aria-modal': 'true',
-          'aria-label': t('Bio'),
-          'aria-busy':
-            panel.status === 'Loading' || panel.status === 'Busy'
-              ? 'true'
-              : 'false',
-        })
-        .children(
-          h.div.class('flex items-center gap-2').children(
+  return h.div.class(DIALOG.backdrop).children(
+    h.div
+      .class(`tg-own-bio ${DIALOG.form} gap-3`)
+      .attrs({
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-label': t('Bio'),
+        'aria-busy':
+          panel.status === 'Loading' || panel.status === 'Busy'
+            ? 'true'
+            : 'false',
+      })
+      .children(
+        h.div
+          .class(DIALOG.head)
+          .children(
             h.h2
-              .class('m-0 min-w-0 flex-1 truncate text-[18px] font-semibold')
+              .class(DIALOG.title)
               .children(t('Bio of {panel}', { panel: panel.title })),
-            h.button
-              .class(
-                'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-              )
-              .attrs({ type: 'button', 'aria-label': t('Close bio') })
-              .on('click', Message.ClosedOwnBio())
-              .children(closeIcon(h)),
+            closeButton(t('Close bio'), Message.ClosedOwnBio(), h),
           ),
-          panel.status === 'Loading'
-            ? h.p.class('m-0 text-[14px] text-tg-muted').children(t('Loading…'))
-            : null,
+        panel.status === 'Loading'
+          ? h.p.class('m-0 text-[14px] text-tg-muted').children(t('Loading…'))
+          : null,
+        known
+          ? h.div.key('field').children(
+              h.textarea
+                .class(
+                  `block max-h-[40dvh] w-full resize-none rounded-tg-field border-2 bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none [field-sizing:content] placeholder:text-tg-muted ${long ? 'border-tg-danger' : 'border-tg-border focus:border-tg-primary'} ${panel.saved.oneLine ? 'min-h-[4.5rem]' : 'min-h-[7rem]'}`,
+                )
+                .attrs({
+                  placeholder: t('A few words about you'),
+                  'aria-label': t('Bio'),
+                  'aria-invalid': long ? 'true' : 'false',
+                  'aria-describedby': 'own-bio-length',
+                })
+                .disabled(panel.status === 'Busy')
+                .value(panel.text)
+                .on('input', ({ value }) => Message.UpdatedOwnBio({ value })),
+              h.div
+                .class(
+                  `mt-1 flex justify-end gap-2 text-[13px] ${long ? 'text-tg-danger' : 'text-tg-muted'}`,
+                )
+                .attrs({ id: 'own-bio-length' })
+                .children(
+                  long && limit !== undefined
+                    ? h.span
+                        .class('flex-1')
+                        .children(
+                          t('Too long by {value}', { value: length - limit }),
+                        )
+                    : null,
+                  h.span
+                    .class('tg-bio-length tabular-nums')
+                    .children(
+                      limit === undefined
+                        ? `${length}`
+                        : `${length} / ${limit}`,
+                    ),
+                ),
+            )
+          : null,
+        panel.note === ''
+          ? null
+          : h.p
+              .class('m-0 text-[14px] break-words text-tg-danger')
+              .attr('role', 'alert')
+              .children(panel.note),
+        h.div.class(DIALOG.actions).children(
+          h.button
+            .class(buttonClass)
+            .attrs({ type: 'button' })
+            .on('click', Message.ClosedOwnBio())
+            .children(known ? t('Cancel') : t('Close')),
           known
-            ? h.div.key('field').children(
-                h.textarea
-                  .class(
-                    `block max-h-[40dvh] w-full resize-none rounded-tg-field border-2 bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none [field-sizing:content] placeholder:text-tg-muted ${long ? 'border-tg-danger' : 'border-tg-border focus:border-tg-primary'} ${panel.saved.oneLine ? 'min-h-[4.5rem]' : 'min-h-[7rem]'}`,
-                  )
-                  .attrs({
-                    placeholder: t('A few words about you'),
-                    'aria-label': t('Bio'),
-                    'aria-invalid': long ? 'true' : 'false',
-                    'aria-describedby': 'own-bio-length',
-                  })
-                  .disabled(panel.status === 'Busy')
-                  .value(panel.text)
-                  .on('input', ({ value }) => Message.UpdatedOwnBio({ value })),
-                h.div
-                  .class(
-                    `mt-1 flex justify-end gap-2 text-[13px] ${long ? 'text-tg-danger' : 'text-tg-muted'}`,
-                  )
-                  .attrs({ id: 'own-bio-length' })
-                  .children(
-                    long && limit !== undefined
-                      ? h.span
-                          .class('flex-1')
-                          .children(
-                            t('Too long by {value}', { value: length - limit }),
-                          )
-                      : null,
-                    h.span
-                      .class('tg-bio-length tabular-nums')
-                      .children(
-                        limit === undefined
-                          ? `${length}`
-                          : `${length} / ${limit}`,
-                      ),
-                  ),
-              )
+            ? h.button
+                .class(buttonClass)
+                .attrs({ type: 'button' })
+                .disabled(!canSave(panel))
+                .on('click', Message.ClickedSaveOwnBio())
+                .children(panel.status === 'Busy' ? t('Saving…') : t('Save'))
             : null,
-          panel.note === ''
-            ? null
-            : h.p
-                .class('m-0 text-[14px] break-words text-tg-danger')
-                .attr('role', 'alert')
-                .children(panel.note),
-          h.div.class('flex justify-end gap-1').children(
-            h.button
-              .class(buttonClass)
-              .attrs({ type: 'button' })
-              .on('click', Message.ClosedOwnBio())
-              .children(known ? t('Cancel') : t('Close')),
-            known
-              ? h.button
-                  .class(buttonClass)
-                  .attrs({ type: 'button' })
-                  .disabled(!canSave(panel))
-                  .on('click', Message.ClickedSaveOwnBio())
-                  .children(panel.status === 'Busy' ? t('Saving…') : t('Save'))
-              : null,
-          ),
         ),
-    )
+      ),
+  )
 }

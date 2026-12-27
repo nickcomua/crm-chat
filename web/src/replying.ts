@@ -1,3 +1,11 @@
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import { Command, type Component } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+
+import { closedChat } from './carriage'
+import type { ChatLine } from './chatFace'
 /**
  * What a message being written answers: another message, a part of it (a
  * quote), or a message of another chat of the account, on the networks that
@@ -7,20 +15,13 @@
  * opens, or in the dialog the bar above the message field opens: that works
  * with a finger too, where a long press on a message is its menu.
  */
-import * as Effect from 'effect/Effect'
-import * as Option from 'effect/Option'
-import * as Schema from 'effect/Schema'
-import { Command, type Component } from 'effect/ui'
-import type { Html } from 'effect/ui/html'
-
-import { closedChat } from './carriage'
-import type { ChatLine } from './chatFace'
-import { closeIcon, replyIcon } from './icons'
+import { DIALOG, closeButton } from './dialogParts'
+import { replyIcon } from './icons'
 import { type Model, editLeft, lineIn, openChatStep } from './main'
 import { avatar } from './mediaView'
 import { Message } from './message'
 import { accountOfChat, canInChat } from './networks'
-import { byOrder, dialogBackdrop, dialogClass, primaryButton } from './overlays'
+import { byOrder } from './overlays'
 import type { ReplyTarget } from './replySchema'
 import { emojiText } from './richText'
 import type { Quote, SendOptions } from './sendOptions'
@@ -263,17 +264,17 @@ const partStep = (model: Model, reply: ReplyTarget, h: Html.H<Message>) => [
     })
     .value(answeredLine(model, reply)?.text ?? ''),
   h.div
-    .class('mt-3 flex flex-wrap justify-end gap-1')
+    .class(DIALOG.partActions)
     .children(
       canInChat(model, reply.chatId, 'replyElsewhere')
         ? h.button
-            .class(primaryButton)
+            .class(DIALOG.button)
             .attrs({ type: 'button' })
             .on('click', Message.ClickedReplyElsewhere())
             .children(t('Reply in another chat'))
         : null,
       h.button
-        .class(primaryButton)
+        .class(DIALOG.button)
         .attrs({ type: 'button' })
         .on('click', Message.ClickedUsePart())
         .children(t('Quote')),
@@ -348,22 +349,20 @@ export const replyDialog = (model: Model, h: Html.H<Message>) => {
   }
   const title =
     dialog.step === 'Part' ? t('Quote a part') : t('Reply in another chat')
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.div
-      .class(dialogClass)
+      .class(DIALOG.ask)
       .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': title })
       .children(
-        h.div.class('mb-3 flex items-center gap-2').children(
-          h.span.class('flex shrink-0 text-tg-primary').children(replyIcon(h)),
-          h.h2.class('m-0 flex-1 text-[17px] font-semibold').children(title),
-          h.button
-            .class(
-              'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-            )
-            .attrs({ type: 'button', 'aria-label': t('Close') })
-            .on('click', Message.ClosedReplyDialog())
-            .children(closeIcon(h)),
-        ),
+        h.div
+          .class('mb-3 flex items-center gap-2')
+          .children(
+            h.span
+              .class('flex shrink-0 text-tg-primary')
+              .children(replyIcon(h)),
+            h.h2.class(DIALOG.title).children(title),
+            closeButton(t('Close'), Message.ClosedReplyDialog(), h),
+          ),
         ...(dialog.step === 'Part'
           ? partStep(model, reply, h)
           : chatsStep(model, reply, dialog.query, h)),

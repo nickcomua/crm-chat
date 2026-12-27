@@ -1,4 +1,3 @@
-/** The views of the panels in `aside.ts`, and the buttons that open them. */
 import * as Option from 'effect/Option'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
@@ -15,6 +14,8 @@ import type {
 } from './asideSchema'
 import { faceFor } from './chatFace'
 import { dateField, dateTimeRow, timeField } from './dateTimeRow'
+import { DIALOG } from './dialogParts'
+/** The views of the panels in `aside.ts`, and the buttons that open them. */
 import { closeIcon, dayIcon, editIcon, userIcon, usersIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
@@ -68,9 +69,6 @@ const FOUND: Readonly<Record<FoundTab, readonly [string, string]>> = {
 const rowClass =
   'flex w-full cursor-pointer items-center gap-3 rounded-tg-item border-0 bg-transparent px-3 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
 
-const linkClass =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[15px] font-semibold text-tg-primary hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
-
 const fieldClass =
   'block w-full min-w-0 rounded-tg-field border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary disabled:opacity-50'
 
@@ -119,7 +117,7 @@ const choice = (
 const more = (panel: Aside, message: Message, h: H) =>
   h.button
     .key('more')
-    .class(linkClass)
+    .class(DIALOG.button)
     .attrs({ type: 'button' })
     .disabled(panel.status !== 'Loaded')
     .on('click', message)
@@ -338,15 +336,15 @@ const textField = (
 const buttons = (panel: Aside, label: string, h: H) =>
   h.div
     .key('buttons')
-    .class('flex justify-end gap-1')
+    .class(DIALOG.partActions)
     .children(
       h.button
-        .class(linkClass)
+        .class(DIALOG.button)
         .attrs({ type: 'button' })
         .on('click', Message.ClosedAside())
         .children(t('Cancel')),
       h.button
-        .class(linkClass)
+        .class(DIALOG.button)
         .attrs({ type: 'button' })
         .disabled(!canSubmit(panel))
         .on('click', Message.SubmittedAside())
@@ -461,7 +459,7 @@ const planned = (panel: Panel<'Plans'>, event: PlannedEvent, h: H) =>
             tCount(event.coming, '{count} interested', '{count} interested'),
           ),
         h.button
-          .class(linkClass)
+          .class(DIALOG.button)
           .attrs({
             type: 'button',
             'aria-pressed': event.mine ? 'true' : 'false',
@@ -544,7 +542,7 @@ const plans = (model: Model, panel: Panel<'Plans'>, h: H) => [
   canInChat(model, panel.chatId, 'makeEvents')
     ? h.button
         .key('new')
-        .class(`${linkClass} self-start`)
+        .class(`${DIALOG.button} self-start`)
         .attrs({ type: 'button' })
         .on('click', Message.OpenedNewPlan({ chatId: panel.chatId }))
         .children(t('New event'))
@@ -656,7 +654,7 @@ const community = (panel: Panel<'Community'>, h: H) => {
   const action = (label: string, message: Message) =>
     h.button
       .key(label)
-      .class(`${linkClass} self-start`)
+      .class(`${DIALOG.button} self-start`)
       .attrs({ type: 'button' })
       .disabled(panel.status !== 'Loaded')
       .on('click', message)
@@ -687,7 +685,7 @@ const community = (panel: Panel<'Community'>, h: H) => {
       ...own.map(one =>
         h.button
           .key(one.id)
-          .class(`${linkClass} self-start`)
+          .class(`${DIALOG.button} self-start`)
           .attrs({ type: 'button' })
           .disabled(panel.status !== 'Loaded')
           .on('click', Message.ClickedPutInCommunity({ community: one.id }))
@@ -747,7 +745,7 @@ const communityTitle: Readonly<Record<Panel<'Community'>['form'], string>> = {
 const posts = (panel: Panel<'Posts'>, h: H) => [
   h.button
     .key('new')
-    .class(`${linkClass} self-start`)
+    .class(`${DIALOG.button} self-start`)
     .attrs({ type: 'button' })
     .on('click', Message.OpenedNewThread({ chatId: panel.chatId, post: true }))
     .children(t('New post')),
@@ -867,14 +865,10 @@ export const asideDialog = (model: Model, h: H) => {
   const waits = panel.status === 'Loading' || panel.status === 'Busy'
   return h.div
     .key(`aside:${panel._tag}`)
-    .class(
-      'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4',
-    )
+    .class(DIALOG.backdrop)
     .children(
       h.div
-        .class(
-          'tg-aside animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col gap-2 rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
-        )
+        .class(`tg-aside ${DIALOG.form} gap-2`)
         .attrs({
           role: 'dialog',
           'aria-modal': 'true',
@@ -882,10 +876,8 @@ export const asideDialog = (model: Model, h: H) => {
           'aria-busy': waits ? 'true' : 'false',
         })
         .children(
-          h.div.class('flex items-center gap-2').children(
-            h.h2
-              .class('m-0 min-w-0 flex-1 truncate text-[18px] font-semibold')
-              .children(...emojiText(title, h)),
+          h.div.class(DIALOG.head).children(
+            h.h2.class(DIALOG.title).children(...emojiText(title, h)),
             h.button
               .class(
                 'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',

@@ -1,3 +1,11 @@
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import * as Struct from 'effect/Struct'
+import { Command, type Component } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+
+import { accountName, accountsWith } from './accountManager'
 /**
  * Putting up a story of one's own (`postStories`, docs/plans/people.md): the
  * calls, the Commands, the handlers `main.ts` spreads into its update, and
@@ -8,17 +16,9 @@
  * what the account has chosen, nothing is chosen and nothing is sent until
  * the person picks.
  */
-import * as Effect from 'effect/Effect'
-import * as Option from 'effect/Option'
-import * as Schema from 'effect/Schema'
-import * as Struct from 'effect/Struct'
-import { Command, type Component } from 'effect/ui'
-import type { Html } from 'effect/ui/html'
-
-import { accountName, accountsWith } from './accountManager'
+import { DIALOG } from './dialogParts'
 import type { Model } from './main'
 import { Message } from './message'
-import { dialogBackdrop, dialogClass, primaryButton } from './overlays'
 import { emojiText } from './richText'
 import { LoadStoryAuthors } from './stories'
 import { StoryAudience, type StoryDraft } from './storySchema'
@@ -237,7 +237,7 @@ const fileRow = (draft: StoryDraft, busy: boolean, h: Html.H<Message>) =>
       h.label
         .key('pick')
         .class(
-          `${primaryButton} mb-3 self-start ${busy ? 'pointer-events-none opacity-50' : ''}`,
+          `${DIALOG.button} mb-3 self-start ${busy ? 'pointer-events-none opacity-50' : ''}`,
         )
         .children(
           t('Add a photo or video'),
@@ -259,7 +259,7 @@ const fileRow = (draft: StoryDraft, busy: boolean, h: Html.H<Message>) =>
             .class('tg-story-file min-w-0 flex-1 truncate')
             .children(draft.file.name),
           h.button
-            .class(primaryButton)
+            .class(DIALOG.button)
             .attrs({ type: 'button', 'aria-label': t('Remove the file') })
             .disabled(busy)
             .on('click', Message.RemovedStoryFile())
@@ -274,9 +274,9 @@ export const storyDraftDialog = (model: Model, h: Html.H<Message>) => {
   }
   const accounts = storyAccounts(model)
   const busy = draft.status !== 'Ready'
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.div
-      .class(`${dialogClass} flex max-h-[calc(100dvh-2rem)] flex-col`)
+      .class(DIALOG.ask)
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
@@ -284,9 +284,7 @@ export const storyDraftDialog = (model: Model, h: Html.H<Message>) => {
         'aria-busy': busy ? 'true' : 'false',
       })
       .children(
-        h.h2
-          .class('m-0 mb-3 text-[18px] font-semibold')
-          .children(t('Add a story')),
+        h.h2.class(DIALOG.titleAlone).children(t('Add a story')),
         accounts.length < 2
           ? null
           : h.select
@@ -380,14 +378,14 @@ export const storyDraftDialog = (model: Model, h: Html.H<Message>) => {
               .class('m-0 mt-2 text-[14px] text-tg-danger')
               .attr('role', 'alert')
               .children(draft.note),
-        h.div.class('mt-3 flex justify-end gap-1').children(
+        h.div.class(DIALOG.actions).children(
           h.button
-            .class(primaryButton)
+            .class(DIALOG.button)
             .attrs({ type: 'button' })
             .on('click', Message.ClosedStoryDraft())
             .children(t('Cancel')),
           h.button
-            .class(primaryButton)
+            .class(DIALOG.button)
             .attrs({ type: 'button' })
             .disabled(!canPost(draft))
             .on('click', Message.SubmittedStory())

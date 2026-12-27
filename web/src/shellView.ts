@@ -34,6 +34,7 @@ import { timerLabel } from './dates'
 import { deletedMenuItem } from './deletedView'
 import { shownAccounts } from './duplicates'
 import { EmojiField } from './emojiField'
+import { emptyState } from './emptyParts'
 import { formattingBar } from './formatting'
 import type { Chat } from './generated/core'
 import { type SwipeEvent, SwipeGestures } from './gestures'
@@ -1150,9 +1151,10 @@ const searchResults = (
         chats.length === 0 &&
         search.messages.length === 0 &&
         listed.length === 0
-        ? h.p
-            .class('m-0 px-4 py-6 text-center text-sm text-tg-muted')
-            .children(t('Nothing found'))
+        ? emptyState(
+            { icon: searchIcon(h), title: t('Nothing found'), key: 'nothing' },
+            h,
+          )
         : null,
       current && search.status === 'Done' && searchNote(model) !== ''
         ? h.p
@@ -1292,7 +1294,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
           model.archiveOpen ? null : storyRow(model, h),
           h.div
             .class(
-              `flex gap-[0.4rem] overflow-x-auto px-3 pt-[0.15rem] pb-[0.55rem] ${SIDE_SCROLL}${model.archiveOpen ? ' hidden' : ''}`,
+              `flex gap-[0.4rem] overflow-x-auto pt-[0.15rem] pr-6 pb-[0.55rem] pl-3 [mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)] ${SIDE_SCROLL}${model.archiveOpen ? ' hidden' : ''}`,
             )
             .attrs({ role: 'tablist', 'aria-label': t('Chat folders') })
             .children(

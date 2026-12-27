@@ -211,7 +211,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Add a photo or video | Додати фото або відео |
 | Photo or video of the story | Фото або відео історії |
 | Remove the file | Прибрати файл |
-| Add a story | Додати історію |
 | What is new? | Що нового? |
 | Words of the story | Текст історії |
 | Who sees it | Хто це бачить |
@@ -615,9 +614,8 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | {name} sees what you read and play, and that you type{where}, also with ghost mode on in Settings. Your online status still follows Settings. | {name} бачить, що ви читаєте, відтворюєте й набираєте{where}, навіть коли в налаштуваннях увімкнено режим привида. Ваш статус «онлайн» і далі залежить від налаштувань. |
 | Ghost mode is on in Settings. | У налаштуваннях режим привида ввімкнено. |
 | Ghost mode is off in Settings. | У налаштуваннях режим привида вимкнено. |
-| Ghost mode with {name} | Режим привида: {name} |
-| Ghost mode with them | Режим привида з цією людиною |
 | “Ghost mode here” in a chat goes before this, and this before Settings. | «Режим привида тут» у чаті важить більше за це, а це — більше за налаштування. |
+| Ghost mode with them | Режим привида з цією людиною |
 
 ## Google Messages: SIM cards
 
@@ -706,11 +704,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Clear history | Очистити історію |
 | Groups in common | Спільні групи |
 | Similar channels | Схожі канали |
-| Folders | Папки |
 | Folder | Папка |
-| New channel | Новий канал |
-| New server | Новий сервер |
-| Quick replies | Швидкі відповіді |
 | Quick reply | Швидка відповідь |
 
 ## Groups, folders, topics: the windows
@@ -1794,7 +1788,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 
 | English | Ukrainian |
 | --- | --- |
-| Chats | Чати |
 | Media | Медіа |
 | No saved messages from other chats | Немає збережених повідомлень з інших чатів |
 | No messages saved from here | Звідси нічого не збережено |
@@ -1807,7 +1800,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Video {duration} | Відео {duration} |
 | Saved from {topic} | Збережено з «{topic}» |
 | Saved from | Збережено з |
-| Saved messages | Збережені повідомлення |
 | Link {link} | Посилання {link} |
 | Video message · {duration} | Відеоповідомлення · {duration} |
 | Could not load these | Не вдалося це завантажити |
@@ -2078,6 +2070,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Is this how it should look? | Отак має бути? |
 | Just like this | Саме так |
 | Text size | Розмір тексту |
+| Style | Стиль |
 | Night mode | Нічний режим |
 | By hand | Вручну |
 | As this device has it | Як на цьому пристрої |
@@ -2132,6 +2125,11 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Status | Статус |
 | Status of {named} | Статус: {named} |
 | Privacy and security | Приватність і безпека |
+| Chats | Чати |
+| Folders | Папки |
+| Folders of {named} | Папки: {named} |
+| Quick replies | Швидкі відповіді |
+| Quick replies of {named} | Швидкі відповіді: {named} |
 | This device | Цей пристрій |
 | Remove | Прибрати |
 | Log out | Вийти |
@@ -2172,13 +2170,11 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Keeps every chat's messages on this device, a chat at a time and slowly. Nothing is marked as read. | Зберігає повідомлення всіх чатів на цьому пристрої, повільно й по одному чату. Нічого не позначається прочитаним. |
 | Download all chats in the background | Завантажувати всі чати у фоні |
 | Storage of {account} | Сховище: {account} |
-| Day mode | Денний режим |
 | Auto-Detect | Автовизначення |
 | Languages | Мови |
 | No setting has this name. | Налаштування з такою назвою немає. |
 | Settings found | Знайдені налаштування |
 | Close settings | Закрити налаштування |
-| Settings | Налаштування |
 | Search settings | Пошук налаштувань |
 | Are you sure? | Ви впевнені? |
 
@@ -2257,6 +2253,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 
 | English | Ukrainian |
 | --- | --- |
+| Story *(under the plus)* | Історія |
 | Your stories | Ваші історії |
 | Stories of {person} | Історії: {person} |
 | Nobody saw it yet | Ще ніхто не бачив |
@@ -2373,15 +2370,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | You:  | Ви:  |
 | All messages, by kind and day | Усі повідомлення за видом і днем |
 | All messages in {account}, by kind and day | Усі повідомлення в {account} за видом і днем |
-| Archived chats | Архівовані чати |
-| Menu | Меню |
-| Starred messages | Повідомлення із зіркою |
-| Reminders and snoozed | Нагадування й відкладене |
-| Choose chats | Вибрати чати |
-| Mark all as read | Позначити все прочитаним |
-| Accounts | Облікові записи |
-| Refresh chats | Оновити чати |
-| Build | Збірка |
 | Chat folders | Папки чатів |
 | {folder}: {count} unread | {folder}: непрочитаних {count} |
 | Open chat | Відкрити чат |
@@ -2422,8 +2410,8 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | This picture could not be read. | Не вдалося прочитати це зображення. |
 | This picture could not be used. | Не вдалося використати це зображення. |
 | Chat theme | Тема чату |
-| Usual *(chat theme)* | Звичайна |
 | Both of you see it. | Її бачите ви обоє. |
+| Usual *(chat theme)* | Звичайна |
 
 ## The paper clip menu
 
@@ -2785,6 +2773,26 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Blocks | Блоки |
 | Heavy lines, hard shadows, loud colours | Грубі лінії, різкі тіні, яскраві кольори |
 
+## mainMenu
+
+| English | Ukrainian |
+| --- | --- |
+| Saved messages | Збережені повідомлення |
+| Starred messages | Повідомлення із зіркою |
+| Archived chats | Архівовані чати |
+| Reminders and snoozed | Нагадування й відкладене |
+| New channel | Новий канал |
+| New server | Новий сервер |
+| Add a story | Додати історію |
+| Choose chats | Вибрати чати |
+| Mark all as read | Позначити все прочитаним |
+| Refresh chats | Оновити чати |
+| Accounts | Облікові записи |
+| Settings | Налаштування |
+| Day mode | Денний режим |
+| Menu | Меню |
+| Build | Збірка |
+
 ## mediaFacts
 
 | English | Ukrainian |
@@ -2805,7 +2813,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Tea at seven? | Чай о сьомій? |
 | Yes! | Так! |
 | With cake. | З тортом. |
-| Style | Стиль |
 
 ## Said by the core: Every network
 

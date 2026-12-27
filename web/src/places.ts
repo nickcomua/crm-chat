@@ -131,6 +131,7 @@ export const placesMessages = <Line extends Schema.Top>(Line: Line) => ({
   ClickedMyLocation: {},
   MovedMap: { latitude: Schema.Number, longitude: Schema.Number },
   FailedMap: {},
+  RetriedMap: {},
   LocatedDevice: { purpose: Purpose, seconds: Schema.Number, point: LivePoint },
   FailedLocate: { error: Schema.String },
   UpdatedPlaceTitle: { value: Schema.String },

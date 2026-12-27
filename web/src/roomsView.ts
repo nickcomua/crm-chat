@@ -1,8 +1,3 @@
-/**
- * What rooms.ts shows: the panel of a group's, channel's, folder's or
- * topic's changes, the rows that lead there from a chat's profile, the bar
- * of the chats chosen in the list, and the badge after a name.
- */
 import * as Option from 'effect/Option'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
@@ -16,6 +11,13 @@ import {
   markFor,
   tintFor,
 } from './chatFace'
+/**
+ * What rooms.ts shows: the panel of a group's, channel's, folder's or
+ * topic's changes, the rows that lead there from a chat's profile, the bar
+ * of the chats chosen in the list, and the badge after a name.
+ */
+import { DIALOG, closeButton } from './dialogParts'
+import { emptyState } from './emptyParts'
 import {
   dropForumView,
   dropTopicView,
@@ -26,14 +28,21 @@ import {
 } from './forumView'
 import type { Chat } from './generated/core'
 import {
+  archiveIcon,
   backIcon,
+  bellIcon,
+  bellOffIcon,
   channelIcon,
   closeIcon,
   editIcon,
+  folderIcon,
   linkIcon,
+  pinIcon,
+  readIcon,
   shieldIcon,
   timerIcon,
   trashIcon,
+  unpinIcon,
   userPlusIcon,
   usersIcon,
 } from './icons'
@@ -76,15 +85,17 @@ import type {
   RoomView,
 } from './roomsSchema'
 import { actionRow, navRow } from './settingsParts'
+import { lever } from './switchRow'
 import { opensTopics } from './topics'
 import { english, t, tCount, told, toldDeed } from './words'
 
 type H = Html.H<Message>
 type Child = View.Input<Message>
 
-export const textButton =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
-export const danger = `${textButton} text-tg-danger`
+const small =
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1 text-[14px] font-semibold hover:bg-tg-hover pointer-coarse:min-h-11 disabled:cursor-default disabled:opacity-50'
+export const textButton = `${small} text-tg-primary`
+export const danger = `${small} text-tg-danger`
 export const fieldClass =
   'w-full min-w-0 rounded-tg-field border border-tg-border bg-transparent px-3 py-2 text-[15px] text-tg-text outline-none focus:border-tg-primary disabled:opacity-50'
 export const muted = 'm-0 text-[14px] text-tg-muted'
@@ -177,16 +188,20 @@ const tick = (panel: RoomPanel, pick: string, label: Child, h: H) =>
   h.li.key(pick).children(
     h.label
       .class(
-        'flex cursor-pointer items-center gap-3 rounded-tg-item px-2 py-1.5 text-[15px] hover:bg-tg-hover',
+        'relative flex min-h-11 cursor-pointer items-center gap-3 rounded-tg-item px-2 py-1.5 text-[15px] hover:bg-tg-hover has-focus-visible:outline-2 has-focus-visible:outline-tg-primary has-disabled:cursor-default has-disabled:opacity-50',
       )
       .children(
+        h.span.class('min-w-0 flex-1 break-words').children(label),
+        // Heard and pressed as the check box it is, seen as a switch.
         h.input
-          .class('size-[1.1rem] shrink-0 accent-[var(--tg-primary)]')
+          .class(
+            'absolute inset-0 m-0 size-full cursor-pointer opacity-0 disabled:cursor-default',
+          )
           .attrs({ type: 'checkbox' })
           .prop('checked', panel.picks.includes(pick))
           .disabled(panel.status !== 'Loaded')
           .on('change', Message.ToggledRoomPick({ pick })),
-        label,
+        lever(panel.picks.includes(pick), h),
       ),
   )
 
@@ -202,16 +217,28 @@ const ticks = (
     .attrs({ 'aria-label': label })
     .children(...choices.map(([pick, words]) => tick(panel, pick, t(words), h)))
 
+/** The same at the form's end, where it stays while the form scrolls. */
+export const submitRow = (
+  panel: RoomPanel,
+  label: string,
+  h: H,
+  style: string = DIALOG.button,
+) =>
+  h.div
+    .key('submit-row')
+    .class(DIALOG.actions)
+    .children(submit(panel, label, h, style))
+
 /** The form's own button, asleep until there is something whole to send. */
 export const submit = (
   panel: RoomPanel,
   label: string,
   h: H,
-  style = textButton,
+  style: string = DIALOG.button,
 ) =>
   h.button
     .key('submit')
-    .class(`${style} self-end`)
+    .class(style)
     .attrs({ type: 'button' })
     .disabled(
       panel.status !== 'Loaded' ||
@@ -401,7 +428,7 @@ const membersView = (
       ...panel.members.map(member => memberRow(model, panel, member, h)),
     ),
   panel.members.length === 0 && panel.status === 'Loaded'
-    ? h.p.key('none').class(muted).children(t('Nobody here'))
+    ? emptyState({ icon: usersIcon(h), title: t('Nobody here') }, h)
     : null,
   more(panel, h),
 ]
@@ -477,7 +504,7 @@ const memberView = (
       : text(panel, 'tag', t('Tag beside the name'), h),
     h.div
       .key('buttons')
-      .class('flex justify-between')
+      .class(DIALOG.actions)
       .children(
         may(model, chatId, 'Ban') && member.role._tag !== 'Banned'
           ? button(
@@ -521,7 +548,7 @@ const addView = (
         panel.status !== 'Loaded',
       )
     : null,
-  submit(panel, t('Add'), h),
+  submitRow(panel, t('Add'), h),
 ]
 
 const kindIn = (model: Model, chatId: string): Chat['kind'] | undefined =>
@@ -544,7 +571,7 @@ const editView = (
     rule?.publicName === true
       ? text(panel, 'name', t('Public address (empty: private)'), h)
       : null,
-    submit(panel, t('Save'), h),
+    submitRow(panel, t('Save'), h),
   ]
 }
 
@@ -570,7 +597,7 @@ const permissionsView = (
         h,
       )
     : null,
-  submit(panel, t('Save'), h),
+  submitRow(panel, t('Save'), h),
 ]
 
 // Coming in.
@@ -612,7 +639,7 @@ const linksView = (
   const change = changesLinks(model, chatId)
   return [
     panel.links.length === 0 && panel.status === 'Loaded'
-      ? h.p.key('none').class(muted).children(t('No links yet'))
+      ? emptyState({ icon: linkIcon(h), title: t('No links yet') }, h)
       : null,
     many
       ? button(
@@ -706,7 +733,7 @@ const linkView = (
         ),
         h,
       ),
-      submit(panel, t('Make link'), h),
+      submitRow(panel, t('Make link'), h),
     ]
   }
   return [
@@ -744,13 +771,13 @@ const linkView = (
       : text(panel, 'limit', t('How many may come (0: any number)'), h, {
           type: 'number',
         }),
-    submit(panel, panel.link === undefined ? t('Make link') : t('Save'), h),
+    submitRow(panel, panel.link === undefined ? t('Make link') : t('Save'), h),
   ]
 }
 
 const asksView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
   panel.asks.length === 0 && panel.status === 'Loaded'
-    ? h.p.key('none').class(muted).children(t('Nobody asks to join'))
+    ? emptyState({ icon: userPlusIcon(h), title: t('Nobody asks to join') }, h)
     : null,
   h.ul
     .key('list')
@@ -789,7 +816,7 @@ const asksView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
 
 const logView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
   panel.log.length === 0 && panel.status === 'Loaded'
-    ? h.p.key('none').class(muted).children(t('Nothing lately'))
+    ? emptyState({ icon: timerIcon(h), title: t('Nothing lately') }, h)
     : null,
   h.ul
     .key('list')
@@ -852,7 +879,7 @@ const clearView = (
             )
           : t('It cannot be brought back. The chat stays in the list.'),
       ),
-    submit(panel, t('Clear'), h, danger),
+    submitRow(panel, t('Clear'), h, DIALOG.danger),
   ]
 }
 
@@ -860,7 +887,7 @@ const clearView = (
 
 const chatsView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
   panel.chats.length === 0 && panel.status === 'Loaded'
-    ? h.p.key('none').class(muted).children(t('None'))
+    ? emptyState({ icon: usersIcon(h), title: t('None') }, h)
     : null,
   h.ul
     .key('list')
@@ -927,7 +954,7 @@ const foldersView = (
   return [
     accountPick(model, panel, folderAccounts(model), h),
     folders.length === 0
-      ? h.p.key('none').class(muted).children(t('No folders yet'))
+      ? emptyState({ icon: folderIcon(h), title: t('No folders yet') }, h)
       : null,
     h.ul
       .key('list')
@@ -1036,7 +1063,7 @@ const replyView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
   longText(panel, 'text', t('Text##of a quick reply'), h),
   h.div
     .key('buttons')
-    .class('flex flex-wrap justify-end gap-1')
+    .class(DIALOG.actions)
     .children(
       panel.reply === undefined
         ? null
@@ -1101,7 +1128,7 @@ const folderView = (
           ),
     h.div
       .key('buttons')
-      .class('flex flex-wrap justify-end gap-1')
+      .class(DIALOG.actions)
       .children(
         folder === undefined
           ? null
@@ -1161,7 +1188,7 @@ const channelView = (
   accountPick(model, panel, channelAccounts(model), h),
   text(panel, 'title', t('Channel name'), h),
   longText(panel, 'description', t('Description'), h),
-  submit(panel, t('Create'), h),
+  submitRow(panel, t('Create'), h),
 ]
 
 // A forum's topic.
@@ -1253,7 +1280,7 @@ const topicView = (
                 )
               : null,
           ),
-    submit(panel, topicId === undefined ? t('Create') : t('Save'), h),
+    submitRow(panel, topicId === undefined ? t('Create') : t('Save'), h),
   ]
 }
 
@@ -1313,63 +1340,51 @@ export const roomDialog = (model: Model, h: H) => {
   }
   const title = t(viewTitle[panel.view])
   const iconButton =
-    'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover'
-  return h.div
-    .class(
-      'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4',
-    )
-    .children(
-      h.div
-        .class(
-          'tg-room animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col gap-3 overflow-y-auto rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
-        )
-        .attrs({
-          role: 'dialog',
-          'aria-modal': 'true',
-          'aria-label': title,
-          'aria-busy': panel.status === 'Loaded' ? 'false' : 'true',
-        })
-        .children(
-          h.div
-            .key('head')
-            .class('flex items-center gap-2')
-            .children(
-              panel.from.length === 0
-                ? null
-                : h.button
-                    .class(iconButton)
-                    .attrs({ type: 'button', 'aria-label': t('Back') })
-                    .on('click', Message.ClickedRoomBack())
-                    .children(backIcon(h)),
-              h.h2
-                .class('m-0 min-w-0 flex-1 truncate text-[18px] font-semibold')
-                .children(title),
-              h.button
-                .class(iconButton)
-                .attrs({ type: 'button', 'aria-label': t('Close') })
-                .on('click', Message.ClosedRoom())
-                .children(closeIcon(h)),
-            ),
-          panel.note === ''
-            ? null
-            : h.p
-                .key('note')
-                .class('m-0 text-[14px] text-tg-danger')
-                .attr('role', 'alert')
-                .children(panel.note),
-          panel.status === 'Loading'
-            ? h.p
-                .key('loading')
-                .class(muted)
-                .attr('role', 'status')
-                .children(t('Loading…'))
-            : null,
-          h.div
-            .key(panel.view)
-            .class('flex flex-col gap-3')
-            .children(...body(model, panel, h)),
-        ),
-    )
+    '-my-1 -ml-2 flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover pointer-coarse:size-11'
+  return h.div.class(DIALOG.backdrop).children(
+    h.div
+      .class(`tg-room ${DIALOG.form} gap-3`)
+      .attrs({
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-label': title,
+        'aria-busy': panel.status === 'Loaded' ? 'false' : 'true',
+      })
+      .children(
+        h.div
+          .key('head')
+          .class(DIALOG.head)
+          .children(
+            panel.from.length === 0
+              ? null
+              : h.button
+                  .class(iconButton)
+                  .attrs({ type: 'button', 'aria-label': t('Back') })
+                  .on('click', Message.ClickedRoomBack())
+                  .children(backIcon(h)),
+            h.h2.class(DIALOG.title).children(title),
+            closeButton(t('Close'), Message.ClosedRoom(), h),
+          ),
+        panel.note === ''
+          ? null
+          : h.p
+              .key('note')
+              .class('m-0 text-[14px] text-tg-danger')
+              .attr('role', 'alert')
+              .children(panel.note),
+        panel.status === 'Loading'
+          ? h.p
+              .key('loading')
+              .class(muted)
+              .attr('role', 'status')
+              .children(t('Loading…'))
+          : null,
+        h.div
+          .key(panel.view)
+          .class('flex flex-col gap-3')
+          .children(...body(model, panel, h)),
+      ),
+  )
 }
 
 // The ways there.
@@ -1536,6 +1551,9 @@ export const nameBadge = (badge: Badge | undefined, h: H) => {
     .children(mark)
 }
 
+const barButton =
+  'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover disabled:cursor-default disabled:opacity-40 pointer-coarse:size-11'
+
 /** The bar over the list while several chats are chosen. */
 export const chosenBar = (model: Model, h: H) => {
   const chosen = Option.getOrUndefined(model.rooms.chosen)
@@ -1545,17 +1563,17 @@ export const chosenBar = (model: Model, h: H) => {
   const faces = model.faces.filter(face => chosen.includes(face.id))
   const every = (is: (face: Model['faces'][number]) => boolean) =>
     faces.length > 0 && faces.every(is)
-  const all: ReadonlyArray<readonly [ChosenChange, string]> = [
-    ['Read', t('Mark as read')],
+  const all: ReadonlyArray<readonly [ChosenChange, string, Child]> = [
+    ['Read', t('Mark as read'), readIcon(h)],
     every(face => face.muted === true)
-      ? ['Unmute', t('Unmute')]
-      : ['Mute', t('Mute')],
+      ? ['Unmute', t('Unmute'), bellIcon(h)]
+      : ['Mute', t('Mute'), bellOffIcon(h)],
     every(face => face.pinned === true)
-      ? ['Unpin', t('Unpin')]
-      : ['Pin', t('Pin')],
+      ? ['Unpin', t('Unpin'), unpinIcon(h)]
+      : ['Pin', t('Pin'), pinIcon(h)],
     every(face => face.archived === true)
-      ? ['Unarchive', t('Unarchive')]
-      : ['Archive', t('Archive')],
+      ? ['Unarchive', t('Unarchive'), archiveIcon(h)]
+      : ['Archive', t('Archive'), archiveIcon(h)],
   ]
   // What no chat in the list can take is not there, as in a chat's own menu;
   // what only the chosen ones cannot is dimmed until another is chosen.
@@ -1565,30 +1583,30 @@ export const chosenBar = (model: Model, h: H) => {
   return h.div
     .key('chosen')
     .class(
-      'tg-chosen-chats flex flex-wrap items-center gap-1 border-b border-tg-border px-3 py-2',
+      'tg-chosen-chats flex items-center gap-1 border-b border-tg-border px-3 py-2',
     )
     .attrs({ role: 'toolbar', 'aria-label': t('Chosen chats') })
     .children(
       h.button
         .key('close')
-        .class(
-          'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-        )
+        .class(barButton)
         .attrs({ type: 'button', 'aria-label': t('Stop choosing chats') })
         .on('click', Message.ClosedChosenChats())
         .children(closeIcon(h)),
       h.span
         .key('count')
-        .class('mr-auto text-[15px] font-medium')
+        .class('min-w-0 flex-1 truncate text-[15px] font-medium')
         .children(t('{count} chosen', { count: chosen.length })),
-      ...changes.map(([change, label]) =>
-        button(
-          label,
-          Message.ClickedChosenChange({ change }),
-          h,
-          textButton,
-          !chosen.some(id => canInChat(model, id, CHOSEN_NEEDS[change])),
-        ),
+      ...changes.map(([change, label, icon]) =>
+        h.button
+          .key(change)
+          .class(barButton)
+          .attrs({ type: 'button', 'aria-label': label, title: label })
+          .disabled(
+            !chosen.some(id => canInChat(model, id, CHOSEN_NEEDS[change])),
+          )
+          .on('click', Message.ClickedChosenChange({ change }))
+          .children(icon),
       ),
     )
 }
