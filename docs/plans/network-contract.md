@@ -983,6 +983,14 @@ session. Look for such apps with `busctl --user list | grep crmchat`; the
 folder is `XDG_DATA_HOME` in the process's environment. End your own, or use
 another `CRM_CHAT_UI_WORK`.
 
+It came back on 2026-12-27 within one run (load average 50 to 60), most likely
+so: each worker used one folder for all its scenarios, and gave an app 20 s to
+end. One that took longer was left running, and the worker's next scenario got
+no session.
+Now every scenario has a folder of its own, a worker kills what is left of its
+scenario, a run that is stopped kills what it started, and the driver says at
+once that the app ended as it started.
+
 No port is opened, and the page needs no test flag for it. What this tests is
 the page in that browser's engine, size and input. What it does not test is
 the website's own client, storage and downloads: scenarios tagged for the web

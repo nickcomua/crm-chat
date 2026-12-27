@@ -560,11 +560,14 @@ class Driver {
 
   /**
    * The names of the Commands the app is running now. What the page hears
-   * from the network all the time is a Subscription, no Command.
+   * from the network all the time is a Subscription, no Command. What it asks
+   * for again and again (the message requests, the friend requests) is a
+   * Command that first waits, its `wait` in ms: one is always there, and
+   * nothing A did is under way in it.
    */
   async pending() {
     const { rows } = await this.inspect('list_entries', { filter: 'commands', limit: 500 })
-    return rows.filter(row => row.tag === 'CommandStarted' && row.label.endsWith(' running')).map(row => row.label.slice(0, -' running'.length))
+    return rows.filter(row => row.tag === 'CommandStarted' && row.label.endsWith(' running') && !(row.fields?.wait > 0)).map(row => row.label.slice(0, -' running'.length))
   }
 }
 
@@ -1650,9 +1653,37 @@ class DesktopShell extends Driver {
     return reply.value
   }
 
+  /**
+   * Fails once the app has started and ended while `waiting()`:
+   * WebKitWebDriver goes on waiting for such an app, for ever.
+   */
+  async endedAtStart(waiting) {
+    let seen = false
+    while (waiting()) {
+      const running = (await this.appPids()).length > 0
+      // Looked at twice: the session may be on its way.
+      if (seen && !running) {
+        await delay(1_000)
+        if (waiting() && (await this.appPids()).length === 0) {
+          throw new Error(`the app ended as it started: it failed, or another app has its data folder ${this.dirs.data} (desktop/src/bus.rs)`)
+        }
+      }
+      seen ||= running
+      await delay(250)
+    }
+  }
+
   async launch() {
-    const created = await this.call('POST', '/session', {
+    let waiting = true
+    const ended = this.endedAtStart(() => waiting)
+    const asked = this.call('POST', '/session', {
       capabilities: { alwaysMatch: { 'webkitgtk:browserOptions': { binary: this.options.app, args: [] } } },
+    })
+    // Whichever loses the race fails unheard.
+    ended.catch(() => undefined)
+    asked.catch(() => undefined)
+    const created = await Promise.race([asked, ended.then(() => asked)]).finally(() => {
+      waiting = false
     })
     this.session = created.sessionId
     await this.call('POST', '/timeouts', { script: 300_000, pageLoad: 60_000, implicit: 0 })
