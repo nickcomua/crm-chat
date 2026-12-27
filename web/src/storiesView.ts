@@ -90,7 +90,7 @@ const addStory = (h: Html.H<Message>) =>
     .children(
       h.span
         .class(
-          'flex size-[3.6rem] items-center justify-center rounded-tg-avatar border-[2.5px] border-dashed border-tg-border text-tg-primary',
+          'flex size-[3.6rem] items-center justify-center rounded-tg-ring border-[2.5px] border-dashed border-tg-border text-tg-primary',
         )
         .children(plusIcon(h)),
       h.span
@@ -139,9 +139,7 @@ export const storyRow = (model: Model, h: Html.H<Message>) => {
           .children(
             h.span
               .class(
-                `flex size-[3.6rem] items-center justify-center rounded-tg-avatar border-[2.5px] p-[2px] ${
-                  seen ? 'border-tg-border' : 'border-tg-primary'
-                }`,
+                `tg-ring flex size-[3.6rem] items-center justify-center${seen ? ' tg-ring-seen' : ''}`,
               )
               .children(
                 personFace(model, author, 'size-full text-[1.25rem]', h),

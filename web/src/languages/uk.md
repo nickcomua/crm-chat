@@ -2757,6 +2757,23 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | --- | --- |
 | Ghost mode could not be saved. It works now, but may be off when the app starts again. | Не вдалося зберегти режим привида. Зараз він діє, але після перезапуску програми може бути вимкнений. |
 
+## looks
+
+| English | Ukrainian |
+| --- | --- |
+| Usual *(style)* | Звичайний |
+| Rounded cards over a background | Заокруглені картки на тлі |
+| Gallery | Галерея |
+| Soft bubbles in a gradient, rings and room | М’які бульбашки з переливом, кільця й простір |
+| Reference | Довідник |
+| Thin lines and tight type, like documentation | Тонкі лінії та щільний текст, як у документації |
+| Terminal | Термінал |
+| Chats as a log, in letters of one width | Чати як журнал, літерами однакової ширини |
+| Broadsheet | Газета |
+| Serif letters on paper, rules instead of boxes | Літери із зарубками на папері, лінійки замість рамок |
+| Blocks | Блоки |
+| Heavy lines, hard shadows, loud colours | Грубі лінії, різкі тіні, яскраві кольори |
+
 ## mediaFacts
 
 | English | Ukrainian |
@@ -2774,6 +2791,16 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | English | Ukrainian |
 | --- | --- |
 | No app on this device opens this file. | На цьому пристрої жоден застосунок не відкриває цей файл. |
+
+## stylePicker
+
+| English | Ukrainian |
+| --- | --- |
+| Mira | Міра |
+| Tea at seven? | Чай о сьомій? |
+| Yes! | Так! |
+| With cake. | З тортом. |
+| Style | Стиль |
 
 ## Said by the core: Every network
 
