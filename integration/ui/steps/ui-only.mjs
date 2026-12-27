@@ -1167,6 +1167,17 @@ export const uiOnly = [
       return last?.shows ? true : { seen: last }
     }, 'the GIF shows')],
   [/^A taps Send$/u, async w => w.page.getByRole('button', { name: /^Send/ }).first().click()],
+  [/^A taps Send while the page is busy for half a second$/u, async w => {
+    // The press waits for the page, which hears of it late, and of its end at once.
+    await w.page.evaluate(() => {
+      const busy = () => {
+        const until = performance.now() + 500
+        while (performance.now() < until);
+      }
+      addEventListener('pointerdown', busy, { capture: true, once: true })
+    })
+    await w.page.getByRole('button', { name: /^Send/ }).first().click()
+  }],
 
   // Emoji.
   [/^A picks "([^"]*)" from the panel's Flags section$/u, async (w, a) => {
