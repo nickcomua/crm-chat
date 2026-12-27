@@ -200,6 +200,18 @@ Feature: Moving around
     When A chooses Go to first message
     Then the first message shows at once, without a popup
 
+  @needs:firstMessage @needs:ghost
+  Scenario: A chat read in ghost mode and left at its first message counts only what came since
+    Given the chat with B has at least 3 pages of history
+    And A turns ghost mode on
+    And B sends "seen at the end"
+    When A reads the chat with B
+    And A pages the chat with B back to its first message
+    Then A has the same first message of the chat with B as B
+    And the chat with B shows 0 unread
+    When B sends "sent meanwhile"
+    Then the chat with B shows 1 unread
+
   @needs:groupMembers
   Scenario: A group's profile lists who is in it, and a member opens their chat
     Given A and B are in the group "Test group"
