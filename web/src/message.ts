@@ -232,7 +232,12 @@ export const Message = UiSchema.TaggedEnum({
   ClickedFolder: { folder: Schema.String },
   UpdatedAnswer: { value: Secret },
   UpdatedQuery: { value: Schema.String },
-  UpdatedDraft: { value: Schema.String, caret: Schema.optional(Caret) },
+  // The composer's text, with its number among those the field reported.
+  UpdatedDraft: {
+    value: Schema.String,
+    nonce: Schema.optional(Schema.Number),
+    caret: Schema.optional(Caret),
+  },
   // Enter in the composer, with its text as it is then.
   SubmittedDraft: { value: Schema.String },
   ClickedPhoneLogin: {},

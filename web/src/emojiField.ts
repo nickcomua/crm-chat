@@ -185,6 +185,8 @@ export type FieldEvent =
   | {
       readonly kind: 'input'
       readonly text: string
+      // Its number among this field's texts, which comes back as `heard`.
+      readonly nonce?: number
       // Where the caret is, unless at the text's end.
       readonly caret?: Chosen
     }
@@ -205,6 +207,55 @@ const SUGGESTION_KEYS: Readonly<
   Escape: 'close',
 }
 
+/** The page's side of the field: its text, and what it knows of the field's. */
+type PageText = {
+  readonly text: string
+  readonly taken?: number | undefined
+  readonly heard?: number | undefined
+}
+
+/**
+ * Keeps the field's text and the page's one. The page draws after it was
+ * told, and late when it is busy: until it has heard the last text the field
+ * reported, its own is an older one, and showing that would take away what
+ * was typed since.
+ */
+export const sharedText = (node: HTMLElement, first: PageText) => {
+  // How many texts were reported; a field put back goes on from the last's.
+  let sent = first.heard ?? 0
+  // How many sends the page has taken the field's text for.
+  let { taken } = first
+  // The text both had last.
+  let known = first.text
+  render(node, first.text)
+  return {
+    /** The field's text goes to the page, with this number. */
+    report: (text: string): number => {
+      known = text
+      sent += 1
+      return sent
+    },
+    /** Shows the page's text, if the page changed it. */
+    show: (page: PageText): void => {
+      // A send took the text: what the page has now shows, whatever was
+      // reported before it.
+      const took = page.taken !== taken
+      if (!took && ((page.heard ?? 0) < sent || page.text === known)) {
+        return
+      }
+      ;({ taken } = page)
+      known = page.text
+      if (page.text === fieldText(node)) {
+        return
+      }
+      render(node, page.text)
+      if (node.ownerDocument.activeElement === node) {
+        placeCaret(node, page.text.length)
+      }
+    },
+  }
+}
+
 /**
  * Keeps an editable element as the composer's field: reports its text as
  * it is written, turning emoji into Apple's images as they are typed, and
@@ -220,6 +271,9 @@ export const EmojiField = Mount.makeStream(
       text: Schema.String,
       // How many sends took the field's text (left out before the first).
       taken: Schema.optional(Schema.Number),
+      // The number of the last text the page heard from the field (left out
+      // before the first).
+      heard: Schema.optional(Schema.Number),
       // How many times the page asked for the field's focus: choosing a
       // message to answer or edit (left out before the first).
       focus: Schema.optional(Schema.Number),
@@ -240,11 +294,7 @@ export const EmojiField = Mount.makeStream(
   (node: HTMLElement, first, changes) =>
     Stream.callback<FieldEvent>(
       Effect.fnUntraced(function* (queue) {
-        // Texts reported and not yet back as `text`: those are this
-        // field's own, not the page's changes.
-        const reported: Array<string> = []
-        // How many sends the page has taken the field's text for.
-        let taken = first.taken
+        const shared = sharedText(node, first)
         // Only a request made while the field is here: one from before (the
         // field was away while a voice message recorded) is not taken up.
         let focus = first.focus
@@ -252,14 +302,14 @@ export const EmojiField = Mount.makeStream(
         let chosen = first.choose?.nonce
         // The caret last reported; without a report it is at the end.
         let caret: Chosen | undefined
-        render(node, first.text)
         const report = () => {
           const text = tidyField(node)
-          reported.push(text)
+          const nonce = shared.report(text)
           caret = awayFromEnd(text)
           Queue.offerUnsafe(queue, {
             kind: 'input',
             text,
+            nonce,
             ...(caret === undefined ? {} : { caret }),
           })
         }
@@ -338,35 +388,12 @@ export const EmojiField = Mount.makeStream(
               )
             }),
         )
-        // Shows the page's text, unless it is this field's own coming back.
-        const show = (args: typeof first) => {
-          const { text } = args
-          // A send took the text: what the page has now shows, whatever
-          // was reported before it.
-          if (args.taken !== taken) {
-            taken = args.taken
-            reported.length = 0
-          }
-          const own = reported.indexOf(text)
-          if (own >= 0) {
-            reported.splice(0, own + 1)
-            return
-          }
-          if (text === fieldText(node)) {
-            return
-          }
-          reported.length = 0
-          render(node, text)
-          if (node.ownerDocument.activeElement === node) {
-            placeCaret(node, text.length)
-          }
-        }
         yield* Stream.runForEach(changes, args =>
           Effect.sync(() => {
             const asked = args.focus !== focus
             focus = args.focus
             suggesting = args.suggesting === true
-            show(args)
+            shared.show(args)
             if (args.choose !== undefined && args.choose.nonce !== chosen) {
               chosen = args.choose.nonce
               focusComposer(node)
