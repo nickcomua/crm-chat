@@ -89,6 +89,14 @@ How each network's own client presents itself (headers, identity, token rotation
   plays in the bubble (video, photos as an album) and in the Player (music),
   shows in the chat profile's media and music tabs, and forwards as a real
   file.
+- **One press plays.** Play on a link downloads its media and then plays it:
+  a video in the viewer, music in the Player. A kept file has a negative id
+  the network does not know; `file_piece` reads those from the disk
+  (`kept_piece` in `crates/telegram/src/chat_view.rs`).
+- **Tested with made-up sites.** In the mock build the real downloader and
+  muxer run against files a local server gives
+  (`integration/ui/links.mjs`, `$CRM_CHAT_MOCK_ROOT/links.json`):
+  `scenarios/ui-only/link-media.feature`.
 - **The web shell** has no downloader (the sites refuse the page): it shows
   Telegram's link preview, and a tap opens the link.
 - **Spotify is parked**: [KAM-140](https://linear.app/kaminazuma/issue/KAM-140/play-spotify-links-download-the-tracks-audio).
