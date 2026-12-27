@@ -61,6 +61,24 @@ untidy, or bad and seen now and then. C: rare.
 | 22 | Unread line in a chat | Wider than the column of messages. | As wide as the column. |
 | 23 | Attach → Location, no connection | The map's place stays grey, the reason is below it. | The reason in the map's place, with "Try again". |
 
+### What became of it
+
+Mended as the list says: 1–9, 11, 14, 16, 17, 18, 19, 22, 23. The rest,
+and where a mend is less than the list asked for:
+
+| # | Now |
+|---|---|
+| 9 | One box in three widths. Close is at the right in dialogs with a head; a short question has only its buttons (Cancel and the action) and Escape. |
+| 10 | Rows with icons, in groups. **No values yet**: how many ask to join is only known once that page has asked the network. |
+| 12 | One empty state with a sign and what would be here. **No button in it**: the way to get something there is where it was, in the head or below the list. |
+| 13 | Beside the chat from 1024 px. From 768 to 1023 px it lies over the right part of the chat, 360 px wide, and no longer over the whole window. |
+| 15 | Icon buttons with names, in one line. |
+| 20 | Not a fault of the app now: the three panels have one size in the pictures. |
+| 21 | One main button, the other ways as plain ones, not as rows with icons; the list of networks says only "Experimental", the network's own page the whole sentence. |
+
+Left as it is: the title "Name and username" also on networks without
+usernames, as the scenarios find the page by it.
+
 ## Settings: the new structure
 
 Telegram's apps have, from top to bottom: search, the person, then rows with an

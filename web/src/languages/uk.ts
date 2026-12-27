@@ -770,6 +770,7 @@ export const words: Words = {
     'Доступно в програмах для комп’ютера й Android',
   'The {network} login arrives with its client.':
     'Вхід у {network} з’явиться разом із його клієнтом.',
+  Experimental: 'Експериментально',
   'Experimental: not yet tested with a real account':
     'Експериментально: ще не перевірено зі справжнім обліковим записом',
   'Other networks': 'Інші мережі',

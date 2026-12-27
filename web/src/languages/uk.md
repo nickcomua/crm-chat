@@ -1091,6 +1091,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Available in the desktop and Android apps | Доступно в програмах для комп’ютера й Android |
 | The {network} login arrives with its client. | Вхід у {network} з’явиться разом із його клієнтом. |
 | Experimental: not yet tested with a real account | Експериментально: ще не перевірено зі справжнім обліковим записом |
+| Experimental | Експериментально |
 | Other networks | Інші мережі |
 | Choose the network of the account. | Виберіть мережу облікового запису. |
 

@@ -717,7 +717,7 @@ describe('Add account', () => {
         }),
       )
         .expect(HtmlLocator.role('button', { name: 'Google Messages' }))
-        .toHaveText(/Experimental: not yet tested with a real account/)
+        .toHaveText(/Experimental$/)
         .expect(HtmlLocator.role('button', { name: 'Signal' }))
         .toBeAbsent()
         .expect(HtmlLocator.role('button', { name: 'Google Chat' }))
