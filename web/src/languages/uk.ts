@@ -2249,6 +2249,8 @@ export const words: Words = {
 
   // stories
   'Reply sent': 'Відповідь надіслано',
+  'The reaction was not sent': 'Реакцію не надіслано',
+  'The reaction was not sent: {error}': 'Реакцію не надіслано: {error}',
 
   // storiesView
   'Your stories': 'Ваші історії',

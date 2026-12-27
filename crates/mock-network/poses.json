@@ -502,6 +502,7 @@
       "stories",
       "suggestMentions",
       "typing",
+      "undoStoryReaction",
       "viewOnce",
       "voice",
       "writeRules"

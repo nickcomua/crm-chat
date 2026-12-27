@@ -31,6 +31,8 @@ pub struct Seen {
     pub posts: Option<Vec<Post>>,
     /// How many B's account was told had seen its story before A watched.
     pub told: usize,
+    /// The emoji A gave B's story.
+    pub reaction: Option<String>,
     /// The photo A added (`own_photos.rs`).
     pub new_photo: Option<super::own_photos::NewPhoto>,
     /// What the network answered when A had it read a voice message.
@@ -195,6 +197,102 @@ pub async fn replies(w: &mut World, a: Args) -> Result<()> {
     w.sent_in.insert(crate::text::plain(&text), ChatRef::Direct);
     w.sent_in.insert(text, ChatRef::Direct);
     Ok(())
+}
+
+/// An emoji as every side spells it: "❤️" and "❤" are one.
+fn plain(emoji: &str) -> String {
+    emoji.chars().filter(|c| *c != '\u{fe0f}').collect()
+}
+
+/// B's story that A reacts to: the one this run put up, else the newest A
+/// may react to; and the emoji A has on it.
+async fn b_story(w: &World, user: &str) -> Result<(Story, Option<String>)> {
+    let mine = w.run.up.lock().await.story.clone();
+    let story = b_stories(w, user)
+        .await?
+        .into_iter()
+        .filter(|story| mine.as_ref().is_none_or(|mine| story.message.id == *mine))
+        .rfind(|story| story.can_react)
+        .ok_or_else(|| anyhow!("B has no story A may react to"))?;
+    let given = story.message.reactions.iter().find(|r| r.chosen);
+    let given = given.map(|given| plain(&given.emoji));
+    Ok((story, given))
+}
+
+async fn give(w: &World, user: &str, story: &Story, emoji: &str) -> Result<()> {
+    let stories =
+        w.a.story_feed()
+            .ok_or_else(|| anyhow!("the network has no stories"))?;
+    Ok(stories
+        .react_to_story(&w.aid, user, &story.message.id, emoji)
+        .await?)
+}
+
+pub async fn reacts(w: &mut World, a: Args) -> Result<()> {
+    let user = b_user(w).await?;
+    let (story, given) = b_story(w, &user).await?;
+    // Telegram's story is up for a day, and has what an earlier scenario or
+    // run gave it.
+    if given.is_some() && w.a.story_feed().is_some_and(|feed| feed.undoes_reactions()) {
+        give(w, &user, &story, "").await?;
+        b_has_reaction(w, a.bound(), None).await?;
+    }
+    // The page's own heart, with U+FE0F, where the network takes a heart.
+    let heart = story.reactions.is_empty() || story.reactions.iter().any(|r| plain(r) == "❤");
+    let emoji = if heart { "❤️" } else { &story.reactions[0] };
+    w.seen.reaction = Some(plain(emoji));
+    give(w, &user, &story, emoji).await
+}
+
+pub async fn takes_back(w: &mut World, _: Args) -> Result<()> {
+    let user = b_user(w).await?;
+    let (story, given) = b_story(w, &user).await?;
+    ensure!(given.is_some(), "A has no reaction on B's story");
+    give(w, &user, &story, "").await
+}
+
+pub async fn shows_reaction(w: &mut World, a: Args, shown: bool) -> Result<()> {
+    let user = b_user(w).await?;
+    let wanted = w.seen.reaction.clone().filter(|_| shown);
+    eventually!(a.bound(), {
+        let (_, given) = b_story(w, &user).await?;
+        ensure!(given == wanted, "A sees {given:?} there, not {wanted:?}");
+        Ok(())
+    })
+}
+
+pub async fn b_sees_reaction(w: &mut World, a: Args, seen: bool) -> Result<()> {
+    let wanted = w.seen.reaction.clone().filter(|_| seen);
+    b_has_reaction(w, a.bound().max(TOLD), wanted).await
+}
+
+/// B's account has `wanted` of A's on its story.
+async fn b_has_reaction(w: &World, within: Duration, wanted: Option<String>) -> Result<()> {
+    let story = w.run.up.lock().await.story.clone();
+    if let (Some(hands), Some(story)) = (&w.run.hands, story) {
+        return eventually!(within, {
+            let found = hands.reaction(&w.b_other.id, &story).await?;
+            let found = found.as_deref().map(plain);
+            ensure!(found == wanted, "B has {found:?} of A's, not {wanted:?}");
+            Ok(())
+        });
+    }
+    // No hooks: the network brings it to the chat as a message (Instagram).
+    let wanted = wanted.ok_or_else(|| anyhow!("no hooks say what is on B's story"))?;
+    let started = w.started;
+    eventually!(within, {
+        let messages = w.b_messages(&ChatRef::Direct).await?;
+        let new: Vec<_> = messages
+            .iter()
+            .filter(|m| !m.outgoing && m.date >= started)
+            .map(|m| m.text.clone())
+            .collect();
+        ensure!(
+            new.iter().any(|text| plain(text).contains(&wanted)),
+            "B has {new:?} from A, no {wanted}"
+        );
+        Ok(())
+    })
 }
 
 /// B has a profile photo: one it has, else a made-up one it gets for the

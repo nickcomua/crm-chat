@@ -35,6 +35,54 @@ const closeStories = async w => {
   await eventually(DEFAULT, async () => (await storyViewer(w).count()) === 0, 'the stories close')
 }
 
+const reactionsIn = w => storyViewer(w).getByRole('button', { name: /^React / })
+const lit = w => storyViewer(w).locator('button[aria-pressed="true"]')
+
+/** The story shown stays while it is read. */
+const hold = async w => {
+  const pause = storyViewer(w).getByRole('button', { name: 'Pause', exact: true })
+  if ((await pause.count()) > 0) await pause.click()
+}
+
+/** Opens B's first story, held. The one watched before may not be first. */
+const openFirst = async w => {
+  await openStories(w)
+  await hold(w)
+  const first = (await views(w))[0].id
+  await eventually(
+    DEFAULT,
+    async () => {
+      const shown = await storyViewer(w).getAttribute('data-story')
+      if (shown === first) return true
+      await storyViewer(w).getByRole('button', { name: 'Previous story', exact: true }).click()
+      return { seen: shown }
+    },
+    "B's first story shows",
+  )
+  await hold(w)
+}
+
+/** Looks at B's first story, opened anew, and closes it. */
+const showsReaction = async (w, a, given) => {
+  await openFirst(w)
+  await eventually(
+    a.bound(),
+    async () => {
+      const names = await lit(w).evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')))
+      const said = names.map(name => name.replace(/^React /, ''))
+      const right = given === undefined ? said.length === 0 : said.length === 1 && plain(said[0]) === plain(given)
+      return right || { seen: said }
+    },
+    given === undefined ? 'no reaction is lit' : `${given} is lit`,
+  )
+  await closeStories(w)
+}
+
+const plain = emoji => emoji.replaceAll('\u{fe0f}', '')
+
+/** A's emoji on B's first story, as the mock has it. */
+const onFirst = async w => (await views(w))[0].reactions.a
+
 /** B's stories, as the mock has them: who was told they saw each. */
 const views = w => w.peer('b', 'story_views')
 
@@ -95,6 +143,55 @@ export const stories = [
       )
       await closeStories(w)
     },
+  ],
+  [
+    "A reacts to B's story",
+    async w => {
+      await openFirst(w)
+      const names = await reactionsIn(w).evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')))
+      const heart = names.find(name => plain(name) === 'React ❤') ?? names[0]
+      if (heart === undefined) throw new Error('the story offers no reaction')
+      w.storyReaction = heart.replace(/^React /, '')
+      await storyViewer(w).getByRole('button', { name: heart, exact: true }).click()
+      // A refusal is said in the viewer, and the button goes dark again.
+      await eventually(
+        DEFAULT,
+        async () => {
+          const there = await onFirst(w)
+          const said = await storyViewer(w).getByRole('status').allTextContents()
+          return (there !== undefined && (await lit(w).count()) === 1) || { seen: `${there}, said: ${said.join(' ')}` }
+        },
+        'the reaction is sent and lit',
+      )
+      await closeStories(w)
+    },
+  ],
+  [
+    "A takes the reaction to B's story back",
+    async w => {
+      await openFirst(w)
+      await lit(w).first().click()
+      await eventually(DEFAULT, async () => (await lit(w).count()) === 0, 'no reaction is lit')
+      await closeStories(w)
+    },
+  ],
+  ["B's story shows A's reaction", async (w, a) => showsReaction(w, a, w.storyReaction)],
+  ["B's story shows no reaction of A's", async (w, a) => showsReaction(w, a, undefined)],
+  [
+    "B sees A's reaction to B's story",
+    async (w, a) =>
+      eventually(
+        a.bound(),
+        async () => {
+          const there = await onFirst(w)
+          return (there !== undefined && plain(there) === plain(w.storyReaction)) || { seen: there }
+        },
+        "B's story has A's reaction",
+      ),
+  ],
+  [
+    "B does not see A's reaction to B's story",
+    async (w, a) => eventually(a.bound(), async () => (await onFirst(w)) === undefined, "B's story has no reaction of A's"),
   ],
   [
     'A opens the profile photos of {chat}',

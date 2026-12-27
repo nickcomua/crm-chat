@@ -838,6 +838,10 @@ impl Stories for Accounts {
         Accounts::answer_story(self, id, user, story, None, Some(emoji)).await?;
         Ok(())
     }
+
+    fn undoes_reactions(&self) -> bool {
+        false
+    }
 }
 
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]

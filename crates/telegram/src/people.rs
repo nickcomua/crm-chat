@@ -34,11 +34,12 @@ use std::time::Duration;
 
 use crm_chat_core::{
     ChatPreview, Contact, ContactMatch, GroupMember, MemberPage, MemberRole, Message, Person,
-    PersonAction, PhotoPage, Post, PostPage, Relation, Story, StoryAuthor,
+    PersonAction, PhotoPage, Post, PostPage, Reaction, Relation, Story, StoryAuthor,
 };
 use tdlib_rs::enums::{self, ChatType, MessageContent};
 use tdlib_rs::{functions, types};
 
+use crate::actions::{offered, reaction_emoji};
 use crate::media;
 use crate::places::{digits, international, user_id, user_ref};
 use crate::rights::row;
@@ -305,13 +306,35 @@ fn story_message(story: &types::Story, me: i64) -> Option<Message> {
         outgoing: story.poster_chat_id == me,
         date: story.date,
         media: Some(media),
+        reactions: story
+            .chosen_reaction_type
+            .iter()
+            .filter_map(given)
+            .collect(),
         ..Message::default()
     })
 }
 
-/// A story as the page shows it. Telegram does not say when an active
+/// This account's own reaction to a story.
+fn given(reaction: &enums::ReactionType) -> Option<Reaction> {
+    let (emoji, custom) = match reaction {
+        enums::ReactionType::Emoji(emoji) => (emoji.emoji.clone(), None),
+        enums::ReactionType::CustomEmoji(custom) => {
+            (String::new(), Some(custom.custom_emoji_id.to_string()))
+        }
+        enums::ReactionType::Paid => return None,
+    };
+    Some(Reaction {
+        emoji,
+        count: 1,
+        chosen: true,
+        custom,
+    })
+}
+
+/// A story as the page shows it, with the reactions it takes. Telegram does not say when an active
 /// story goes (its poster chose 6 to 48 hours), so `until` stays 0.
-fn story_of(story: &types::Story, me: i64, username: &str) -> Option<Story> {
+fn story_of(story: &types::Story, me: i64, username: &str, takes: &[String]) -> Option<Story> {
     let message = story_message(story, me)?;
     let own = story.poster_chat_id == me;
     Some(Story {
@@ -319,7 +342,7 @@ fn story_of(story: &types::Story, me: i64, username: &str) -> Option<Story> {
         until: 0,
         can_reply: story.can_be_replied && !own,
         can_react: !own,
-        reactions: Vec::new(),
+        reactions: if own { Vec::new() } else { takes.to_vec() },
         can_delete: false,
         link: if username.is_empty() {
             String::new()
@@ -928,12 +951,13 @@ impl Client {
             Ok(enums::Chat::Chat(chat)) => self.chat_username(client_id, &chat).await,
             Err(_) => String::new(),
         };
+        let takes = story_reactions(client_id).await;
         let mut stories = Vec::new();
         for story_id in ids {
             // getStory alone: never openStory, which counts a view.
             match functions::get_story(chat_id, story_id, false, client_id).await {
                 Ok(enums::Story::Story(story)) => {
-                    stories.extend(story_of(&story, me, &username));
+                    stories.extend(story_of(&story, me, &username, &takes));
                 }
                 // Gone since the list came.
                 Err(error) if error.code == 404 => {}
@@ -987,12 +1011,7 @@ impl Client {
             .parse::<i32>()
             .map_err(|_| "story id is not a Telegram id".to_owned())?;
         let chat_id = self.poster_chat(client_id, who(user)?).await?;
-        let reaction = (!emoji.is_empty()).then(|| {
-            enums::ReactionType::Emoji(types::ReactionTypeEmoji {
-                emoji: emoji.to_owned(),
-            })
-        });
-        functions::set_story_reaction(chat_id, story_id, reaction, true, client_id)
+        functions::set_story_reaction(chat_id, story_id, giving(emoji), true, client_id)
             .await
             .map_err(public_error)
     }
@@ -1026,7 +1045,7 @@ impl Client {
             posts: found
                 .stories
                 .iter()
-                .filter_map(|story| story_of(story, me, &username))
+                .filter_map(|story| story_of(story, me, &username, &[]))
                 .map(|story| Post {
                     messages: vec![story.message],
                     link: story.link,
@@ -1035,6 +1054,34 @@ impl Client {
             next,
         })
     }
+}
+
+/// The reactions Telegram offers for a story; a few it always has when it
+/// does not say.
+async fn story_reactions(client_id: i32) -> Vec<String> {
+    let found = functions::get_story_available_reactions(STORY_REACTION_ROW, client_id).await;
+    let found = found.map_or_else(
+        |_| Vec::new(),
+        |enums::AvailableReactions::AvailableReactions(found)| offered(&found),
+    );
+    if found.is_empty() {
+        ["❤", "🔥", "👍", "🤣"].map(str::to_owned).to_vec()
+    } else {
+        found
+    }
+}
+
+/// How many reactions Telegram is asked for in a row (5 to 25).
+const STORY_REACTION_ROW: i32 = 8;
+
+/// What a story is given for an emoji of the page's; none takes the
+/// reaction back.
+fn giving(emoji: &str) -> Option<enums::ReactionType> {
+    (!emoji.is_empty()).then(|| {
+        enums::ReactionType::Emoji(types::ReactionTypeEmoji {
+            emoji: reaction_emoji(emoji),
+        })
+    })
 }
 
 /// The photo a chat that has one shows now: what its full info told, or
@@ -1148,6 +1195,43 @@ impl Client {
         .await
         .map_err(public_error)?;
         Ok(found.total_count)
+    }
+
+    /// The emoji `user` gave one of the account's own stories.
+    pub async fn test_story_reaction(
+        &self,
+        id: &str,
+        story: i32,
+        user: i64,
+    ) -> Result<Option<String>, String> {
+        let client_id = self.ready_client(id)?;
+        let enums::StoryInteractions::StoryInteractions(found) = functions::get_story_interactions(
+            story,
+            String::new(),
+            false,
+            false,
+            false,
+            String::new(),
+            50,
+            client_id,
+        )
+        .await
+        .map_err(public_error)?;
+        Ok(found.interactions.into_iter().find_map(|one| {
+            let from = matches!(
+                &one.actor_id,
+                enums::MessageSender::User(who) if who.user_id == user
+            );
+            match one.r#type {
+                enums::StoryInteractionType::View(view) if from => {
+                    match view.chosen_reaction_type {
+                        Some(enums::ReactionType::Emoji(emoji)) => Some(emoji.emoji),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        }))
     }
 
     /// Takes one of the account's own stories down.
@@ -1349,7 +1433,7 @@ mod tests {
                 ..types::Photo::default()
             },
         });
-        let shown = story_of(&story(photo), 1, "ann_test").unwrap();
+        let shown = story_of(&story(photo), 1, "ann_test", &[]).unwrap();
         let media = shown.message.media.as_ref().unwrap();
         assert_eq!((media.file_id, media.thumb_file_id), (2, Some(1)));
         assert_eq!(shown.message.id, "5");
@@ -1357,6 +1441,57 @@ mod tests {
         assert!(shown.can_reply && shown.can_react && !shown.message.outgoing);
         assert_eq!(shown.link, "https://t.me/ann_test/s/5");
         assert_eq!(shown.until, 0);
+    }
+
+    #[test]
+    fn a_story_shows_the_reaction_this_account_gave_it() {
+        let photo = || {
+            enums::StoryContent::Photo(types::StoryContentPhoto {
+                photo: types::Photo {
+                    sizes: vec![size(1, 90)],
+                    ..types::Photo::default()
+                },
+            })
+        };
+        let shown = |reaction| {
+            let given = types::Story {
+                chosen_reaction_type: reaction,
+                ..story(photo())
+            };
+            story_of(&given, 1, "", &["❤".to_owned(), "🔥".to_owned()]).unwrap()
+        };
+        assert!(shown(None).message.reactions.is_empty());
+        // As the page sends it, and as Telegram answers it.
+        let heart = shown(giving("❤️"));
+        assert_eq!(heart.reactions, ["❤", "🔥"]);
+        assert_eq!(
+            heart.message.reactions,
+            [Reaction {
+                emoji: "❤".into(),
+                count: 1,
+                chosen: true,
+                custom: None,
+            }]
+        );
+        let custom = enums::ReactionType::CustomEmoji(types::ReactionTypeCustomEmoji {
+            custom_emoji_id: 77,
+        });
+        let own = &shown(Some(custom)).message.reactions[0];
+        assert_eq!(
+            (own.emoji.as_str(), own.custom.as_deref()),
+            ("", Some("77"))
+        );
+    }
+
+    #[test]
+    fn a_story_is_given_an_emoji_as_telegram_spells_it() {
+        let emoji = |given: &str| match giving(given) {
+            Some(enums::ReactionType::Emoji(emoji)) => Some(emoji.emoji),
+            _ => None,
+        };
+        assert_eq!(emoji("❤️").as_deref(), Some("❤"));
+        assert_eq!(emoji("🔥").as_deref(), Some("🔥"));
+        assert_eq!(emoji(""), None);
     }
 
     #[test]
@@ -1376,13 +1511,13 @@ mod tests {
             },
             alternative_video: None,
         });
-        let shown = story_of(&story(video), 1, "").unwrap();
+        let shown = story_of(&story(video), 1, "", &[]).unwrap();
         let media = shown.message.media.unwrap();
         assert_eq!(media.kind, crm_chat_core::MediaKind::Video);
         assert_eq!((media.file_id, media.duration), (3, 5));
         assert!(shown.link.is_empty());
         let live = enums::StoryContent::Live(types::StoryContentLive::default());
-        assert!(story_of(&story(live), 1, "").is_none());
+        assert!(story_of(&story(live), 1, "", &[]).is_none());
     }
 
     #[test]
@@ -1393,7 +1528,7 @@ mod tests {
                 ..types::Photo::default()
             },
         });
-        let own = story_of(&story(photo), 7, "").unwrap();
+        let own = story_of(&story(photo), 7, "", &[]).unwrap();
         assert!(own.message.outgoing && !own.can_reply && !own.can_react);
     }
 

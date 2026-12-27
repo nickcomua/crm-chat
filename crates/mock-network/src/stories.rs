@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use async_trait::async_trait;
 use crm_chat_core::{
     AudienceChoice, ChatKind, Media, MediaKind, Message, Network as Net, NewStory, Person,
-    PersonAt, PhotoPage, Post, PostPage, ReadBy, Relation, Sender, Story, StoryAudience,
+    PersonAt, PhotoPage, Post, PostPage, Reaction, ReadBy, Relation, Sender, Story, StoryAudience,
     StoryAuthor,
 };
 use crm_chat_network::{Error, Result};
@@ -335,16 +335,26 @@ impl State {
     fn story_of(&self, s: &StoryData, user: &str) -> Story {
         let mut message = social_message(&s.id, &s.author, s.date, &s.text, s.media.clone(), None);
         message.outgoing = s.author == user;
+        message.reactions = s
+            .reactions
+            .get(user)
+            .map(|emoji| Reaction {
+                emoji: emoji.clone(),
+                count: 1,
+                chosen: true,
+                custom: None,
+            })
+            .into_iter()
+            .collect();
         Story {
             message,
             until: s.until,
             can_reply: s.author != user,
             can_react: s.author != user,
-            // WhatsApp has one emoji for a status.
-            reactions: match self.pose {
-                Net::WhatsApp => vec!["💚".into()],
-                _ => Vec::new(),
-            },
+            reactions: story_reactions(self.pose)
+                .iter()
+                .map(|&emoji| emoji.to_owned())
+                .collect(),
             can_delete: s.author == user,
             link: format!("https://mock.example/{}/s/{}", s.author, s.id),
         }
@@ -382,6 +392,18 @@ impl State {
             messages,
             link: format!("https://mock.example/{}/p/{}", p.author, p.id),
         }
+    }
+}
+
+/// The only emoji a network takes on a story, spelled as it spells them;
+/// none where it takes any.
+fn story_reactions(pose: Net) -> &'static [&'static str] {
+    match pose {
+        // WhatsApp has one emoji for a status.
+        Net::WhatsApp => &["💚"],
+        // Telegram's reactions carry no U+FE0F, and it refuses the others.
+        Net::Telegram => &["👍", "❤", "🔥", "🥰", "👏", "😁", "🤔", "🤣", "😢", "🎉"],
+        _ => &[],
     }
 }
 
@@ -548,6 +570,13 @@ impl Stories for MockNetwork {
         let user = known(user)?;
         self.write(|state| {
             Self::signed_in(state, id)?;
+            if emoji.is_empty() && !Stories::undoes_reactions(self) {
+                return Err(bad("A story reaction cannot be taken back here"));
+            }
+            let taken = story_reactions(state.pose);
+            if !emoji.is_empty() && !taken.is_empty() && !taken.contains(&emoji) {
+                return Err(bad("REACTION_INVALID"));
+            }
             let now = state.now();
             let found = state
                 .world
@@ -563,6 +592,10 @@ impl Stories for MockNetwork {
             }
             Ok(())
         })
+    }
+
+    fn undoes_reactions(&self) -> bool {
+        self.has(crm_chat_network::vocabulary::UNDO_STORY_REACTION)
     }
 }
 
@@ -659,6 +692,7 @@ impl OwnStories for MockNetwork {
                     .viewers
                     .iter()
                     .map(|user| PersonAt {
+                        reaction: found.reactions.get(user).cloned().unwrap_or_default(),
                         who: Sender {
                             id: user.clone(),
                             name: name_of(user).into(),
@@ -721,7 +755,7 @@ impl Default for Making {
 /// | `add_post` | `{kind?: "photo"\|"album"\|"video"\|"text", text?, count?}` | `{id}` |
 /// | `add_photo` | | `{id}`: a new profile photo |
 /// | `stories_of` | `{user}` | `[{id, text, kind}]`: the stories of `user` up for this peer |
-/// | `see_story` | `{id}` | the author is told this peer saw it |
+/// | `see_story` | `{id, reaction?}` | the author is told this peer saw it, and gave it the emoji |
 /// | `story_views` | | `[{id, text, viewers, reactions}]`: the peer's stories, who was told they saw each, and the emoji on each |
 pub(crate) fn peer_op(peer: &MockPeer, op: &str, body: &Value) -> Option<Result<Value>> {
     let user = peer.user();
@@ -789,6 +823,9 @@ pub(crate) fn peer_op(peer: &MockPeer, op: &str, body: &Value) -> Option<Result<
                 .find(|s| s.id == id && (s.only.is_empty() || s.only.contains(user)))
                 .ok_or_else(|| bad(format!("{} sees no story {id:?}", name_of(user))))?;
             story.viewers.insert(user.to_owned());
+            if let Some(emoji) = body["reaction"].as_str() {
+                story.reactions.insert(user.to_owned(), emoji.to_owned());
+            }
             Ok(Value::Null)
         }),
         "story_views" => Ok(peer.network.read(|state| {
@@ -933,11 +970,12 @@ mod tests {
         assert!(peer_op(&c, "see_story", &json!({"id": id}))
             .expect("an operation")
             .is_err());
-        peer_op(&b, "see_story", &json!({"id": id}))
+        peer_op(&b, "see_story", &json!({"id": id, "reaction": "🔥"}))
             .expect("an operation")
             .expect("seen");
         let seen = network.story_viewers(A, &id).await.expect("viewers");
         assert_eq!(seen.people[0].who.name, "B");
+        assert_eq!(seen.people[0].reaction, "🔥");
         let authors = network.story_authors(A).await.expect("authors");
         assert_eq!(authors[0].person.relation, Relation::Me);
         network.delete_story(A, &id).await.expect("deleted");
@@ -996,6 +1034,19 @@ mod tests {
             .expect("reacted");
         let seen = views(&b);
         assert_eq!(seen[0]["reactions"], json!({"a": "🔥"}));
+        let own = |stories: Vec<Story>| stories[0].message.reactions.clone();
+        let given = own(network.stories(A, "b").await.expect("stories"));
+        assert!(given[0].chosen && given[0].emoji == "🔥");
+        // Telegram spells the heart without U+FE0F and has no 😂.
+        for wrong in ["❤️", "😂"] {
+            let refused = network.react_to_story(A, "b", &story, wrong).await;
+            assert!(refused.is_err(), "{wrong}");
+        }
+        network
+            .react_to_story(A, "b", &story, "")
+            .await
+            .expect("taken back");
+        assert!(own(network.stories(A, "b").await.expect("stories")).is_empty());
         assert!(network
             .reply_to_story(A, "b", "story:999", "no")
             .await

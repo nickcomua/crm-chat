@@ -262,6 +262,7 @@ impl Phone {
                 read && (!row.group || named(&one.name) || named(first))
             })
             .map(|one| PersonAt {
+                reaction: String::new(),
                 who: Sender {
                     id: one.user,
                     name: one.name,
