@@ -416,8 +416,9 @@ impl People for MockNetwork {
     }
 
     async fn find_people(&self, id: &str, query: &str) -> Result<Vec<Person>> {
-        self.read(|state| {
+        self.write(|state| {
             Self::signed_in(state, id)?;
+            state.refuse("people")?;
             let mut found: Vec<(u8, &Someone)> = DIRECTORY
                 .iter()
                 .filter(|s| s.user != A)

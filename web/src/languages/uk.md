@@ -3305,6 +3305,11 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | You may not change this group | Ви не можете змінювати цю групу |
 | Too many changes for now. Wait a while | Забагато змін. Зачекайте трохи |
 | Signal answers no more searches for now. Wait a while | Signal поки не відповідає на пошук. Зачекайте трохи |
+| Signal allows this once they have answered you | Signal дозволить це, коли ця людина вам відповість |
+| Signal did not answer in time. Try again | Signal не відповів вчасно. Спробуйте ще раз |
+| Signal could not search for this number. Try again | Signal не вдалося виконати пошук за цим номером. Спробуйте ще раз |
+| Nobody can be found by this number. They may not be on Signal, or may not want to be found by it | За цим номером нікого не знайдено. Можливо, цієї людини немає в Signal або вона не дозволяє шукати себе за номером |
+| Write the number with its country code, such as +380 | Напишіть номер із кодом країни, наприклад +380 |
 | The group was changed, but could not be read again. Try again | Групу змінено, але не вдалося прочитати її знову. Спробуйте ще раз |
 | Only a group's picture can be changed | Змінити можна лише зображення групи |
 | Signal's answer cannot be read | Не вдалося прочитати відповідь Signal |

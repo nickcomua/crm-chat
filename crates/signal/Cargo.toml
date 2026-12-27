@@ -23,6 +23,7 @@ agpl-signal = [
     "dep:hkdf",
     "dep:hmac",
     "dep:http",
+    "dep:libsignal-net",
     "dep:presage",
     "dep:prost",
     "dep:rand",
@@ -53,8 +54,11 @@ futures = { version = "0.3", optional = true }
 hkdf = { version = "0.13", optional = true }
 hmac = { version = "0.13", optional = true }
 http = { version = "1", optional = true }
+# Its number lookup's errors: how long Signal wants to be left alone. The very
+# libsignal that libsignal-service has. AGPL-3.0-only.
+libsignal-net = { git = "https://github.com/signalapp/libsignal", tag = "v0.108.2", optional = true }
 # Signal's protocol. AGPL-3.0-only.
-presage = { git = "https://github.com/whisperfish/presage", rev = "81815abf15f7c7efe476f7476481a86171cd2e40", default-features = false, optional = true }
+presage = { git = "https://github.com/whisperfish/presage", rev = "81815abf15f7c7efe476f7476481a86171cd2e40", default-features = false, features = ["cdsi"], optional = true }
 prost = { version = "0.14", optional = true }
 rand = { version = "0.9", optional = true }
 rusqlite = { version = "0.43", features = ["bundled"], optional = true }

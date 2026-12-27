@@ -11,6 +11,7 @@ members = [
     "crates/tiktok",
     "crates/account-kit",
     "crates/signal",
+    "crates/signal/boring-sys",
     "crates/gmessages",
     "crates/gchat",
     "crates/slack",
@@ -36,6 +37,10 @@ resolver = "2"
 # (docs/research/signal-sent-copies.md). crates/signal/build.rs checks it.
 [patch."https://github.com/whisperfish/libsignal-service-rs"]
 libsignal-service = { git = "https://github.com/nickcomua/libsignal-service-rs", rev = "8214f3e6a6cfb1328132415a9ec7cbfa8b944231" }
+
+# Signal only too: its number lookup on the app's one BoringSSL.
+[patch."https://github.com/signalapp/boring"]
+boring-sys = { path = "crates/signal/boring-sys" }
 
 [profile.dev]
 # No debug info: much smaller build cache and faster links; nobody runs a

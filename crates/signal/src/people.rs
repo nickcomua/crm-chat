@@ -1,11 +1,12 @@
 //! Who someone is, from what the phone shared with this linked device: its
 //! contacts and their Signal profiles, which `Worker::people` keeps as quiet
 //! private chats. Signal has no friends or followers. Someone new is found
-//! by username (`usernames`); by number only the phone finds them, through
-//! Signal's contact discovery service.
+//! by username (`usernames`) or by number (`numbers`).
 
 use crm_chat_account_kit::model::Chat;
 use crm_chat_core::{Person, PersonAction, Relation};
+
+use crate::numbers;
 
 /// At most this many are found at once.
 pub const FOUND: usize = 50;
@@ -50,6 +51,8 @@ pub fn person(
     use PersonAction::{Accept, Block, Decline, Unblock};
     let (relation, actions) = if chat.id == me {
         (Relation::Me, Vec::new())
+    } else if numbers::is_number(&chat.id) {
+        (Relation::None, Vec::new())
     } else if blocked {
         (Relation::Blocked, vec![Unblock])
     } else if chat.request {

@@ -32,6 +32,7 @@ use serde_json::json;
 use crate::client::Worker;
 use crate::convert::{chat_id, hex};
 use crate::folders;
+use crate::numbers;
 use crate::rules;
 use crate::vault::{Manifest, Vault, Write};
 use crate::wire;
@@ -691,6 +692,7 @@ impl Worker {
 
     /// Changes what the devices share of a chat, on all of them.
     pub(crate) async fn share(&self, chat: &str, change: Change) -> Result<()> {
+        numbers::only_known(chat)?;
         let thread = self.thread(chat)?;
         let of = match change {
             Change::Pinned(_) => ACCOUNT,

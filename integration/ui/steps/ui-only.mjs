@@ -17,7 +17,7 @@ import { attachFiles, holdAndLock } from '../../driver.mjs'
 import { CLIPS, CLIP_SECONDS, clip, colourAt } from '../clips.mjs'
 import { parseKind, parseMsg, showMsg } from '../sentence.mjs'
 import { DEFAULT, NETWORK_NAMES, Skip, eventually, stays } from '../world.mjs'
-import { bubbleOf, chatLayout, openProfileTab, sendKind, withCamera } from './shared.mjs'
+import { bubbleOf, chatLayout, lookFor, openProfileTab, sendKind, withCamera } from './shared.mjs'
 
 /** The music library's dialog. */
 const library = w => w.page.locator('.tg-library')
@@ -38,6 +38,9 @@ const skipOn = (shells, why) => w => {
 const q = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 const PAUSED = 'Confirm your account on the test network’s site.'
+
+/** What Signal's client says (crates/signal/src/numbers.rs). */
+const NOBODY_BY_NUMBER = 'Nobody can be found by this number. They may not be on Signal, or may not want to be found by it'
 
 const B_ROW = { kind: 'direct' }
 
@@ -855,6 +858,14 @@ export const uiOnly = [
   [/^the network refuses A's next message at once$/u, async w => w.world('refuse_send', { error: 'The network said no', atOnce: true })],
   [/^the network refuses A's next (edit|deletion|pin|reaction|bio)$/u, async (w, a) =>
     w.world('refuse', { what: { edit: 'edit', deletion: 'delete', pin: 'pin', reaction: 'react', bio: 'bio' }[a.text(0)], error: 'The network said no' })],
+  [/^nobody can be found by the next number A looks for$/u, async w => w.world('refuse', { what: 'people', error: NOBODY_BY_NUMBER })],
+  [/^A looks for "([^"]*)" on the network$/u, async (w, a) => lookFor(w, a.text(0))],
+  [/^B is not among the people A found$/u, async w => {
+    const found = w.page.getByRole('region', { name: 'People on the networks', exact: true })
+    await found.waitFor({ timeout: DEFAULT })
+    if ((await found.locator('li.tg-person').count()) > 0) throw new Error('somebody was found')
+  }],
+  [/^the page says that nobody can be found by this number$/u, async w => eventually(DEFAULT, async () => (await w.pageText()).includes(NOBODY_BY_NUMBER), 'the page says why')],
   [/^the page says the network said no$/u, async w => eventually(DEFAULT, async () => (await w.pageText()).includes('The network said no'), 'the page says why')],
   [/^"([^"]*)" is marked failed$/u, async (w, a) => eventually(DEFAULT, async () => {
     const bubble = await bubbleWith(w, a.text(0))

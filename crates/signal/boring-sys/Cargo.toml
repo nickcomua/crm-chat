@@ -1,0 +1,18 @@
+[package]
+name = "boring-sys"
+version = "5.4.0"
+edition = "2021"
+publish = false
+description = "The app's one BoringSSL (btls-sys) under the name Signal's directory client asks for. Only the feature `agpl-signal` builds it"
+
+# The features `boring` names. They only choose how the real crate builds its
+# own BoringSSL, and there is none to build here.
+[features]
+fips = []
+mlkem = []
+relax-cert-validation = []
+rpk = []
+underscore-wildcards = []
+
+[dependencies]
+btls-sys = "=0.5.6"

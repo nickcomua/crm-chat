@@ -61,3 +61,30 @@ AGPL code into it, which is not wanted.
 **Is it known?** On 2026-12-24 a search of the issues and pull requests of
 whisperfish/libsignal-service-rs and whisperfish/presage for the field's name,
 "duplicate contact PNI" and "sent transcript PNI" found no report of it.
+
+## Proving it on a phone
+
+Agreed on 2026-12-27; not run yet. A stranger found by phone number is reached
+by the number's id, which the fault never concerned: a text by number alone
+proves nothing. So, from a test account B to someone who agreed to it:
+
+1. A read-only look at B's shared list (counts and rule names only). Is the
+   person in it twice already, they cannot serve.
+2. One search by their number, one text. They answer as they would anybody.
+3. The app moves the number's chat to the account's. Does its id still begin
+   with `PNI:`, stop: the second text would prove nothing.
+4. A second look, one text into the account's chat, a third look. Never a
+   third text; a security check, a limit or a refusal ends it.
+
+The count of "an account's id as that of a number" is the same in the second
+and third look: the mend holds. Higher: the fault is there. Either counts only
+if the list's version rose in between with device 1, the phone, as its last
+writer. The number of people says nothing: the person themself is a new one.
+
+**What it does to the contacts**, read in Signal for Android's source (main,
+December 2026), not tried. The first text makes a row for the number's id on
+B's phone and saves its key, as the official app's own copies do. The answer
+carries a signed word that both ids are one person; the phone checks it with
+that key and makes one row of the two. Until then B may see somebody twice
+whose number is in B's address book, for the library's copies do not name the
+number, which the official app's do.

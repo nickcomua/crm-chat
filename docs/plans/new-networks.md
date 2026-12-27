@@ -125,6 +125,17 @@ names. There is no fake Signal server in the tests.
 as something separate (they are ordinary chats), history from the phone,
 and deletes made by a group's administrator.
 
+**By phone number.** New chat, and the search's "Search on networks", take a
+number with its country code. One this device does not know is asked of
+Signal's contact discovery through the library (`crates/signal/src/numbers.rs`),
+one at a time and only at that tap: never the address book. Signal answers with
+the number's own id, so the chat is the number's until they answer; then it
+becomes the account's. Until then nothing that is written about accounts in the
+shared list (mute, archive, folders, block) is offered for it. How long Signal
+wants to be left alone is kept over a restart. Signal's own client for this
+needs `boring-sys`; the app has its BoringSSL as `btls-sys`, and two do not
+link, so `crates/signal/boring-sys` is the one under the other's name.
+
 **TLS.** Signal's servers have certificates of Signal's own authority. The
 library carries it and trusts nothing else, so the phone's certificate store
 is not used. Link previews, the one thing that would use it, are not made.

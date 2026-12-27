@@ -21,6 +21,7 @@ use presage::store::{ContentsStore, Thread};
 
 use crate::client::{group_id, Worker};
 use crate::convert::{chat_id, Place};
+use crate::numbers;
 use crate::phone::Change;
 
 /// An answer another device of this account gave.
@@ -103,6 +104,7 @@ impl Worker {
 
     /// Answers a request. The hub forgets the chat of one turned down.
     pub(crate) async fn answer(&self, chat: &str, accept: bool) -> Result<()> {
+        numbers::only_known(chat)?;
         let thread = self.thread(chat)?;
         if let Thread::Group(key) = thread {
             if !accept {
@@ -119,6 +121,7 @@ impl Worker {
     }
 
     pub(crate) async fn relate(&self, chat: &str, action: PersonAction) -> Result<()> {
+        numbers::only_known(chat)?;
         match action {
             PersonAction::Block => self.decide(chat, Change::Blocked(true)).await,
             // As in Signal's apps, who is unblocked is let in again.

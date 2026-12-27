@@ -63,6 +63,7 @@ use crate::fresh::Fresh;
 use crate::groups::Groups;
 use crate::history;
 use crate::lines;
+use crate::numbers;
 use crate::people;
 use crate::phone::{self, Change};
 use crate::pins;
@@ -170,7 +171,7 @@ const AGAIN: [Duration; 3] = [
     Duration::from_secs(9),
 ];
 
-type SignalError = presage::Error<StoreError>;
+pub(crate) type SignalError = presage::Error<StoreError>;
 type SignalManager = Manager<SignalStore, Registered>;
 
 /// Signal's accounts, each in a directory of `root`.
@@ -903,6 +904,18 @@ impl Client for SignalClient {
                     found.retain(|known| known.user != person.user);
                     found.insert(0, person);
                 }
+            } else if found.is_empty() {
+                match numbers::asked(&query) {
+                    Some(numbers::Asked::Whole(number)) => {
+                        found.push(worker.by_number(number).await?);
+                    }
+                    Some(numbers::Asked::NoCountry) => {
+                        return Err(Error::new(
+                            "Write the number with its country code, such as +380",
+                        ));
+                    }
+                    None => {}
+                }
             }
             Ok(found)
         })
@@ -1428,6 +1441,10 @@ impl Worker {
     }
 
     async fn take(&self, content: &Content) -> Result<()> {
+        // First, so what they say comes under what was written to them.
+        if let Some(number) = content.metadata.pni_verified {
+            self.joined(number, content.metadata.sender)?;
+        }
         self.heard(content);
         self.put_out(content).await?;
         if let Err(error) = self.hear_key(content).await {
@@ -1741,7 +1758,7 @@ impl Worker {
 
     /// The same, with a person's profile read again first.
     async fn pictures_now(&self, chat: &str) -> Result<PhotoPage> {
-        if let Thread::Contact(who) = self.thread(chat)? {
+        if let Thread::Contact(who @ ServiceId::Aci(_)) = self.thread(chat)? {
             self.look_at(who.raw_uuid(), PROFILE_WAIT).await;
         }
         self.pictures(chat)

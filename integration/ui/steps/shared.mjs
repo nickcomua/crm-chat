@@ -2665,7 +2665,8 @@ const closeRequests = async w => {
 }
 
 /** "Search on networks" for B: by name, or by what is given (a number). */
-const lookFor = async (w, query = w.titleOf({ kind: 'direct' })) => {
+/** Searches the networks for people. */
+export const lookFor = async (w, query = w.titleOf({ kind: 'direct' })) => {
   await closeRequests(w)
   await w.page.getByRole('searchbox', { name: 'Search chats' }).fill(query)
   await w.page.getByRole('button', { name: /^Search on networks for/ }).click()
