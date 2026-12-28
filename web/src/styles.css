@@ -299,12 +299,6 @@
   letter-spacing: var(--tg-tracking);
 }
 
-/* The picker's samples (stylePicker.ts) fetch no letters of their own. */
-.tg-sample-plain {
-  --tg-font-meta: var(--tg-font-meta-plain, var(--tg-font-plain));
-  font-family: var(--tg-font-plain, var(--tg-font));
-}
-
 /* The icons' lines (icons.ts writes the usual weight on each). */
 [data-style] svg[stroke-width='1.8'] {
   stroke-width: var(--tg-icon-stroke);
