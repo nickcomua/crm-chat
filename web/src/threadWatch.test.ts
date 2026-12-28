@@ -17,6 +17,7 @@ const thread = (count: number) => {
   let top = 0
   let heard = 0
   let missing = 0
+  let grown = 0
   const asked: Array<number> = []
   const at = (y: number, height: number) => new DOMRect(0, y, 100, height)
   const draw = () => {
@@ -32,7 +33,7 @@ const thread = (count: number) => {
         row.dataset['key'] = String(rows - index)
         row.setAttribute('aria-posinset', String(index + 1))
         row.setAttribute('aria-setsize', String(rows))
-        row.getBoundingClientRect = () => at(index * ROW - top, ROW)
+        row.getBoundingClientRect = () => at(index * ROW + grown - top, ROW)
         return row
       }),
     )
@@ -80,6 +81,21 @@ const thread = (count: number) => {
       heard += more * ROW
       draw()
     },
+    /**
+     * The list draws where the scroll is, at last. The rows above are `more`
+     * px higher in all than it had guessed, and it makes up for that only
+     * where it `knows` that nobody has scrolled.
+     */
+    drawLate: (more: number, knows = false) => {
+      top += knows ? more : 0
+      heard = top
+      grown += more
+      draw()
+    },
+    /** How far a row is from the top of the screen. */
+    topOf: (index: number) =>
+      scroller.querySelector(`[data-index="${index}"]`)?.getBoundingClientRect()
+        .top,
     /** A scroll whose event has not come yet, to anyone. */
     slip: (to: number) => {
       top = to
@@ -181,5 +197,61 @@ test('a list that never answers is let be', () => {
   scroller.scrollTop = 300
   vi.advanceTimersByTime(10_000)
   expect(vi.getTimerCount()).toBe(0)
+  watch.stop()
+})
+
+// The list was only slow to draw: what it had drawn of the screen was read.
+test('a row that is read as a slow list is told again stays where it is', async () => {
+  const { scroller, land, miss, drawLate, topOf } = thread(30)
+  land(30)
+  const watch = watchThread(scroller)
+  miss(3)
+  scroller.scrollTop = 900
+  expect(standsUndrawn(scroller)).toBe(true)
+  expect(topOf(25)).toBe(100)
+  // It rests, is told by a pixel, and still does not draw.
+  vi.advanceTimersByTime(250)
+  expect(topOf(25)).toBe(101)
+  vi.advanceTimersByTime(250)
+  drawLate(3)
+  // Before the next frame shows it.
+  await Promise.resolve()
+  expect(standsUndrawn(scroller)).toBe(false)
+  expect(topOf(25)).toBe(100)
+  vi.advanceTimersByTime(1_000)
+  expect(topOf(25)).toBe(100)
+  expect(vi.getTimerCount()).toBe(0)
+  watch.stop()
+})
+
+test('a row is put back by all the pixels a slow list was told with', async () => {
+  const { scroller, land, miss, drawLate, topOf } = thread(30)
+  land(30)
+  const watch = watchThread(scroller)
+  miss(3)
+  scroller.scrollTop = 900
+  vi.advanceTimersByTime(500)
+  expect(topOf(25)).toBe(102)
+  // It keeps the row where the pixels have left it, by a scroll of its own.
+  drawLate(3, true)
+  expect(topOf(25)).toBe(102)
+  await Promise.resolve()
+  expect(topOf(25)).toBe(100)
+  vi.advanceTimersByTime(1_000)
+  expect(topOf(25)).toBe(100)
+  watch.stop()
+})
+
+test('someone who scrolls on before a slow list has drawn is not taken back', () => {
+  const { scroller, land, miss, drawLate } = thread(30)
+  land(30)
+  const watch = watchThread(scroller)
+  miss(3)
+  scroller.scrollTop = 900
+  vi.advanceTimersByTime(250)
+  scroller.scrollTop = 500
+  drawLate(3)
+  vi.advanceTimersByTime(1_000)
+  expect(scroller.scrollTop).toBe(500)
   watch.stop()
 })
