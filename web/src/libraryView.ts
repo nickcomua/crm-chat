@@ -429,7 +429,9 @@ export const libraryDialog = (model: Model, h: H) => {
                     h,
                   ),
                 )
-            : nothing
+            : // Not before it is known where they belong: a file chosen from
+              // a button that then moves would be lost.
+              nothing || !library.loaded
               ? null
               : addButtons(model, h, chips),
           playlistChips(library, h),

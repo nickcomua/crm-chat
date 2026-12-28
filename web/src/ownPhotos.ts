@@ -449,7 +449,10 @@ export const ownPhotosDialog = (model: Model, h: Html.H<Message>) => {
             h.h2.class(DIALOG.title).children(title),
             closeButton(t('Close photos'), Message.ClosedOwnPhotos(), h),
           ),
-        none ? null : adder(`${buttonClass} self-start text-tg-primary`),
+        // Not before it is known whether there are any: it would then move.
+        none || panel.status === 'Loading'
+          ? null
+          : adder(`${buttonClass} self-start text-tg-primary`),
         panel.note === ''
           ? null
           : h.p

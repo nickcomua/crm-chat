@@ -775,7 +775,12 @@ export const contactsPanel = (model: Model, h: H) => {
                       : t(
                           'None yet. Import your phone’s contacts or a .vcf file: they stay on this device. Settings → Contacts says which networks may look for them.',
                         ),
-                  action: importRow(model, h, EMPTY_ACTION),
+                  // Not while the kept ones are read: a file chosen from a
+                  // button that then moves would be lost.
+                  action:
+                    !model.addressBook.loaded && model.addressBook.busy
+                      ? null
+                      : importRow(model, h, EMPTY_ACTION),
                 },
                 h,
               )
