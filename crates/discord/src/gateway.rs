@@ -2,7 +2,7 @@
 //! heartbeating, `READY` hydration, automatic `RESUME`/reconnect, lazy forum
 //! subscriptions (`op: 37`), and typed [`LiveEvent`] dispatch.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -1031,18 +1031,27 @@ async fn handle_dispatch(
         "USER_GUILD_SETTINGS_UPDATE" => {
             if let Ok(entry) = serde_json::from_value::<UserGuildSettingsEntry>(data) {
                 let mut cache = state.write().await;
+                let muted = |cache: &ClientStateCache, server: &str| -> HashSet<String> {
+                    let topics = cache.forums.get(server).map(|forum| &forum.topics);
+                    let topics = topics.into_iter().flatten().filter(|topic| topic.muted);
+                    topics.map(|topic| topic.id.clone()).collect()
+                };
+                let server = entry.guild_id.clone();
+                let before = server.as_ref().map(|server| muted(&cache, server));
                 cache.quiet.hear(&entry);
                 cache.quieten();
-                // A server's row, or the DMs' the settings name.
-                let chats = match entry.guild_id {
-                    Some(server) => vec![server],
-                    None => {
-                        let changed = entry.channel_overrides.into_iter();
-                        changed.map(|channel| channel.channel_id).collect()
+                // A server's row and its channels' that changed, or the DMs'
+                // the settings name.
+                if let Some((chat_id, before)) = server.zip(before) {
+                    let after = muted(&cache, &chat_id);
+                    let topic_ids = before.symmetric_difference(&after).cloned().collect();
+                    let _ = event_tx.send(LiveEvent::TopicRows { chat_id, topic_ids });
+                } else {
+                    for channel in entry.channel_overrides {
+                        let _ = event_tx.send(LiveEvent::Row {
+                            chat_id: channel.channel_id,
+                        });
                     }
-                };
-                for chat_id in chats {
-                    let _ = event_tx.send(LiveEvent::Row { chat_id });
                 }
             }
         }

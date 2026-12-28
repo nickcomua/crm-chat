@@ -183,6 +183,22 @@ impl ClientStateCache {
         }
     }
 
+    /// What shows a mute of a server, or of one channel of it: the server's
+    /// row, and those of the channels it changes. One with a mute of its own
+    /// is as it was.
+    pub fn muted_rows(&self, server: &str, channel: Option<&str>) -> LiveEvent {
+        let topics = self.forums.get(server).map(|forum| &forum.topics);
+        let ids = topics.into_iter().flatten().map(|topic| &topic.id);
+        let changed = |id: &&String| match channel {
+            Some(channel) => *id == channel,
+            None => !self.quiet.channel_muted(id),
+        };
+        LiveEvent::TopicRows {
+            chat_id: server.to_owned(),
+            topic_ids: ids.filter(changed).cloned().collect(),
+        }
+    }
+
     /// What changed as mutes ended after `since`, up to `now`. Discord is
     /// not known to tell of it: a mute says its end as it is made.
     pub fn mutes_ended(&self, since: i64, now: i64) -> Vec<LiveEvent> {
@@ -192,15 +208,12 @@ impl ClientStateCache {
             ended.map(|(id, _)| id.clone()).collect()
         };
         let servers = ended(&self.quiet.servers).into_iter();
-        let mut events: Vec<_> = servers.map(|chat_id| LiveEvent::Row { chat_id }).collect();
+        let mut events: Vec<_> = servers.map(|id| self.muted_rows(&id, None)).collect();
         for channel in ended(&self.quiet.channels) {
             let has = |forum: &&ChatPreview| forum.topics.iter().any(|topic| topic.id == channel);
             let server = self.forums.values().find(has);
-            events.push(match server.map(|server| server.id.clone()) {
-                Some(chat_id) => LiveEvent::TopicRow {
-                    chat_id,
-                    topic_id: channel,
-                },
+            events.push(match server {
+                Some(server) => self.muted_rows(&server.id, Some(&channel)),
                 None => LiveEvent::Row { chat_id: channel },
             });
         }

@@ -1198,6 +1198,8 @@ impl AccountRuntime {
         let mut needs_preview_chat: Option<(String, Option<String>)> = None;
         // The channel's own row changed too, by more than a message.
         let mut topic_changed = false;
+        // As did these.
+        let mut topics_changed = Vec::new();
 
         match event {
             dmodel::LiveEvent::Connection {
@@ -1313,9 +1315,9 @@ impl AccountRuntime {
             // For who waits for it (`Client::press`).
             dmodel::LiveEvent::Interaction { .. } => {}
             dmodel::LiveEvent::Row { chat_id } => needs_preview_chat = Some((chat_id, None)),
-            dmodel::LiveEvent::TopicRow { chat_id, topic_id } => {
-                topic_changed = true;
-                needs_preview_chat = Some((chat_id, Some(topic_id)));
+            dmodel::LiveEvent::TopicRows { chat_id, topic_ids } => {
+                topics_changed = topic_ids;
+                needs_preview_chat = Some((chat_id, None));
             }
             dmodel::LiveEvent::Topic { chat_id, topic_id } => {
                 let topic = match self.client() {
@@ -1499,10 +1501,9 @@ impl AccountRuntime {
                     let mut inner = self.inner.lock().expect("discord account lock");
                     let preview = convert_preview(&self.id, chat, &mut inner);
                     emitted.push(LiveEvent::Preview { preview });
-                    let topic = topic_id
-                        .filter(|_| topic_changed)
-                        .and_then(|tid| chat.topics.iter().find(|topic| topic.id == tid));
-                    if let Some(topic) = topic {
+                    topics_changed.extend(topic_id.filter(|_| topic_changed));
+                    let topics = chat.topics.iter();
+                    for topic in topics.filter(|topic| topics_changed.contains(&topic.id)) {
                         emitted.push(LiveEvent::Topic {
                             chat_id: format!("{}:{}", self.id, chat.id),
                             topic_id: inner.topic_num(&topic.id),
@@ -1785,7 +1786,6 @@ impl AccountRuntime {
         let rt = Arc::clone(self);
         let base_chat_id = target.base_chat_id.clone();
         let raw_chat_id = target.raw_chat_id.clone();
-        let thread_tag = target.thread_tag.clone();
         tokio::spawn(async move {
             // Brief yield so the page applies the IPC response before the Sent
             // confirmation clears its optimistic `sending: true` state.
@@ -1797,19 +1797,18 @@ impl AccountRuntime {
                     message,
                 });
             }
-            rt.show_preview(&raw_chat_id, thread_tag).await;
+            rt.show_preview(&raw_chat_id).await;
         });
     }
 
     /// The chat's row as it is now.
-    async fn show_preview(self: &Arc<Self>, raw_chat_id: &str, thread_tag: Option<String>) {
+    async fn show_preview(self: &Arc<Self>, raw_chat_id: &str) {
         if let Ok(chats) = self.chats().await {
             if let Some(chat) = chats.iter().find(|c| c.id == raw_chat_id) {
-                let mut preview = {
+                let preview = {
                     let mut inner = self.inner.lock().expect("discord account lock");
                     convert_preview(&self.id, chat, &mut inner)
                 };
-                preview.thread = thread_tag;
                 self.push_event(LiveEvent::Preview { preview });
                 self.start_looks();
             }
@@ -1917,10 +1916,7 @@ impl AccountRuntime {
             shown.id.clone(),
         );
         tokio::spawn(async move {
-            let (raw_chat_id, thread) = (
-                text.target.raw_chat_id.clone(),
-                text.target.thread_tag.clone(),
-            );
+            let raw_chat_id = text.target.raw_chat_id.clone();
             let text = tokio::sync::Mutex::new(text);
             let attempt = || async {
                 match weak.upgrade() {
@@ -1933,7 +1929,7 @@ impl AccountRuntime {
                 .await;
             if let (Some(event), Some(rt)) = (told, weak.upgrade()) {
                 rt.push_event(event);
-                rt.show_preview(&raw_chat_id, thread).await;
+                rt.show_preview(&raw_chat_id).await;
             }
         });
         shown

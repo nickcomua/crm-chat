@@ -166,9 +166,17 @@ impl Accounts {
             .mute(place.server.as_deref(), place.channel.as_deref(), muting)
             .await
             .map_err(said)?;
-        let target = rt.resolve_target(chat_id)?;
-        rt.show_preview(&target.raw_chat_id, target.thread_tag)
-            .await;
+        let Some(server) = place.server else {
+            let target = rt.resolve_target(chat_id)?;
+            rt.show_preview(&target.raw_chat_id).await;
+            return Ok(());
+        };
+        // Discord tells of it too, when it is no news here any more.
+        let rows = {
+            let state = rt.client()?.state().read().await;
+            state.muted_rows(&server, place.channel.as_deref())
+        };
+        rt.handle_gateway_event(rows).await;
         Ok(())
     }
 
@@ -545,7 +553,7 @@ impl Requests for Accounts {
             .await
             .map_err(said)?;
         if accept {
-            rt.show_preview(channel, None).await;
+            rt.show_preview(channel).await;
         }
         Ok(())
     }

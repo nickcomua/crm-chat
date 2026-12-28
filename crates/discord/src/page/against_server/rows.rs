@@ -2,6 +2,7 @@
 //! written while the app was closed.
 
 use crm_chat_core::ChatPreview;
+use crm_chat_network::Mute;
 
 use super::*;
 
@@ -458,6 +459,140 @@ fn a_mute_for_a_time_ends_on_the_open_page() {
             }
             assert!(all(), "muted: {wanted}");
         }
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
+/// What the page was told of a server's rows since it last asked, once
+/// `wanted` is among it: the server's, and its channels' by number.
+async fn told_of_rows(accounts: &Accounts, wanted: &str) -> Vec<String> {
+    let mut told = Vec::new();
+    for _ in 0..1_000 {
+        for event in accounts.updates("dc-1", true).await.expect("updates") {
+            match event {
+                LiveEvent::Preview { preview } if preview.id == "dc-1:30" => {
+                    let place = preview.thread_name.unwrap_or_default();
+                    told.push(format!("server {place} muted {}", preview.muted));
+                }
+                LiveEvent::Topic {
+                    topic_id,
+                    state: Some(state),
+                    ..
+                } => told.push(format!(
+                    "{topic_id} muted {} read {} unread {} mentions {}",
+                    state.muted,
+                    state.read_inbox,
+                    state.unread.unwrap_or(-1),
+                    state.mentions
+                )),
+                _ => {}
+            }
+        }
+        if told.iter().any(|told| told == wanted) {
+            return told;
+        }
+        tokio::time::sleep(SOON).await;
+    }
+    panic!("not told: {wanted}, but {told:?}");
+}
+
+/// An open list of a server's channels follows what is muted, read and
+/// marked unread on another device, and muted here.
+#[test]
+fn a_channel_changed_on_another_device_changes_its_own_row() {
+    block_on(async {
+        let root = saved_account("row-elsewhere").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        *gateway.ready.lock().unwrap() = json!({
+            "guilds": [club("30", &json!([channel("31", "general", "903"),
+                channel("32", "games", "500"), channel("33", "music", "500")]))],
+            "read_state": read(&[("31", "903"), ("32", "500"), ("33", "500")]),
+        });
+        gateway.answer_to(
+            "GET /channels/31/messages?limit=50",
+            "200 OK",
+            json!([from_ann("31", "903")]),
+        );
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        assert_eq!(said(&accounts, "dc-1:30").await.text, "903");
+        let page = accounts.forum_topics("dc-1", "dc-1:30", None).await;
+        let topics = page.expect("topics").topics.into_iter();
+        let numbers: HashMap<String, i32> = topics
+            .map(|topic| (topic.info.name, topic.info.id))
+            .collect();
+        let row = |name: &str, muted: bool| {
+            format!(
+                "{} muted {muted} read 500 unread 0 mentions 0",
+                numbers[name]
+            )
+        };
+        let general = |muted: bool, read: &str, unread: i32, mentions: i32| {
+            let number = numbers["general"];
+            format!("{number} muted {muted} read {read} unread {unread} mentions {mentions}")
+        };
+        let hear = |what: &str, data: Value| {
+            let event = json!({ "op": 0, "s": 3, "t": what, "d": data });
+            gateway.say.send(Some(event)).expect("connected");
+        };
+        let settings = |server: bool, games: bool| {
+            hear(
+                "USER_GUILD_SETTINGS_UPDATE",
+                json!({ "guild_id": "30", "muted": server, "channel_overrides": [
+                    { "channel_id": "32", "muted": games },
+                    { "channel_id": "33", "muted": false }] }),
+            );
+        };
+        accounts.updates("dc-1", true).await.expect("updates");
+
+        // One channel: its row and no other's.
+        for muted in [true, false] {
+            settings(false, muted);
+            let told = told_of_rows(&accounts, &row("games", muted)).await;
+            let server = "server general muted false".to_owned();
+            assert_eq!(told, [server, row("games", muted)]);
+        }
+        // The server: all but the one that is muted already.
+        settings(false, true);
+        told_of_rows(&accounts, &row("games", true)).await;
+        for muted in [true, false] {
+            settings(muted, true);
+            let mut told = told_of_rows(&accounts, &row("music", muted)).await;
+            let mut wanted = [
+                format!("server general muted {muted}"),
+                general(muted, "903", 0, 0),
+                row("music", muted),
+            ];
+            told.sort();
+            wanted.sort();
+            assert_eq!(told, wanted);
+        }
+
+        // Marked unread from a message on, and read again.
+        hear(
+            "MESSAGE_ACK",
+            json!({ "channel_id": "31", "message_id": "902", "manual": true,
+                "mention_count": 1, "version": 2 }),
+        );
+        told_of_rows(&accounts, &general(false, "902", 1, 1)).await;
+        hear(
+            "MESSAGE_ACK",
+            json!({ "channel_id": "31", "message_id": "903", "version": 3 }),
+        );
+        told_of_rows(&accounts, &general(false, "903", 0, 0)).await;
+
+        // Muted here: the server's row still names its newest channel.
+        gateway.answer_to("PATCH /users/@me/guilds/settings", "200 OK", json!({}));
+        let music = format!("dc-1:30~t{}", numbers["music"]);
+        accounts
+            .set_muted("dc-1", &music, true)
+            .await
+            .expect("mutes");
+        let told = told_of_rows(&accounts, &row("music", true)).await;
+        let server = "server general muted false".to_owned();
+        assert_eq!(told, [server, row("music", true)]);
         accounts.close().await;
         let _ = tokio::fs::remove_dir_all(&root).await;
     });
