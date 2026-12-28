@@ -11,7 +11,7 @@
 use std::time::Duration;
 
 use anyhow::{anyhow, ensure, Context as _, Result};
-use crm_chat_core::{ChatKind, Message, Post, Story};
+use crm_chat_core::{ChatKind, Message, Post, Story, StoryAuthor};
 
 use super::Args;
 use crate::sentence::{ChatRef, Kind};
@@ -23,6 +23,9 @@ const ON_ITS_WAY: Duration = Duration::from_secs(60);
 
 /// How long after A looked B's network may take to tell B.
 const TOLD: Duration = Duration::from_secs(15);
+
+/// How long A waits between two looks where each is a request to the network.
+const BETWEEN_LOOKS: Duration = Duration::from_secs(3);
 
 /// What the steps found.
 #[derive(Debug, Default)]
@@ -83,6 +86,20 @@ async fn put_up(w: &World) -> Result<()> {
     Ok(())
 }
 
+/// After a look that did not find it: a network without test hooks
+/// (Instagram) is asked anew by every look, so they are few there.
+async fn between_looks(w: &World) {
+    if w.run.hands.is_none() {
+        tokio::time::sleep(BETWEEN_LOOKS).await;
+    }
+}
+
+/// A count of 0 is also a network that does not say (Instagram); then the
+/// newest one's date does.
+fn has_stories(author: &StoryAuthor) -> bool {
+    author.count != 0 || author.newest != 0
+}
+
 pub async fn b_has_story(w: &mut World, a: Args) -> Result<()> {
     put_up(w).await?;
     let a = Args {
@@ -101,12 +118,16 @@ pub async fn among_authors(w: &mut World, a: Args) -> Result<()> {
     let direct = w.a_chat(&ChatRef::Direct).await.ok();
     eventually!(a.bound(), {
         let authors = stories.story_authors(&w.aid).await?;
+        let there = authors.iter().any(|author| {
+            has_stories(author)
+                && (author.person.name == w.b_name()
+                    || author.person.chat_id.is_some() && author.person.chat_id == direct)
+        });
+        if !there {
+            between_looks(w).await;
+        }
         ensure!(
-            authors.iter().any(|author| {
-                author.count != 0
-                    && (author.person.name == w.b_name()
-                        || author.person.chat_id.is_some() && author.person.chat_id == direct)
-            }),
+            there,
             "{} is not among {:?}",
             w.b_name(),
             authors.iter().map(|a| &a.person.name).collect::<Vec<_>>()
@@ -123,6 +144,9 @@ async fn b_stories(w: &World, user: &str) -> Result<Vec<Story>> {
     let mine = w.run.up.lock().await.story.clone();
     eventually!(ON_ITS_WAY, {
         let list = stories.stories(&w.aid, user).await?;
+        if list.is_empty() {
+            between_looks(w).await;
+        }
         ensure!(!list.is_empty(), "B has no stories now");
         if let Some(mine) = &mine {
             ensure!(
@@ -228,6 +252,13 @@ async fn give(w: &World, user: &str, story: &Story, emoji: &str) -> Result<()> {
         .await?)
 }
 
+/// What the page has A press: the heart as the network spells it, else the
+/// first emoji it takes. Where it takes any, the page's own heart.
+fn offered(taken: &[String]) -> &str {
+    let heart = taken.iter().find(|emoji| plain(emoji) == "❤");
+    heart.or(taken.first()).map_or("❤️", String::as_str)
+}
+
 pub async fn reacts(w: &mut World, a: Args) -> Result<()> {
     let user = b_user(w).await?;
     let (story, given) = b_story(w, &user).await?;
@@ -237,9 +268,8 @@ pub async fn reacts(w: &mut World, a: Args) -> Result<()> {
         give(w, &user, &story, "").await?;
         b_has_reaction(w, a.bound(), None).await?;
     }
-    // The page's own heart, with U+FE0F, where the network takes a heart.
-    let heart = story.reactions.is_empty() || story.reactions.iter().any(|r| plain(r) == "❤");
-    let emoji = if heart { "❤️" } else { &story.reactions[0] };
+    let emoji = offered(&story.reactions);
+    println!("  A reacts with {emoji} ({})", emoji.escape_unicode());
     w.seen.reaction = Some(plain(emoji));
     give(w, &user, &story, emoji).await
 }
@@ -256,6 +286,9 @@ pub async fn shows_reaction(w: &mut World, a: Args, shown: bool) -> Result<()> {
     let wanted = w.seen.reaction.clone().filter(|_| shown);
     eventually!(a.bound(), {
         let (_, given) = b_story(w, &user).await?;
+        if given != wanted {
+            between_looks(w).await;
+        }
         ensure!(given == wanted, "A sees {given:?} there, not {wanted:?}");
         Ok(())
     })
@@ -481,4 +514,32 @@ pub async fn b_receives_post(w: &mut World, a: Args) -> Result<()> {
         );
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use crm_chat_core::{Person, StoryAuthor};
+
+    #[test]
+    fn a_network_that_does_not_count_stories_still_has_them() {
+        let author = |count, newest| StoryAuthor {
+            person: Person::default(),
+            count,
+            newest,
+        };
+        assert!(super::has_stories(&author(0, 1_798_000_000)));
+        assert!(super::has_stories(&author(2, 1_798_000_000)));
+        assert!(!super::has_stories(&author(0, 0)));
+    }
+
+    #[test]
+    fn a_reacts_with_the_heart_as_the_network_spells_it() {
+        let offered = |taken: &[&str]| {
+            let taken: Vec<_> = taken.iter().map(|&emoji| emoji.to_owned()).collect();
+            super::offered(&taken).to_owned()
+        };
+        assert_eq!(offered(&["👍", "\u{2764}"]), "\u{2764}");
+        assert_eq!(offered(&["💚"]), "💚");
+        assert_eq!(offered(&[]), "\u{2764}\u{fe0f}");
+    }
 }
