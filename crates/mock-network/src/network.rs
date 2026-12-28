@@ -2284,9 +2284,7 @@ impl Mute for MockNetwork {
     }
 
     async fn mute_for(&self, id: &str, chat_id: &str, seconds: u32) -> Result<()> {
-        let seconds = i32::try_from(seconds).unwrap_or(i32::MAX);
-        let until = self.read(|state| state.now().saturating_add(seconds));
-        self.mute_until(id, chat_id, true, until)
+        self.mute_seconds(id, chat_id, seconds)
     }
 
     fn levels(&self) -> &'static [NoticeLevel] {

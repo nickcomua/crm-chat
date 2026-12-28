@@ -254,7 +254,8 @@ are given when it is built. Every account method takes `id` first.
     network's own page to open; an empty text takes it back. A network that
     needs the state keeps its pauses with `crm_chat_network::pace`.
 - Chats: `chat_previews`, `messages(id, chat_id, before)` (oldest first),
-  `updates(id, first)`.
+  `updates(id, first)`. A row also says what holds for that chat alone:
+  `bot`, and `mute_for_good` where `Mute::mute_for` refuses it.
 - Sending and reading: `send_message(id, chat_id, text, reply_to,
   &SendOptions)`, `mark_read`, `react`, `set_draft`, and `message_actions`.
   The default `message_actions` is derived from the capabilities.

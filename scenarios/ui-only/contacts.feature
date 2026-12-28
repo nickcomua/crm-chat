@@ -23,6 +23,13 @@ Feature: Contacts on this device, and finding them on a network
   Scenario: The network's own contact list is in Contacts
     Then the Contacts panel lists C only where the network has a contact list that needs no switch
 
+  # Telegram and Discord say who is a bot. WhatsApp's bots here are businesses,
+  # and it does not say so.
+  @needs:bots
+  Scenario: A bot is not among the contacts, where the network says it is one
+    Given B is a bot that says it does "I count apples"
+    Then the Contacts panel lists B only where the network does not call it a bot
+
   Scenario: Imported contacts are listed until they are forgotten
     When A imports the contacts "Ann Example" with the number "+1 555 0177" and "B's card" with the number "+1 555 0102"
     Then the Contacts panel lists "Ann Example" and "B's card"

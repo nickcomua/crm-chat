@@ -169,6 +169,9 @@ Asked on 2026-12-28, and yes to all four:
   others), it does that at once. Else it opens "For an hour" and "Until…"
   (Telegram, WhatsApp, Discord, Signal: `muteFor`), "Until unmuted",
   "Unmute" on a muted chat, and "Sounds" (Discord: `noticeLevels`).
+  WhatsApp's channels can only be muted for good, and their rows say so
+  (`muteForGood`), so Mute acts at once there. No other chat of these four
+  networks has such a limit in their clients here.
   "Sounds" is which messages the chat tells of; no network's client here has
   a sound per chat. Times that are gone from the list (15 minutes, 3, 8 and 24
   hours) are picked with "Until…". A topic's own menu and the bar over
@@ -188,4 +191,6 @@ Asked on 2026-12-28, and yes to all four:
   (Telegram, WhatsApp, Signal), asked once for each account as the panel
   opens. Listing them looks up no number. Google Messages' list is the phone's, which
   has a switch in Settings → Contacts, so it shows only with that on. A press
-  opens the chat, and the search looks through everyone.
+  opens the chat, and the search looks through everyone. Whom Telegram or
+  Discord calls a bot is left out (a row's `bot`); the other networks'
+  clients here do not say it.

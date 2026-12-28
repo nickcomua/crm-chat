@@ -74,6 +74,9 @@ pub struct ChatPreview {
     /// Who has a group DM.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_id: Option<String>,
+    /// The other side of a Dialog is a bot.
+    #[serde(default)]
+    pub bot: bool,
     /// Topics inside a Forum; empty for Dialogs and Groups.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub topics: Vec<Topic>,
@@ -735,6 +738,8 @@ pub struct CachedReadState {
 pub struct ClientStateCache {
     pub account: Option<Account>,
     pub users: HashMap<String, Sender>,
+    /// The ids of those of them who are bots.
+    pub bots: HashSet<String>,
     pub dialogs_and_groups: BTreeMap<String, ChatPreview>,
     pub forums: BTreeMap<String, ChatPreview>,
     /// Maps a Topic's snowflake ID to its owning Forum's snowflake ID.
@@ -833,6 +838,9 @@ impl ClientStateCache {
         self.account = Some(account);
 
         for user in &ready.users {
+            if user.bot {
+                self.bots.insert(user.id.get().to_string());
+            }
             self.know(sender_from_wire(user));
         }
 
@@ -1033,6 +1041,15 @@ impl ClientStateCache {
             ChatKind::Forum => None,
         };
 
+        let bot = kind == ChatKind::Dialog
+            && recipient_ids.first().is_some_and(|uid| {
+                self.bots.contains(uid)
+                    || ch
+                        .recipients
+                        .iter()
+                        .any(|user| user.bot && user.id.get().to_string() == *uid)
+            });
+
         let rs = self.read_states.get(&ch.id);
         let unread = is_unread(
             ch.last_message_id.as_deref(),
@@ -1058,6 +1075,7 @@ impl ClientStateCache {
             icon_url,
             recipient_ids,
             owner_id: ch.owner_id.clone(),
+            bot,
             topics: Vec::new(),
         })
     }
@@ -1134,6 +1152,7 @@ impl ClientStateCache {
             icon_url: forum_icon_url(&guild.id, guild.icon_hash()),
             recipient_ids: Vec::new(),
             owner_id: None,
+            bot: false,
             topics,
         };
         forum.sum_up();
@@ -1418,10 +1437,12 @@ mod tests {
           },
           "users": [
             { "id": "20", "username": "alice", "discriminator": "0", "global_name": "Alice", "avatar": null },
-            { "id": "30", "username": "bob", "discriminator": "0", "global_name": "Bob", "avatar": null }
+            { "id": "30", "username": "bob", "discriminator": "0", "global_name": "Bob", "avatar": null },
+            { "id": "40", "username": "helper", "discriminator": "1234", "global_name": null, "avatar": null, "bot": true }
           ],
           "private_channels": [
             { "id": "100", "type": 1, "last_message_id": "500000000000000000", "recipient_ids": ["20"] },
+            { "id": "102", "type": 1, "last_message_id": null, "recipient_ids": ["40"] },
             { "id": "101", "type": 3, "name": "Crew", "last_message_id": "600000000000000000", "recipient_ids": ["20", "30"] }
           ],
           "guilds": [
@@ -1449,7 +1470,13 @@ mod tests {
         cache.apply_ready(&ready);
 
         let chats = cache.all_chats();
-        assert_eq!(chats.len(), 3);
+        assert_eq!(chats.len(), 4);
+        let bots: Vec<&str> = chats
+            .iter()
+            .filter(|c| c.bot)
+            .map(|c| c.id.as_str())
+            .collect();
+        assert_eq!(bots, ["102"]);
 
         let dialog = chats.iter().find(|c| c.id == "100").unwrap();
         assert_eq!(dialog.kind, ChatKind::Dialog);

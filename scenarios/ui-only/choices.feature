@@ -20,6 +20,14 @@ Feature: One entry for one thing, and choices that stay
     And B sends "heard again"
     Then the chat with B is not muted
 
+  # WhatsApp mutes a channel for good or not at all; Telegram also for a time.
+  @needs:mute @needs:muteFor @needs:join
+  Scenario: A channel is muted only as its network takes it
+    Given A is in the channel "Test channel"
+    Then Mute in the row's menu of the channel "Test channel" offers a time only where the network takes one
+    When A mutes the channel "Test channel" with the first choice there is
+    Then the channel "Test channel" is muted
+
   @needs:mute @needs:muteFor
   Scenario: Back shuts what Mute opened, then the menu
     When A opens Mute in the chat's menu

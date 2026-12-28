@@ -89,6 +89,32 @@ export const choiceSteps = [
     },
   ],
   [
+    /^Mute in the row's menu of the channel "([^"]*)" offers a time only where the network takes one$/u,
+    async (w, a) => {
+      await w.back()
+      await w.rowMenu({ kind: 'channel', name: a.text(0) })
+      const menu = menuOf(w, 'Chat actions')
+      await menu.waitFor({ timeout: DEFAULT })
+      const opens = (await w.entry('Mute', menu).getAttribute('aria-haspopup')) === 'menu'
+      if (w.pose === 'whatsapp') same('Mute opens more', opens, false)
+      else same('behind Mute', (await behind(w, menu, 'Mute')).slice(0, 3), ['For an hour', 'Until…', 'Until unmuted'])
+      await shut(w, 'Chat actions')
+    },
+  ],
+  [
+    /^A mutes the channel "([^"]*)" with the first choice there is$/u,
+    async (w, a) => {
+      await w.rowMenu({ kind: 'channel', name: a.text(0) })
+      const menu = menuOf(w, 'Chat actions')
+      await menu.waitFor({ timeout: DEFAULT })
+      const mute = w.entry('Mute', menu)
+      const opens = (await mute.getAttribute('aria-haspopup')) === 'menu'
+      await mute.click()
+      if (opens) await w.entry('For an hour', menu).click()
+      await menu.waitFor({ state: 'detached', timeout: DEFAULT })
+    },
+  ],
+  [
     /^A opens Mute in the chat's menu$/u,
     async w => {
       await w.open(B_ROW)

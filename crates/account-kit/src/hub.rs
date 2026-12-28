@@ -1037,6 +1037,8 @@ impl Hub {
             badge: None,
             sim: chat.sim.clone(),
             encrypted: chat.encrypted && chat.carriage.is_none_or(|way| !way.by_carrier()),
+            bot: false,
+            mute_for_good: false,
             thread_name: None,
         })
     }

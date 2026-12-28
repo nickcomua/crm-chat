@@ -332,10 +332,12 @@ pub(crate) fn row(
     let badge = (chat_kind(&chat.r#type, me) != ChatKind::Saved)
         .then(|| shared.told.badge(&chat.r#type, chat.id))
         .flatten();
+    let bot = shared.told.bot(&chat.r#type);
     let row = chat_row(account, chat, me);
     ChatPreview {
         closed,
         badge,
+        bot,
         label: words.is_some() || row.label,
         text: words.unwrap_or(row.text),
         by,

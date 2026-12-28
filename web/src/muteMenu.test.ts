@@ -78,6 +78,21 @@ test('a network that only turns it off and on does so at once', () => {
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('a chat that is muted for good or not at all does so at once', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(
+      UiStruct.evolve(withB('whatsapp'), {
+        faces: faces => faces.map(face => ({ ...face, muteForGood: true })),
+      }),
+    )
+      .click(entry('Mute'))
+      .resolve(ChangeChat, Message.CompletedQuietly())
+      .expect(entry('Mute'))
+      .toBeAbsent()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('for an hour: muted at once, and heard again when refused', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})

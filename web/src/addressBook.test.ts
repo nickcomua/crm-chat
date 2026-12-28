@@ -287,6 +287,38 @@ test('the panel lists whom the networks know, each once, and opens their chat', 
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('a bot is nobody: not listed, and suggested as no person', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const bob = face('t:2', { unread: 1, date: 90, order: '90' })
+    s.given(
+      UiStruct.evolve(base, {
+        faces: faces =>
+          faces.map(one => (one.id === 't:2' ? { ...bob, bot: true } : one)),
+      }),
+    ).send(Message.ClickedContacts())
+    expect(knownPeople(s.model).map(({ name }) => name)).toEqual([
+      'Ann',
+      'Ann W',
+    ])
+    const [asked] = pendingArgs(s, 'CallPeople')
+    expect(
+      Object(asked).chats.map(({ name }: { name: string }) => name),
+    ).toEqual(['Ann', 'Ann W'])
+    // A person of the bot's name is one still.
+    const named = UiStruct.evolve(s.model, {
+      addressBook: book => ({ ...book, known: { t: [{ name: 'Bob' }] } }),
+    })
+    expect(
+      knownPeople(named).map(({ name, chat }) => [name, chat]),
+    ).toContainEqual(['Bob', undefined])
+    s.resolve(
+      CallPeople,
+      Message.GotBook({ book: book(), request: PeopleRequest.Book() }),
+    )
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('a phone’s own contacts are not asked for: they have their switch', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
