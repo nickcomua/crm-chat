@@ -148,19 +148,31 @@ const CHOICES = {
   'Load photos by themselves': ['Data', 'Photos', 'list'],
 }
 
-/** In the page: the style that is on, and all of how each style's sample looks
- *  but its measures, which follow the card. */
+/** In the page: the style that is on, and whether letters are on their way. */
+const readStyle = () => [{
+  on: document.querySelector('.app-wallpaper')?.getAttribute('data-style'),
+  fetching: document.fonts.status === 'loading',
+}]
+
+/** In the page: how each style's sample looks. Its measures follow the card,
+ *  and all of CSS takes WebKitGTK minutes, so: letters, colours, corners,
+ *  lines and room. */
 const readSamples = () => {
-  const measure = /^-|width$|height$|(?:inline|block)-size$|^(?:top|right|bottom|left|inset.*|perspective-origin|transform-origin)$/u
+  const sides = ['top', 'right', 'bottom', 'left']
+  const names = [
+    'content', 'display', 'opacity', 'color', 'box-shadow', 'background-color', 'background-image',
+    'font-family', 'font-size', 'font-weight', 'font-style', 'font-variant-caps', 'font-variant-numeric',
+    'letter-spacing', 'line-height', 'text-align', 'text-transform',
+    ...['top-left', 'top-right', 'bottom-left', 'bottom-right'].map(corner => `border-${corner}-radius`),
+    ...sides.flatMap(side => [`border-${side}-width`, `border-${side}-style`, `border-${side}-color`, `padding-${side}`]),
+  ]
   const looksOf = root => {
     const looks = {}
     for (const [at, one] of [root, ...root.querySelectorAll('*')].entries()) {
       for (const part of ['', '::before', '::after']) {
         const style = getComputedStyle(one, part === '' ? null : part)
         if (part !== '' && /^(?:none|normal)$/u.test(style.content)) continue
-        for (const name of style) {
-          if (!measure.test(name) || /^border-.*width$|^line-height$/u.test(name)) looks[`${at}${part} ${name}`] = style.getPropertyValue(name)
-        }
+        for (const name of names) looks[`${at}${part} ${name}`] = style.getPropertyValue(name)
       }
     }
     return looks
@@ -174,7 +186,7 @@ const readSamples = () => {
     const missing = brought.filter(name => !fonts.some(font => font.family.includes(name) && font.status === 'loaded'))
     return [one.getAttribute('data-style'), { letters, missing, looks: looksOf(one) }]
   }))
-  return [{ on: root?.getAttribute('data-style'), letters: getComputedStyle(root).fontFamily, fetching: document.fonts.status === 'loading', samples }]
+  return [{ letters: getComputedStyle(root).fontFamily, samples }]
 }
 
 export const ownAppSteps = [
@@ -288,10 +300,11 @@ export const ownAppSteps = [
     const under = {}
     for (const [at, id] of ids.entries()) {
       await cards.nth(at).click()
-      under[id] = await eventually(DEFAULT, async () => {
-        const [seen] = await w.page.locator('body').evaluateAll(readSamples)
-        return seen.on === id && !seen.fetching ? { ok: true, ...seen } : { on: seen.on, fetching: seen.fetching }
+      await eventually(DEFAULT, async () => {
+        const [seen] = await w.page.locator('body').evaluateAll(readStyle)
+        return (seen.on === id && !seen.fetching) || { seen }
       }, `the page in the style ${id}, its letters fetched`)
+      ;[under[id]] = await w.page.locator('body').evaluateAll(readSamples)
     }
     const wrong = []
     for (const id of ids) {
