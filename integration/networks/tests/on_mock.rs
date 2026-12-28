@@ -252,3 +252,22 @@ async fn a_chat_paged_back_in_ghost_mode_is_unread_on_the_network() {
         outcome.skipped
     );
 }
+
+/// With no test hooks B's story is the one it has up already, as on
+/// Instagram.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_story_b_has_up_already_is_reacted_to() {
+    let root = std::env::temp_dir().join(format!("crm-chat-stories-{}", std::process::id()));
+    let run = on_mock(&root, 0).await;
+    let scenarios = scenarios_dir().canonicalize().expect("the scenarios");
+    let only =
+        "B's story is among A's stories|A's reaction to B's story is still shown after a restart";
+    let outcome = run_one(run, &scenarios, Some(only), false).await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(
+        (outcome.passed, outcome.failed, outcome.errors),
+        (2, 0, 0),
+        "skipped: {:?}",
+        outcome.skipped
+    );
+}

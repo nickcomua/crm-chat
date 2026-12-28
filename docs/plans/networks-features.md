@@ -263,7 +263,7 @@ no real account was tried.
 | matchContacts [T2] [W3] | live | live |
 | profilePhotos, ownPhotos [T5] [W4] [W6] | live, a group's too | live, a group's too |
 | ownBio, and a group's description | live | live |
-| stories [T3] [W5] | live: listed, seen without the author being told, answered; reactions on the mock and in unit tests only (with A and B swapped: B may post no story until about 28 December) | live, the same |
+| stories [T3] [W5] | live: listed, seen without the author being told, answered; reactions on the mock and in unit tests only (with A and B swapped: B may post no story until 28 December 2026, 22:02 UTC) | live, the same; reactions live too: given and seen by the author, kept over a restart, taken back (28 December 2026) |
 | posts [T4] | live: listed, and one sent to a chat (swapped too) | no: WhatsApp has no posts on a profile |
 | firstMessage (the whole history) | live | no |
 | ghost | live | no |
