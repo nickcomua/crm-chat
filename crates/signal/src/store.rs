@@ -9,6 +9,7 @@
 use std::ops::RangeBounds;
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
@@ -75,6 +76,8 @@ struct Table {
     /// People whose identity key changed since [`SignalStore::changed`] was
     /// last asked.
     changed: Mutex<Vec<String>>,
+    /// See [`SignalStore::opening`].
+    opening: AtomicBool,
 }
 
 impl Table {
@@ -90,6 +93,7 @@ impl Table {
         Ok(Arc::new(Self {
             db: Mutex::new(db),
             changed: Mutex::default(),
+            opening: AtomicBool::new(false),
         }))
     }
 
@@ -321,6 +325,23 @@ impl SignalStore {
     /// People whose safety number changed since this was last asked.
     pub fn changed(&self) -> Vec<String> {
         std::mem::take(&mut *self.0.changed.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// Whether something that came in is being opened, or was and has not been
+    /// handed on yet. Its key is used up by then: it cannot be opened again,
+    /// so what is cut off here is lost.
+    pub fn opening(&self) -> bool {
+        self.0.opening.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub fn open_something(&self) {
+        self.0.opening.store(true, Ordering::Relaxed);
+    }
+
+    /// What was being opened is handed on.
+    pub fn opened(&self) {
+        self.0.opening.store(false, Ordering::Relaxed);
     }
 
     /// Keeps whose number a number is: it goes with what is sent to them to
@@ -1006,8 +1027,12 @@ impl IdentityKeyStore for Keys {
         &self,
         _address: &ProtocolAddress,
         _identity: &IdentityKey,
-        _direction: Direction,
+        direction: Direction,
     ) -> Protocol<bool> {
+        // Asked for whatever is opened, before its key is used up.
+        if matches!(direction, Direction::Receiving) {
+            self.table.opening.store(true, Ordering::Relaxed);
+        }
         Ok(true)
     }
 
@@ -1317,6 +1342,8 @@ impl SenderKeyStore for Keys {
         distribution: Uuid,
         record: &SenderKeyRecord,
     ) -> Protocol<()> {
+        // A group's message is opened with this alone.
+        self.table.opening.store(true, Ordering::Relaxed);
         let key = [&address_key(sender)[..], b"/", distribution.as_bytes()].concat();
         self.put(SENDER_KEYS, &key, &record.serialize()?)
     }
@@ -1507,8 +1534,12 @@ mod tests {
             let text = format!("answer {turn}");
             let answer = bob.seal(&ann, &text).await;
             assert_eq!(ann.open(&bob, &answer).await.unwrap(), text);
+            bob.store.opened();
             let again = ann.seal(&bob, &text).await;
+            let _ = bob.seal(&ann, "sending opens nothing").await;
+            assert!(!bob.store.opening());
             assert_eq!(bob.open(&ann, &again).await.unwrap(), text);
+            assert!(bob.store.opening(), "until it is handed on");
             // The same message twice is refused.
             assert!(bob.open(&ann, &again).await.is_err());
         }

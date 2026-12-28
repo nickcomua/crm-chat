@@ -8,6 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::task::Poll;
@@ -29,7 +30,7 @@ use crm_chat_core::{
 use crm_chat_network::{Asked, Error, LoginKind, LoginMethod, Markup, Result};
 use futures::future::{ready, Either, LocalBoxFuture};
 use futures::stream::FuturesUnordered;
-use futures::StreamExt;
+use futures::{Stream, StreamExt};
 use presage::libsignal_service::configuration::SignalServers;
 use presage::libsignal_service::content::{AttachmentPointerFlags, Content, ContentBody};
 use presage::libsignal_service::groups_v2::Role as GroupRole;
@@ -51,6 +52,7 @@ use presage::store::{ContentsStore, Thread};
 use presage::Manager;
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
 
 use crate::calls::{self, Call, Ring};
 use crate::contacts;
@@ -96,6 +98,14 @@ const SWEEP: Duration = Duration::from_secs(2);
 pub(crate) const PROFILE_WAIT: Duration = Duration::from_secs(4);
 /// How long until what the devices share is asked for again after a failure.
 const LOOK_AGAIN: Duration = Duration::from_secs(300);
+/// The longest that a connection is kept to finish a message, for a new key
+/// and where nobody asks for it any more. What is dropped unseen, as from
+/// somebody blocked, looks unfinished until then.
+const OPENING: Duration = Duration::from_secs(60);
+const STOPPING: Duration = Duration::from_secs(10);
+/// How long a receipt may be on its way: a dead connection is noticed at the
+/// second keep-alive without an answer.
+const RECEIPT: Duration = Duration::from_secs(120);
 /// How long between looks for files to fetch ahead (`timer.rs`).
 const FETCH: Duration = Duration::from_secs(5);
 /// The side of a Signal profile picture, as its apps crop it.
@@ -515,11 +525,7 @@ impl Client for SignalClient {
         let (mut done, answer) = oneshot::channel();
         let job: Job = Box::new(move |worker| {
             Box::pin(async move {
-                let end = tokio::select! {
-                    end = worker.receive() => Some(end),
-                    () = done.closed() => None,
-                };
-                if let Some(end) = end {
+                if let Some(end) = worker.receive(done.closed()).await {
                     let _ = done.send(end);
                 }
             })
@@ -1219,6 +1225,9 @@ pub(crate) struct Worker {
     new_key: Cell<bool>,
     /// Time for a connection with the new key.
     renew: tokio::sync::Notify,
+    /// Held by who has the connection.
+    receiving: tokio::sync::Mutex<()>,
+    again: RefCell<Again>,
     /// Groups may have a new version: who writes in them is looked at.
     pub(crate) regrouped: tokio::sync::Notify,
     /// For changes to groups; opened with the first.
@@ -1227,6 +1236,57 @@ pub(crate) struct Worker {
     /// may share one.
     clock: Cell<u64>,
     pub(crate) fresh: Fresh,
+}
+
+/// Why a connection is left.
+#[derive(Debug, PartialEq)]
+enum Leave {
+    /// The account has a new profile key, and needs one made with it.
+    Rekeyed,
+    /// Nobody asks for it any more.
+    Stopped,
+    Ended(End),
+}
+
+/// What Signal may send once more. It does so with whatever it has no receipt
+/// for, and the receipt of what was kept last can be lost with the connection.
+/// It cannot be opened a second time, and nothing is missing then.
+#[derive(Default)]
+struct Again {
+    /// Who wrote what was kept on this connection, lately.
+    kept: Vec<(Instant, Uuid)>,
+    /// The same from the connections before, until Signal has sent all it had.
+    before: Vec<Uuid>,
+    caught_up: bool,
+}
+
+impl Again {
+    fn connected(&mut self) {
+        self.caught_up = false;
+    }
+
+    fn kept(&mut self, who: Uuid, now: Instant) {
+        self.kept.retain(|(at, _)| now - *at < RECEIPT);
+        self.kept.push((now, who));
+    }
+
+    fn ended(&mut self, now: Instant) {
+        let kept = std::mem::take(&mut self.kept);
+        let lately = kept.into_iter().filter(|(at, _)| now - *at < RECEIPT);
+        self.before.extend(lately.map(|(_, who)| who));
+    }
+
+    fn caught_up(&mut self) {
+        self.caught_up = true;
+        self.before.clear();
+    }
+
+    /// Whether what cannot be opened from them is such a one: each that was
+    /// kept excuses one.
+    fn is_again(&mut self, who: Uuid) -> bool {
+        let at = self.before.iter().position(|one| *one == who);
+        !self.caught_up && at.map(|at| self.before.swap_remove(at)).is_some()
+    }
 }
 
 impl Worker {
@@ -1242,6 +1302,8 @@ impl Worker {
             look: tokio::sync::Notify::new(),
             new_key: Cell::new(false),
             renew: tokio::sync::Notify::new(),
+            receiving: tokio::sync::Mutex::new(()),
+            again: RefCell::default(),
             regrouped: tokio::sync::Notify::new(),
             groups: tokio::sync::Mutex::new(None),
             clock: Cell::new(0),
@@ -1297,18 +1359,26 @@ impl Worker {
 
     // Receiving.
 
-    async fn receive(&self) -> End {
+    /// Until the connection ends, or `stop` does: then there is no end to
+    /// tell of.
+    async fn receive(&self, stop: impl Future<Output = ()>) -> Option<End> {
+        let mut stop = std::pin::pin!(stop);
+        // One before may still be finishing what it was opening.
+        let _one = tokio::select! {
+            one = self.receiving.lock() => one,
+            () = &mut stop => return None,
+        };
         loop {
             self.take_up_key();
-            if let Some(end) = self.receive_until_rekeyed().await {
-                return end;
+            match self.connect(stop.as_mut()).await {
+                Leave::Rekeyed => {}
+                Leave::Stopped => return None,
+                Leave::Ended(end) => return Some(end),
             }
         }
     }
 
-    /// `None`: the account has a new profile key, and needs a connection made
-    /// with it.
-    async fn receive_until_rekeyed(&self) -> Option<End> {
+    async fn connect(&self, mut stop: Pin<&mut impl Future<Output = ()>>) -> Leave {
         let failed = |error: SignalError| {
             if unlinked(&error) {
                 End::LoggedOut
@@ -1320,18 +1390,41 @@ impl Worker {
         };
         let mut manager = match self.manager().await {
             Ok(manager) => manager,
-            Err(error) => return Some(failed(error)),
+            Err(error) => return Leave::Ended(failed(error)),
         };
-        // What the store has shows before Signal answers.
-        if let Err(error) = self.people().await {
-            return Some(End::Lost(error.to_string()));
-        }
-        let messages = match Box::pin(manager.receive_messages()).await {
-            Ok(messages) => messages,
-            Err(error) => return Some(failed(error)),
+        // Nothing is opened before there is a connection.
+        let connected = async {
+            // What the store has shows before Signal answers.
+            let shown = self.people().await;
+            shown.map_err(|error| End::Lost(error.to_string()))?;
+            let messages = Box::pin(manager.receive_messages()).await;
+            messages.map_err(failed)
+        };
+        let messages = tokio::select! {
+            messages = connected => match messages {
+                Ok(messages) => messages,
+                Err(end) => return Leave::Ended(end),
+            },
+            () = &mut stop => return Leave::Stopped,
         };
         self.hub.updating();
+        self.again.borrow_mut().connected();
+        let leave = self.listen(messages, stop).await;
+        self.again.borrow_mut().ended(Instant::now());
+        leave
+    }
+
+    /// Takes what comes until there is a reason to leave, and leaves only
+    /// where nothing is being opened: that would be lost.
+    async fn listen(
+        &self,
+        messages: impl Stream<Item = Received>,
+        mut stop: Pin<&mut impl Future<Output = ()>>,
+    ) -> Leave {
         let mut messages = std::pin::pin!(messages);
+        // Of a connection before.
+        self.store.opened();
+        let mut leaving: Option<(Leave, Instant)> = None;
         let mut sweep = tokio::time::interval(SWEEP);
         let mut fetching = std::pin::pin!(self.fetch_ahead());
         let mut looking = std::pin::pin!(self.keep_looking());
@@ -1341,25 +1434,56 @@ impl Worker {
         let mut telling = std::pin::pin!(self.tell_abilities());
         self.look.notify_one();
         loop {
+            if let Some((leave, until)) = leaving.take() {
+                if !self.store.opening() || Instant::now() >= until {
+                    return leave;
+                }
+                leaving = Some((leave, until));
+            }
+            let until = leaving.as_ref().map(|(_, until)| *until);
+            let stopping = matches!(leaving, Some((Leave::Stopped, _)));
             let done = tokio::select! {
-                next = messages.next() => match next {
-                    None => return Some(End::Lost("the connection closed".to_owned())),
-                    Some(Received::Content(content)) => self.take(&content).await,
-                    Some(Received::QueueEmpty) => {
-                        let done = self.people().await;
-                        self.hub.ready();
-                        done
+                next = messages.next() => {
+                    self.store.opened();
+                    match next {
+                        None => {
+                            let end = End::Lost("the connection closed".to_owned());
+                            return Leave::Ended(end);
+                        }
+                        Some(Received::Content(content)) => {
+                            let who = content.metadata.sender.raw_uuid();
+                            self.again.borrow_mut().kept(who, Instant::now());
+                            self.take(&content).await
+                        }
+                        Some(Received::QueueEmpty) => {
+                            self.again.borrow_mut().caught_up();
+                            let done = self.people().await;
+                            self.hub.ready();
+                            done
+                        }
+                        Some(Received::DecryptionError(who)) => {
+                            if self.again.borrow_mut().is_again(who.raw_uuid()) {
+                                tracing::info!("a message that is kept already came once more");
+                                Ok(())
+                            } else {
+                                self.unreadable(who)
+                            }
+                        }
                     }
-                    Some(Received::DecryptionError(who)) => self.unreadable(who),
-                },
+                }
                 _ = sweep.tick() => self.sweep(),
-                // Between two messages: none is cut off.
                 () = self.renew.notified() => {
-                    if self.new_key() {
-                        return None;
+                    if self.new_key() && leaving.is_none() {
+                        leaving = Some((Leave::Rekeyed, Instant::now() + OPENING));
                     }
                     Ok(())
                 }
+                () = &mut stop, if !stopping => {
+                    leaving = Some((Leave::Stopped, Instant::now() + STOPPING));
+                    Ok(())
+                }
+                () = async { tokio::time::sleep_until(until.unwrap_or_else(Instant::now)).await },
+                    if until.is_some() => Ok(()),
                 never = &mut fetching => match never {},
                 never = &mut looking => match never {},
                 never = &mut older => match never {},
@@ -2515,6 +2639,102 @@ mod tests {
         for answered in [limit, ServiceError::ServerRejected] {
             assert!(!unreached(&answered.into()));
         }
+    }
+
+    fn posed(name: &str) -> (Worker, PathBuf) {
+        let random = crm_chat_account_kit::files::random_hex(8);
+        let dir = std::env::temp_dir().join(format!("crm-chat-signal-{name}-{random}"));
+        let me = Uuid::from_u128(1);
+        let hub = Hub::for_test("signal", &dir, &me.to_string()).expect("a hub");
+        (Worker::new(&dir, SignalStore::in_memory(), hub, me), dir)
+    }
+
+    fn says(who: Uuid, text: &str) -> Received {
+        let message = presage::libsignal_service::proto::DataMessage {
+            body: Some(text.to_owned()),
+            timestamp: Some(1_700_000_000_123),
+            ..Default::default()
+        };
+        Received::Content(Box::new(crate::convert::tests::content(who, message)))
+    }
+
+    /// Opens one message, which takes a while, and then has nothing more.
+    fn slow(worker: &Worker, who: Uuid) -> impl Stream<Item = Received> + '_ {
+        futures::stream::once(async move {
+            worker.store.open_something();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            says(who, "hello")
+        })
+        .chain(futures::stream::pending())
+    }
+
+    #[tokio::test]
+    async fn a_message_being_opened_is_kept_before_the_connection_is_left() {
+        let ann = Uuid::from_u128(2);
+        let limit = Duration::from_secs(5);
+        for rekeyed in [true, false] {
+            let (worker, dir) = posed("leaving");
+            // Both come in the middle of it.
+            let stop = std::pin::pin!(async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                if rekeyed {
+                    worker.rekeyed();
+                    std::future::pending::<()>().await;
+                }
+            });
+            let left = worker.listen(slow(&worker, ann), stop);
+            let left = tokio::time::timeout(limit, left).await.expect("left");
+            let why = [Leave::Stopped, Leave::Rekeyed];
+            assert_eq!(left, why[usize::from(rekeyed)]);
+            let last = worker.hub.last_message(&ann.to_string()).expect("read");
+            assert_eq!(last.expect("kept").text, "hello");
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        // With nothing being opened it is left at once.
+        let (worker, dir) = posed("idle");
+        let stop = std::pin::pin!(std::future::ready(()));
+        let left = worker.listen(futures::stream::pending(), stop);
+        let left = tokio::time::timeout(limit, left).await.expect("left");
+        assert_eq!(left, Leave::Stopped);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn what_is_kept_and_comes_again_is_not_called_unreadable() {
+        let (worker, dir) = posed("again");
+        let [ann, bob] = [2, 3].map(Uuid::from_u128);
+        let unread = |who: Uuid| Received::DecryptionError(Aci::from(who).into());
+        let connection = async |came: Vec<Received>| {
+            worker.again.borrow_mut().connected();
+            let never = std::pin::pin!(std::future::pending());
+            let left = worker.listen(futures::stream::iter(came), never).await;
+            assert!(matches!(left, Leave::Ended(End::Lost(_))));
+            worker.again.borrow_mut().ended(Instant::now());
+        };
+        let lines = |who: Uuid| worker.hub.count_for_test(&who.to_string());
+        connection(vec![Received::QueueEmpty, says(ann, "hello")]).await;
+        assert_eq!(lines(ann), 1);
+        // The receipt was lost: it comes again, once. Bob's is another matter.
+        connection(vec![unread(ann), unread(bob), Received::QueueEmpty]).await;
+        assert_eq!((lines(ann), lines(bob)), (1, 1));
+        // Whatever comes after that is new.
+        connection(vec![unread(ann)]).await;
+        assert_eq!(lines(ann), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn each_message_kept_lately_excuses_one_that_comes_again() {
+        let ann = Uuid::from_u128(2);
+        let start = Instant::now();
+        let mut again = Again::default();
+        again.kept(ann, start);
+        again.kept(ann, start + RECEIPT);
+        assert!(!again.is_again(ann), "not on the same connection");
+        again.ended(start + RECEIPT);
+        again.connected();
+        assert!(again.is_again(ann));
+        assert!(!again.is_again(ann), "the first had its receipt long ago");
     }
 
     #[tokio::test]
