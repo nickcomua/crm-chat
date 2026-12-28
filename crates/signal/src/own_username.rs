@@ -47,6 +47,9 @@ pub struct Own {
     key: Vec<u8>,
     /// Empty until the server answered with it.
     place: Vec<u8>,
+    /// Asked for, and no answer yet: the server may have it or not.
+    #[serde(default)]
+    asked: bool,
 }
 
 impl Own {
@@ -54,12 +57,12 @@ impl Own {
         let rest = link.rsplit('/').next().unwrap_or_default();
         let mut key = BASE64URL.decode(rest).unwrap_or_default();
         let place = key.split_off(key.len().min(KEY));
-        Self { name, key, place }
-    }
-
-    /// Whether the server took it, for all that is known.
-    fn done(&self) -> bool {
-        self.name.is_empty() || !self.place.is_empty()
+        Self {
+            name,
+            key,
+            place,
+            asked: false,
+        }
     }
 
     fn hash(&self) -> Result<Option<Vec<u8>>> {
@@ -141,9 +144,9 @@ fn wait(hub: &Hub, own: Option<&Own>) -> Result<()> {
 }
 
 /// The account's username and the link to it, as the server has them for all
-/// this device knows.
+/// this device knows: the old ones while a change is asked for and not answered.
 pub fn username(hub: &Hub) -> (String, String) {
-    match waiting(hub).filter(Own::done) {
+    match waiting(hub).filter(|own| !own.asked) {
         Some(own) if own.name.is_empty() => Default::default(),
         Some(own) => {
             let link = phone::link_to(&own.key, &own.place);
@@ -311,8 +314,13 @@ async fn change(server: &mut impl Server, hub: &Hub, had: &Own, wish: &str) -> R
         ));
     }
     if wish.is_empty() {
+        let mut none = Own {
+            asked: true,
+            ..Own::default()
+        };
+        wait(hub, Some(&none))?;
         server.give_up().await?;
-        let none = Own::default();
+        none.asked = false;
         wait(hub, Some(&none))?;
         return Ok(Some(none));
     }
@@ -320,7 +328,10 @@ async fn change(server: &mut impl Server, hub: &Hub, had: &Own, wish: &str) -> R
         if name == had.name {
             return Ok(None);
         }
-        // With the same key, so that the link leads there still.
+        // With the same key, so that the link leads there still. Not noted
+        // before it is asked for: the hash, the key and the place stay, so
+        // the record fits the server also where the answer is lost, and it
+        // can be asked for again.
         let mut own = Own {
             name,
             ..had.clone()
@@ -346,6 +357,7 @@ async fn change(server: &mut impl Server, hub: &Hub, had: &Own, wish: &str) -> R
     // Another username has another link, as with Signal's own apps.
     let mut own = Own {
         name: one.to_string(),
+        asked: true,
         ..Own::default()
     };
     let locked = own.lock()?;
@@ -355,6 +367,7 @@ async fn change(server: &mut impl Server, hub: &Hub, had: &Own, wish: &str) -> R
         return Err(Error::new("Someone has this username already"));
     };
     own.place = place;
+    own.asked = false;
     wait(hub, Some(&own))?;
     Ok(Some(own))
 }
@@ -369,9 +382,12 @@ async fn unfinished(server: &mut impl Server, hub: &Hub) -> Result<Option<Own>> 
         wait(hub, None)?;
         return Ok(None);
     }
-    if !own.done() {
-        let locked = own.lock()?;
-        own.place = server.relink(locked).await?;
+    if own.asked {
+        if !own.name.is_empty() {
+            let locked = own.lock()?;
+            own.place = server.relink(locked).await?;
+        }
+        own.asked = false;
         wait(hub, Some(&own))?;
     }
     Ok(Some(own))
@@ -491,6 +507,8 @@ mod tests {
         places: u8,
         /// The answer to the next change is lost on its way.
         loses: bool,
+        /// The next question is: it never comes to the server.
+        unheard: bool,
         gone_meanwhile: bool,
     }
 
@@ -548,6 +566,9 @@ mod tests {
         }
 
         async fn give_up(&mut self) -> Result<()> {
+            if std::mem::take(&mut self.unheard) {
+                return Err(Error::new("lost"));
+            }
             self.has = None;
             self.answer(())
         }
@@ -658,6 +679,39 @@ mod tests {
         std::fs::remove_dir_all(&dir).expect("removed");
     }
 
+    #[tokio::test]
+    async fn giving_up_is_finished_or_forgotten_when_its_answer_is_lost() {
+        let (hub, dir) = hub("given-up");
+        let had = Own {
+            name: "ada.42".into(),
+            key: vec![3; 32],
+            place: vec![4; 16],
+            asked: false,
+        };
+        let link = phone::link_to(&had.key, &had.place);
+        phone::note_username(&hub, &had.name, &link).expect("kept");
+        for unheard in [true, false] {
+            let mut server = Fake {
+                has: had.hash().expect("a hash"),
+                loses: !unheard,
+                unheard,
+                ..Fake::default()
+            };
+            assert!(change(&mut server, &hub, &had, "").await.is_err());
+            // Signal may have it still: the old one shows.
+            assert_eq!(username(&hub), (had.name.clone(), link.clone()));
+            let own = unfinished(&mut server, &hub).await.expect("asked");
+            if unheard {
+                assert_eq!((own, waiting(&hub)), (None, None));
+                assert_eq!(username(&hub).0, had.name);
+            } else {
+                assert_eq!(own, Some(Own::default()), "to be written");
+                assert_eq!(username(&hub), Default::default());
+            }
+        }
+        std::fs::remove_dir_all(&dir).expect("removed");
+    }
+
     #[test]
     fn the_shared_record_gets_the_username_and_keeps_the_rest() {
         let shared = |account: AccountRecord| {
@@ -682,6 +736,7 @@ mod tests {
             name: "ada.42".into(),
             key: vec![3; 32],
             place: vec![4; 16],
+            asked: false,
         };
         let written = own.put(&shared(old.clone())).expect("written");
         let expected = AccountRecord {
