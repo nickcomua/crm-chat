@@ -16,6 +16,12 @@ use std::process::ExitCode;
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    // It takes its orders from the environment alone. An option that was meant
+    // otherwise (`--help`) must not open every account there is.
+    if std::env::args_os().len() > 1 {
+        eprintln!("integration-test-networks takes no arguments; see src/main.rs");
+        return ExitCode::from(2);
+    }
     crm_chat_integration_networks::logs::start();
     match crm_chat_integration_networks::run::main().await {
         Ok(true) => ExitCode::SUCCESS,
