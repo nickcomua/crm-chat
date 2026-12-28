@@ -22,6 +22,7 @@ import type { Carriage } from './carriageSchema'
 import {
   type ChatFace,
   type ChatLine,
+  type ForwardInfo,
   countdownKey,
   dayLabel,
   dayOf,
@@ -63,6 +64,7 @@ import { WatchThread } from './threadWatch'
 import { commentsBar } from './topicsView'
 import { unseenButtons, unseenIds } from './unseen'
 import type { Shown } from './unseenSchema'
+import { whoButton, whoIn } from './whoButton'
 import { t, tCount, told } from './words'
 
 /** One row of the thread: a message, or an album sent together. */
@@ -154,14 +156,14 @@ const ratioOf = (line: ChatLine): number => {
 
 /** A colour per author, as Telegram tints names in groups. */
 const SENDER_COLORS = [
-  'text-[#e17076]',
-  'text-[#7bc862]',
-  'text-[#e5ca77]',
-  'text-[#65aadd]',
-  'text-[#a695e7]',
-  'text-[#ee7aae]',
-  'text-[#6ec9cb]',
-  'text-[#faa774]',
+  'text-tg-name-1',
+  'text-tg-name-2',
+  'text-tg-name-3',
+  'text-tg-name-4',
+  'text-tg-name-5',
+  'text-tg-name-6',
+  'text-tg-name-7',
+  'text-tg-name-8',
 ] as const
 
 const senderColor = (id: string): string => {
@@ -340,15 +342,23 @@ const timeOf = (
 const senderName = (line: ChatLine, h: Html.H<Message>) =>
   line.sender === undefined || line.sender.name === ''
     ? null
-    : h.div
-        .class(
-          `tg-sender truncate px-0.5 pb-0.5 text-[14px] font-semibold leading-[1.2] ${senderColor(line.sender.id)} group-[.tg-bubble-visual]/bubble:px-[0.625rem] group-[.tg-bubble-visual]/bubble:pt-[0.375rem]`,
-        )
-        .children(line.sender.name)
+    : whoButton(
+        { id: line.sender.id, name: line.sender.name },
+        `tg-sender block w-fit max-w-full truncate border-0 bg-transparent px-0.5 pt-0 pb-0.5 text-left text-[14px] font-semibold leading-[1.2] hover:underline ${senderColor(line.sender.id)} group-[.tg-bubble-visual]/bubble:px-[0.625rem] group-[.tg-bubble-visual]/bubble:pt-[0.375rem]`,
+        h,
+      ).children(line.sender.name)
+
+/** Whom a forwarded message is from, where it leads to nobody's message. */
+const forwardedBy = (forward: ForwardInfo): string | undefined =>
+  (forward.source ?? '').startsWith('user:') &&
+  (forward.messageId ?? '') === '' &&
+  (forward.savedMessageId ?? '') === ''
+    ? forward.source
+    : undefined
 
 /**
  * "Forwarded from", as Telegram shows it; a tap goes to the original
- * message, or the sender's chat, or says why it cannot.
+ * message, or the sender's profile, or says why it cannot.
  */
 const forwardedFrom = (line: ChatLine, h: Html.H<Message>) => {
   const forward = line.forward
@@ -364,15 +374,25 @@ const forwardedFrom = (line: ChatLine, h: Html.H<Message>) => {
       .children(forwardIcon(h), t('Forwarded'))
   }
   const name = forward.from || t('a hidden user')
+  const by = forwardedBy(forward)
   return h.button
     .class(
       'tg-forwarded flex w-full min-w-0 cursor-pointer items-center gap-1 border-0 bg-transparent px-0.5 pb-1 text-left text-[13.5px] leading-[1.2] text-tg-primary group-[.bubble-out]/bubble:text-tg-bubble-meta group-[.tg-bubble-visual]/bubble:px-[0.625rem] group-[.tg-bubble-visual]/bubble:pt-[0.375rem]',
     )
     .attrs({
       type: 'button',
-      'aria-label': t('Go to the original message from {name}', { name }),
+      'aria-label':
+        by === undefined
+          ? t('Go to the original message from {name}', { name })
+          : t('Profile of {name}', { name }),
+      ...(by === undefined ? {} : { 'data-who': by }),
     })
-    .on('click', Message.ClickedForwardedFrom({ forward }))
+    .on(
+      'click',
+      by === undefined
+        ? Message.ClickedForwardedFrom({ forward })
+        : Message.OpenedWho({ who: { id: by, name } }),
+    )
     .children(
       forwardIcon(h),
       h.span.class('truncate').children(t('Forwarded from {name}', { name })),
@@ -401,7 +421,7 @@ const replyQuote = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
         })
   return h.button
     .class(
-      'tg-reply-quote mb-1 flex w-full min-w-[9rem] cursor-pointer flex-col overflow-hidden rounded-[6px] border-0 border-l-[3px] border-l-tg-primary bg-[color-mix(in_srgb,var(--tg-primary)_10%,transparent)] px-2 py-[3px] text-left group-[.bubble-out]/bubble:border-l-tg-bubble-meta group-[.bubble-out]/bubble:bg-[color-mix(in_srgb,var(--tg-bubble-meta)_14%,transparent)] group-[.tg-bubble-visual]/bubble:mx-[0.375rem] group-[.tg-bubble-visual]/bubble:mt-[0.375rem] group-[.tg-bubble-visual]/bubble:w-[calc(100%-0.75rem)]',
+      'tg-reply-quote mb-1 flex w-full min-w-[9rem] cursor-pointer flex-col overflow-hidden rounded-tg-inset border-0 border-l-[3px] border-l-tg-primary bg-[color-mix(in_srgb,var(--tg-primary)_10%,transparent)] px-2 py-[3px] text-left group-[.bubble-out]/bubble:border-l-tg-bubble-meta group-[.bubble-out]/bubble:bg-[color-mix(in_srgb,var(--tg-own-tint,var(--tg-bubble-meta))_14%,transparent)] group-[.tg-bubble-visual]/bubble:mx-[0.375rem] group-[.tg-bubble-visual]/bubble:mt-[0.375rem] group-[.tg-bubble-visual]/bubble:w-[calc(100%-0.75rem)]',
     )
     .attrs({
       type: 'button',
@@ -534,10 +554,10 @@ const reactionsRow = (
         h.button
           .key(reaction.custom ?? reaction.emoji)
           .class(
-            `tg-reaction flex h-[1.75rem] cursor-pointer items-center gap-1 rounded-full border-0 px-2 text-[13px] font-semibold ${
+            `tg-reaction flex h-[1.75rem] cursor-pointer items-center gap-1 rounded-tg-pill border-0 px-2 text-[13px] font-semibold ${
               reaction.chosen
-                ? 'bg-tg-primary text-tg-primary-text group-[.bubble-out]/bubble:bg-tg-bubble-meta'
-                : 'bg-[color-mix(in_srgb,var(--tg-primary)_14%,transparent)] text-tg-primary group-[.bubble-out]/bubble:bg-[color-mix(in_srgb,var(--tg-bubble-meta)_18%,transparent)] group-[.bubble-out]/bubble:text-tg-bubble-meta'
+                ? 'bg-tg-primary text-tg-primary-text group-[.bubble-out]/bubble:bg-tg-bubble-meta group-[.bubble-out]/bubble:text-tg-chosen-text'
+                : 'bg-[color-mix(in_srgb,var(--tg-primary)_14%,transparent)] text-tg-primary group-[.bubble-out]/bubble:bg-[color-mix(in_srgb,var(--tg-own-tint,var(--tg-bubble-meta))_18%,transparent)] group-[.bubble-out]/bubble:text-tg-bubble-meta'
             }`,
           )
           .attrs({
@@ -615,7 +635,7 @@ const fixtureCaption = (caption: string, h: Html.H<Message>) =>
           photoArt(h),
           h.span
             .class(
-              'absolute bottom-2 left-2 rounded-full bg-black/35 px-2 py-[0.1rem] text-[12px] text-white',
+              'absolute bottom-2 left-2 rounded-tg-pill bg-black/35 px-2 py-[0.1rem] text-[12px] text-white',
             )
             .children(caption),
         ),
@@ -697,7 +717,7 @@ const bigEmojiBubble = (
     content,
     h.span
       .class(
-        'tg-big-emoji-time pointer-events-none absolute right-0 bottom-0 z-2 rounded-full bg-[rgba(0,0,0,0.42)] px-[7px] py-[2px] [&_.bubble-time]:float-none [&_.bubble-time]:m-0 [&_.bubble-time]:text-white',
+        'tg-big-emoji-time pointer-events-none absolute right-0 bottom-0 z-2 rounded-tg-pill bg-[rgba(0,0,0,0.42)] px-[7px] py-[2px] [&_.bubble-time]:float-none [&_.bubble-time]:m-0 [&_.bubble-time]:text-white',
       )
       .children(timeOf(model, chat.id, line, h)),
     earlierTexts(model, chat.id, line, h),
@@ -849,7 +869,7 @@ const albumBubble = (
     caption === undefined
       ? h.span
           .class(
-            'pointer-events-none absolute right-[6px] bottom-[6px] z-2 rounded-full bg-[rgba(0,0,0,0.42)] px-[7px] py-[2px] [&_.bubble-time]:float-none [&_.bubble-time]:m-0 [&_.bubble-time]:text-white',
+            'pointer-events-none absolute right-[6px] bottom-[6px] z-2 rounded-tg-pill bg-[rgba(0,0,0,0.42)] px-[7px] py-[2px] [&_.bubble-time]:float-none [&_.bubble-time]:m-0 [&_.bubble-time]:text-white',
           )
           .children(timeOf(model, chat.id, last, h))
       : h.div
@@ -873,7 +893,7 @@ const albumBubble = (
 const selectMark = (selected: boolean, h: Html.H<Message>) =>
   h.span
     .class(
-      `flex size-[1.375rem] shrink-0 items-center justify-center self-center rounded-full border-2 ${
+      `flex size-[1.375rem] shrink-0 items-center justify-center self-center rounded-tg-tick border-2 ${
         selected
           ? 'border-tg-primary bg-tg-primary text-tg-primary-text'
           : 'border-white/80 bg-black/10'
@@ -907,7 +927,7 @@ const failedRow = (
     .children(
       h.span
         .class(
-          'inline-flex size-[18px] shrink-0 items-center justify-center rounded-full bg-tg-danger text-[12px] font-bold text-white',
+          'inline-flex size-[18px] shrink-0 items-center justify-center rounded-tg-badge bg-tg-danger text-[12px] font-bold text-tg-danger-text',
         )
         .attr('aria-hidden', 'true')
         .children('!'),
@@ -949,23 +969,42 @@ const wayBefore = (
 const dayPill = (date: number, h: Html.H<Message>) =>
   h.div
     .class(
-      'mx-auto mt-2 mb-[0.625rem] w-fit rounded-full bg-tg-pill px-[0.625rem] py-1 text-[14px] font-medium text-white',
+      'tg-day mx-auto mt-2 mb-[0.625rem] w-fit rounded-tg-pill bg-tg-pill px-[0.625rem] py-1 text-[14px] font-medium text-tg-pill-text',
     )
     .children(dayLabel(date))
 
 const serviceClass =
-  'tg-service mx-auto my-1 block w-fit max-w-[90%] rounded-2xl border-0 bg-tg-pill px-[0.625rem] py-1 text-center text-[13px] text-white [overflow-wrap:anywhere]'
+  'tg-service mx-auto my-1 block w-fit max-w-[90%] rounded-tg-service border-0 bg-tg-pill px-[0.625rem] py-1 text-center text-[13px] text-tg-pill-text [overflow-wrap:anywhere]'
 
 /** What happened in the chat, as a grey line; a pin's goes to its message. */
 const serviceLine = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
   const pinned = line.service?.messageId ?? ''
-  return pinned === ''
-    ? h.div.class(serviceClass).children(...emojiText(shownText(line), h))
-    : h.button
-        .class(`${serviceClass} cursor-pointer`)
-        .attrs({ type: 'button' })
-        .on('click', Message.ClickedQuote({ chatId, messageId: pinned }))
-        .children(...emojiText(shownText(line), h))
+  const people = [
+    ...(line.service?.who ?? []).map(({ id, name }) => ({
+      id: id ?? '',
+      name,
+    })),
+    ...(line.sender === undefined ? [] : [line.sender]),
+  ]
+  // The names lead to their profiles, a pin's other words to its message.
+  return h.div.class(serviceClass).children(
+    ...whoIn(
+      shownText(line),
+      people,
+      h,
+      pinned === ''
+        ? undefined
+        : words => [
+            h.button
+              .class(
+                'tg-service-pin inline cursor-pointer border-0 bg-transparent p-0 whitespace-pre-wrap text-inherit [font:inherit]',
+              )
+              .attrs({ type: 'button' })
+              .on('click', Message.ClickedQuote({ chatId, messageId: pinned }))
+              .children(...emojiText(words, h)),
+          ],
+    ),
+  )
 }
 
 /** One row of the thread: a day pill when the day changes, then the bubble. */
@@ -1081,6 +1120,7 @@ const rowView = (
             : bigEmoji(line) || line.extras?.dice !== undefined
               ? 'bare'
               : 'text',
+        { first, last: tail || isFirstInGroup(rows, index + 1) },
       ),
     )
     // A channel post's comments bar, at the bubble's foot (topicsView.ts).
@@ -1095,7 +1135,7 @@ const rowView = (
     messageId !== undefined &&
     isServerId(messageId, networkOfChat(model, chat.id))
   const holder = h.div.class(
-    `tg-message relative flex gap-2 pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] ${line.mine ? 'justify-end' : 'justify-start'}${line.failed === undefined ? '' : ' flex-col items-end'}${jumped ? ' tg-jumped animate-jump-highlight rounded-xl' : ''}${selection === undefined ? '' : ' cursor-pointer'}${line.deleted === true ? ' tg-deleted' : ''}`,
+    `tg-message tg-line relative flex gap-2 pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] ${line.mine ? 'justify-end' : 'justify-start'}${line.failed === undefined ? '' : ' flex-col items-end'}${jumped ? ' tg-jumped animate-jump-highlight rounded-tg-row' : ''}${selection === undefined ? '' : ' cursor-pointer'}${line.deleted === true ? ' tg-deleted' : ''}`,
   )
   const withAttrs = actionable
     ? holder.attrs({
@@ -1122,7 +1162,7 @@ const rowView = (
     unreadFrom
       ? h.div
           .class(
-            'tg-unread-mark -mx-3 mt-1 mb-2 bg-tg-pill py-1 text-center text-[14px] font-medium text-white md:-mx-4',
+            'tg-unread-mark -mx-3 mt-1 mb-2 bg-tg-pill py-1 text-center text-[14px] font-medium text-tg-pill-text md:-mx-4',
           )
           .attrs({ role: 'separator', 'aria-label': t('Unread messages') })
           .children(t('Unread messages'))
@@ -1131,7 +1171,7 @@ const rowView = (
       ? null
       : h.div
           .class(
-            'tg-carriage-turn mx-auto mt-1 mb-2 w-fit rounded-full bg-tg-pill px-[0.625rem] py-0.5 text-[13px] text-white',
+            'tg-carriage-turn mx-auto mt-1 mb-2 w-fit rounded-tg-pill bg-tg-pill px-[0.625rem] py-0.5 text-[13px] text-tg-pill-text',
           )
           .children(turn),
     interactive.children(
@@ -1142,7 +1182,7 @@ const rowView = (
         ? null
         : h.button
             .class(
-              'absolute inset-0 z-10 cursor-pointer rounded-xl border-0 bg-transparent',
+              'absolute inset-0 z-10 cursor-pointer rounded-tg-row border-0 bg-transparent',
             )
             .attrs({
               type: 'button',
@@ -1161,7 +1201,7 @@ const scrollClass =
   'tg-scroll overscroll-contain [scrollbar-color:color-mix(in_srgb,var(--tg-muted)_45%,transparent)_transparent] [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-[3px] [&::-webkit-scrollbar-thumb]:bg-[color-mix(in_srgb,var(--tg-muted)_45%,transparent)]'
 
 const statePill =
-  'rounded-full bg-black/35 px-[0.9rem] py-[0.45rem] text-[14px] text-white'
+  'rounded-tg-pill bg-tg-state px-[0.9rem] py-[0.45rem] text-[14px] text-tg-state-text'
 
 /** Placeholder bubbles while a chat's history loads. */
 const loadingBubbles = (h: Html.H<Message>) =>
@@ -1186,7 +1226,7 @@ const loadingBubbles = (h: Html.H<Message>) =>
           .children(
             h.div
               .class(
-                'h-9 animate-skeleton-pulse rounded-[0.9375rem] bg-[color-mix(in_srgb,var(--tg-panel)_70%,transparent)] motion-reduce:animate-none',
+                'h-9 animate-skeleton-pulse rounded-tg-bubble bg-[color-mix(in_srgb,var(--tg-panel)_70%,transparent)] motion-reduce:animate-none',
               )
               .style({
                 width: `${String(width)}%`,
@@ -1204,7 +1244,7 @@ const loadingBubbles = (h: Html.H<Message>) =>
  * none yet). Scrolls to the newest, or to a message the page jumped to.
  */
 const FLOAT_BUTTON =
-  'flex size-12 cursor-pointer items-center justify-center rounded-full border-0 bg-tg-panel text-tg-muted shadow-tg-edge'
+  'flex size-12 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-tg-panel text-tg-muted shadow-tg-edge'
 
 /** The messages on the screen: those of the rows from `first` to `last`. */
 const shownBetween = (
@@ -1285,7 +1325,7 @@ export const threadView = (
                 .children(told(face.historyError)),
           h.button
             .class(
-              'cursor-pointer rounded-full border-0 bg-tg-primary px-4 py-2 text-[14px] font-semibold text-tg-primary-text',
+              'cursor-pointer rounded-tg-pill border-0 bg-tg-primary px-4 py-2 text-[14px] font-semibold text-tg-primary-text',
             )
             .attrs({ type: 'button' })
             .on('click', Message.ClickedRetryHistory({ id: chat.id }))
@@ -1416,8 +1456,8 @@ export const threadView = (
                       index === rows.length - 1
                         ? ''
                         : isLastInGroup(rows, index)
-                          ? 'pb-2'
-                          : 'pb-1',
+                          ? 'pb-(--tg-run-gap)'
+                          : 'pb-(--tg-line-gap)',
                     )
                     .children(
                       index === 0
@@ -1469,7 +1509,7 @@ export const threadView = (
     face.newer === 'Loading'
       ? h.div
           .class(
-            'pointer-events-none absolute bottom-3 left-1/2 z-5 -translate-x-1/2 rounded-full bg-black/45 px-3 py-1 text-[0.8125rem] text-white',
+            'pointer-events-none absolute bottom-3 left-1/2 z-5 -translate-x-1/2 rounded-tg-pill bg-black/45 px-3 py-1 text-[0.8125rem] text-white',
           )
           .attr('role', 'status')
           .children(t('Loading newer messages…'))

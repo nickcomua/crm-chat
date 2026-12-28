@@ -14,7 +14,7 @@ import { PlayLottie } from './lottie'
 import { MARKS } from './marks'
 import { Message } from './message'
 import type { Markup } from './networks'
-import { looping, silent } from './webKitGtk'
+import { silentLoop } from './onScreenVideo'
 import { t } from './words'
 
 /** A custom emoji's file, once it is here: its object URL and type. */
@@ -66,18 +66,9 @@ export const customEmojiView = (
       )
   }
   if (shown.mime === 'video/webm') {
-    return h.video
-      .key(`custom:${shown.src}`)
+    return silentLoop(`custom:${shown.src}`, shown.src, h)
       .class(`tg-custom-emoji ${size}`)
-      .attrs({
-        src: shown.src,
-        autoplay: '',
-        ...looping(),
-        playsinline: '',
-        'aria-label': emoji,
-      })
-      .prop('muted', silent().muted)
-      .prop('volume', silent().volume)
+      .attrs({ 'aria-label': emoji })
   }
   return h.img
     .class(`tg-custom-emoji ${size}`)
@@ -161,7 +152,7 @@ const wrap = (
       return [
         h.code
           .class(
-            'tg-code rounded-[4px] bg-black/8 night:bg-white/12 px-[3px] font-mono text-[0.9em]',
+            'tg-code rounded-tg-code bg-black/8 night:bg-white/12 px-[3px] font-mono text-[0.9em]',
           )
           .children(...content),
       ]
@@ -169,7 +160,7 @@ const wrap = (
       return [
         h.code
           .class(
-            'tg-pre my-1 block rounded-[6px] bg-black/8 night:bg-white/12 px-2 py-1 font-mono text-[0.9em] whitespace-pre-wrap',
+            'tg-pre my-1 block rounded-tg-inset bg-black/8 night:bg-white/12 px-2 py-1 font-mono text-[0.9em] whitespace-pre-wrap',
           )
           .children(...content),
       ]
@@ -189,7 +180,8 @@ const wrap = (
           .attrs({ tabindex: '0', 'aria-label': t('Spoiler: tap to show') })
           .children(...content),
       ]
-    // An @username opens its chat in the app, as in Telegram (join.ts). A
+    // An @username opens its profile, a group's or channel's its chat
+    // (join.ts). A
     // #hashtag, $cashtag or /command is no address: t.me has a stranger there.
     case 'mention': {
       const run = text.slice(entity.offset, entity.offset + entity.length)
@@ -207,13 +199,34 @@ const wrap = (
       return [
         h.a
           .class(`tg-mention ${LINK}`)
-          .attrs({ href: url, target: '_blank', rel: 'noopener noreferrer' })
-          .on('click', Message.ClickedLink({ url }), { preventDefault: true })
+          .attrs({
+            href: url,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            'data-who': '',
+          })
+          .on('click', Message.ClickedHandle({ url }), { preventDefault: true })
           .children(...content),
       ]
     }
     case 'mentionName':
-      return [h.span.class(`tg-mention ${ACCENT}`).children(...content)]
+      return [
+        h.button
+          .class(
+            `tg-who tg-mention ${ACCENT} inline cursor-pointer border-0 bg-transparent p-0 text-left [font:inherit] hover:underline`,
+          )
+          .attrs({ type: 'button', 'data-who': entity.userId ?? '' })
+          .on(
+            'click',
+            Message.ClickedNamed({
+              user: entity.userId ?? '',
+              name: text
+                .slice(entity.offset, entity.offset + entity.length)
+                .replace(/^@/, ''),
+            }),
+          )
+          .children(...content),
+      ]
     default: {
       const href = hrefOf(
         entity,

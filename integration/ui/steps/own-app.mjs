@@ -23,7 +23,8 @@ const settingsHere = async w => {
   const settings = w.page.getByRole('dialog', { name: either('Settings') })
   if ((await settings.count()) > 0) return settings
   // Not there: the page still starts, or a chat covers the list.
-  const seen = await menu.waitFor({ timeout: 5_000 }).then(() => true, () => false)
+  const covered = (await w.openTitle()) !== undefined
+  const seen = await menu.waitFor({ timeout: covered ? 5_000 : 30_000 }).then(() => true, () => false)
   if (!seen) return accountsTab(w)
   await menu.click()
   await w.entry(either('Accounts')).click()
@@ -234,6 +235,38 @@ export const ownAppSteps = [
     await settings.getByRole('tab', { name: either('General') }).click()
     for (const at of [0, 1]) await settings.getByRole('region', { name: a.text(at), exact: true }).waitFor({ timeout: DEFAULT })
     await closeSettings(w)
+  }],
+  [/^A chooses the style "([^"]*)"$/u, async (w, a) => inSettings(w, async settings => {
+    // The radio itself is for the keyboard and readers; a hand presses its card.
+    const card = settings.locator('.tg-style-card').filter({ has: w.page.getByRole('radio', { name: new RegExp(`^${a.text(0)}\\.`, 'u') }) })
+    await card.click()
+  })],
+  [/^A goes to the next style with the arrow key$/u, async w => inSettings(w, async settings => {
+    await settings.getByRole('radiogroup', { name: 'Style', exact: true }).getByRole('radio').first().evaluate(one => one.focus())
+    await w.page.press('ArrowRight')
+  })],
+  [/^the app is drawn in the style "([^"]*)"$/u, async (w, a) => eventually(DEFAULT, async () => {
+    const seen = await w.page.locator('.app-wallpaper').evaluateAll(all => all.map(one => one.getAttribute('data-style')))
+    return (seen.length === 1 && seen[0] === a.text(0)) || { seen }
+  }, `the app is in the style ${a.text(0)}`)],
+  // The terminal's: square rows, letters of one width that were fetched, and
+  // a line that takes the thread's whole width.
+  [/^the chats, the thread and its letters are the style's$/u, async w => {
+    await eventually(DEFAULT, async () => {
+      const [seen] = await w.page.locator('body').evaluateAll(() => {
+        const of = (where, what) => {
+          const found = [...document.querySelectorAll(where)].at(-1)
+          return found === undefined ? 'none' : getComputedStyle(found)[what]
+        }
+        return [{
+          row: of('.chat-row', 'borderTopLeftRadius'),
+          bubble: of('.tg-bubble', 'borderTopLeftRadius'),
+          letters: of('.tg-text', 'fontFamily'),
+          fetched: [...document.fonts].some(font => font.family.includes('JetBrains') && font.status === 'loaded'),
+        }]
+      })
+      return ((seen.row === '0px' || seen.row === 'none') && seen.bubble === '0px' && seen.letters.includes('JetBrains') && seen.fetched) || { seen }
+    }, 'the terminal style')
   }],
   [/^the page is dark$/u, async w => eventually(DEFAULT, async () => {
     const [seen] = await w.page.locator('body').evaluateAll(() => {

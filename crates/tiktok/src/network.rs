@@ -329,6 +329,15 @@ impl Network for Accounts {
         &[]
     }
 
+    async fn news(&self, seen: u64, wait: std::time::Duration) -> Option<u64> {
+        let _ = tokio::time::timeout(wait, self.news.past(seen)).await;
+        Some(self.news.count())
+    }
+
+    fn has_news(&self) -> bool {
+        true
+    }
+
     /// TikTok has no push service: the address is not kept.
     async fn set_push_address(&self, id: &str, _address: Option<PushAddress>) -> Result<()> {
         valid_id(id)?;

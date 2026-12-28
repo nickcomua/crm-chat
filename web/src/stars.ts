@@ -192,7 +192,7 @@ export const starredDialog = (model: Model, h: Html.H<Message>) => {
     .children(
       h.div
         .class(
-          'tg-starred animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
+          'tg-starred animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
         )
         .attrs({
           role: 'dialog',
@@ -220,7 +220,7 @@ export const starredDialog = (model: Model, h: Html.H<Message>) => {
                 h.li.key(`${chatId}/${line.id ?? ''}`).children(
                   h.button
                     .class(
-                      'flex w-full cursor-pointer flex-col gap-0.5 rounded-lg border-0 bg-transparent px-2 py-2 text-left text-tg-text hover:bg-tg-hover',
+                      'flex w-full cursor-pointer flex-col gap-0.5 rounded-tg-item border-0 bg-transparent px-2 py-2 text-left text-tg-text hover:bg-tg-hover',
                     )
                     .attrs({ type: 'button' })
                     .on(

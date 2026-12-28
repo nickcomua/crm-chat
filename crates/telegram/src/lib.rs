@@ -291,6 +291,8 @@ struct Shared {
     renewed: tokio::sync::Mutex<std::collections::HashMap<String, String>>,
     /// The app shows notifications: TDLib keeps them (`Client::enable_push`).
     push: AtomicBool,
+    /// Counts what happened in any account (`Network::news`).
+    news: crm_chat_network::news::News,
 }
 
 impl Shared {
@@ -328,6 +330,7 @@ impl Shared {
             switching: Mutex::new(std::collections::HashSet::new()),
             renewed: tokio::sync::Mutex::new(std::collections::HashMap::new()),
             push: AtomicBool::new(false),
+            news: crm_chat_network::news::News::default(),
         }
     }
 }
@@ -2427,6 +2430,7 @@ fn message_from_td(message: types::Message) -> Message {
                         name => name,
                     })
                     .unwrap_or_default(),
+                sender_id: reply.origin.as_ref().map(origin_source).unwrap_or_default(),
                 // A reply to another chat carries that message's content.
                 text: reply
                     .quote
@@ -2452,6 +2456,7 @@ fn message_from_td(message: types::Message) -> Message {
                 message_id: String::new(),
                 chat_id: String::new(),
                 sender: String::new(),
+                sender_id: String::new(),
                 text: DELETED_REPLY.to_owned(),
                 label: true,
                 quoted: false,
@@ -2462,6 +2467,7 @@ fn message_from_td(message: types::Message) -> Message {
             message_id: String::new(),
             chat_id: String::new(),
             sender: String::new(),
+            sender_id: String::new(),
             text: STORY_REPLY.to_owned(),
             label: true,
             quoted: false,
@@ -2726,6 +2732,42 @@ mod tests {
                 closed: false,
             },
         );
+    }
+
+    /// A downloaded link's video as the player asks for it: of the client
+    /// itself, which must not ask TDLib for a file it does not know.
+    #[test]
+    fn a_links_video_is_given_by_pieces() {
+        const CLIENT: i32 = 1_000_001;
+        let root = std::env::temp_dir().join(format!("crm-chat-link-{}", std::process::id()));
+        let path = super::kept::kept_path(&root.join("acct"), -77);
+        std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+        std::fs::write(&path, b"0123456789").expect("file");
+        let shared = test_shared();
+        insert_slot(&shared, CLIENT, Phase::Ready, true);
+        shared
+            .ids
+            .lock()
+            .expect("ids")
+            .insert("acct".into(), CLIENT);
+        let client = Client {
+            root: root.clone(),
+            shared: std::sync::Arc::new(shared),
+            _runtime: None,
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .expect("runtime");
+        let piece = runtime
+            .block_on(async {
+                let asked = client.file_piece("acct", -77, 2, 4);
+                tokio::time::timeout(Duration::from_secs(10), asked).await
+            })
+            .expect("answered without TDLib")
+            .expect("a piece");
+        assert_eq!((piece.bytes, piece.total), (b"2345".to_vec(), 10));
+        std::fs::remove_dir_all(&root).expect("cleanup");
     }
 
     fn slot_phase(shared: &Shared, client_id: i32) -> Phase {

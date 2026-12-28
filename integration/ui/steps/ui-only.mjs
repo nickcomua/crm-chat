@@ -14,7 +14,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { inflateSync } from 'node:zlib'
 
 import { attachFiles, holdAndLock } from '../../driver.mjs'
-import { CLIPS, CLIP_SECONDS, clip, colourAt } from '../clips.mjs'
+import { CLIPS, CLIP_SECONDS, FILES, clip, colourAt, sentAsFile } from '../clips.mjs'
+import { LINK_NAMES, putLink } from '../links.mjs'
 import { parseKind, parseMsg, showMsg } from '../sentence.mjs'
 import { DEFAULT, NETWORK_NAMES, Skip, eventually, stays } from '../world.mjs'
 import { phoneOfB } from './contacts.mjs'
@@ -1201,6 +1202,17 @@ export const uiOnly = [
       return last?.shows ? true : { seen: last }
     }, 'the GIF shows')],
   [/^A taps Send$/u, async w => w.page.getByRole('button', { name: /^Send/ }).first().click()],
+  [/^A taps Send while the page is busy for half a second$/u, async w => {
+    // The press waits for the page, which hears of it late, and of its end at once.
+    await w.page.evaluate(() => {
+      const busy = () => {
+        const until = performance.now() + 500
+        while (performance.now() < until);
+      }
+      addEventListener('pointerdown', busy, { capture: true, once: true })
+    })
+    await w.page.getByRole('button', { name: /^Send/ }).first().click()
+  }],
 
   // Emoji.
   [/^A picks "([^"]*)" from the panel's Flags section$/u, async (w, a) => {
@@ -1444,6 +1456,30 @@ export const uiOnly = [
     const chosen = await w.page.evaluate(() =>
       [...document.querySelectorAll('[role=radiogroup][aria-label="Video quality"] [role=radio]')].map(size => size.getAttribute('aria-checked')))
     if (chosen.join() !== 'false,true') throw new Error(`the smaller of two qualities is not the chosen one: ${chosen.join()}`)
+  }],
+  [new RegExp(`^B sends the link of (${LINK_NAMES.join('|')})$`, 'u'), async (w, a) => w.peer('b', 'send', { chat: 'direct', text: await putLink(w.mockRoot, a.text(0)) })],
+  [new RegExp(`^B sends (${FILES.join('|')}) as a plain file$`, 'u'), async (w, a) => w.peer('b', 'send_media', { chat: 'direct', ...(await sentAsFile(a.text(0))) })],
+  [/^B sends a plain file "([^"]*)" of no known type, which is text$/u, async (w, a) => w.peer('b', 'send_media', { chat: 'direct', kind: 'document', name: a.text(0), mime: 'application/octet-stream', data: Buffer.from('Only words.\n').toString('base64') })],
+  [/^A presses that file's button once$/u, async w => {
+    const button = w.page.locator('.tg-open-chat .tg-message').last().getByRole('button', { name: /^(Play|Open) / }).first()
+    await button.waitFor({ timeout: DEFAULT })
+    await button.click()
+  }],
+  [/^A presses the link's play button once$/u, async w => {
+    const button = w.page.locator('.tg-open-chat .tg-message').last().locator('.tg-link-media-button')
+    await button.waitFor({ timeout: DEFAULT })
+    await button.click()
+  }],
+  [/^the player bar plays the song, its time moving on$/u, async w => {
+    // The bar's clock, in seconds: it passes one mark and then another.
+    const clock = async () => /(\d+):(\d\d)/u.exec((await w.page.getByRole('region', { name: 'Player' }).textContent()) ?? '')
+    let first
+    await eventually(60_000, async () => {
+      const seen = (await w.page.getByRole('region', { name: 'Player' }).count()) === 0 ? null : await clock()
+      const at = seen === null ? 0 : Number(seen[1]) * 60 + Number(seen[2])
+      if (at > 0 && at < CLIP_SECONDS) first ??= at
+      return first !== undefined && at > first && at < CLIP_SECONDS ? true : { seen: { at, first } }
+    }, 'the song moves on')
   }],
   [/^the clip plays in the viewer, its picture moving on$/u, async w => clipPlays(w, 0, 60_000)],
   [/^the viewer's controls have room and leave the video's middle free$/u, async w => {
@@ -1717,7 +1753,11 @@ export const uiOnly = [
   }],
   [/^A's last round video message plays in its circle$/u, async w => {
     const round = w.page.locator('.tg-open-chat .tg-message .tg-media-round').last()
-    await round.waitFor({ timeout: 30_000 })
+    await round.waitFor({ timeout: 30_000 }).catch(async error => {
+      // Still recording (Send was not heard), or the page says why not.
+      const bar = await w.page.getByRole('status', { name: /^Recording/ }).allTextContents()
+      throw new Error(`${error.message}; ${bar.length > 0 ? `it still records: ${bar.join(' ')}` : `the page shows: ${(await w.pageText()).replaceAll(/\s+/gu, ' ').slice(-400)}`}`)
+    })
     // It plays by itself, silent, or from a tap.
     if ((await round.getAttribute('data-playing')) !== 'true') await round.click()
     await eventually(DEFAULT, async () => Number(await round.getAttribute('data-time')) > 0.3, 'the sent round video plays')

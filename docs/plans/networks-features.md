@@ -45,7 +45,7 @@ only the next login shows. Every "yes" in its rows is *unverified* until then
 | Signal | people | live: who someone is, their "about", name and picture, read again when looked at; shared groups. Finding a number not in the contacts: no, the library has no such lookup here. Blocking: live (2026-12-24), blocking, unblocking and the list of the blocked. An hour after a block Signal gave this device no credential for the account any more, and no group could be made (seen live). By the public sources the phone makes a new profile key at a block, and only the current one gets a credential. Signal's Android app shares it when it is opened, or in the background at most once in 6 hours (not seen live) |
 | Signal | matchContacts | the contacts the phone shared; Signal's contact discovery (CDSI) is not wired. Not tried live: neither test account is in the other phone's contacts |
 | Signal | profilePhotos, ownPhotos, ownBio, own name | live, both ways (one picture; Signal keeps no older ones) |
-| Signal | stories | seeing, answering and reacting are written, not tried live; posting one: no, the library cannot |
+| Signal | stories | seeing, answering and reacting are written, not tried live; a reaction is remembered here (the library keeps none) and cannot be taken back; posting one: no, the library cannot |
 | Signal | stickers | sending one by its pack's link and receiving it: live. Adding and removing a pack is written, not tried live |
 | Signal | posts | no: Signal has none |
 | Signal | typing, edit, delete, receipts, ghost mode, view once, pinned messages, contacts, formatting, mentions | live |
@@ -263,7 +263,7 @@ no real account was tried.
 | matchContacts [T2] [W3] | live | live |
 | profilePhotos, ownPhotos [T5] [W4] [W6] | live, a group's too | live, a group's too |
 | ownBio, and a group's description | live | live |
-| stories [T3] [W5] | live: listed, seen without the author being told, answered (with A and B swapped: B may post no story until about 28 December) | live, the same |
+| stories [T3] [W5] | live: listed, seen without the author being told, answered; reactions on the mock and in unit tests only (with A and B swapped: B may post no story until about 28 December) | live, the same |
 | posts [T4] | live: listed, and one sent to a chat (swapped too) | no: WhatsApp has no posts on a profile |
 | firstMessage (the whole history) | live | no |
 | ghost | live | no |
@@ -359,7 +359,10 @@ login or sticker packs.
   (`loadActiveStories`, `getChatActiveStories`), the story (`getStory`) and
   its file tell the poster nothing. Live stories are left out. Telegram
   does not say when an active story ends, so `until` is 0. A reply is a
-  message answering the story; a reaction `setStoryReaction`.
+  message answering the story; a reaction `setStoryReaction`, in Telegram's
+  spelling ("❤" without U+FE0F). The story offers what
+  `getStoryAvailableReactions` answers, and its `chosen_reaction_type` is
+  this account's own reaction, shown when the story is opened again.
 - [T4] A Telegram user posts nothing to a profile but the stories kept
   there (`getChatPostedToChatPageStories`): those are their posts, one story
   each, pinned ones first.
@@ -393,8 +396,9 @@ login or sticker packs.
 - [W5] Status updates from contacts, kept here for their 24 hours. Seeing
   one sends no read receipt (only the delivery receipt every message gets),
   so the poster's viewer list does not show this account. A reply quotes
-  the status in the dialog with its poster. Reactions (status likes) are
-  off: they are a protocol of their own.
+  the status in the dialog with its poster. The one reaction is WhatsApp's
+  green heart (`statuses.rs`, a like); it is kept with the status here, can
+  be taken back, and the likes of one's own status show among who saw it.
 - [W6] `ownPhotos`: WhatsApp keeps one picture. Setting it replaces it
   (`w:profile:picture`, a JPEG); removing it leaves none. A group's is the
   same query to the group, for its admins (whatsapp-rust 0.8,
@@ -458,7 +462,7 @@ accounts A and B only, each check once:
 | Instagram | groupAdmin | yes: make a group of three or more, and leave it; Instagram deletes no group |
 | Instagram | people | yes: search, the profile card, follow, unfollow or take a request back, and answer follow requests. A chat with someone is the dialog there is: Instagram makes one with the first message only. Blocking is not offered |
 | Instagram | profilePhotos | yes: the current photo, large; Instagram keeps no older ones |
-| Instagram | stories | yes, seen unseen: the tray and someone's stories, without the viewer's seen calls (`PolarisAPIReelSeenMutation`, `PolarisAPIForceStorySeenMutation`), and the CDN tells nobody. Replying and reacting: yes, a DM to the author (`IGDirectStoryShareReplyMutation`, words or an emoji), checked offline only so far: the spare b has no story |
+| Instagram | stories | yes, seen unseen: the tray and someone's stories, without the viewer's seen calls (`PolarisAPIReelSeenMutation`, `PolarisAPIForceStorySeenMutation`), and the CDN tells nobody. Replying and reacting: yes, a DM to the author (`IGDirectStoryShareReplyMutation`, words or an emoji). A reaction cannot be taken back, and Instagram's answer does not say which was given: it is remembered on the device for the story's day. Checked offline only so far: the spare b has no story |
 | Instagram | posts | yes: a profile's posts, 12 at a time, an album as one message per photo or video |
 | Instagram | matchContacts | no: Instagram's web client does not match contacts |
 

@@ -19,3 +19,21 @@ Feature: Stories
   Scenario: A replies to B's story
     When A replies "nice story" to B's story
     Then B receives "nice story"
+
+  Scenario: A reacts to B's story, and B sees it
+    When A reacts to B's story
+    Then B sees A's reaction to B's story
+    And B's story shows A's reaction
+
+  Scenario: A's reaction to B's story is still shown after a restart
+    When A reacts to B's story
+    And A restarts the app
+    Then B's story shows A's reaction
+
+  @needs:undoStoryReaction
+  Scenario: A takes a reaction to B's story back
+    Given A reacts to B's story
+    And B sees A's reaction to B's story
+    When A takes the reaction to B's story back
+    Then B does not see A's reaction to B's story
+    And B's story shows no reaction of A's

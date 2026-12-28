@@ -159,7 +159,7 @@ export const simBar = (model: Model, chatId: string, h: Html.H<Message>) => {
   const pick = pickOf(model, chatId)
   return h.div
     .class(
-      'tg-sim-bar mx-auto mb-0.5 w-[calc(100%-1.5rem)] max-w-(--tg-column) rounded-xl bg-tg-panel px-3 py-1 text-tg-text shadow-tg-edge md:w-[calc(100%-2rem)]',
+      'tg-sim-bar mx-auto mb-0.5 w-[calc(100%-1.5rem)] max-w-(--tg-column) rounded-tg-bar bg-tg-panel px-3 py-1 text-tg-text shadow-tg-edge md:w-[calc(100%-2rem)]',
     )
     .attr('data-no-swipe', '')
     .children(
@@ -194,7 +194,7 @@ export const simBar = (model: Model, chatId: string, h: Html.H<Message>) => {
                   h.button
                     .key(card.id)
                     .class(
-                      'flex w-full cursor-pointer items-center gap-3 rounded-lg border-0 bg-transparent px-1 py-1.5 text-left text-tg-text hover:bg-tg-hover disabled:opacity-50',
+                      'flex w-full cursor-pointer items-center gap-3 rounded-tg-item border-0 bg-transparent px-1 py-1.5 text-left text-tg-text hover:bg-tg-hover disabled:opacity-50',
                     )
                     .attrs({
                       type: 'button',

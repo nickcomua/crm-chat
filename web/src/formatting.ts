@@ -243,7 +243,7 @@ export const formattingUpdates = {
 const LinkAddress = Html.ref('LinkAddress', 'input')
 
 const buttonClass =
-  'flex h-8 min-w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent px-2 text-[15px] text-tg-text hover:bg-tg-hover'
+  'flex h-8 min-w-8 shrink-0 cursor-pointer items-center justify-center rounded-tg-button border-0 bg-transparent px-2 text-[15px] text-tg-text hover:bg-tg-hover'
 
 /** The bar over the field while a part of its text is chosen. */
 export const formattingBar = (model: Model, h: Html.H<Message>) => {
@@ -253,7 +253,7 @@ export const formattingBar = (model: Model, h: Html.H<Message>) => {
     return null
   }
   const bar = h.div.class(
-    `tg-formatting mx-auto mb-2 flex w-fit max-w-[calc(100%-1.5rem)] items-center gap-0.5 overflow-x-auto rounded-xl bg-tg-panel p-1 shadow-tg-edge ${SIDE_SCROLL}`,
+    `tg-formatting mx-auto mb-2 flex w-fit max-w-[calc(100%-1.5rem)] items-center gap-0.5 overflow-x-auto rounded-tg-bar bg-tg-panel p-1 shadow-tg-edge ${SIDE_SCROLL}`,
   )
   if (link === undefined) {
     return bar
@@ -280,7 +280,7 @@ export const formattingBar = (model: Model, h: Html.H<Message>) => {
     .children(
       h.input
         .class(
-          `min-w-0 flex-1 rounded-lg border bg-transparent px-2 py-1 text-[15px] text-tg-text outline-none ${link.wrong ? 'border-tg-danger' : 'border-transparent'}`,
+          `min-w-0 flex-1 rounded-tg-field border bg-transparent px-2 py-1 text-[15px] text-tg-text outline-none ${link.wrong ? 'border-tg-danger' : 'border-transparent'}`,
         )
         .attrs({
           type: 'url',

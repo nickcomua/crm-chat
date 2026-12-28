@@ -37,6 +37,25 @@ const nameOf = (model: Model, account: Account): string =>
     : networkName[account.network]
 
 /**
+ * What an open chat's header says while its account has no way to the
+ * network: on a phone the chat covers the list's own line. "" otherwise.
+ */
+export const chatOffline = (model: Model, chatId: string): string => {
+  const account = accountOfChat(model.accounts, chatId)
+  const state = account && model.connection[account.id]
+  return model.fixturePreview ||
+    state === undefined ||
+    connectionEnded(state) ||
+    state === 'ActionRequired'
+    ? ''
+    : !model.browserOnline || state === 'WaitingForNetwork'
+      ? connectionLabel('WaitingForNetwork')
+      : state === 'Connecting' || state === 'ConnectingToProxy'
+        ? connectionLabel(state)
+        : ''
+}
+
+/**
  * The line over the chat list while the accounts are not all connected, and
  * whether nothing is on its way any more: the one account's connection; of
  * several, those still trying (the ones that ended are named by
@@ -143,7 +162,7 @@ export const troublesIn = (
   })
 
 const button =
-  'cursor-pointer rounded-md border-0 bg-transparent p-0 text-[13px] font-medium text-tg-primary hover:underline'
+  'cursor-pointer rounded-tg-inset border-0 bg-transparent p-0 text-[13px] font-medium text-tg-primary hover:underline'
 
 export const accountTroubles = (
   model: Model,

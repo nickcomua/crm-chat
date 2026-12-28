@@ -307,7 +307,7 @@ export const cloneOffer = (
             ),
           h.button
             .class(
-              'cursor-pointer rounded-full border-0 bg-tg-primary px-4 py-2 text-[14px] font-semibold text-tg-primary-text',
+              'cursor-pointer rounded-tg-pill border-0 bg-tg-primary px-4 py-2 text-[14px] font-semibold text-tg-primary-text',
             )
             .attrs({ type: 'button' })
             .on('click', Message.ClickedLogInAgain({ accountId: account.id }))
@@ -316,7 +316,7 @@ export const cloneOffer = (
     : null
 
 const textButton =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold uppercase text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 
 /** What logging in again does, then the two-step password if one is set. */
 export const cloneDialog = (model: Model, h: Html.H<Message>) => {
@@ -332,7 +332,7 @@ export const cloneDialog = (model: Model, h: Html.H<Message>) => {
     .children(
       h.form
         .class(
-          'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col overflow-y-auto rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
+          'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col overflow-y-auto rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
         )
         .attrs({
           role: 'dialog',
@@ -389,7 +389,7 @@ export const cloneDialog = (model: Model, h: Html.H<Message>) => {
                 h.input
                   .key('secret')
                   .class(
-                    'w-full min-w-0 rounded-lg border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary disabled:opacity-50',
+                    'w-full min-w-0 rounded-tg-field border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary disabled:opacity-50',
                   )
                   .attrs({
                     type: 'password',

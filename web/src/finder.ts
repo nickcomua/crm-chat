@@ -337,7 +337,7 @@ const tab = (
   h.button
     .key(label)
     .class(
-      `shrink-0 cursor-pointer rounded-full border-0 px-3 py-1.5 text-[14px] ${selected ? 'bg-tg-primary text-white' : 'bg-tg-hover text-tg-text'}`,
+      `shrink-0 cursor-pointer rounded-tg-pill border-0 px-3 py-1.5 text-[14px] ${selected ? 'bg-tg-primary text-tg-primary-text' : 'bg-tg-hover text-tg-text'}`,
     )
     .attrs({
       type: 'button',
@@ -348,7 +348,7 @@ const tab = (
     .children(label)
 
 const field =
-  'min-w-0 rounded-lg border-2 border-tg-border bg-transparent px-2 py-1.5 text-[15px] text-tg-text outline-none focus:border-tg-primary pointer-coarse:text-[16px]'
+  'min-w-0 rounded-tg-field border-2 border-tg-border bg-transparent px-2 py-1.5 text-[15px] text-tg-text outline-none focus:border-tg-primary pointer-coarse:text-[16px]'
 
 const day = (
   label: string,
@@ -383,7 +383,7 @@ const resultRow = (
   return h.li.key(`${chatId}/${line.id ?? ''}`).children(
     h.button
       .class(
-        'tg-finder-result flex w-full cursor-pointer flex-col gap-0.5 rounded-lg border-0 bg-transparent px-2 py-2 text-left text-tg-text hover:bg-tg-hover',
+        'tg-finder-result flex w-full cursor-pointer flex-col gap-0.5 rounded-tg-item border-0 bg-transparent px-2 py-2 text-left text-tg-text hover:bg-tg-hover',
       )
       .attrs({ type: 'button' })
       .on(
@@ -429,7 +429,7 @@ export const finderDialog = (model: Model, h: Html.H<Message>) => {
   return h.div.class(dialogBackdrop).children(
     h.div
       .class(
-        'tg-finder animate-menu-in flex h-[calc(100dvh-2rem)] max-h-[44rem] w-full max-w-[32rem] flex-col gap-2 rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
+        'tg-finder animate-menu-in flex h-[calc(100dvh-2rem)] max-h-[44rem] w-full max-w-[32rem] flex-col gap-2 rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
       )
       .attrs({
         role: 'dialog',

@@ -32,70 +32,20 @@ import { joinChat } from './joinLink'
 import type { Model } from './main'
 import { Message } from './message'
 import { accountOfChat, can } from './networks'
+import {
+  GroupMember,
+  Members,
+  Person,
+  PersonAction,
+  Relation,
+} from './peopleSchema'
 import { accountCall, decodeFace, desktopFailure } from './telegram'
 import { english, t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
 
-/** What the account is to someone (`Relation` in crates/core). */
-export const Relation = Schema.Literals([
-  'none',
-  'me',
-  'friend',
-  'following',
-  'asked',
-  'asks',
-  'blocked',
-])
-export type Relation = typeof Relation.Type
-
-/** What can be done about someone (`PersonAction` in crates/core). */
-export const PersonAction = Schema.Literals([
-  'add',
-  'cancel',
-  'accept',
-  'decline',
-  'remove',
-  'follow',
-  'unfollow',
-  'block',
-  'unblock',
-])
-export type PersonAction = typeof PersonAction.Type
-
-/** Someone on a network, as the client says (`Person` in crates/core). */
-export const Person = Schema.Struct({
-  user: Schema.String,
-  name: Schema.String,
-  username: Schema.optional(Schema.String),
-  bio: Schema.optional(Schema.String),
-  photo: Schema.optional(Schema.Number),
-  mini: Schema.optional(Schema.String),
-  link: Schema.optional(Schema.String),
-  relation: Relation,
-  actions: Schema.optional(Schema.Array(PersonAction)),
-  chatId: Schema.optional(Schema.String),
-  private: Schema.optional(Schema.Boolean),
-})
-export type Person = typeof Person.Type
-
-/** Someone in a group (`GroupMember` in crates/core). */
-export const GroupMember = Schema.Struct({
-  ...Person.fields,
-  role: Schema.optional(Schema.Literals(['admin', 'owner'])),
-})
-export type GroupMember = typeof GroupMember.Type
-
-/** The members a group's open profile lists, and where more begin. */
-export const Members = Schema.Struct({
-  chatId: Schema.String,
-  list: Schema.Array(GroupMember),
-  status: Schema.Literals(['Loading', 'Loaded', 'Failed']),
-  error: Schema.optional(Schema.String),
-  next: Schema.optional(Schema.String),
-})
-export type Members = typeof Members.Type
+export { GroupMember, Members, Person, PersonAction, Relation }
 
 /** One account's answer to "Search on networks". */
 export const Found = Schema.Struct({
@@ -797,6 +747,8 @@ export const isSearching = (state: PeopleState, query: string): boolean =>
 
 /** What main.ts lends the handlers. */
 export type PeopleSteps = {
+  // Who a chat is with has come: its open profile shows their stories.
+  readonly knewPerson: (step: Step, chatId: string) => Step
   readonly openChat: (
     step: Step,
     face: StoredFace,
@@ -916,7 +868,18 @@ export const peopleHandlers = (steps: PeopleSteps) => ({
     }))
     return person === undefined
       ? idle.evolve({ notice: error ?? t('The network did not do it') })
-      : evolvePeople(idle, state => withPerson(state, accountId, user, person))
+      : evolvePeople(idle, state =>
+          withPerson(state, accountId, user, person),
+        ).evolve({
+          who: who => ({
+            ...who,
+            page: Option.map(who.page, page =>
+              page.accountId === accountId && page.person?.user === user
+                ? { ...page, person }
+                : page,
+            ),
+          }),
+        })
   },
   LoadedPeopleAsking: (
     $: Step,
@@ -954,10 +917,13 @@ export const peopleHandlers = (steps: PeopleSteps) => ({
     $: Step,
     { chatId, person }: Of<'LoadedPersonOfChat'>,
   ): Step =>
-    evolvePeople($, state => ({
-      ...state,
-      ofChat: { ...state.ofChat, [chatId]: person },
-    })),
+    steps.knewPerson(
+      evolvePeople($, state => ({
+        ...state,
+        ofChat: { ...state.ofChat, [chatId]: person },
+      })),
+      chatId,
+    ),
   LoadedGroupMembers: (
     $: Step,
     { chatId, members, next, more }: Of<'LoadedGroupMembers'>,

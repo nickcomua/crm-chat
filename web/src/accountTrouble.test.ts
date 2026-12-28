@@ -5,6 +5,7 @@ import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
 import {
+  chatOffline,
   connectionLine,
   emptyListText,
   encryptedChat,
@@ -156,4 +157,31 @@ test('a ban for a while says its end, also for the selected account', () => {
     trouble: () => ({ t: text }),
   })
   expect(troublesIn(banned, undefined)).toEqual([{ id: 't', text }])
+})
+
+test('an open chat says that its own account has no network', () => {
+  const at = (connection: Model['connection'], browserOnline = true) =>
+    chatOffline(
+      UiStruct.evolve(initialModel, {
+        accounts: [
+          {
+            id: 'a',
+            title: 'Me',
+            network: 'telegram',
+            chats: [{ id: 'a:1', title: 'Bob', kind: 'Dialog' }],
+          },
+        ],
+        connection,
+        browserOnline,
+      }),
+      'a:1',
+    )
+  expect(at({ a: 'WaitingForNetwork' })).toBe('Waiting for network…')
+  expect(at({ a: 'Connecting' })).toBe('Connecting…')
+  expect(at({ a: 'Ready' }, false)).toBe('Waiting for network…')
+  expect(at({ a: 'Ready', b: 'WaitingForNetwork' })).toBe('')
+  // Nothing is on its way there; the list says what is wrong.
+  expect(at({ a: 'LoggedOut' }, false)).toBe('')
+  expect(at({ a: 'ActionRequired' }, false)).toBe('')
+  expect(at({})).toBe('')
 })

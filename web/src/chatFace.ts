@@ -156,6 +156,8 @@ export const Reply = Schema.Struct({
   // Set when the replied message is in another chat.
   chatId: Schema.optional(Schema.String),
   sender: Schema.String,
+  // That author's `Sender.id`, where the network says.
+  senderId: Schema.optional(Schema.String),
   text: Schema.String,
   label: Schema.optional(Schema.Boolean),
   // The text is the part answered, not the whole message's.
@@ -187,7 +189,14 @@ export type ForwardInfo = typeof ForwardInfo.Type
 export const ServiceEvent = Schema.Struct({
   _tag: Schema.String,
   messageId: Schema.optional(Schema.String),
-  who: Schema.optional(Schema.Array(Schema.Struct({ name: Schema.String }))),
+  who: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        id: Schema.optional(Schema.String),
+      }),
+    ),
+  ),
 })
 export type ServiceEvent = typeof ServiceEvent.Type
 
@@ -891,15 +900,15 @@ export const markFor = (title: string): string =>
 
 export const tintFor = (kind: ChatKind): string => {
   if (kind === 'Group') {
-    return 'bg-[#3e9e6a]'
+    return 'bg-tg-tint-group'
   }
   if (kind === 'Channel') {
-    return 'bg-[#c47a2c]'
+    return 'bg-tg-tint-channel'
   }
   if (kind === 'Saved') {
-    return 'bg-[#3d9de0]'
+    return 'bg-tg-tint-saved'
   }
-  return 'bg-[#5288c1]'
+  return 'bg-tg-tint-person'
 }
 
 export const kindStatus: Record<ChatKind, string> = {

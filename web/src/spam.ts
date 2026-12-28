@@ -14,7 +14,12 @@ import type { Chat } from './generated/core'
 import type { Model } from './main'
 import { Message } from './message'
 import { accountIdOf, canInChat, networkName, networkOfChat } from './networks'
-import { dialogBackdrop, dialogClass, primaryButton } from './overlays'
+import {
+  dangerButton,
+  dialogBackdrop,
+  dialogClass,
+  primaryButton,
+} from './overlays'
 import { accountCall, desktopFailure } from './telegram'
 import { t } from './words'
 
@@ -138,7 +143,7 @@ export const reportSpamDialog = (model: Model, h: Html.H<Message>) => {
               .on('click', Message.ClosedReportSpam())
               .children(t('Cancel')),
             h.button
-              .class(`${primaryButton} text-tg-danger`)
+              .class(dangerButton)
               .attrs({ type: 'button' })
               .disabled(busy)
               .on('click', Message.ConfirmedReportSpam())

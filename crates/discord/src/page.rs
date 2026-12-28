@@ -34,7 +34,7 @@ use crm_chat_core::{
 };
 use crm_chat_network::outbox::{Attempt, Outbox};
 use crm_chat_network::pace::{self, wall_clock, Clock, Pacer};
-use crm_chat_network::{renewal, whole, Ghosts};
+use crm_chat_network::{news::News, renewal, whole, Ghosts};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, RwLock};
 use twilight_model::channel::message::Embed;
@@ -251,6 +251,8 @@ fn number_of(id: Option<&str>) -> u64 {
 }
 
 struct AccountInner {
+    /// [`Accounts::news`], once the account is one of them.
+    news: Arc<News>,
     /// This account's user id.
     me: String,
     connection: Connection,
@@ -300,6 +302,7 @@ struct AccountInner {
 impl AccountInner {
     fn new(drafts: BTreeMap<String, String>) -> Self {
         Self {
+            news: Arc::default(),
             me: String::new(),
             connection: Connection::Ready,
             trouble: Default::default(),
@@ -470,6 +473,7 @@ impl AccountInner {
     }
 
     fn push_event(&mut self, event: LiveEvent) {
+        self.news.told([&event]);
         if self.events.len() >= MAX_QUEUED_EVENTS {
             self.events.pop_front();
         }
@@ -802,7 +806,12 @@ struct AccountRuntime {
 
 impl AccountRuntime {
     /// The account from its saved session, without contacting Discord.
-    async fn open(id: String, dir: PathBuf, clock: Clock) -> Result<Arc<Self>, String> {
+    async fn open(
+        id: String,
+        dir: PathBuf,
+        clock: Clock,
+        news: Arc<News>,
+    ) -> Result<Arc<Self>, String> {
         let _ = tokio::fs::remove_dir_all(dir.join(PARTS_DIR)).await;
         let _ = tokio::fs::remove_dir_all(dir.join(OLD_CACHE_DIR)).await;
         // The name every save of the login had before `whole`.
@@ -820,6 +829,7 @@ impl AccountRuntime {
         let logged_out = tokio::fs::metadata(dir.join(LOGGED_OUT_FILE)).await.is_ok();
         let drafts = load_drafts(&dir).await;
         let mut inner = AccountInner::new(drafts);
+        inner.news = news;
         inner.me.clone_from(&session.user_id);
         inner.kept_chats = load_chats(&dir).await;
         inner.kept_lines = last_lines::load(&dir).await;
@@ -2486,6 +2496,7 @@ fn convert_message(
         message_id: r.message_id.clone(),
         chat_id: String::new(),
         sender: r.sender.clone(),
+        sender_id: r.sender_id.clone(),
         text: inner.words(&r.text).0,
         label: false,
         quoted: false,
@@ -2954,6 +2965,8 @@ pub struct Accounts {
     adopting: tokio::sync::Mutex<()>,
     /// Where ghost mode is on (`Network::ghosts`).
     pub(crate) ghosts: Ghosts,
+    /// Counts what happened in any account (`Network::news`).
+    pub(crate) news: Arc<News>,
 }
 
 /// Whether `id` can be an account id: it names the account's directory.
@@ -3012,6 +3025,7 @@ impl Accounts {
             logins: RwLock::new(HashMap::new()),
             adopting: tokio::sync::Mutex::new(()),
             ghosts: Ghosts::default(),
+            news: Arc::default(),
         }
     }
 
@@ -3084,8 +3098,13 @@ impl Accounts {
                 continue;
             }
             self.hide_as_told(&id, &self.root.join(&id)).await;
-            let rt = match AccountRuntime::open(id.clone(), self.root.join(&id), self.clock.clone())
-                .await
+            let rt = match AccountRuntime::open(
+                id.clone(),
+                self.root.join(&id),
+                self.clock.clone(),
+                self.news.clone(),
+            )
+            .await
             {
                 Ok(rt) => rt,
                 Err(err) => {
@@ -3180,7 +3199,8 @@ impl Accounts {
         // A login anew takes an earlier refusal back.
         let _ = tokio::fs::remove_file(dir.join(LOGGED_OUT_FILE)).await;
         self.hide_as_told(id, &dir).await;
-        let rt = AccountRuntime::open(id.to_owned(), dir, self.clock.clone()).await?;
+        let rt =
+            AccountRuntime::open(id.to_owned(), dir, self.clock.clone(), self.news.clone()).await?;
         rt.pacer.reset();
         if !rt.try_connect(&self.connect).await {
             rt.keep_connecting(Arc::clone(&self.connect), self.first_wait);
@@ -3226,8 +3246,13 @@ impl Accounts {
                     .map_err(|err| err.to_string())?;
                 let _ = tokio::fs::remove_file(dir.join(LOGGED_OUT_FILE)).await;
                 self.hide_as_told(id, &dir).await;
-                let rt =
-                    AccountRuntime::open(id.to_owned(), dir.clone(), self.clock.clone()).await?;
+                let rt = AccountRuntime::open(
+                    id.to_owned(),
+                    dir.clone(),
+                    self.clock.clone(),
+                    self.news.clone(),
+                )
+                .await?;
                 // What Discord wanted of the old login is not this one's.
                 rt.pacer.reset();
                 if !rt.try_connect(&self.connect).await {
@@ -3248,7 +3273,9 @@ impl Accounts {
         let (rt, error) = match taken {
             Ok(rt) => (rt, None),
             Err(error) => {
-                let rt = AccountRuntime::open(id.to_owned(), dir, self.clock.clone()).await?;
+                let rt =
+                    AccountRuntime::open(id.to_owned(), dir, self.clock.clone(), self.news.clone())
+                        .await?;
                 rt.keep_connecting(Arc::clone(&self.connect), self.first_wait);
                 (rt, Some(error))
             }
@@ -5033,9 +5060,14 @@ mod tests {
     fn a_login_ended_while_connected_shows_logged_out() {
         block_on(async {
             let root = saved_account("ended").await;
-            let rt = AccountRuntime::open("dc-1".into(), root.join("dc-1"), wall_clock())
-                .await
-                .expect("opens");
+            let rt = AccountRuntime::open(
+                "dc-1".into(),
+                root.join("dc-1"),
+                wall_clock(),
+                Arc::default(),
+            )
+            .await
+            .expect("opens");
             rt.handle_gateway_event(dmodel::LiveEvent::Connection {
                 state: dmodel::ConnectionState::Disconnected,
             })
@@ -5107,9 +5139,14 @@ mod tests {
             for left in ["session.json.tmp", "session.json.12.tmp"] {
                 std::fs::write(dir.join(left), b"old login").expect("written");
             }
-            AccountRuntime::open("dc-1".into(), dir.clone(), Arc::new(|| 1_000))
-                .await
-                .expect("opens");
+            AccountRuntime::open(
+                "dc-1".into(),
+                dir.clone(),
+                Arc::new(|| 1_000),
+                Arc::default(),
+            )
+            .await
+            .expect("opens");
             assert!(!dir.join("session.json.tmp").exists());
             assert!(!dir.join("session.json.12.tmp").exists());
             let kept = SessionStore::new(&dir).load().await.expect("reads");
@@ -5374,6 +5411,7 @@ mod tests {
                 message_id: "9000".into(),
                 target_id: Some("100".into()),
                 sender: "Alice".into(),
+                sender_id: "user:7".into(),
                 text: "ping".into(),
             }),
             media: vec![dmodel::Media {
@@ -5473,6 +5511,7 @@ mod tests {
                 message_id: "9000".into(),
                 target_id: Some("100".into()),
                 sender: "Me".into(),
+                sender_id: "user:10".into(),
                 text: "ping".into(),
             }),
             media: files,

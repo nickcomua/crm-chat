@@ -18,18 +18,28 @@ import type { Html } from 'effect/ui/html'
 import { type ChatLine, durationLabel, fileKey, markFor } from './chatFace'
 import {
   closeIcon,
+  downIcon,
   nextIcon,
   pauseIcon,
   playIcon,
   plusIcon,
   previousIcon,
+  upIcon,
 } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { storyAccounts } from './ownStories'
 import { emojiText } from './richText'
 import { SIDE_SCROLL } from './sideScroll'
-import { type StoryAuthor, type StoryItem, isOwn, watched } from './storySchema'
+import {
+  type StoryAuthor,
+  type StoryItem,
+  isOwn,
+  sameEmoji,
+  storyReactions,
+  watched,
+} from './storySchema'
+import { PRESS_WHOLE, whoButton, whoIn } from './whoButton'
 import { t } from './words'
 
 /** A file of an account's, once it is here. */
@@ -48,13 +58,6 @@ const fileUrl = (
 const miniUrl = (mini: string | undefined): string | undefined =>
   mini === undefined ? undefined : `data:image/jpeg;base64,${mini}`
 
-/**
- * For a button with a picture that comes in once loaded: a press stays the
- * button's own. The browser sends no click when what was pressed is replaced
- * before the pointer lifts.
- */
-export const PRESS_WHOLE = '*:pointer-events-none'
-
 /** Someone's round photo, or their letter. */
 const personFace = (
   model: Model,
@@ -67,7 +70,7 @@ const personFace = (
     miniUrl(author.person.mini)
   return h.span
     .class(
-      `flex ${sizeClass} shrink-0 items-center justify-center overflow-hidden rounded-full bg-tg-primary font-medium text-white`,
+      `flex ${sizeClass} shrink-0 items-center justify-center overflow-hidden rounded-tg-avatar bg-tg-primary font-medium text-tg-primary-text`,
     )
     .children(
       image === undefined
@@ -90,7 +93,7 @@ const addStory = (h: Html.H<Message>) =>
     .children(
       h.span
         .class(
-          'flex size-[3.6rem] items-center justify-center rounded-full border-[2.5px] border-dashed border-tg-border text-tg-primary',
+          'flex size-[3.6rem] items-center justify-center rounded-tg-ring border-[2.5px] border-dashed border-tg-border text-tg-primary',
         )
         .children(plusIcon(h)),
       h.span
@@ -100,12 +103,16 @@ const addStory = (h: Html.H<Message>) =>
 
 /**
  * The row of people with stories, every account's together, one's own first,
- * then the newest. A circle watched on this device is grey. Without any the
- * row is not there: "Add a story" is in the main menu too.
+ * then the newest. A circle watched on this device is grey. Only with its
+ * switch in Settings on (storyPlaces.ts), and without any it is not there: "Add a story" is in the main menu too.
  */
 export const storyRow = (model: Model, h: Html.H<Message>) => {
   const authors = model.stories.authors
-  if (authors.length === 0 || model.query.trim() !== '') {
+  if (
+    model.settings.storyBar !== true ||
+    authors.length === 0 ||
+    model.query.trim() !== ''
+  ) {
     return null
   }
   return h.div
@@ -139,9 +146,7 @@ export const storyRow = (model: Model, h: Html.H<Message>) => {
           .children(
             h.span
               .class(
-                `flex size-[3.6rem] items-center justify-center rounded-full border-[2.5px] p-[2px] ${
-                  seen ? 'border-tg-border' : 'border-tg-primary'
-                }`,
+                `tg-ring flex size-[3.6rem] items-center justify-center${seen ? ' tg-ring-seen' : ''}`,
               )
               .children(
                 personFace(model, author, 'size-full text-[1.25rem]', h),
@@ -258,8 +263,6 @@ export const StoryGestures = Mount.makeStream(
     ),
 )
 
-const REACTIONS = ['❤️', '🔥', '👍', '😂']
-
 const roundButton = (
   label: string,
   icon: View.Input<Message>,
@@ -269,7 +272,7 @@ const roundButton = (
   h.button
     .key(label)
     .class(
-      'flex size-10 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-[22px] text-white hover:bg-[rgba(255,255,255,0.14)]',
+      'flex size-10 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-[22px] text-white hover:bg-[rgba(255,255,255,0.14)]',
     )
     .attrs({ type: 'button', 'aria-label': label, title: label })
     .on('click', message)
@@ -310,18 +313,53 @@ const storyContent = (
           })
 }
 
+/** One reaction to a story; the one given is lit. */
+const reactionButton = (
+  story: StoryItem,
+  emoji: string,
+  h: Html.H<Message>,
+) => {
+  const given = sameEmoji(story.reaction, emoji)
+  return h.button
+    .key(emoji)
+    .class(
+      `flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 text-[20px] ${
+        given
+          ? 'bg-white/30 outline-2 -outline-offset-2 outline-white/80'
+          : 'bg-transparent hover:bg-white/15'
+      }`,
+    )
+    .attrs({
+      type: 'button',
+      'aria-label': t('React {emoji}', { emoji }),
+      'aria-pressed': given ? 'true' : 'false',
+    })
+    .on('click', Message.ClickedStoryReaction({ emoji }))
+    .children(...emojiText(emoji, h))
+}
+
 /** Under a story of one's own: who saw it, and taking it down. */
-const ownBar = (story: StoryItem, busy: boolean, h: Html.H<Message>) => {
+const ownBar = (
+  accountId: string,
+  story: StoryItem,
+  busy: boolean,
+  h: Html.H<Message>,
+) => {
   const seen = story.viewers
-  const names = seen?.names ?? []
+  const people = seen?.people ?? []
+  // "Ann 💚": with what they gave it.
+  const names = people.map(({ name, reaction }) =>
+    reaction === '' ? name : `${name} ${reaction}`,
+  )
   return h.div
     .class('z-2 flex shrink-0 items-center gap-2 px-4 py-2 text-[14px]')
     .children(
       h.span
-        .class('tg-story-viewers min-w-0 flex-1 truncate')
-        .attr('title', names.join(', '))
+        .class(
+          'tg-story-viewers max-h-[4.5rem] min-w-0 flex-1 overflow-y-auto wrap-anywhere',
+        )
         .children(
-          ...emojiText(
+          ...whoIn(
             seen === undefined
               ? ''
               : seen.refusal !== ''
@@ -332,13 +370,16 @@ const ownBar = (story: StoryItem, busy: boolean, h: Html.H<Message>) => {
                       count: names.length,
                       names: names.join(', '),
                     }),
+            people,
             h,
+            undefined,
+            accountId,
           ),
         ),
       story.canDelete === true
         ? h.button
             .class(
-              'cursor-pointer rounded-full border-0 bg-white/15 px-4 py-2 text-[14px] font-medium text-white disabled:opacity-50',
+              'cursor-pointer rounded-tg-pill border-0 bg-white/15 px-4 py-2 text-[14px] font-medium text-white disabled:opacity-50',
             )
             .attrs({ type: 'button', 'aria-label': t('Delete story') })
             .disabled(busy)
@@ -355,11 +396,24 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
     return null
   }
   const place = viewer.order[viewer.at]
-  const author = model.stories.authors.find(
-    known =>
-      known.accountId === place?.accountId && known.person.user === place.user,
-  )
+  const author =
+    model.stories.authors.find(
+      known =>
+        known.accountId === place?.accountId &&
+        known.person.user === place.user,
+    ) ??
+    (viewer.person === undefined || place === undefined
+      ? undefined
+      : {
+          accountId: place.accountId,
+          person: viewer.person,
+          count: viewer.stories.length,
+          newest: 0,
+        })
   const story = viewer.stories[viewer.index]
+  const { quick, every } =
+    story === undefined ? { quick: [], every: [] } : storyReactions(story)
+  const picking = viewer.picking === true && every.length > quick.length
   const name =
     author === undefined
       ? ''
@@ -428,18 +482,33 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
             )
             .children(
               author === undefined
-                ? null
-                : personFace(model, author, 'size-9 text-[15px]', h),
-              h.div
-                .class('flex min-w-0 flex-1 flex-col')
-                .children(
-                  h.span
-                    .class('tg-story-name truncate text-[15px] font-semibold')
-                    .children(...emojiText(name, h)),
-                  h.span
-                    .class('text-[12px] opacity-75')
-                    .children(story?.line.time ?? ''),
-                ),
+                ? h.span.class('flex-1')
+                : whoButton(
+                    {
+                      accountId: author.accountId,
+                      id: author.person.user,
+                      name: author.person.name,
+                      ...(author.person.chatId === undefined
+                        ? {}
+                        : { chatId: author.person.chatId }),
+                    },
+                    'flex min-w-0 flex-1 items-center gap-2 border-0 bg-transparent p-0 text-left text-inherit',
+                    h,
+                  ).children(
+                    personFace(model, author, 'size-9 text-[15px]', h),
+                    h.span
+                      .class('flex min-w-0 flex-1 flex-col')
+                      .children(
+                        h.span
+                          .class(
+                            'tg-story-name truncate text-[15px] font-semibold',
+                          )
+                          .children(...emojiText(name, h)),
+                        h.span
+                          .class('text-[12px] opacity-75')
+                          .children(story?.line.time ?? ''),
+                      ),
+                  ),
               roundButton(
                 viewer.paused ? t('Play') : t('Pause'),
                 viewer.paused ? playIcon(h) : pauseIcon(h),
@@ -459,7 +528,7 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
               'tg-story-stage relative flex min-h-0 flex-1 touch-none items-center justify-center select-none',
             )
             .onMount(
-              StoryGestures({ paused: viewer.paused }).pipe(
+              StoryGestures({ paused: viewer.paused || picking }).pipe(
                 Mount.map((gesture: StoryGesture) =>
                   gesture.kind === 'hold'
                     ? Message.HeldStory({ held: gesture.held })
@@ -518,7 +587,19 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
                 )
                 .attr('role', 'status')
                 .children(viewer.note),
-          story?.line.mine === true ? ownBar(story, viewer.sending, h) : null,
+          story?.line.mine === true
+            ? ownBar(place?.accountId ?? '', story, viewer.sending, h)
+            : null,
+          story?.canReact === true && picking
+            ? h.div
+                .class(
+                  'z-2 flex max-h-[11rem] shrink-0 flex-wrap justify-center gap-1 overflow-y-auto px-2 pt-2',
+                )
+                .attrs({ role: 'group', 'aria-label': t('React') })
+                .children(
+                  ...every.map(emoji => reactionButton(story, emoji, h)),
+                )
+            : null,
           story === undefined || (!story.canReply && !story.canReact)
             ? null
             : h.form
@@ -528,7 +609,7 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
                   story.canReply
                     ? h.input
                         .class(
-                          'min-w-0 flex-1 rounded-full border border-white/40 bg-transparent px-4 py-2 text-[15px] text-white outline-none placeholder:text-white/60 focus:border-white',
+                          'min-w-0 flex-1 truncate rounded-full border border-white/40 bg-transparent px-3 py-2 text-[15px] text-white outline-none placeholder:text-white/60 focus:border-white',
                         )
                         .attrs({
                           type: 'text',
@@ -544,7 +625,7 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
                   story.canReply && viewer.reply.trim() !== ''
                     ? h.button
                         .class(
-                          'cursor-pointer rounded-full border-0 bg-tg-primary px-4 py-2 text-[14px] font-medium text-white',
+                          'cursor-pointer rounded-tg-pill border-0 bg-tg-primary px-4 py-2 text-[14px] font-medium text-tg-primary-text',
                         )
                         .attrs({
                           type: 'submit',
@@ -553,26 +634,25 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
                         })
                         .children(t('Send'))
                     : null,
-                  ...(story.canReact
-                    ? (story.reactions ?? REACTIONS).map(emoji =>
-                        h.button
-                          .key(emoji)
-                          .class(
-                            `flex size-10 cursor-pointer items-center justify-center rounded-full border-0 text-[20px] ${
-                              story.reaction === emoji
-                                ? 'bg-white/30'
-                                : 'bg-transparent hover:bg-white/15'
-                            }`,
-                          )
-                          .attrs({
-                            type: 'button',
-                            'aria-label': t('React {emoji}', { emoji }),
-                            'aria-pressed':
-                              story.reaction === emoji ? 'true' : 'false',
-                          })
-                          .on('click', Message.ClickedStoryReaction({ emoji }))
-                          .children(...emojiText(emoji, h)),
-                      )
+                  // A reply being written has the room to itself.
+                  ...(story.canReact && viewer.reply.trim() === ''
+                    ? [
+                        ...(picking
+                          ? []
+                          : quick.map(emoji =>
+                              reactionButton(story, emoji, h),
+                            )),
+                        every.length > quick.length
+                          ? roundButton(
+                              picking
+                                ? t('Fewer reactions')
+                                : t('More reactions'),
+                              picking ? downIcon(h) : upIcon(h),
+                              Message.ToggledStoryReactions(),
+                              h,
+                            )
+                          : null,
+                      ]
                     : []),
                 ),
         ),
@@ -634,13 +714,13 @@ const postCell = (
       lines.length > 1
         ? h.span
             .class(
-              'absolute top-1 right-1 rounded-full bg-black/50 px-1.5 text-[11px] text-white',
+              'absolute top-1 right-1 rounded-tg-pill bg-black/50 px-1.5 text-[11px] text-white',
             )
             .children(`1/${lines.length}`)
         : media?.kind === 'video'
           ? h.span
               .class(
-                'absolute right-1 bottom-1 rounded-full bg-black/50 px-1.5 text-[11px] text-white',
+                'absolute right-1 bottom-1 rounded-tg-pill bg-black/50 px-1.5 text-[11px] text-white',
               )
               .children(durationLabel(media.duration))
           : null,

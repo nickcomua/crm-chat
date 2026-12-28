@@ -60,17 +60,67 @@ pub(crate) async fn pushed(
     Ok(groups)
 }
 
+/// How much older than `since` a message may be and still count as new after
+/// a wake: the network's clock and the phone's differ, and a message may come
+/// after a newer one.
+const LATE: Duration = Duration::from_secs(120);
+
 /// A push woke `account`: opens the network's accounts, waits up to `limit`
-/// for it to catch up, and takes `notices` as the account's whole truth.
+/// for it to catch up, and answers what came since `since` (Unix seconds: the
+/// app was last on screen, or last notified). A chat left unread before that is
+/// no news, however long ago it was; its notification only stays up if it is
+/// there. With no such time yet (0) it is what came with the push, by `now`.
 pub(crate) async fn woke(
     network: &dyn Network,
     account: &str,
+    since: i64,
+    now: i64,
     limit: Duration,
-) -> Result<Vec<NoticeGroup>> {
-    network.restore().await?;
-    let groups = notices::after_catching_up(network, account, limit, tokio::time::sleep).await?;
-    shown_mut(|shown| shown.apply_notices(account, groups.clone()));
-    Ok(groups)
+) -> Result<notices::UnreadSince> {
+    let since = if since > 0 { since.min(now) } else { now };
+    let late = i64::try_from(LATE.as_secs()).unwrap_or(0);
+    unread_since(network, account, since - late, Some(limit)).await
+}
+
+/// How far each network's `news` was heard, by the network's name.
+pub(crate) type Heard = std::collections::BTreeMap<String, u64>;
+
+/// Waits up to `wait` for something to happen in an account of any of
+/// `networks` since `seen`, an earlier answer, and answers what to pass next.
+/// An empty `seen` answers at once: how far each is now. A network without
+/// `news` is left out.
+pub(crate) async fn heard<'a>(
+    networks: impl IntoIterator<Item = &'a std::sync::Arc<dyn Network>>,
+    seen: &Heard,
+    wait: Duration,
+) -> Heard {
+    let networks: Vec<_> = networks
+        .into_iter()
+        .filter(|network| network.has_news())
+        .map(|network| (network.network().as_str().to_owned(), network))
+        .collect();
+    let mut now = Heard::new();
+    for (name, network) in &networks {
+        if let Some(count) = network.news(0, Duration::ZERO).await {
+            now.insert(name.clone(), count);
+        }
+    }
+    if now.is_empty() {
+        tokio::time::sleep(wait).await;
+    }
+    if now != *seen || now.is_empty() {
+        return now;
+    }
+    let asked = networks.iter().filter(|(name, _)| seen.contains_key(name));
+    let waits = asked.map(|(name, network)| {
+        let last = seen.get(name).copied().unwrap_or(0);
+        Box::pin(async move { (name, network.news(last, wait).await) })
+    });
+    let ((name, count), _, _) = futures_util::future::select_all(waits).await;
+    if let Some(count) = count {
+        now.insert(name.clone(), count);
+    }
+    now
 }
 
 /// What an app that stays connected shows of `account` by itself
@@ -148,13 +198,15 @@ pub(crate) async fn address(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::Duration;
 
     use crm_chat_network::testing::Bare;
+    use crm_chat_network::Network;
 
     use crm_chat_share::ghost::Rules;
 
-    use super::{read, replied, shown, unread_since, woke};
+    use super::{heard, read, replied, shown, unread_since, woke, Heard};
 
     #[test]
     fn a_chat_with_nothing_new_since_the_app_was_open_is_not_shown_but_stays_up() {
@@ -182,14 +234,71 @@ mod tests {
     }
 
     #[test]
+    fn any_network_wakes_the_one_who_listens_to_all() {
+        let telling = Arc::new(Bare::told());
+        let quiet: Arc<dyn Network> = Arc::new(Bare::default());
+        let other: Arc<dyn Network> = Arc::new(crm_chat_discord::page::Accounts::new(
+            std::env::temp_dir().join("crm-chat-heard"),
+        ));
+        let networks: Vec<Arc<dyn Network>> = vec![quiet, telling.clone(), other];
+        tauri::async_runtime::block_on(async {
+            let long = Duration::from_secs(30);
+            let first = heard(&networks, &Heard::new(), long).await;
+            assert_eq!(first.keys().collect::<Vec<_>>(), ["discord", "whatsapp"]);
+            let (next, ()) = futures_util::future::join(heard(&networks, &first, long), async {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                telling.receive("heard-a:1", "hello");
+            })
+            .await;
+            assert_eq!(next["whatsapp"], first["whatsapp"] + 1);
+            assert_eq!(next["discord"], first["discord"]);
+            // What came while nobody listened is heard at once.
+            telling.receive("heard-a:1", "again");
+            let last = heard(&networks, &next, long).await;
+            assert_eq!(last["whatsapp"], next["whatsapp"] + 1);
+        });
+    }
+
+    /// Later than any message of these tests.
+    const NOW: i64 = 4_000_000_000;
+
+    #[test]
+    fn a_wake_shows_no_chat_that_was_unread_long_before() {
+        let network = Bare::default();
+        network.receive("old-a:1", "from years ago");
+        tauri::async_runtime::block_on(async {
+            let limit = Duration::from_secs(1);
+            let sent = unread_since(&network, "old-a", 0, None)
+                .await
+                .expect("unread")
+                .newest;
+            for (since, now, shows, why) in [
+                (sent + 1000, sent + 2000, 0, "the app was open since"),
+                (0, sent + 2000, 0, "the first push, the message is older"),
+                (0, sent + 1, 1, "the first push, the message came with it"),
+                (sent - 1, sent + 2000, 1, "it came after the app was left"),
+                (sent + 60, sent + 2000, 1, "the clocks differ a little"),
+                (sent + 9000, sent + 1, 1, "the kept time is in the future"),
+            ] {
+                let woken = woke(&network, "old-a", since, now, limit)
+                    .await
+                    .expect("woke");
+                assert_eq!(woken.groups.len(), shows, "{why}");
+                assert_eq!(woken.unread.len(), 1, "it stays up if it is: {why}");
+            }
+        });
+    }
+
+    #[test]
     fn a_wake_shows_the_unread_chats_and_reading_takes_one_down() {
         let network = Bare::default();
         network.receive("notifier-a:1", "hello");
         network.receive("notifier-a:2", "there");
         tauri::async_runtime::block_on(async {
-            let groups = woke(&network, "notifier-a", Duration::from_secs(1))
+            let groups = woke(&network, "notifier-a", 1, NOW, Duration::from_secs(1))
                 .await
-                .expect("woke");
+                .expect("woke")
+                .groups;
             assert_eq!(groups.len(), 2);
             let up = shown();
             assert_eq!(
@@ -205,9 +314,10 @@ mod tests {
             assert!(up.for_chat("notifier-a:2").is_some());
             assert_eq!(network.unread("notifier-a:1"), 0);
             // A later wake is the account's whole truth again.
-            let groups = woke(&network, "notifier-a", Duration::from_secs(1))
+            let groups = woke(&network, "notifier-a", 1, NOW, Duration::from_secs(1))
                 .await
-                .expect("woke");
+                .expect("woke")
+                .groups;
             assert_eq!(groups.len(), 1);
             assert!(shown().for_chat("notifier-a:2").is_some());
         });
@@ -224,7 +334,7 @@ mod tests {
         network.receive("notifier-g:2", "there");
         tauri::async_runtime::block_on(async {
             for chat in ["notifier-g:1", "notifier-g:2"] {
-                woke(&network, "notifier-g", Duration::from_secs(1))
+                woke(&network, "notifier-g", 1, NOW, Duration::from_secs(1))
                     .await
                     .expect("woke");
                 replied(&network, "notifier-g", chat, "yes", &|chat| {

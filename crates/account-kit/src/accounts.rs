@@ -10,7 +10,9 @@ use crm_chat_core::{AuthStep, Connection, LiveEvent, Sending, Upload};
 use crm_chat_network::pace::{self, Pacer};
 use crm_chat_network::renewal;
 use crm_chat_network::typed::{mention_names, typed};
-use crm_chat_network::{paste, Error, Ghosts, LoginMethod, Markup, Result, WindowLogin};
+use crm_chat_network::{
+    news::News, paste, Error, Ghosts, LoginMethod, Markup, Result, WindowLogin,
+};
 use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
 
@@ -99,6 +101,8 @@ pub struct Accounts<P> {
     renewed: Mutex<HashMap<String, String>>,
     /// Where ghost mode is on, also in accounts not open yet.
     pub(crate) ghosts: Arc<Ghosts>,
+    /// Counts what happened in any account (`Network::news`).
+    pub(crate) news: Arc<News>,
     /// Opening, logging in and out happen one at a time.
     gate: tokio::sync::Mutex<()>,
 }
@@ -231,6 +235,7 @@ impl<P: Protocol> Accounts<P> {
             beside: Mutex::default(),
             renewed: Mutex::default(),
             ghosts: Arc::default(),
+            news: Arc::default(),
             gate: tokio::sync::Mutex::default(),
         }
     }
@@ -273,6 +278,7 @@ impl<P: Protocol> Accounts<P> {
             .ok_or_else(|| Error::new("The account is not logged in"))?;
         let hub = Hub::open(id, &dir, identity)?;
         hub.go_by(&self.ghosts)?;
+        hub.tells(&self.news);
         let _ = std::fs::remove_dir_all(dir.join("parts"));
         let client = self.protocol.open(&dir, hub.clone()).await?;
         let kick = Arc::new(Notify::new());

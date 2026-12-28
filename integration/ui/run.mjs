@@ -40,6 +40,7 @@ import { fileURLToPath } from 'node:url'
 
 import { check, loadFeatures, report } from './coverage.mjs'
 import { Control, Host } from './mock.mjs'
+import { killBelow } from './processes.mjs'
 import { NAMES_NO_ORIGIN } from './world.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -205,16 +206,25 @@ const results = new Map()
 for (const scenario of scenarios.filter(s => s.skip !== undefined)) {
   results.set(scenario.id, { id: scenario.id, status: 'skip', reason: scenario.skip, ms: 0 })
 }
+// Stopped halfway, it leaves nothing running (processes.mjs).
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.once(signal, () => {
+    killBelow()
+    process.exit(1)
+  })
+}
+
 const queue = scenarios.filter(s => s.skip === undefined)
 const total = queue.length
 console.log(`integration-test-ui: ${scenarios.length} scenarios on ${shell} (the mock as ${pose}); ${total} to run, ${scenarios.length - total} skipped; ${jobs} at a time`)
 
+let begun = 0
 const runWorker = async worker => {
   for (;;) {
     const scenario = queue.shift()
     if (scenario === undefined) return
     const assignmentPath = join(work, `assignment-${worker}.json`)
-    await writeFile(assignmentPath, JSON.stringify({ worker, shell, work, shots, scenarios: [scenario] }))
+    await writeFile(assignmentPath, JSON.stringify({ worker, first: begun++, shell, work, shots, scenarios: [scenario] }))
     const child = spawn(process.execPath, [join(here, 'worker.mjs'), assignmentPath], {
       stdio: ['ignore', 'pipe', 'inherit'],
       env: { ...process.env, CRM_CHAT_MOCK_AS: pose },

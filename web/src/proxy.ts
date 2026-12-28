@@ -617,7 +617,7 @@ export const proxyDialog = (model: Model, h: H): View.Input<Message> => {
     .children(
       h.div
         .class(
-          'tg-proxies animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[28rem] flex-col gap-3 overflow-y-auto rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
+          'tg-proxies animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[28rem] flex-col gap-3 overflow-y-auto rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
         )
         .attrs({
           role: 'dialog',
@@ -632,7 +632,7 @@ export const proxyDialog = (model: Model, h: H): View.Input<Message> => {
               .children(t('Proxy for {network}', { network: name })),
             h.button
               .class(
-                'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
               )
               .attrs({ type: 'button', 'aria-label': t('Close proxies') })
               .on('click', Message.ClosedProxies())
@@ -674,7 +674,7 @@ export const proxyButtons = (
       h.button
         .key(`proxy-${network}`)
         .class(
-          'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[15px] text-tg-primary hover:bg-tg-hover',
+          'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[15px] text-tg-primary hover:bg-tg-hover',
         )
         .attrs({ type: 'button' })
         .on('click', Message.ClickedProxies({ network }))

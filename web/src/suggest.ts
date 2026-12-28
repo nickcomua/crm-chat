@@ -319,10 +319,15 @@ export const written = (event: FieldEvent): Message => {
     case 'input':
       return Message.UpdatedDraft({
         value: event.text,
+        ...(event.nonce === undefined ? {} : { nonce: event.nonce }),
+        ...(event.taken === undefined ? {} : { taken: event.taken }),
         ...(event.caret === undefined ? {} : { caret: event.caret }),
       })
     case 'send':
-      return Message.SubmittedDraft({ value: event.text })
+      return Message.SubmittedDraft({
+        value: event.text,
+        ...(event.taken === undefined ? {} : { taken: event.taken }),
+      })
     case 'caret':
       return Message.MovedCaret({ start: event.start, end: event.end })
     case 'suggestion':
@@ -436,7 +441,7 @@ export const suggestionList = (model: Model, h: Html.H<Message>) => {
               .children(
                 h.span
                   .class(
-                    'flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-tg-primary text-[14px] font-medium text-white',
+                    'flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-tg-avatar bg-tg-primary text-[14px] font-medium text-tg-primary-text',
                   )
                   .children(
                     photo === undefined
@@ -500,7 +505,7 @@ export const suggestionList = (model: Model, h: Html.H<Message>) => {
               h.button
                 .key(key)
                 .class(
-                  `flex ${size} shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 p-1 hover:bg-tg-hover ${index === shown.at ? 'bg-tg-hover' : 'bg-transparent'}`,
+                  `flex ${size} shrink-0 cursor-pointer items-center justify-center rounded-tg-button border-0 p-1 hover:bg-tg-hover ${index === shown.at ? 'bg-tg-hover' : 'bg-transparent'}`,
                 )
                 .attrs(optionAttrs(label, index === shown.at))
                 .on('mousedown', () => undefined, { preventDefault: true })
@@ -509,7 +514,7 @@ export const suggestionList = (model: Model, h: Html.H<Message>) => {
             )
   return h.div
     .class(
-      `tg-suggestions mx-auto mb-2 max-h-[min(15rem,40dvh)] w-[calc(100%-1.5rem)] max-w-[calc(var(--tg-column)+1rem)] overflow-y-auto rounded-xl bg-tg-panel py-1 shadow-tg-edge md:w-[calc(100%-2rem)] ${kind === 'emoji' || kind === 'stickers' ? 'flex flex-wrap gap-0.5 px-1' : ''}`,
+      `tg-suggestions mx-auto mb-2 max-h-[min(15rem,40dvh)] w-[calc(100%-1.5rem)] max-w-[calc(var(--tg-column)+1rem)] overflow-y-auto rounded-tg-bar bg-tg-panel py-1 shadow-tg-edge md:w-[calc(100%-2rem)] ${kind === 'emoji' || kind === 'stickers' ? 'flex flex-wrap gap-0.5 px-1' : ''}`,
     )
     .attrs({
       role: 'listbox',

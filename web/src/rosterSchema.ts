@@ -41,6 +41,5 @@ export const rosterMessages = {
     note: Schema.String,
   },
   ClickedMoreRoster: {},
-  ClickedRosterPerson: { who: Sender },
   ClosedRoster: {},
 }

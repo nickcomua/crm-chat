@@ -137,6 +137,9 @@ pub struct Reply {
     pub target_id: Option<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sender: String,
+    /// `user:<id>`, as a message's own sender.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sender_id: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
 }
@@ -631,18 +634,23 @@ pub fn message_from_wire(
         .and_then(|reference| {
             let ref_msg_id = reference.message_id?.get().to_string();
             let ref_target_id = reference.channel_id.map(|c| c.get().to_string());
-            let (sender, text) = wire
+            let (sender, sender_id, text) = wire
                 .referenced_message
                 .as_ref()
                 .map(|rm| {
                     let s = sender_from_wire(&rm.author).name;
-                    (s, rm.content.clone())
+                    (
+                        s,
+                        format!("user:{}", rm.author.id.get()),
+                        rm.content.clone(),
+                    )
                 })
                 .unwrap_or_default();
             Some(Reply {
                 message_id: ref_msg_id,
                 target_id: ref_target_id,
                 sender,
+                sender_id,
                 text,
             })
         });

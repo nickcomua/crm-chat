@@ -731,7 +731,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Admins | Адміністратори |
 | Restricted *(people)* | Обмежені |
 | Banned *(people)* | Заблоковані |
-| Open {user} | Відкрити: {user} |
 | {user} (you) | {user} (ви) |
 | Change {user} | Змінити: {user} |
 | Change | Змінити |
@@ -763,6 +762,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | New link | Нове посилання |
 | End *(link)* | Скасувати посилання |
 | Make another | Створити інше |
+| Nobody can join by this link any more. Go on? | За цим посиланням більше ніхто не зможе приєднатися. Продовжити? |
 | How many may come | Скільки людей може прийти |
 | Any number | Скільки завгодно |
 | Make link | Створити посилання |
@@ -795,12 +795,14 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Shortcut, one word | Скорочення, одне слово |
 | Text *(of a quick reply)* | Текст |
 | Delete quick reply | Видалити швидку відповідь |
+| Delete this quick reply? | Видалити цю швидку відповідь? |
 | Folder name | Назва папки |
 | Kinds of chat | Види чатів |
 | Always in it | Завжди в папці |
 | Chats in it | Чати в папці |
 | Chats in the folder | Чати в цій папці |
 | Delete folder | Видалити папку |
+| Delete this folder? Its chats stay. | Видалити цю папку? Її чати залишаться. |
 | Share folder | Поділитися папкою |
 | Channel name | Назва каналу |
 | Topic name | Назва теми |
@@ -1158,6 +1160,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Retract vote | Забрати голос |
 | Stop poll | Зупинити опитування |
 | Copy text | Копіювати текст |
+| Profile of {name} | Профіль: {name} |
 | Hide translation | Приховати переклад |
 | Translate | Перекласти |
 | Save to device | Зберегти на пристрій |
@@ -1194,9 +1197,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | It is deleted for you only. | Його буде видалено лише для вас. |
 | Also delete for {chat} | Видалити також для співрозмовника: {chat} |
 | Delete for everyone | Видалити для всіх |
-| Leave group | Вийти з групи |
-| Leave channel | Вийти з каналу |
-| Delete chat | Видалити чат |
 | Are you sure you want to leave {title}? | Справді вийти з «{title}»? |
 | Are you sure you want to delete all messages in Saved Messages? | Справді видалити всі повідомлення у «Збережених повідомленнях»? |
 | Are you sure you want to delete the chat with {title}? | Справді видалити чат «{title}»? |
@@ -1211,6 +1211,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Move down | Перемістити вниз |
 | Unarchive | Повернути з архіву |
 | Archive | До архіву |
+| View profile | Відкрити профіль |
 | Notifications… | Сповіщення… |
 | Mark as read | Позначити прочитаним |
 | Mark as unread | Позначити непрочитаним |
@@ -1239,6 +1240,8 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Through Google's push service (FCM), as the official apps get them, for the networks that send it; the others keep using UnifiedPush (Sunup). | Через службу push-сповіщень Google (FCM), як їх отримують офіційні програми, для мереж, які ними користуються; решта й далі працює через UnifiedPush (Sunup). |
 | Stay connected to WhatsApp | Лишатися на зв’язку з WhatsApp |
 | WhatsApp sends this app no pushes, so the app stays connected by itself while it is closed and shows new messages. What that costs in battery is not measured yet. Off, it looks about every 15 minutes. | WhatsApp не надсилає цій програмі push-сповіщень, тож вона сама лишається на зв’язку, коли закрита, і показує нові повідомлення. Скільки це забирає заряду, ще не виміряно. Якщо вимкнути, вона перевірятиме приблизно кожні 15 хвилин. |
+| Stay connected to Messenger | Лишатися на зв’язку з Messenger |
+| Messenger sends this app no notifications for encrypted chats, and most of its chats are. While this is off and the app is closed, you hear of a message there only when you open the app. On, the app stays connected by itself while it is closed and shows new messages. What that costs in battery is not measured yet. | Messenger не надсилає цій програмі сповіщень про зашифровані чати, а таких у ньому більшість. Поки це вимкнено й програму закрито, про повідомлення в них ви дізнаєтеся, лише коли відкриєте програму. Якщо ввімкнути, вона сама лишатиметься на зв’язку, коли закрита, і показуватиме нові повідомлення. Скільки це забирає заряду, ще не виміряно. |
 | Shows new messages while this site is closed. The browser asks for permission first. | Показує нові повідомлення, поки цей сайт закрито. Спершу браузер попросить дозволу. |
 | Download all chats in the background | Завантажувати всі чати у фоні |
 | Keeps every chat's messages on this device, a chat at a time and slowly. Nothing is marked as read. | Зберігає повідомлення всіх чатів на цьому пристрої, повільно й по одному чату. Нічого не позначається прочитаним. |
@@ -1254,6 +1257,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Going to the first message | Перехід до першого повідомлення |
 | Messages loaded | Завантажені повідомлення |
 | Telegram asked to wait {wait} s before more. | Telegram просить зачекати {wait} с, перш ніж продовжити. |
+| Dismiss | Прибрати |
 | Connection | З’єднання |
 | Edit message | Редагування повідомлення |
 | Reply to yourself | Відповідь собі |
@@ -1351,7 +1355,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | There is nothing to translate here. | Тут нічого перекладати. |
 | Custom emoji | Власний емодзі |
 | {what} (not shown in this app yet) | {what} (ця програма ще не показує такого) |
-| Not sent | Не надіслано |
 | Not sent: {reason}. | Не надіслано: {reason}. |
 | Retry sending | Надіслати ще раз |
 | Delete unsent message | Видалити ненадіслане повідомлення |
@@ -1709,12 +1712,16 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Play audio | Відтворити аудіо |
 | Voice message position | Позиція в голосовому повідомленні |
 | Audio position | Позиція в аудіо |
+| Getting it ready to play… {percent}% | Готуємо до відтворення… {percent}% |
+| This file doesn't play here. | Цей файл тут не відтворюється. |
+| Open in another app | Відкрити в іншому застосунку |
 | Download {file} | Завантажити {file} |
 | Save {file} | Зберегти {file} |
 | FILE | ФАЙЛ |
 | Preparing… | Підготовка… |
 | Download failed · tap to retry | Не вдалося завантажити · торкніться, щоб повторити |
 | {size} · tap to save | {size} · торкніться, щоб зберегти |
+| Open {file} | Відкрити {file} |
 | Media viewer | Перегляд медіа |
 | Close viewer | Закрити перегляд |
 | {number} of {count} | {number} з {count} |
@@ -1835,10 +1842,9 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Link {link} | Посилання {link} |
 | Video message · {duration} | Відеоповідомлення · {duration} |
 | Could not load these | Не вдалося це завантажити |
-| Profile | Профіль |
-| Close profile | Закрити профіль |
 | Profile photos | Фото профілю |
 | Change photo | Змінити фото |
+| Open chat | Відкрити чат |
 | Phone | Телефон |
 | Show all saved messages | Показати всі збережені повідомлення |
 | Shared media | Спільні медіа |
@@ -2263,7 +2269,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 
 | English | Ukrainian |
 | --- | --- |
-| Your stories | Ваші історії |
 | Stories of {person} | Історії: {person} |
 | Nobody saw it yet | Ще ніхто не бачив |
 | Seen by {count}: {names} | Переглянули ({count}): {names} |
@@ -2284,7 +2289,10 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | English | Ukrainian |
 | --- | --- |
 | The network does not say who this chat is with. | Мережа не повідомляє, з ким цей чат. |
+| These stories are over. | Ці історії вже закінчилися. |
 | Reply sent | Відповідь надіслано |
+| The reaction was not sent | Реакцію не надіслано |
+| The reaction was not sent: {error} | Реакцію не надіслано: {error} |
 
 ## Telegram in the browser
 
@@ -2352,6 +2360,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | English | Ukrainian |
 | --- | --- |
 | Personal | Особисті |
+| Not sent | Не надіслано |
 | Read | Прочитано |
 | Delivered | Доставлено |
 | Recording voice message | Запис голосового повідомлення |
@@ -2383,6 +2392,8 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Menu | Меню |
 | Starred messages | Повідомлення із зіркою |
 | Reminders and snoozed | Нагадування й відкладене |
+| Your stories | Ваші історії |
+| Your stories: {account} | Ваші історії: {account} |
 | Choose chats | Вибрати чати |
 | Mark all as read | Позначити все прочитаним |
 | Day mode | Денний режим |
@@ -2390,7 +2401,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Build | Збірка |
 | Chat folders | Папки чатів |
 | {folder}: {count} unread | {folder}: непрочитаних {count} |
-| Open chat | Відкрити чат |
 | Select a chat to start messaging | Виберіть чат, щоб почати листування |
 | Chat info | Про чат |
 | muted | без звуку |
@@ -2509,6 +2519,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | English | Ukrainian |
 | --- | --- |
 | This video doesn't play here. | Це відео тут не відтворюється. |
+| Only the sound plays here. | Тут відтворюється лише звук. |
 | Save video | Зберегти відео |
 | Video player | Відеопрогравач |
 | Video controls | Керування відео |
@@ -2708,6 +2719,14 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Slow mode is on: one message at a time | Увімкнено повільний режим: по одному повідомленню |
 | Slow mode: the next message can go in {time} | Повільний режим: наступне повідомлення можна надіслати через {time} |
 
+## deleteChat
+
+| English | Ukrainian |
+| --- | --- |
+| Leave group | Вийти з групи |
+| Leave channel | Вийти з каналу |
+| Delete chat | Видалити чат |
+
 ## emoji
 
 | English | Ukrainian |
@@ -2753,6 +2772,23 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | --- | --- |
 | Ghost mode could not be saved. It works now, but may be off when the app starts again. | Не вдалося зберегти режим привида. Зараз він діє, але після перезапуску програми може бути вимкнений. |
 
+## looks
+
+| English | Ukrainian |
+| --- | --- |
+| Usual *(style)* | Звичайний |
+| Rounded cards over a background | Заокруглені картки на тлі |
+| Gallery | Галерея |
+| Soft bubbles in a gradient, rings and room | М’які бульбашки з переливом, кільця й простір |
+| Reference | Довідник |
+| Thin lines and tight type, like documentation | Тонкі лінії та щільний текст, як у документації |
+| Terminal | Термінал |
+| Chats as a log, in letters of one width | Чати як журнал, літерами однакової ширини |
+| Broadsheet | Газета |
+| Serif letters on paper, rules instead of boxes | Літери із зарубками на папері, лінійки замість рамок |
+| Blocks | Блоки |
+| Heavy lines, hard shadows, loud colours | Грубі лінії, різкі тіні, яскраві кольори |
+
 ## mediaFacts
 
 | English | Ukrainian |
@@ -2764,6 +2800,54 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | English | Ukrainian |
 | --- | --- |
 | The app closed before it was sent | Програму закрито, перш ніж це було надіслано |
+
+## playFiles
+
+| English | Ukrainian |
+| --- | --- |
+| No app on this device opens this file. | На цьому пристрої жоден застосунок не відкриває цей файл. |
+
+## profileFrame
+
+| English | Ukrainian |
+| --- | --- |
+| Close profile | Закрити профіль |
+| Profile | Профіль |
+
+## storyPlaces
+
+| English | Ukrainian |
+| --- | --- |
+| Stories above the chat list | Історії над списком чатів |
+| A bar with everyone who has stories. Off, a ring round someone’s picture shows they have some, and their profile has them. | Рядок з усіма, хто має історії. Якщо вимкнено, історії видно з кільця навколо фото, і вони є в профілі людини. |
+| Story, {time} | Історія, {time} |
+
+## stylePicker
+
+| English | Ukrainian |
+| --- | --- |
+| Mira | Міра |
+| Tea at seven? | Чай о сьомій? |
+| Yes! | Так! |
+| With cake. | З тортом. |
+| Style | Стиль |
+
+## undo
+
+| English | Ukrainian |
+| --- | --- |
+| Chat archived | Чат перенесено до архіву |
+| {count} chats archived | {count} чат перенесено до архіву / {count} чати перенесено до архіву / {count} чатів перенесено до архіву / {count} чату перенесено до архіву |
+| Chat taken out of the Archive | Чат повернуто з архіву |
+| {count} chats taken out of the Archive | {count} чат повернуто з архіву / {count} чати повернуто з архіву / {count} чатів повернуто з архіву / {count} чату повернуто з архіву |
+
+## who
+
+| English | Ukrainian |
+| --- | --- |
+| The network does not say who this is. | Мережа не каже, хто це. |
+| The network does not say who {name} is, so there is no profile. | Мережа не каже, хто такий {name}, тож профілю немає. |
+| The network tells no more about them. | Більше мережа про цю людину не розповідає. |
 
 ## Said by the core: Every network
 

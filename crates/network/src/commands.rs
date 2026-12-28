@@ -48,6 +48,7 @@ pub const COMMANDS: &[&str] = &[
     "drop_mention",
     "kept_messages",
     "keep_message",
+    "person_named",
     "person_note",
     "set_person_note",
     "group_events",
@@ -696,6 +697,15 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 .keep_message(&a.id()?, &a.chat()?, &a.message()?, a.req("keep")?)
                 .await?,
         ),
+        // Whoever a name is: a message's sender, a reader, a member. Their
+        // id comes as a `Sender::id` or a `Person::user`, whichever the page
+        // has.
+        "person_named" => {
+            let people = has(n.people(), v::PEOPLE)?;
+            let who = a.text("user")?;
+            let user = who.strip_prefix("user:").unwrap_or(&who);
+            json(people.person(&a.id()?, user).await?)
+        }
         "person_note" => json(
             has(n.person_notes(), v::PERSON_NOTES)?
                 .person_note(&a.id()?, &a.text("user")?)

@@ -22,8 +22,8 @@ use std::time::Duration;
 use base64::Engine;
 use crm_chat_core as core;
 use crm_chat_network::renewal;
-use crm_chat_network::Ghosts;
-use tokio::sync::{mpsc, watch, Notify};
+use crm_chat_network::{news::News, Ghosts};
+use tokio::sync::{mpsc, Notify};
 
 use crate::model::{self, ChatKind, Connection, LoginStep, MediaKind, Update};
 use crate::{Moving, Options, Showing, WhatsApp};
@@ -62,7 +62,7 @@ pub struct Accounts {
     /// The app is in the background (`set_hidden`).
     hidden: AtomicBool,
     /// Counts what happened in any account (`news`).
-    news: Arc<watch::Sender<u64>>,
+    news: Arc<News>,
     /// Where ghost mode is on (`Network::ghosts`).
     pub(crate) ghosts: Ghosts,
 }
@@ -74,7 +74,7 @@ pub(crate) struct Live {
     events: Mutex<Vec<core::LiveEvent>>,
     notify: Notify,
     /// The accounts' count of what happened, one up with every event.
-    news: Arc<watch::Sender<u64>>,
+    news: Arc<News>,
     login: Mutex<Login>,
     connection: Mutex<core::Connection>,
     pump: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -359,26 +359,8 @@ fn sticker_pack(pack: crate::packs::Pack) -> core::StickerPack {
     }
 }
 
-/// Whether an event may change what the notifications show (`news`): not
-/// who types or is online, reactions or downloads, which come often.
-fn is_news(event: &core::LiveEvent) -> bool {
-    use core::LiveEvent as E;
-    !matches!(
-        event,
-        E::Activity(_)
-            | E::Status { .. }
-            | E::Reactions { .. }
-            | E::Location { .. }
-            | E::Progress { .. }
-            | E::HistoryProgress { .. }
-            | E::Backfill { .. }
-            | E::Opened { .. }
-            | E::Folders { .. }
-    )
-}
-
 impl Live {
-    fn new(id: &str, whatsapp: WhatsApp, news: Arc<watch::Sender<u64>>) -> Self {
+    fn new(id: &str, whatsapp: WhatsApp, news: Arc<News>) -> Self {
         let linked = whatsapp.account().is_some();
         let connection = if whatsapp.logged_out() {
             core::Connection::LoggedOut
@@ -413,11 +395,11 @@ impl Live {
         let before = queue.len();
         queue.extend(events);
         if queue.len() > before {
-            let news = queue[before..].iter().any(is_news);
+            let news = queue[before..].iter().any(crm_chat_network::news::is_news);
             drop(queue);
             self.notify.notify_one();
             if news {
-                self.news.send_modify(|count| *count += 1);
+                self.news.raise();
             }
         }
     }
@@ -510,6 +492,7 @@ impl Live {
                 message_id: reply.message_id.clone(),
                 chat_id: String::new(),
                 sender: reply.sender.clone(),
+                sender_id: reply.sender_id.clone(),
                 text: reply.text.clone(),
                 label: reply.label,
                 quoted: false,
@@ -849,7 +832,7 @@ impl Accounts {
             open: tokio::sync::Mutex::new(HashMap::new()),
             renewed: tokio::sync::Mutex::new(HashMap::new()),
             hidden: AtomicBool::new(false),
-            news: Arc::new(watch::Sender::new(1)),
+            news: Arc::default(),
             ghosts: Ghosts::default(),
         }
     }
@@ -859,10 +842,8 @@ impl Accounts {
     /// pass next. Takes nothing from the page's `updates`: Android's
     /// background connection looks what is unread then.
     pub async fn news(&self, seen: u64, wait: Duration) -> u64 {
-        let mut news = self.news.subscribe();
-        let _ = tokio::time::timeout(wait, news.wait_for(|count| *count != seen)).await;
-        let count = *news.borrow();
-        count
+        let _ = tokio::time::timeout(wait, self.news.past(seen)).await;
+        self.news.count()
     }
 
     pub(crate) fn dir(&self, id: &str) -> PathBuf {
@@ -2243,7 +2224,7 @@ mod tests {
     #[tokio::test]
     async fn a_voice_message_keeps_its_loudness_both_ways() {
         let root = root();
-        let live = linked(&root, &Arc::new(watch::Sender::new(1)));
+        let live = linked(&root, &Arc::default());
         let mut message = live
             .whatsapp
             .history(SAM, None, 1)
@@ -2284,7 +2265,7 @@ mod tests {
     }
 
     /// A linked account of a past run, with one chat, open but not connected.
-    fn linked(root: &Path, news: &Arc<watch::Sender<u64>>) -> Arc<Live> {
+    fn linked(root: &Path, news: &Arc<News>) -> Arc<Live> {
         let dir = root.join("a");
         std::fs::create_dir_all(&dir).expect("a directory");
         std::fs::write(dir.join(SESSION_DB), b"").expect("a session");

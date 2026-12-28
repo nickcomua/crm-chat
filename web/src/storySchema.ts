@@ -8,7 +8,7 @@
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
-import { ChatLine } from './chatFace'
+import { ChatLine, Sender } from './chatFace'
 
 /** Someone, as crates/core's `Person` has them (what stories need). */
 export const StoryPerson = Schema.Struct({
@@ -37,9 +37,14 @@ export type StoryAuthor = typeof StoryAuthor.Type
 export const isOwn = (author: StoryAuthor): boolean =>
   author.person.relation === 'me'
 
-/** Who saw a story of one's own, or why the network does not say. */
+/**
+ * Who saw a story of one's own, and the emoji they gave it, or why the
+ * network does not say.
+ */
 export const StoryViewers = Schema.Struct({
-  names: Schema.Array(Schema.String),
+  people: Schema.Array(
+    Schema.Struct({ ...Sender.fields, reaction: Schema.String }),
+  ),
   refusal: Schema.String,
 })
 export type StoryViewers = typeof StoryViewers.Type
@@ -83,15 +88,55 @@ export const StoryItem = Schema.Struct({
   canReply: Schema.Boolean,
   canReact: Schema.Boolean,
   link: Schema.String,
-  // The only emoji it takes, where the network does not take the usual ones.
+  // The emoji it takes, spelled as the network spells them; left out where it
+  // takes any.
   reactions: Schema.optional(Schema.Array(Schema.String)),
   // One's own, which can be taken down from here.
   canDelete: Schema.optional(Schema.Boolean),
   viewers: Schema.optional(StoryViewers),
-  // The emoji this account gave it here.
+  // The emoji this account gave it.
   reaction: Schema.optional(Schema.String),
 })
 export type StoryItem = typeof StoryItem.Type
+
+// Offered where the network does not say which emoji it takes.
+const USUAL_REACTIONS = ['❤️', '🔥', '👍', '😂']
+const QUICK = 4
+
+/** Whether two are one emoji: "❤" and "❤️" (with U+FE0F) are. */
+export const sameEmoji = (one: string | undefined, other: string): boolean =>
+  one?.replaceAll('\u{fe0f}', '') === other.replaceAll('\u{fe0f}', '')
+
+/**
+ * The reactions under a story, and all of them where there are more. The
+ * usual ones come first, as far as the network takes them; the one given is
+ * always there, to be seen and taken back.
+ */
+export const storyReactions = (
+  story: StoryItem,
+): {
+  readonly quick: ReadonlyArray<string>
+  readonly every: ReadonlyArray<string>
+} => {
+  const taken = story.reactions ?? USUAL_REACTIONS
+  const given = story.reaction
+  const every =
+    given === undefined || taken.some(emoji => sameEmoji(given, emoji))
+      ? taken
+      : [...taken, given]
+  const usual = USUAL_REACTIONS.flatMap(
+    emoji => every.find(one => sameEmoji(one, emoji)) ?? [],
+  )
+  const quick = [...new Set([...usual, ...every])].slice(0, QUICK)
+  const own = every.find(emoji => sameEmoji(given, emoji))
+  return {
+    quick:
+      own === undefined || quick.includes(own)
+        ? quick
+        : [...quick.slice(0, QUICK - 1), own],
+    every,
+  }
+}
 
 /** Whose stories the viewer goes through: an account's author. */
 export const StoryPlace = Schema.Struct({
@@ -105,6 +150,9 @@ export const StoryViewer = Schema.Struct({
   // The authors in the row's order, and which one is shown.
   order: Schema.Array(StoryPlace),
   at: Schema.Number,
+  // Whose they are, for someone who is not among the authors: opened from
+  // their profile.
+  person: Schema.optional(StoryPerson),
   status: Schema.Literals(['Loading', 'Loaded', 'Failed']),
   stories: Schema.Array(StoryItem),
   index: Schema.Number,
@@ -115,6 +163,16 @@ export const StoryViewer = Schema.Struct({
   timer: Schema.Number,
   reply: Schema.String,
   sending: Schema.Boolean,
+  // The reaction on its way, shown already, and the one to go back to if it
+  // is refused. Its story waits for the answer.
+  reacting: Schema.optional(
+    Schema.Struct({
+      storyId: Schema.String,
+      before: Schema.optional(Schema.String),
+    }),
+  ),
+  // All the reactions are open; the story waits.
+  picking: Schema.optional(Schema.Boolean),
   // What the viewer says: sent, or why it could not.
   note: Schema.String,
 })
@@ -134,6 +192,13 @@ export const PostsState = Schema.Struct({
   status: Schema.Literals(['Loading', 'Loaded', 'Failed']),
 })
 export type PostsState = typeof PostsState.Type
+
+/** The stories the open profile lists (storyPlaces.ts). */
+export const ShownStories = Schema.Struct({
+  author: StoryAuthor,
+  stories: Schema.Array(StoryItem),
+})
+export type ShownStories = typeof ShownStories.Type
 
 /**
  * Messages the media viewer steps through that are no chat's: someone's
@@ -162,6 +227,7 @@ export const StoriesState = Schema.Struct({
   draft: Schema.Option(StoryDraft),
   gallery: Schema.Option(Gallery),
   posts: Schema.Option(PostsState),
+  shown: Schema.Option(ShownStories),
   // A profile's photos on their way, by chat.
   photosFor: Schema.Option(Schema.String),
 })
@@ -195,6 +261,7 @@ export const initialStories = (
   draft: Option.none(),
   gallery: Option.none(),
   posts: Option.none(),
+  shown: Option.none(),
   photosFor: Option.none(),
 })
 
@@ -233,6 +300,16 @@ export const storyMessages = {
     authors: Schema.Array(StoryAuthor),
   },
   FailedStoryAuthors: { accountId: Schema.String },
+  // A ring round someone's picture, or one's own in the menu: theirs alone.
+  ClickedStoriesOf: { accountId: Schema.String, user: Schema.String },
+  // The strip in a profile.
+  LoadedProfileStories: {
+    accountId: Schema.String,
+    user: Schema.String,
+    stories: Schema.Array(StoryItem),
+  },
+  ClickedProfileStory: { index: Schema.Number },
+  ToggledStoryBar: {},
   ClickedStoryAuthor: { accountId: Schema.String, user: Schema.String },
   LoadedStories: {
     accountId: Schema.String,
@@ -261,7 +338,8 @@ export const storyMessages = {
     storyId: Schema.String,
     emoji: Schema.String,
   },
-  FailedStoryReaction: { error: Schema.String },
+  FailedStoryReaction: { storyId: Schema.String, error: Schema.String },
+  ToggledStoryReactions: {},
   // A story of one's own: who saw it, and taking it down.
   LoadedStoryViewers: { storyId: Schema.String, viewers: StoryViewers },
   ClickedDeleteStory: {},

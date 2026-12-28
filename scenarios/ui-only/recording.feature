@@ -46,6 +46,16 @@ Feature: Recording voice and round video messages
     Then its circle is the one that played
 
   @needs:roundVideo
+  Scenario: Send is heard while the page is busy
+    Given A's device has a camera
+    And the record button records a round video message
+    When A holds the record button and locks it
+    And the bar counts the time, with Cancel
+    And A taps Send while the page is busy for half a second
+    Then A's last round video message plays in its circle
+    And the circle goes
+
+  @needs:roundVideo
   Scenario: Dragging far to the left cancels a recording
     Given A's device has a camera
     And the record button records a round video message

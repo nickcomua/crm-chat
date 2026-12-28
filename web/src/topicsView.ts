@@ -30,10 +30,10 @@ import { unreadLabel, unreadSaid } from './unreadBadge'
 import { t, tCount } from './words'
 
 const iconButtonClass =
-  'flex size-10 shrink-0 items-center justify-center rounded-full text-tg-muted hover:bg-tg-hover'
+  'flex size-10 shrink-0 items-center justify-center rounded-tg-round text-tg-muted hover:bg-tg-hover'
 
 const statePill =
-  'rounded-full bg-black/35 px-[0.9rem] py-[0.45rem] text-[14px] text-white'
+  'rounded-tg-pill bg-tg-state px-[0.9rem] py-[0.45rem] text-[14px] text-tg-state-text'
 
 // Rows from the list's end at which the next page of topics loads.
 const MORE_THRESHOLD = 5
@@ -58,7 +58,7 @@ const topicIcon = (model: Model, topic: ForumTopic, h: Html.H<Message>) => {
   }
   return h.span
     .class(
-      'tg-topic-icon flex size-10 shrink-0 items-center justify-center rounded-full text-[17px] font-semibold text-white',
+      'tg-topic-icon flex size-10 shrink-0 items-center justify-center rounded-tg-avatar text-[17px] font-semibold text-white',
     )
     .style({
       backgroundColor:
@@ -121,7 +121,7 @@ const topicRow = (
 ): ReadonlyArray<View.Input<Message>> => [
   h.button
     .class(
-      'tg-topic flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl border-0 bg-transparent px-3 py-2 text-left text-tg-text hover:bg-tg-hover',
+      'tg-topic flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-tg-row border-0 bg-transparent px-3 py-2 text-left text-tg-text hover:bg-tg-hover',
     )
     .attrs({
       type: 'button',
@@ -167,7 +167,7 @@ const topicRow = (
             topic.mentions > 0
               ? h.span
                   .class(
-                    'flex size-5 items-center justify-center rounded-full bg-tg-primary text-[12px] font-semibold text-tg-primary-text',
+                    'flex size-5 items-center justify-center rounded-tg-badge bg-tg-primary text-[12px] font-semibold text-tg-primary-text',
                   )
                   .attrs({ role: 'img', 'aria-label': t('Mentioned') })
                   .children('@')
@@ -175,7 +175,7 @@ const topicRow = (
             topic.unread > 0
               ? h.span
                   .class(
-                    `flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-medium text-tg-primary-text ${topic.muted ? 'bg-tg-badge-muted' : 'bg-tg-primary'}`,
+                    `flex h-5 min-w-5 items-center justify-center rounded-tg-badge px-1.5 text-[11px] font-medium text-tg-primary-text ${topic.muted ? 'bg-tg-badge-muted' : 'bg-tg-primary'}`,
                   )
                   .attrs({
                     'aria-label': unreadSaid(topic.unread, topic.unreadAtLeast),
@@ -222,7 +222,7 @@ const topicsBody = (model: Model, chatId: string, h: Html.H<Message>) => {
           h.p.class(statePill).children(t('Could not load topics')),
           h.button
             .class(
-              'cursor-pointer rounded-full border-0 bg-tg-primary px-4 py-2 text-[14px] font-semibold text-tg-primary-text',
+              'cursor-pointer rounded-tg-pill border-0 bg-tg-primary px-4 py-2 text-[14px] font-semibold text-tg-primary-text',
             )
             .attrs({ type: 'button' })
             .on('click', Message.ClickedRetryTopics({ chatId }))
@@ -259,7 +259,7 @@ const topicsBody = (model: Model, chatId: string, h: Html.H<Message>) => {
       virtualList
         .viewport(
           h.div.class(
-            'tg-scroll min-h-0 flex-1 overflow-y-auto bg-tg-panel px-2 py-2 md:mx-auto md:mt-2 md:mb-4 md:w-[calc(100%-2rem)] md:max-w-(--tg-column) md:rounded-xl',
+            'tg-scroll min-h-0 flex-1 overflow-y-auto bg-tg-panel px-2 py-2 md:mx-auto md:mt-2 md:mb-4 md:w-[calc(100%-2rem)] md:max-w-(--tg-column) md:rounded-tg-card',
           ),
         )
         .children(
@@ -318,7 +318,7 @@ export const topicListPane = (model: Model, chat: Chat, h: Html.H<Message>) => {
       h.header
         .key('header')
         .class(
-          'relative z-30 flex h-14 w-full shrink-0 items-center gap-2 bg-tg-panel px-2 text-tg-text shadow-tg-edge md:mx-auto md:mt-2 md:w-[calc(100%-2rem)] md:max-w-(--tg-column) md:rounded-xl',
+          'tg-header relative z-30 flex h-14 w-full shrink-0 items-center gap-2 bg-tg-panel px-2 text-tg-text shadow-tg-edge md:mx-auto md:mt-(--tg-bar-gap) md:w-[calc(100%-2*var(--tg-bar-side))] md:max-w-(--tg-bar-width) md:rounded-tg-header',
         )
         .children(
           h.button

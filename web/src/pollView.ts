@@ -65,6 +65,7 @@ import {
   stopPoll,
   vote,
 } from './telegram'
+import { whoIn } from './whoButton'
 import { english, t, tCount } from './words'
 
 type Step = Component.Step<Model, Message, never>
@@ -581,6 +582,9 @@ export const pollIcon = (h: Html.H<Message>) =>
   icon(h, 'M6 20V13M12 20V4M18 20v-9')
 
 const RIGHT = 'text-[#31b545]'
+/** What is drawn on a mark filled with it. */
+const ON_ACCENT =
+  'text-tg-primary-text group-[.bubble-out]/bubble:text-tg-chosen-text'
 const ACCENT = 'text-tg-primary group-[.bubble-out]/bubble:text-tg-bubble-meta'
 
 /** A picture of the poll's, small beside an option or wide over it all. */
@@ -596,7 +600,7 @@ const pollPicture = (
   return h.button
     .key(`picture${media.fileId}`)
     .class(
-      `tg-poll-picture shrink-0 cursor-pointer overflow-hidden rounded-lg border-0 bg-black/10 p-0 *:pointer-events-none ${wide ? 'mb-1 aspect-video w-full' : 'size-10'}`,
+      `tg-poll-picture shrink-0 cursor-pointer overflow-hidden rounded-tg-thumb border-0 bg-black/10 p-0 *:pointer-events-none ${wide ? 'mb-1 aspect-video w-full' : 'size-10'}`,
     )
     .attrs({ type: 'button', 'aria-label': t('View picture') })
     .on(
@@ -630,7 +634,7 @@ const voteOption = (
   h.button
     .key(String(option.id))
     .class(
-      'tg-poll-option flex w-full cursor-pointer items-start gap-3 rounded-lg border-0 bg-transparent px-1 py-[0.4rem] text-left text-[15px] leading-[1.3] text-inherit hover:bg-tg-hover',
+      'tg-poll-option flex w-full cursor-pointer items-start gap-3 rounded-tg-item border-0 bg-transparent px-1 py-[0.4rem] text-left text-[15px] leading-[1.3] text-inherit hover:bg-tg-hover',
     )
     .attrs({
       type: 'button',
@@ -645,12 +649,12 @@ const voteOption = (
     .children(
       h.span
         .class(
-          `mt-[0.05rem] flex size-[1.15rem] shrink-0 items-center justify-center border-2 ${poll.multiple ? 'rounded-[0.3rem]' : 'rounded-full'} ${ticked ? `${ACCENT} border-current bg-current` : 'border-tg-muted opacity-70'}`,
+          `mt-[0.05rem] flex size-[1.15rem] shrink-0 items-center justify-center border-2 ${poll.multiple ? 'rounded-tg-check' : 'rounded-tg-tick'} ${ticked ? `${ACCENT} border-current bg-current` : 'border-tg-muted opacity-70'}`,
         )
         .attr('aria-hidden', 'true')
         .children(
           ticked
-            ? h.span.class('flex text-white').children(tick(h, 'size-3'))
+            ? h.span.class(`flex ${ON_ACCENT}`).children(tick(h, 'size-3'))
             : null,
         ),
       h.span
@@ -711,12 +715,14 @@ const resultOption = (
         chosen || right === true
           ? h.span
               .class(
-                `flex size-[1.1rem] shrink-0 items-center justify-center rounded-full text-white ${wrong ? 'bg-tg-danger' : right === true ? 'bg-[#31b545]' : `${ACCENT} bg-current`}`,
+                `flex size-[1.1rem] shrink-0 items-center justify-center rounded-tg-tick ${wrong ? 'bg-tg-danger' : right === true ? 'bg-[#31b545]' : `${ACCENT} bg-current`}`,
               )
               .attr('aria-hidden', 'true')
               .children(
                 h.span
-                  .class('flex text-white')
+                  .class(
+                    `flex ${wrong ? 'text-tg-danger-text' : right === true ? 'text-white' : ON_ACCENT}`,
+                  )
                   .children(wrong ? cross(h) : tick(h)),
               )
           : null,
@@ -750,7 +756,7 @@ const waitingOption = (model: Model, option: PollOption, h: Html.H<Message>) =>
     .children(
       h.span
         .class(
-          `mt-[0.05rem] flex size-[1.15rem] shrink-0 items-center justify-center rounded-full border-2 ${
+          `mt-[0.05rem] flex size-[1.15rem] shrink-0 items-center justify-center rounded-tg-tick border-2 ${
             option.pending === true
               ? `${ACCENT} animate-spin border-current border-t-transparent`
               : option.chosen
@@ -761,7 +767,7 @@ const waitingOption = (model: Model, option: PollOption, h: Html.H<Message>) =>
         .attr('aria-hidden', 'true')
         .children(
           option.chosen
-            ? h.span.class('flex text-white').children(tick(h))
+            ? h.span.class(`flex ${ON_ACCENT}`).children(tick(h))
             : null,
         ),
       h.span
@@ -788,7 +794,7 @@ const addOption = (
     ? h.button
         .key('add')
         .class(
-          `cursor-pointer rounded-lg border-0 bg-transparent px-1 py-1.5 text-left text-[14px] hover:bg-tg-hover ${ACCENT}`,
+          `cursor-pointer rounded-tg-item border-0 bg-transparent px-1 py-1.5 text-left text-[14px] hover:bg-tg-hover ${ACCENT}`,
         )
         .attrs({ type: 'button' })
         .on('click', Message.ClickedAddOption({ chatId, messageId }))
@@ -796,7 +802,7 @@ const addOption = (
     : h.input
         .key('adding')
         .class(
-          'w-full min-w-0 rounded-lg border-2 border-tg-border bg-transparent px-2 py-1.5 text-[15px] text-inherit outline-none focus:border-tg-primary pointer-coarse:text-[16px]',
+          'w-full min-w-0 rounded-tg-field border-2 border-tg-border bg-transparent px-2 py-1.5 text-[15px] text-inherit outline-none focus:border-tg-primary pointer-coarse:text-[16px]',
         )
         .attrs({
           type: 'text',
@@ -922,8 +928,9 @@ export const pollView = (
                             .key('by')
                             .class('pl-12 text-[13px] text-tg-muted')
                             .children(
-                              ...emojiText(
+                              ...whoIn(
                                 t('Added by {name}', { name: option.by.name }),
+                                [option.by],
                                 h,
                               ),
                             ),
@@ -942,7 +949,7 @@ export const pollView = (
                       ? h.button
                           .key('voters')
                           .class(
-                            `shrink-0 cursor-pointer rounded-lg border-0 bg-transparent px-1.5 py-1 text-[13px] hover:bg-tg-hover ${ACCENT}`,
+                            `shrink-0 cursor-pointer rounded-tg-button border-0 bg-transparent px-1.5 py-1 text-[13px] hover:bg-tg-hover ${ACCENT}`,
                           )
                           .attrs({
                             type: 'button',
@@ -973,7 +980,7 @@ export const pollView = (
         ? h.div
             .key('explanation')
             .class(
-              'tg-poll-explanation mt-1 rounded-lg bg-tg-hover px-2 py-1.5 text-[14px] leading-[1.3] whitespace-pre-wrap [overflow-wrap:anywhere]',
+              'tg-poll-explanation mt-1 rounded-tg-well bg-tg-hover px-2 py-1.5 text-[14px] leading-[1.3] whitespace-pre-wrap [overflow-wrap:anywhere]',
             )
             .attrs({ role: 'note', 'aria-label': t('Explanation') })
             .children(
@@ -995,7 +1002,7 @@ export const pollView = (
         ? h.button
             .key('vote')
             .class(
-              `tg-poll-vote mt-1 cursor-pointer rounded-lg border-0 bg-transparent py-1.5 text-[14px] font-semibold uppercase hover:bg-tg-hover disabled:cursor-default disabled:opacity-50 ${ACCENT}`,
+              `tg-poll-vote mt-1 cursor-pointer rounded-tg-button border-0 bg-transparent py-1.5 text-[14px] font-semibold case-tg-action hover:bg-tg-hover disabled:cursor-default disabled:opacity-50 ${ACCENT}`,
             )
             .attrs({ type: 'button' })
             .disabled(ticked.length === 0)
@@ -1026,11 +1033,11 @@ export const pollView = (
 const dialogBackdrop =
   'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
 const dialogClass =
-  'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col overflow-y-auto rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]'
+  'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col overflow-y-auto rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel'
 const textButton =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold uppercase text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 const fieldClass =
-  'w-full min-w-0 rounded-lg border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary'
+  'w-full min-w-0 rounded-tg-field border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary'
 
 const settingRow = (
   label: string,
@@ -1041,7 +1048,7 @@ const settingRow = (
 ) =>
   h.button
     .class(
-      'flex w-full cursor-pointer items-center gap-3 rounded-lg border-0 bg-transparent px-1 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover disabled:cursor-default disabled:opacity-50',
+      'flex w-full cursor-pointer items-center gap-3 rounded-tg-item border-0 bg-transparent px-1 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover disabled:cursor-default disabled:opacity-50',
     )
     .attrs({
       type: 'button',
@@ -1055,12 +1062,12 @@ const settingRow = (
       h.span.class('min-w-0 flex-1').children(label),
       h.span
         .class(
-          `relative h-[1.25rem] w-[2.2rem] shrink-0 rounded-full transition-colors ${on ? 'bg-tg-primary' : 'bg-tg-badge-muted'}`,
+          `tg-switch relative h-[1.25rem] w-[2.2rem] shrink-0 rounded-tg-switch transition-colors ${on ? 'bg-tg-primary' : 'bg-tg-badge-muted'}`,
         )
         .attr('aria-hidden', 'true')
         .children(
           h.span.class(
-            `absolute top-[2px] size-4 rounded-full bg-white shadow transition-[left] ${on ? 'left-[1.05rem]' : 'left-[2px]'}`,
+            `tg-switch-knob absolute top-[2px] size-4 rounded-tg-switch bg-white shadow transition-[left] ${on ? 'left-[1.05rem]' : 'left-[2px]'}`,
           ),
         ),
     )
@@ -1080,7 +1087,7 @@ const photoPick = (
   h: Html.H<Message>,
 ) => {
   const box =
-    'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent p-0 text-[13px] hover:bg-tg-hover'
+    'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-button border-0 bg-transparent p-0 text-[13px] hover:bg-tg-hover'
   return file === undefined
     ? h.label
         .key('pick')
@@ -1175,7 +1182,7 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
                 draft.quiz
                   ? h.button
                       .class(
-                        `flex size-[1.25rem] shrink-0 cursor-pointer items-center justify-center rounded-full border-2 p-0 ${draft.correct === index ? 'border-[#31b545] bg-[#31b545] text-white' : 'border-tg-muted bg-transparent'}`,
+                        `flex size-[1.25rem] shrink-0 cursor-pointer items-center justify-center rounded-tg-tick border-2 p-0 ${draft.correct === index ? 'border-[#31b545] bg-[#31b545] text-white' : 'border-tg-muted bg-transparent'}`,
                       )
                       .attrs({
                         type: 'button',
@@ -1212,7 +1219,7 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
                 draft.options.length > 2 && option.trim() !== ''
                   ? h.button
                       .class(
-                        'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-tg-muted hover:bg-tg-hover',
+                        'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent p-0 text-tg-muted hover:bg-tg-hover',
                       )
                       .attrs({
                         type: 'button',
@@ -1258,7 +1265,7 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
                   h.span.class('min-w-0 flex-1').children(t('Ends after')),
                   h.select
                     .class(
-                      'rounded-lg border-2 border-tg-border bg-tg-panel px-2 py-1.5 text-[15px] text-tg-text outline-none focus:border-tg-primary',
+                      'rounded-tg-field border-2 border-tg-border bg-tg-panel px-2 py-1.5 text-[15px] text-tg-text outline-none focus:border-tg-primary',
                     )
                     .attr('aria-label', t('Ends after'))
                     .value(String(draft.duration))
@@ -1357,7 +1364,7 @@ export const stopPollDialog = (model: Model, h: Html.H<Message>) =>
                   .on('click', Message.ClosedStopPoll())
                   .children(t('Cancel')),
                 h.button
-                  .class(`${textButton} text-tg-danger`)
+                  .class(`${textButton} text-tg-danger!`)
                   .attrs({ type: 'button' })
                   .on('click', Message.ConfirmedStopPoll())
                   .children(t('Stop')),

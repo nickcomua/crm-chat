@@ -13,7 +13,7 @@
 // a user's input would. The locators are named as Playwright's are, and are as
 // strict: an action on a locator that matches two elements fails.
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { access, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join, resolve as resolvePath } from 'node:path'
@@ -21,6 +21,29 @@ import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { connectSocket, Downloads, launchChromium, Page } from './cdp.mjs'
+
+/**
+ * The processes that run now, each parent with its children. Read at one go:
+ * file by file through Node's thread pool, 700 processes take 7 to 20 s on a
+ * busy machine, and at one go well under one.
+ */
+export const processTree = () => {
+  const children = new Map()
+  for (const entry of readdirSync('/proc')) {
+    if (!/^\d+$/.test(entry)) continue
+    let stat
+    try {
+      stat = readFileSync(`/proc/${entry}/stat`, 'utf8')
+    } catch {
+      // Gone already.
+      continue
+    }
+    // pid (comm) state ppid …: comm may hold spaces, so read after it.
+    const [state, parent] = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
+    if (state !== 'Z') children.set(Number(parent), [...(children.get(Number(parent)) ?? []), Number(entry)])
+  }
+  return children
+}
 
 const DEFAULT_TIMEOUT = 30_000
 // What the browser's window shows: a computer's screen, or a phone's.
@@ -560,11 +583,14 @@ class Driver {
 
   /**
    * The names of the Commands the app is running now. What the page hears
-   * from the network all the time is a Subscription, no Command.
+   * from the network all the time is a Subscription, no Command. What it asks
+   * for again and again (the message requests, the friend requests) is a
+   * Command that first waits, its `wait` in ms: one is always there, and
+   * nothing A did is under way in it.
    */
   async pending() {
     const { rows } = await this.inspect('list_entries', { filter: 'commands', limit: 500 })
-    return rows.filter(row => row.tag === 'CommandStarted' && row.label.endsWith(' running')).map(row => row.label.slice(0, -' running'.length))
+    return rows.filter(row => row.tag === 'CommandStarted' && row.label.endsWith(' running') && !(row.fields?.wait > 0)).map(row => row.label.slice(0, -' running'.length))
   }
 }
 
@@ -1650,9 +1676,37 @@ class DesktopShell extends Driver {
     return reply.value
   }
 
+  /**
+   * Fails once the app has started and ended while `waiting()`:
+   * WebKitWebDriver goes on waiting for such an app, for ever.
+   */
+  async endedAtStart(waiting) {
+    let seen = false
+    while (waiting()) {
+      const running = this.appPids().length > 0
+      // Looked at twice: the session may be on its way.
+      if (seen && !running) {
+        await delay(1_000)
+        if (waiting() && this.appPids().length === 0) {
+          throw new Error(`the app ended as it started: it failed, or another app has its data folder ${this.dirs.data} (desktop/src/bus.rs)`)
+        }
+      }
+      seen ||= running
+      await delay(500)
+    }
+  }
+
   async launch() {
-    const created = await this.call('POST', '/session', {
+    let waiting = true
+    const ended = this.endedAtStart(() => waiting)
+    const asked = this.call('POST', '/session', {
       capabilities: { alwaysMatch: { 'webkitgtk:browserOptions': { binary: this.options.app, args: [] } } },
+    })
+    // Whichever loses the race fails unheard.
+    ended.catch(() => undefined)
+    asked.catch(() => undefined)
+    const created = await Promise.race([asked, ended.then(() => asked)]).finally(() => {
+      waiting = false
     })
     this.session = created.sessionId
     await this.call('POST', '/timeouts', { script: 300_000, pageLoad: 60_000, implicit: 0 })
@@ -2057,7 +2111,7 @@ class DesktopShell extends Driver {
     // the mock's port and world. It is told to end as the system tells it
     // when the person logs out: WebKitWebDriver kills its app with the
     // session, before the app can hand over what it still has.
-    for (const pid of await this.appPids()) {
+    for (const pid of this.appPids()) {
       try {
         process.kill(pid, 'SIGTERM')
       } catch {
@@ -2073,10 +2127,10 @@ class DesktopShell extends Driver {
   /** Waits up to `grace` ms for the app to end; answers what is left of it. */
   async gone(grace) {
     const by = Date.now() + grace
-    let pids = await this.appPids()
+    let pids = this.appPids()
     while (pids.length > 0 && Date.now() < by) {
       await delay(100)
-      pids = await this.appPids()
+      pids = this.appPids()
     }
     return pids
   }
@@ -2096,16 +2150,8 @@ class DesktopShell extends Driver {
   }
 
   /** The app processes WebKitWebDriver started (its children). */
-  async appPids() {
-    const pids = []
-    for (const entry of await readdir('/proc').catch(() => [])) {
-      if (!/^\d+$/.test(entry)) continue
-      const status = await readFile(`/proc/${entry}/stat`, 'utf8').catch(() => '')
-      // pid (comm) state ppid …: comm may hold spaces, so read after it.
-      const [state, ppid] = status.slice(status.lastIndexOf(')') + 2).split(' ')
-      if (state !== 'Z' && Number(ppid) === this.webdriver?.pid) pids.push(Number(entry))
-    }
-    return pids
+  appPids() {
+    return processTree().get(this.webdriver?.pid) ?? []
   }
 
   /** Waits for the app to exit, up to `grace` ms, then kills it. */

@@ -947,6 +947,7 @@ mod tests {
                 message_id: id.into(),
                 chat_id: String::new(),
                 sender: String::new(),
+                sender_id: String::new(),
                 text: String::new(),
                 label: false,
                 quoted: false,

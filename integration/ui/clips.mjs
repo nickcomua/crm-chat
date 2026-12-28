@@ -9,7 +9,7 @@
 // top half is red for the first half of the clip and blue after it. The
 // bottom half is noise, for the size.
 import { execFile } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -69,6 +69,40 @@ export const clip = async name => {
       bytes.fill(0x5a, frames + 4, frames - 4 + bytes.readUInt32BE(frames - 4))
     }
     return bytes
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+const copied = ['-c', 'copy']
+const sound = ['-map', '0:a']
+
+/** Files as people send them, not as videos and music but as plain files:
+ *  their name, the type their app gives, and ffmpeg's part, of one clip. */
+const SENT_AS_FILES = {
+  'an MP4 file': { name: 'holiday.mp4', mime: 'video/mp4', as: 'mp4', flags: copied },
+  'a MOV file of no known type': { name: 'IMG_0001.MOV', mime: 'application/octet-stream', as: 'mov', flags: copied },
+  'an MKV file': { name: 'film.mkv', mime: 'video/x-matroska', as: 'matroska', flags: copied },
+  'a video with no ending or type': { name: 'recording', mime: 'application/octet-stream', as: 'mp4', flags: copied },
+  'an AVI file': { name: 'film.avi', mime: 'video/x-msvideo', as: 'avi', flags: copied },
+  'a camera recording': { name: '00001.MTS', mime: 'video/mp2t', as: 'mpegts', flags: copied },
+  'a Windows Media file': { name: 'film.wmv', mime: 'video/x-ms-wmv', as: 'asf', flags: ['-c:v', 'wmv2', '-b:v', '2M', '-c:a', 'wmav2'] },
+  'a FLAC file': { name: 'song.flac', mime: 'audio/flac', as: 'flac', flags: sound },
+  'an MP3 file of no known type': { name: 'song.mp3', mime: 'application/octet-stream', as: 'mp3', flags: sound },
+  'a sound with no ending or type': { name: 'voice', mime: '', as: 'ogg', flags: [...sound, '-c:a', 'libopus'] },
+  'a Windows Media song': { name: 'song.wma', mime: 'audio/x-ms-wma', as: 'asf', flags: [...sound, '-c:a', 'wmav2'] },
+}
+
+export const FILES = Object.keys(SENT_AS_FILES)
+
+/** What B sends of one of those. */
+export const sentAsFile = async name => {
+  const { mime, as, flags, name: called } = SENT_AS_FILES[name]
+  const dir = await mkdtemp(join(tmpdir(), 'crm-file-'))
+  try {
+    await writeFile(join(dir, 'clip.mp4'), await clip('a long video with sound'))
+    await run(process.env.CRM_CHAT_FFMPEG, ['-v', 'error', '-i', join(dir, 'clip.mp4'), ...flags, '-f', as, join(dir, 'made')])
+    return { kind: 'document', name: called, mime, data: (await readFile(join(dir, 'made'))).toString('base64') }
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

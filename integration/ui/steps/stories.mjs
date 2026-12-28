@@ -13,11 +13,11 @@ const storyViewer = w => w.page.getByRole('dialog', { name: 'Stories' })
 const mediaViewer = w => w.page.getByRole('dialog', { name: 'Media viewer' })
 const profileOf = w => w.page.getByRole('complementary', { name: 'Profile' })
 
-/** B's stories, opened from the row above the chat list, shown. */
+/** B's stories, opened from the ring round B's picture in the chat list. */
 const openStories = async w => {
   await w.back()
   const circle = w.page.getByRole('button', { name: 'Stories of B', exact: true })
-  await eventually(DEFAULT, async () => (await circle.count()) > 0, 'B is in the stories row')
+  await eventually(DEFAULT, async () => (await circle.count()) > 0, 'B has a ring in the chat list')
   await circle.first().click()
   await eventually(
     DEFAULT,
@@ -31,9 +31,64 @@ const openStories = async w => {
 
 const closeStories = async w => {
   const close = storyViewer(w).getByRole('button', { name: 'Close stories', exact: true })
-  if ((await close.count()) > 0) await close.click()
+  // The last story's end closes them too, maybe just before the press.
+  if ((await close.count()) > 0) await close.click({ timeout: 3000 }).catch(() => undefined)
   await eventually(DEFAULT, async () => (await storyViewer(w).count()) === 0, 'the stories close')
 }
+
+const reactionsIn = w => storyViewer(w).getByRole('button', { name: /^React / })
+const lit = w => storyViewer(w).locator('button[aria-pressed="true"]')
+
+/**
+ * Opens B's first story, held: it stays while it is read, and it may not be
+ * the one the viewer opens on. On a slow machine a story's time may be over
+ * before the press, and after the last one the viewer closes: then it is
+ * opened again.
+ */
+const openFirst = async (w, tries = 5) => {
+  await openStories(w)
+  await storyViewer(w)
+    .getByRole('button', { name: 'Pause', exact: true })
+    .click({ timeout: 3000 })
+    .catch(() => undefined)
+  if ((await storyViewer(w).getByRole('button', { name: 'Play', exact: true }).count()) === 0) {
+    if (tries <= 1) throw new Error("B's stories went on before one could be held")
+    await closeStories(w)
+    return openFirst(w, tries - 1)
+  }
+  const first = (await views(w))[0].id
+  await eventually(
+    DEFAULT,
+    async () => {
+      const shown = await storyViewer(w).getAttribute('data-story')
+      if (shown === first) return true
+      await storyViewer(w).getByRole('button', { name: 'Previous story', exact: true }).click()
+      return { seen: shown }
+    },
+    "B's first story shows",
+  )
+}
+
+/** Looks at B's first story, opened anew, and closes it. */
+const showsReaction = async (w, a, given) => {
+  await openFirst(w)
+  await eventually(
+    a.bound(),
+    async () => {
+      const names = await lit(w).evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')))
+      const said = names.map(name => name.replace(/^React /, ''))
+      const right = given === undefined ? said.length === 0 : said.length === 1 && plain(said[0]) === plain(given)
+      return right || { seen: said }
+    },
+    given === undefined ? 'no reaction is lit' : `${given} is lit`,
+  )
+  await closeStories(w)
+}
+
+const plain = emoji => emoji.replaceAll('\u{fe0f}', '')
+
+/** A's emoji on B's first story, as the mock has it. */
+const onFirst = async w => (await views(w))[0].reactions.a
 
 /** B's stories, as the mock has them: who was told they saw each. */
 const views = w => w.peer('b', 'story_views')
@@ -97,6 +152,55 @@ export const stories = [
     },
   ],
   [
+    "A reacts to B's story",
+    async w => {
+      await openFirst(w)
+      const names = await reactionsIn(w).evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')))
+      const heart = names.find(name => plain(name) === 'React ❤') ?? names[0]
+      if (heart === undefined) throw new Error('the story offers no reaction')
+      w.storyReaction = heart.replace(/^React /, '')
+      await storyViewer(w).getByRole('button', { name: heart, exact: true }).click()
+      // A refusal is said in the viewer, and the button goes dark again.
+      await eventually(
+        DEFAULT,
+        async () => {
+          const there = await onFirst(w)
+          const said = await storyViewer(w).getByRole('status').allTextContents()
+          return (there !== undefined && (await lit(w).count()) === 1) || { seen: `${there}, said: ${said.join(' ')}` }
+        },
+        'the reaction is sent and lit',
+      )
+      await closeStories(w)
+    },
+  ],
+  [
+    "A takes the reaction to B's story back",
+    async w => {
+      await openFirst(w)
+      await lit(w).first().click()
+      await eventually(DEFAULT, async () => (await lit(w).count()) === 0, 'no reaction is lit')
+      await closeStories(w)
+    },
+  ],
+  ["B's story shows A's reaction", async (w, a) => showsReaction(w, a, w.storyReaction)],
+  ["B's story shows no reaction of A's", async (w, a) => showsReaction(w, a, undefined)],
+  [
+    "B sees A's reaction to B's story",
+    async (w, a) =>
+      eventually(
+        a.bound(),
+        async () => {
+          const there = await onFirst(w)
+          return (there !== undefined && plain(there) === plain(w.storyReaction)) || { seen: there }
+        },
+        "B's story has A's reaction",
+      ),
+  ],
+  [
+    "B does not see A's reaction to B's story",
+    async (w, a) => eventually(a.bound(), async () => (await onFirst(w)) === undefined, "B's story has no reaction of A's"),
+  ],
+  [
     'A opens the profile photos of {chat}',
     async (w, a) => {
       await openProfile(w, a.chat(0))
@@ -123,7 +227,7 @@ export const stories = [
       eventually(
         a.bound(),
         async () => (await w.page.getByRole('button', { name: 'Stories of B', exact: true }).count()) > 0,
-        'B is in the stories row',
+        'B has a ring in the chat list',
       ),
   ],
   [

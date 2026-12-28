@@ -53,6 +53,8 @@ impl From<&Conversation> for Place {
 pub struct MediaSpec {
     pub kind: Option<MediaKind>,
     pub name: Option<String>,
+    /// What the sender's app says the file is, if not what its name does.
+    pub mime: Option<String>,
     pub caption: String,
     /// Seconds; the sample's when 0.
     pub duration: i32,
@@ -112,6 +114,15 @@ impl MockPeer {
     /// The world's name of this peer: `b`, `a` (A elsewhere) or `c`.
     pub fn user(&self) -> &'static str {
         self.user
+    }
+
+    /// Every message this peer sees in the chat, oldest first
+    /// ([`Peer::view`] has the newest page).
+    pub fn history(&self, chat: &Conversation) -> Result<Vec<crm_chat_core::Message>> {
+        self.network.read(|state| {
+            let (key, thread) = self.resolve(state, &Place::from(chat))?;
+            state.visible_messages(&key, thread.as_deref(), self.who())
+        })
     }
 
     pub(crate) fn who(&self) -> Who<'static> {
@@ -449,7 +460,9 @@ fn media_content(state: &mut State, kind: MediaKind, spec: &MediaSpec) -> Result
         Some(_) => format!("big-{}", sample.name),
         None => sample.name.clone(),
     });
-    let mime = if spec.name.is_some() {
+    let mime = if let Some(mime) = &spec.mime {
+        mime.clone()
+    } else if spec.name.is_some() {
         samples::mime_of(&name, kind)
     } else {
         sample.mime.clone()
@@ -556,6 +569,7 @@ impl Peer for MockPeer {
     async fn send_media(&self, chat: &Conversation, media: PeerMedia) -> Result<String> {
         use base64::Engine;
         let spec = MediaSpec {
+            mime: None,
             kind: Some(media.kind),
             name: Some(media.name),
             caption: media.caption,
@@ -573,6 +587,7 @@ impl Peer for MockPeer {
         let specs: Vec<MediaSpec> = media
             .into_iter()
             .map(|media| MediaSpec {
+                mime: None,
                 kind: Some(media.kind),
                 name: Some(media.name),
                 caption: media.caption,

@@ -20,6 +20,7 @@ import { PlayLottie, isLottie } from './lottie'
 import type { Model } from './main'
 import { Message } from './message'
 import { type Network, can, networkName } from './networks'
+import { silentLoop } from './onScreenVideo'
 import { tabClass } from './overlays'
 /**
  * The composer's stickers, of every network in one panel (across.ts): the
@@ -40,7 +41,6 @@ import {
   stickerPack,
   stickerPacks,
 } from './telegram'
-import { looping, silent } from './webKitGtk'
 import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
@@ -487,7 +487,7 @@ const picture = (
   const url = model.files[drawn.file]
   if (url === undefined || url === '' || url === 'failed') {
     return h.span.class(
-      'block size-full animate-skeleton-pulse rounded-xl bg-tg-hover motion-reduce:animate-none',
+      'block size-full animate-skeleton-pulse rounded-tg-media bg-tg-hover motion-reduce:animate-none',
     )
   }
   if (isLottie(drawn.mime)) {
@@ -501,13 +501,7 @@ const picture = (
       )
   }
   return drawn.mime === 'video/webm'
-    ? h.video
-        // By its file, never another in the same element (mediaView.ts).
-        .key(`video:${url}`)
-        .class('block size-full object-contain')
-        .attrs({ src: url, autoplay: '', ...looping(), playsinline: '' })
-        .prop('muted', silent().muted)
-        .prop('volume', silent().volume)
+    ? silentLoop(`video:${url}`, url, h).class('block size-full object-contain')
     : h.img
         .class('block size-full object-contain')
         .attrs({ src: url, alt: drawn.label, draggable: 'false' })
@@ -528,7 +522,7 @@ const grid = (
         h.button
           .key(drawn.id)
           .class(
-            `tg-sticker-choice relative aspect-square cursor-pointer rounded-xl border-0 bg-transparent p-1 hover:bg-tg-hover ${
+            `tg-sticker-choice relative aspect-square cursor-pointer rounded-tg-media border-0 bg-transparent p-1 hover:bg-tg-hover ${
               removing ? 'opacity-70' : ''
             }`,
           )
@@ -544,7 +538,7 @@ const grid = (
             removing
               ? h.span
                   .class(
-                    'absolute top-0 right-0 flex size-5 items-center justify-center rounded-full bg-tg-danger text-[14px] leading-none text-white',
+                    'absolute top-0 right-0 flex size-5 items-center justify-center rounded-tg-badge bg-tg-danger text-[14px] leading-none text-tg-danger-text',
                   )
                   .attr('aria-hidden', 'true')
                   .children('×')
@@ -665,7 +659,7 @@ const packTab = (
 ) =>
   tabButton(tab, pack.title, model, h)
     .class(
-      `${model.stickers.tab === tab ? 'bg-tg-hover' : 'bg-transparent'} size-9 shrink-0 cursor-pointer rounded-lg border-0 p-0.5 text-tg-text`,
+      `${model.stickers.tab === tab ? 'bg-tg-hover' : 'bg-transparent'} size-9 shrink-0 cursor-pointer rounded-tg-button border-0 p-0.5 text-tg-text`,
     )
     .children(
       pack.cover === undefined
@@ -708,7 +702,7 @@ const shown = (model: Model, h: Html.H<Message>) => {
           h.div.class('flex justify-end px-2 pt-1').children(
             h.button
               .class(
-                'cursor-pointer rounded-lg border-0 bg-transparent px-2 py-1 text-[13px] font-medium text-tg-primary hover:bg-tg-hover',
+                'cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1 text-[13px] font-medium text-tg-primary hover:bg-tg-hover',
               )
               .attrs({ type: 'button' })
               .on('click', Message.ToggledRemoveStickers())
@@ -732,7 +726,7 @@ export const stickerPanel = (model: Model, h: Html.H<Message>) => {
   return h.div.class('flex min-h-0 flex-1 flex-col').children(
     h.input
       .class(
-        'mx-2 mt-1.5 shrink-0 rounded-full border-2 border-transparent bg-tg-hover px-3 py-[0.25rem] text-[14px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary pointer-coarse:text-[16px]',
+        'mx-2 mt-1.5 shrink-0 rounded-tg-search border-2 border-transparent bg-tg-hover px-3 py-[0.25rem] text-[14px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary pointer-coarse:text-[16px]',
       )
       .attrs({
         type: 'search',

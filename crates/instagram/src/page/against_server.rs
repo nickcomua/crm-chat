@@ -34,6 +34,7 @@ pub(super) fn accounts(root: &Path, server: &Instagram) -> Accounts {
         haste: HASTE,
         clock: clock(),
         ghosts: crm_chat_network::Ghosts::default(),
+        news: Arc::default(),
     }
 }
 
@@ -801,6 +802,21 @@ async fn people_stories_and_posts_are_the_web_clients_queries() {
     );
     assert_eq!(answers[1]["data"]["reaction_emoji"], "\u{1f525}");
     assert!(answers[1]["data"]["text"].is_null());
+
+    // Instagram's answer does not say which one was given: it is kept here,
+    // over a restart too.
+    let given = |stories: &[core::Story]| -> Vec<Vec<(String, bool)>> {
+        let all = stories.iter().map(|story| &story.message.reactions);
+        all.map(|given| given.iter().map(|r| (r.emoji.clone(), r.chosen)).collect())
+            .collect()
+    };
+    let fire = vec![vec![], vec![("\u{1f525}".to_owned(), true)]];
+    assert_eq!(given(&accounts.stories("acc", "5000").await.unwrap()), fire);
+    accounts.close().await;
+    let accounts = self::accounts(&root, &server);
+    accounts.restore().await.unwrap();
+    ready(&accounts).await;
+    assert_eq!(given(&accounts.stories("acc", "5000").await.unwrap()), fire);
 
     // Posts: an album as one message per part, the words with the first.
     let page = accounts.posts("acc", "5000", None).await.unwrap();

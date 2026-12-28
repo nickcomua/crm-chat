@@ -64,6 +64,7 @@ impl Outbox {
                 message_id: reply.to_owned(),
                 chat_id: String::new(),
                 sender: String::new(),
+                sender_id: String::new(),
                 text: String::new(),
                 label: false,
                 quoted: false,

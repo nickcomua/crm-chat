@@ -237,6 +237,8 @@ fn table() -> Vec<Binding> {
         bind!("B has a profile photo", stories::b_has_photo),
         bind!("A watches B's stories", stories::watches),
         bind!("A replies {text} to B's story", stories::replies),
+        bind!("A reacts to B's story", stories::reacts),
+        bind!("A takes the reaction to B's story back", stories::takes_back),
         bind!(
             "A opens the profile photos of {chat}",
             stories::opens_photos
@@ -1231,6 +1233,22 @@ fn table() -> Vec<Binding> {
         bind!(
             "B is not told that A saw B's stories",
             stories::b_not_told
+        ),
+        bind!("B's story shows A's reaction", stories::shows_reaction, true),
+        bind!(
+            "B's story shows no reaction of A's",
+            stories::shows_reaction,
+            false
+        ),
+        bind!(
+            "B sees A's reaction to B's story",
+            stories::b_sees_reaction,
+            true
+        ),
+        bind!(
+            "B does not see A's reaction to B's story",
+            stories::b_sees_reaction,
+            false
         ),
         bind!("B sees A's story {text}", own_stories::b_sees),
         bind!(

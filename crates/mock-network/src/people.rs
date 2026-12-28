@@ -463,6 +463,10 @@ impl People for MockNetwork {
         let (key, _) = self.chat(id, chat_id)?;
         self.read(|state| {
             let chat = state.chat(&key)?;
+            // Whose notes they are, as Telegram's chat with oneself.
+            if chat.kind == ChatKind::Saved {
+                return Ok(Some(person(state, Who::device(id), A)));
+            }
             if chat.kind != ChatKind::Dialog {
                 return Ok(None);
             }

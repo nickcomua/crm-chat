@@ -30,6 +30,15 @@ pub trait Hands: Send + Sync {
     /// How many people B's account was told have seen the story.
     fn seen_by<'a>(&'a self, id: &'a str, story: &'a str) -> BoxFuture<'a, Result<usize>>;
 
+    /// The emoji A gave B's story, as B's account has it.
+    fn reaction<'a>(
+        &'a self,
+        _id: &'a str,
+        _story: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>>> {
+        Box::pin(async { Err(anyhow!("the network's test hooks read no story reactions")) })
+    }
+
     fn take_down<'a>(&'a self, id: &'a str, story: &'a str) -> BoxFuture<'a, Result<()>>;
 
     /// Sets how long new messages in B's chat with A stay (0: for ever).
@@ -157,6 +166,18 @@ impl Hands for TelegramHands {
         })
     }
 
+    fn reaction<'a>(
+        &'a self,
+        id: &'a str,
+        story: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>>> {
+        Box::pin(async move {
+            let client = self.network.client();
+            let given = client.test_story_reaction(id, story.parse()?, self.a).await;
+            given.map_err(failed)
+        })
+    }
+
     fn take_down<'a>(&'a self, id: &'a str, story: &'a str) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.network
@@ -237,6 +258,18 @@ impl Hands for WhatsAppHands {
         Box::pin(async move {
             let reads = self.network.test_status_reads();
             Ok(reads.iter().filter(|read| *read == story).count())
+        })
+    }
+
+    // Only A may see the status, so what is on it is A's.
+    fn reaction<'a>(
+        &'a self,
+        id: &'a str,
+        story: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>>> {
+        Box::pin(async move {
+            let given = self.network.test_status_reactions(id, story).await;
+            Ok(given.map_err(failed)?.pop())
         })
     }
 

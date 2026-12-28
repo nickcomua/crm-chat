@@ -7,7 +7,7 @@ import { t } from './words'
 type H = Html.H<Message>
 
 const button =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[15px] font-semibold hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[15px] font-semibold hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
 
 /** A text button; `name` where the text alone does not say what it is for. */
 export const panelButton = (
@@ -89,7 +89,7 @@ export const panelField = (
     field.label,
     h.input
       .class(
-        'block w-full rounded-lg border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary',
+        'block w-full rounded-tg-field border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary',
       )
       .attrs({
         type: field.type ?? 'text',
@@ -118,7 +118,7 @@ export const panelSelect = (
     field.label,
     h.select
       .class(
-        'max-w-[60%] cursor-pointer rounded-lg border-2 border-tg-border bg-tg-panel px-2 py-1.5 text-[15px] text-tg-text outline-none focus:border-tg-primary',
+        'max-w-[60%] cursor-pointer rounded-tg-field border-2 border-tg-border bg-tg-panel px-2 py-1.5 text-[15px] text-tg-text outline-none focus:border-tg-primary',
       )
       .attrs({ 'aria-label': field.label })
       .disabled(field.disabled ?? false)

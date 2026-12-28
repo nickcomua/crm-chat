@@ -1,0 +1,196 @@
+/*
+ * Gallery: made for pictures and short lines. Round bubbles that close up
+ * into one shape while a person goes on, own ones in a gradient, a bright
+ * ring round who has a new story, and no boxes: the columns touch.
+ */
+[data-style='gallery'] {
+  --tg-action-case: none;
+  --tg-action-tracking: 0;
+  --tg-icon-stroke: 1.6;
+
+  --tg-round-button: 0.75rem;
+  --tg-round-button-lg: 0.875rem;
+  --tg-round-field: 0.75rem;
+  --tg-round-field-lg: 0.875rem;
+  --tg-round-search: 0.75rem;
+  --tg-round-row: 0;
+  --tg-round-item: 0.625rem;
+  --tg-round-bar: 1.75rem;
+  --tg-round-menu: 1rem;
+  --tg-round-panel: 1.25rem;
+  --tg-round-card: 1rem;
+  --tg-round-bubble: 1.375rem;
+  --tg-round-tail: 1.375rem;
+  --tg-round-media: 1.375rem;
+  --tg-round-thumb: 0.75rem;
+  --tg-round-inset: 0.875rem;
+
+  --tg-edge: none;
+  --tg-edge-list: none;
+  --tg-edge-menu: 0 2px 10px rgb(0 0 0 / 0.18), 0 0 0 1px var(--tg-border);
+  --tg-edge-panel: 0 2px 12px rgb(0 0 0 / 0.2), 0 0 0 1px var(--tg-border);
+  --tg-edge-login: none;
+
+  --tg-round-header: 0;
+  --tg-round-list: 0;
+  --tg-shell-pad: 0px;
+  --tg-bar-gap: 0px;
+  --tg-bar-side: 0px;
+  --tg-bar-width: none;
+
+  --tg-row-x: 1rem;
+  --tg-row-y: 0.6875rem;
+  --tg-row-gap: 0.875rem;
+  --tg-row-avatar: 3.5rem;
+  --tg-bubble-y: 0.5rem;
+  --tg-bubble-start: 0.875rem;
+  --tg-bubble-end: 0.875rem;
+  --tg-line-gap: 0.125rem;
+  --tg-run-gap: 0.875rem;
+
+  --tg-ring-width: 2px;
+  --tg-ring-gap: 3px;
+  --tg-ring-unseen: transparent;
+  --tg-ring-chosen: transparent;
+  --tg-ring-ground: var(--tg-panel);
+  --tg-ring-paint: linear-gradient(45deg, #ff9d3c, #ee3f72 45%, #9a3df0);
+  --tg-bubble-out-paint: linear-gradient(120deg, #7f3ff2, #3f5be6);
+}
+
+.theme-day[data-style='gallery'] {
+  --tg-text: #101114;
+  --tg-muted: #62666f;
+  --tg-faint: #6b6f78;
+  --tg-primary: #3444cf;
+  --tg-primary-text: #ffffff;
+  --tg-card: #ffffff;
+  --tg-panel: #ffffff;
+  --tg-border: #e4e5e9;
+  --tg-hover: #f5f5f7;
+  --tg-selected: #ececf0;
+  --tg-selected-text: #101114;
+  --tg-selected-meta: #595d66;
+  --tg-menu: #ffffff;
+  --tg-bubble-in: #ededf1;
+  --tg-bubble-out: #5f4dec;
+  --tg-bubble-text: #101114;
+  --tg-bubble-meta: #595d66;
+  --tg-bubble-out-text: #ffffff;
+  --tg-bubble-out-meta: #f1edff;
+  --tg-own-tint: #000000;
+  --tg-link: var(--tg-primary);
+  --tg-link-out: #ffffff;
+  --tg-link-bg: #f5f5f7;
+  --tg-badge-muted: #70747d;
+  --tg-pill: #ffffff;
+  --tg-pill-text: #62666f;
+  --tg-state: #62666f;
+  --tg-ground: #ffffff;
+  --tg-raised: #ffffff;
+  --tg-raised-hover: #f5f5f7;
+}
+
+.theme-night[data-style='gallery'] {
+  --tg-text: #f5f5f7;
+  --tg-muted: #a5a7b0;
+  --tg-faint: #9a9ca6;
+  --tg-primary: #97a2ff;
+  --tg-primary-text: #0c0d1c;
+  --tg-card: #0b0b0d;
+  --tg-panel: #000000;
+  --tg-border: #26272c;
+  --tg-hover: #141417;
+  --tg-selected: #232428;
+  --tg-selected-text: #ffffff;
+  --tg-selected-meta: #b4b6bf;
+  --tg-menu: #1b1c20;
+  --tg-bubble-in: #25262b;
+  --tg-bubble-out: #5f4dec;
+  --tg-bubble-text: #f5f5f7;
+  --tg-bubble-meta: #b0b2bb;
+  --tg-bubble-out-text: #ffffff;
+  --tg-bubble-out-meta: #f1edff;
+  --tg-own-tint: #000000;
+  --tg-link: var(--tg-primary);
+  --tg-link-out: #ffffff;
+  --tg-link-bg: #1b1c20;
+  --tg-badge-muted: #666973;
+  --tg-pill: #000000;
+  --tg-pill-text: #a5a7b0;
+  --tg-state: #33353c;
+  --tg-ground: #000000;
+  --tg-raised: #151518;
+  --tg-raised-hover: #222327;
+}
+
+@scope ([data-style='gallery']) to ([data-style]) {
+  .tg-list {
+    border-right: 1px solid var(--tg-border);
+  }
+
+  .tg-list .tg-scroll {
+    padding-inline: 0;
+  }
+
+  .tg-header {
+    border-bottom: 1px solid var(--tg-border);
+    height: 4rem;
+  }
+
+  /* A dialog by night is lighter than the black it lies on. */
+  .shadow-tg-panel {
+    --tg-panel: var(--tg-raised);
+    --tg-hover: var(--tg-raised-hover);
+  }
+
+  .tg-row-title {
+    font-weight: 400;
+  }
+
+  .chat-row-unread .tg-row-title,
+  .chat-row-unread .chat-row-meta {
+    font-weight: 700;
+    color: var(--tg-text);
+  }
+
+  /* One's own words and the other's close up while they go on. */
+  .bubble-out:not(.bubble-first) {
+    border-top-right-radius: 0.375rem;
+  }
+
+  .bubble-out:not(.bubble-last) {
+    border-bottom-right-radius: 0.375rem;
+  }
+
+  .tg-shape:not(.bubble-out, .bubble-first) {
+    border-top-left-radius: 0.375rem;
+  }
+
+  .tg-shape:not(.bubble-out, .bubble-last) {
+    border-bottom-left-radius: 0.375rem;
+  }
+
+  .tg-tab {
+    padding-block: 0.4rem;
+    font-weight: 600;
+  }
+
+  .tg-tab[aria-selected='true'] {
+    background-color: var(--tg-text);
+    color: var(--tg-panel);
+  }
+
+  .tg-composer {
+    box-shadow: inset 0 0 0 1px var(--tg-border);
+  }
+
+  .tg-send {
+    background-color: var(--tg-bubble-out);
+    background-image: var(--tg-bubble-out-paint);
+    color: var(--tg-bubble-out-text);
+  }
+
+  .tg-day {
+    font-size: 12px;
+  }
+}

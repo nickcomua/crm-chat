@@ -402,6 +402,10 @@ impl<P: Protocol> Stories for Accounts<P> {
         let live = self.live(id)?;
         live.client.react_to_story(user, story, emoji).await
     }
+
+    fn undoes_reactions(&self) -> bool {
+        self.protocol.features().undo_story_reactions
+    }
 }
 
 #[async_trait]

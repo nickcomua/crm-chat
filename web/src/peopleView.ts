@@ -8,7 +8,6 @@ import * as Option from 'effect/Option'
 import type { Html } from 'effect/ui/html'
 
 import { accountName } from './accountManager'
-import { markFor, tintFor } from './chatFace'
 import type { Model } from './main'
 import { Message } from './message'
 import { networkName, networkOfChat } from './networks'
@@ -25,22 +24,44 @@ import {
   relationLabel,
 } from './people'
 import { emojiText } from './richText'
+import { whoButton, whoFace } from './whoButton'
 import { t } from './words'
 
 const dialogBackdrop =
   'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
 const dialogClass =
-  'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]'
+  'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel'
 const primaryButton =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold uppercase text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+// Whole, not `primaryButton` with a second colour: the stylesheet's order would
+// pick which of the two is seen.
+const dangerButton =
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-danger hover:bg-tg-hover disabled:opacity-50'
 const smallButton =
-  'cursor-pointer rounded-full border border-tg-border bg-transparent px-3 py-1 text-[13px] font-medium text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+  'cursor-pointer rounded-tg-pill border border-tg-border bg-transparent px-3 py-1 text-[13px] font-medium text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 const sectionTitle = 'px-4 pt-3 pb-1 text-[14px] font-semibold text-tg-muted'
 
 const accountLabel = (model: Model, accountId: string): string => {
   const account = model.accounts.find(known => known.id === accountId)
   return account === undefined ? '' : accountName(model, account)
 }
+
+/** What can be done about someone, a button each. */
+export const personButtons = (
+  model: Model,
+  accountId: string,
+  person: Person,
+  h: Html.H<Message>,
+) =>
+  (person.actions ?? []).map(action =>
+    h.button
+      .key(action)
+      .class(smallButton)
+      .attrs({ type: 'button' })
+      .disabled(isBusy(model, accountId, person.user))
+      .on('click', pressed(accountId, person, action))
+      .children(t(actionLabel[action])),
+  )
 
 /**
  * A person's row: their letter, name, username and what the account is to
@@ -63,26 +84,38 @@ export const personCard = (
   ].filter(part => part !== '')
   return h.li
     .key(`${accountId} ${person.user}`)
-    .class('tg-person flex flex-wrap items-center gap-3 rounded-xl px-3 py-2')
+    .class(
+      'tg-person flex flex-wrap items-center gap-3 rounded-tg-row px-3 py-2',
+    )
     .attrs({ 'aria-label': person.name })
     .children(
-      h.div
-        .class(
-          `flex size-11 shrink-0 items-center justify-center rounded-full text-[17px] font-medium text-white ${tintFor('Dialog')}`,
-        )
-        .children(markFor(person.name)),
-      h.div
-        .class('min-w-0 flex-1')
-        .children(
-          h.div
-            .class('truncate text-[15px] font-medium')
-            .children(...emojiText(person.name, h)),
-          details.length === 0
-            ? null
-            : h.div
-                .class('tg-person-relation truncate text-[13px] text-tg-muted')
-                .children(details.join(' · ')),
-        ),
+      whoButton(
+        {
+          accountId,
+          id: person.user,
+          name: person.name,
+          ...(person.photo === undefined ? {} : { photo: person.photo }),
+          ...(person.mini === undefined ? {} : { mini: person.mini }),
+        },
+        'flex min-w-0 flex-1 items-center gap-3 border-0 bg-transparent p-0 text-left text-tg-text',
+        h,
+      ).children(
+        whoFace(model, accountId, person, 'size-11 text-[17px]', h),
+        h.span
+          .class('min-w-0 flex-1')
+          .children(
+            h.span
+              .class('block truncate text-[15px] font-medium')
+              .children(...emojiText(person.name, h)),
+            details.length === 0
+              ? null
+              : h.span
+                  .class(
+                    'tg-person-relation block truncate text-[13px] text-tg-muted',
+                  )
+                  .children(details.join(' · ')),
+          ),
+      ),
       h.div.class('flex flex-wrap gap-1').children(
         message
           ? h.button
@@ -95,15 +128,7 @@ export const personCard = (
               )
               .children(t('Message##write'))
           : null,
-        ...(person.actions ?? []).map(action =>
-          h.button
-            .key(action)
-            .class(smallButton)
-            .attrs({ type: 'button' })
-            .disabled(busy)
-            .on('click', pressed(accountId, person, action))
-            .children(t(actionLabel[action])),
-        ),
+        ...personButtons(model, accountId, person, h),
       ),
     )
 }
@@ -116,7 +141,7 @@ const whereToSearch = (model: Model, h: Html.H<Message>) => {
     ? null
     : h.select
         .class(
-          'max-w-[10rem] rounded-lg border border-tg-border bg-tg-panel px-2 py-1 text-[13px] text-tg-text',
+          'max-w-[10rem] rounded-tg-field border border-tg-border bg-tg-panel px-2 py-1 text-[13px] text-tg-text',
         )
         .attrs({ 'aria-label': t('Where to search') })
         .on('change', ({ value }) =>
@@ -211,7 +236,7 @@ export const newChatDialog = (model: Model, h: Html.H<Message>) =>
               .children(
                 h.input
                   .class(
-                    'min-w-0 flex-1 rounded-lg border border-tg-border bg-transparent px-3 py-2 text-[15px] text-tg-text outline-none focus:border-tg-primary',
+                    'min-w-0 flex-1 rounded-tg-field border border-tg-border bg-transparent px-3 py-2 text-[15px] text-tg-text outline-none focus:border-tg-primary',
                   )
                   .attrs({
                     type: 'text',
@@ -270,7 +295,7 @@ export const networkSearch = (model: Model, h: Html.H<Message>) => {
         .children(
           h.button
             .class(
-              'tg-search-networks min-w-0 flex-1 cursor-pointer truncate rounded-lg border-0 bg-transparent px-0 py-2 text-left text-[15px] font-medium text-tg-primary hover:underline',
+              'tg-search-networks min-w-0 flex-1 cursor-pointer truncate rounded-tg-button border-0 bg-transparent px-0 py-2 text-left text-[15px] font-medium text-tg-primary hover:underline',
             )
             .attrs({ type: 'button' })
             .on('click', Message.ClickedSearchNetworks())
@@ -327,17 +352,9 @@ export const profilePerson = (
         : h.div
             .class('text-[14px] text-tg-muted')
             .children(t(relationLabel[person.relation])),
-      h.div.class('flex flex-wrap gap-2').children(
-        ...(person.actions ?? []).map(action =>
-          h.button
-            .key(action)
-            .class(smallButton)
-            .attrs({ type: 'button' })
-            .disabled(isBusy(model, accountId, person.user))
-            .on('click', pressed(accountId, person, action))
-            .children(t(actionLabel[action])),
-        ),
-      ),
+      h.div
+        .class('flex flex-wrap gap-2')
+        .children(...personButtons(model, accountId, person, h)),
     )
 }
 
@@ -391,7 +408,7 @@ export const personQuestion = (model: Model, h: Html.H<Message>) =>
                   .on('click', Message.ClosedPersonQuestion())
                   .children(t('Cancel')),
                 h.button
-                  .class(`${primaryButton} text-tg-danger`)
+                  .class(dangerButton)
                   .attrs({ type: 'button' })
                   .on(
                     'click',
@@ -448,7 +465,7 @@ export const deleteRequestDialog = (model: Model, h: Html.H<Message>) => {
               .on('click', Message.ClosedDeleteRequest())
               .children(t('Cancel')),
             h.button
-              .class(`${primaryButton} text-tg-danger`)
+              .class(dangerButton)
               .attrs({ type: 'button' })
               .on('click', Message.ClickedDeleteRequest({ chatId }))
               .children(t('Delete')),
@@ -476,7 +493,7 @@ export const newGroupDialog = (model: Model, h: Html.H<Message>) =>
         h.li.key(chat.id).children(
           h.label
             .class(
-              'flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2 text-[15px] hover:bg-tg-hover',
+              'flex cursor-pointer items-center gap-3 rounded-tg-item px-2 py-2 text-[15px] hover:bg-tg-hover',
             )
             .children(
               h.input
@@ -507,7 +524,7 @@ export const newGroupDialog = (model: Model, h: Html.H<Message>) =>
               ? null
               : h.select
                   .class(
-                    'mb-3 rounded-lg border border-tg-border bg-tg-panel px-2 py-2 text-[14px] text-tg-text',
+                    'mb-3 rounded-tg-field border border-tg-border bg-tg-panel px-2 py-2 text-[14px] text-tg-text',
                   )
                   .attrs({ 'aria-label': t('Account') })
                   .disabled(group.busy)
@@ -525,7 +542,7 @@ export const newGroupDialog = (model: Model, h: Html.H<Message>) =>
                   ),
             h.input
               .class(
-                'mb-3 rounded-lg border border-tg-border bg-transparent px-3 py-2 text-[15px] text-tg-text outline-none focus:border-tg-primary',
+                'mb-3 rounded-tg-field border border-tg-border bg-transparent px-3 py-2 text-[15px] text-tg-text outline-none focus:border-tg-primary',
               )
               .attrs({
                 type: 'text',

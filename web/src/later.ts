@@ -51,6 +51,7 @@ import {
   scheduledUnix,
 } from './sendOptions'
 import { switchRow } from './switchRow'
+import { takeDraft } from './takenDraft'
 import { desktopFailure } from './telegram'
 import { baseChatId } from './topics'
 import { t, tCount } from './words'
@@ -317,8 +318,7 @@ const putOff = ($: Step, when: number | undefined): Step => {
       ? $
       : closed
           .evolve({
-            draft: '',
-            draftTaken: taken => taken + 1,
+            ...takeDraft(model),
             faces: faces =>
               faces.map(face =>
                 face.id === chatId && face.draft !== undefined
@@ -618,13 +618,13 @@ export const laterSubscriptions = (model: Model) => {
 const dialogBackdrop =
   'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
 const dialogClass =
-  'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]'
+  'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel'
 const textButton =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold uppercase text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 const rowButton =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-2 py-1 text-[13px] font-semibold text-tg-primary hover:bg-tg-hover'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1 text-[13px] font-semibold text-tg-primary hover:bg-tg-hover'
 const choiceClass =
-  'flex w-full cursor-pointer items-baseline justify-between gap-3 rounded-lg border-0 bg-transparent px-3 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover'
+  'flex w-full cursor-pointer items-baseline justify-between gap-3 rounded-tg-item border-0 bg-transparent px-3 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover'
 
 const capital = (text: string): string =>
   text.charAt(0).toUpperCase() + text.slice(1)
@@ -753,7 +753,7 @@ export const dueRow = (model: Model, h: Html.H<Message>) => {
   if (unsent > 0) {
     return h.button
       .class(
-        'tg-unsent mx-2 flex cursor-pointer items-center gap-3 rounded-xl border-0 bg-tg-hover px-3 py-2 text-left text-tg-text',
+        'tg-unsent mx-2 flex cursor-pointer items-center gap-3 rounded-tg-card border-0 bg-tg-hover px-3 py-2 text-left text-tg-text',
       )
       .attrs({ type: 'button' })
       .on('click', Message.ClickedLaterList())
@@ -776,7 +776,7 @@ export const dueRow = (model: Model, h: Html.H<Message>) => {
     ? null
     : h.button
         .class(
-          'tg-due mx-2 flex cursor-pointer items-center gap-3 rounded-xl border-0 bg-tg-hover px-3 py-2 text-left text-tg-text',
+          'tg-due mx-2 flex cursor-pointer items-center gap-3 rounded-tg-card border-0 bg-tg-hover px-3 py-2 text-left text-tg-text',
         )
         .attrs({
           type: 'button',
@@ -793,7 +793,7 @@ export const dueRow = (model: Model, h: Html.H<Message>) => {
             .children(count === 1 ? t('Reminder due') : t('Reminders due')),
           h.span
             .class(
-              'min-w-[1.4rem] rounded-full bg-tg-primary px-[0.4rem] text-center text-[12.5px] leading-[1.4rem] text-tg-primary-text',
+              'min-w-[1.4rem] rounded-tg-badge bg-tg-primary px-[0.4rem] text-center text-[12.5px] leading-[1.4rem] text-tg-primary-text',
             )
             .children(String(count)),
         )
@@ -813,7 +813,9 @@ const kept = (
 ) =>
   h.li
     .key(key)
-    .class('tg-later flex flex-col gap-0.5 rounded-xl bg-tg-hover px-3 py-2')
+    .class(
+      'tg-later flex flex-col gap-0.5 rounded-tg-card bg-tg-hover px-3 py-2',
+    )
     .attrs({ 'aria-label': name })
     .children(
       h.div
@@ -870,7 +872,7 @@ export const laterList = (model: Model, h: Html.H<Message>) => {
             .children(t('Reminders and snoozed chats')),
           h.button
             .class(
-              'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+              'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
             )
             .attrs({ type: 'button', 'aria-label': t('Close') })
             .on('click', Message.ClosedLaterList())

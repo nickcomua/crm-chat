@@ -18,6 +18,7 @@ import { autoLoadSettings } from './autoLoad'
 import {
   type BackfillStatus,
   type ChatLine,
+  type Sender,
   type StoredFace,
   faceFor,
   facesById,
@@ -25,6 +26,7 @@ import {
   shownText,
 } from './chatFace'
 import { cloneHint } from './cloneLogin'
+import { canDeleteChat, deleteChatLabel } from './deleteChat'
 import { isExtra } from './duplicates'
 import { emojiSections } from './emoji'
 import { packTab } from './emojiPacksSchema'
@@ -49,6 +51,7 @@ import {
   infoIcon,
   moonIcon,
   musicIcon,
+  personIcon,
   pinIcon,
   quoteIcon,
   readIcon,
@@ -84,6 +87,7 @@ import {
   selectedNetwork,
   takesStickers,
 } from './networks'
+import { silentLoop } from './onScreenVideo'
 import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
 import { QUICK_REACTIONS, quickReactionSetting } from './reactions'
 import { isUnread, shownFace } from './readHere'
@@ -101,18 +105,20 @@ import { shortcutsSettings } from './shortcutsView'
 import { SIDE_SCROLL } from './sideScroll'
 import { speechSettings } from './speechView'
 import { stickerPanel } from './stickerShelf'
+import { storyBarSetting } from './storyPlaces'
 import { switchRow } from './switchRow'
 import type { StickerItem } from './telegram'
-import { isTopic } from './topics'
-import { looping, silent } from './webKitGtk'
+import { baseChatId, isTopic } from './topics'
+import { undoable } from './undo'
+import type { Who } from './whoSchema'
 import { english, t, tCount } from './words'
 import { closedChat, closedToReactions } from './writing'
 
 const menuClass =
-  'animate-menu-in rounded-xl bg-tg-menu py-1.5 text-tg-text shadow-[0_0.25rem_1rem_rgba(0,0,0,0.35)] backdrop-blur-[12px]'
+  'animate-menu-in rounded-tg-menu bg-tg-menu py-1.5 text-tg-text shadow-tg-menu backdrop-blur-[12px]'
 
 const menuItemClass =
-  'mx-[0.3rem] flex w-[calc(100%-0.6rem)] cursor-pointer items-center gap-[1.1rem] rounded-lg border-0 bg-transparent px-3 py-[0.45rem] text-left text-[14px] font-medium text-tg-text hover:bg-tg-hover disabled:opacity-50'
+  'mx-[0.3rem] flex w-[calc(100%-0.6rem)] cursor-pointer items-center gap-[1.1rem] rounded-tg-item border-0 bg-transparent px-3 py-[0.45rem] text-left text-[14px] font-medium hover:bg-tg-hover disabled:opacity-50'
 
 const backdropClass =
   'fixed inset-0 z-90 cursor-default border-0 bg-transparent'
@@ -121,10 +127,13 @@ export const dialogBackdrop =
   'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
 
 export const dialogClass =
-  'animate-menu-in w-full max-w-[24rem] rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]'
+  'animate-menu-in w-full max-w-[24rem] rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel'
 
-export const primaryButton =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold uppercase text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+const dialogButton =
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action hover:bg-tg-hover disabled:opacity-50'
+export const primaryButton = `${dialogButton} text-tg-primary`
+/** What cannot be taken back: red, where `primaryButton`'s colour would win. */
+export const dangerButton = `${dialogButton} text-tg-danger`
 
 const item = (
   icon: View.Input<Message>,
@@ -139,7 +148,9 @@ const item = (
     .on('click', message)
     .children(
       h.span
-        .class(`flex shrink-0 ${danger ? 'text-tg-danger' : 'text-tg-muted'}`)
+        .class(
+          `flex w-5 shrink-0 justify-center ${danger ? 'text-tg-danger' : 'text-tg-muted'}`,
+        )
         .children(icon),
       h.span.children(label),
     )
@@ -174,6 +185,32 @@ const reactionsShown = (
  * Copy, Translate, Save, Forward, Select and Delete, as Telegram allows
  * them for the message.
  */
+/**
+ * Who a message is about besides what a tap on it does: its author, whose
+ * message it answers (a tap on the quote goes there) and whose it was before
+ * it was forwarded (a tap goes to the original).
+ */
+const profilesOf = (
+  chatId: string,
+  line: ChatLine,
+  sender: Sender | undefined,
+): ReadonlyArray<Who> => {
+  const seen = new Set<string>(['', 'me'])
+  return [
+    line.mine ? undefined : sender,
+    { id: line.reply?.senderId ?? '', name: line.reply?.sender ?? '' },
+    { id: line.forward?.source ?? '', name: line.forward?.from ?? '' },
+  ].flatMap(who => {
+    if (who === undefined || seen.has(who.id) || who.name === 'You') {
+      return []
+    }
+    seen.add(who.id)
+    return who.name === ''
+      ? []
+      : [{ id: who.id, name: who.name, accountId: chatId.split(':')[0] ?? '' }]
+  })
+}
+
 export const messageMenu = (model: Model, h: Html.H<Message>) => {
   if (Option.isNone(model.messageMenu)) {
     return null
@@ -243,7 +280,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
                   ? h.button
                       .key('every')
                       .class(
-                        'order-last flex size-[2.1rem] shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                        'order-last flex size-[2.1rem] shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
                       )
                       .attrs({
                         type: 'button',
@@ -259,7 +296,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
                   h.button
                     .key(emoji)
                     .class(
-                      `flex size-[2.1rem] shrink-0 cursor-pointer items-center justify-center rounded-full border-0 text-[1.3rem] hover:bg-tg-hover ${
+                      `flex size-[2.1rem] shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 text-[1.3rem] hover:bg-tg-hover ${
                         (line.reactions ?? []).some(
                           r => r.emoji === emoji && r.chosen,
                         )
@@ -351,6 +388,14 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
               Message.ClickedCopyText({ chatId, messageId }),
               h,
             ),
+        ...profilesOf(chatId, line, sender).map(who =>
+          item(
+            personIcon(h),
+            t('Profile of {name}', { name: who.name }),
+            Message.OpenedWho({ who }),
+            h,
+          ),
+        ),
         canTranslate
           ? item(
               translateIcon(h),
@@ -668,7 +713,7 @@ export const deleteDialog = (model: Model, h: Html.H<Message>) => {
           refused
             ? null
             : h.button
-                .class(`${primaryButton} text-tg-danger`)
+                .class(dangerButton)
                 .attrs({ type: 'button' })
                 .disabled(asking)
                 .on('click', Message.ConfirmedDelete())
@@ -689,8 +734,8 @@ export const deleteChatDialog = (model: Model, h: Html.H<Message>) => {
   }
   const { chatId, revoke } = model.deletingChat.value
   const chat = model.accounts
-    .find(account => account.id === model.selectedAccountId)
-    ?.chats.find(known => known.id === chatId)
+    .flatMap(account => account.chats)
+    .find(known => known.id === chatId)
   const kind = chat?.kind ?? 'Dialog'
   const title = chat?.title ?? ''
   const heading =
@@ -735,7 +780,7 @@ export const deleteChatDialog = (model: Model, h: Html.H<Message>) => {
               .on('click', Message.ClosedDeleteChatDialog())
               .children(t('Cancel')),
             h.button
-              .class(`${primaryButton} text-tg-danger`)
+              .class(dangerButton)
               .attrs({ type: 'button' })
               .on('click', Message.ConfirmedDeleteChat())
               .children(heading),
@@ -786,7 +831,7 @@ export const logOutDialog = (model: Model, h: Html.H<Message>) => {
             .on('click', Message.ClosedLogOutDialog())
             .children(t('Cancel')),
           h.button
-            .class(`${primaryButton} text-tg-danger`)
+            .class(dangerButton)
             .attrs({ type: 'button' })
             .disabled(busy)
             .on('click', Message.ConfirmedLogOut())
@@ -876,6 +921,9 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
   const archived = face.archived === true
   const muted = face.muted === true
   const unread = isUnread(face)
+  const chat = model.accounts
+    .flatMap(account => account.chats)
+    .find(known => known.id === chatId)
   // What the chat's network has (networks.ts).
   const items = [
     canInChat(model, chatId, 'pinChats')
@@ -903,6 +951,17 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
           archiveIcon(h),
           archived ? t('Unarchive') : t('Archive'),
           Message.ClickedArchiveChat({ chatId, archived: !archived }),
+          h,
+        )
+      : null,
+    // The row opens the chat; this is what its picture and name lead to.
+    baseChatId(chatId) === chatId
+      ? item(
+          personIcon(h),
+          t('View profile'),
+          Message.OpenedWho({
+            who: { id: '', chatId, name: face.title ?? '' },
+          }),
           h,
         )
       : null,
@@ -937,8 +996,22 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
       : item(moonIcon(h), t('Snooze'), Message.ClickedSnooze({ chatId }), h),
     item(timerIcon(h), t('Remind me'), Message.ClickedRemind({ chatId }), h),
     canBeChosen(model, chatId)
-      ? item(checkIcon(h), t('Choose'), Message.ClickedChooseChats({ chatId }), h)
+      ? item(
+          checkIcon(h),
+          t('Choose'),
+          Message.ClickedChooseChats({ chatId }),
+          h,
+        )
       : null,
+    chat === undefined || !canDeleteChat(model, chat)
+      ? null
+      : item(
+          trashIcon(h),
+          deleteChatLabel(chat.kind),
+          Message.ClickedDeleteListed({ chatId }),
+          h,
+          true,
+        ),
   ]
   return h.div.children(
     h.button
@@ -948,7 +1021,7 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
       .on('contextmenu', Message.ClosedChatMenu(), { preventDefault: true }),
     h.div
       .class(`${menuClass} fixed z-100 w-[13.5rem]`)
-      .style(placed(x, y, '13.5rem', '24rem'))
+      .style(placed(x, y, '13.5rem', '28rem'))
       .attrs({ role: 'menu', 'aria-label': t('Chat actions') })
       .children(...items),
   )
@@ -984,20 +1057,14 @@ export const stickerImage = (
   if (url === undefined || url === '' || url === 'failed') {
     return h.span
       .class(
-        'block size-full animate-skeleton-pulse rounded-xl bg-tg-hover motion-reduce:animate-none',
+        'block size-full animate-skeleton-pulse rounded-tg-media bg-tg-hover motion-reduce:animate-none',
       )
       .children(
         animated && sticker.thumbFileId === undefined ? sticker.emoji : null,
       )
   }
   return sticker.mime === 'video/webm'
-    ? h.video
-        // By its file, never another in the same element (mediaView.ts).
-        .key(`video:${url}`)
-        .class('block size-full object-contain')
-        .attrs({ src: url, autoplay: '', ...looping(), playsinline: '' })
-        .prop('muted', silent().muted)
-        .prop('volume', silent().volume)
+    ? silentLoop(`video:${url}`, url, h).class('block size-full object-contain')
     : h.img
         .class('block size-full object-contain')
         .attrs({ src: url, alt: sticker.emoji, draggable: 'false' })
@@ -1016,7 +1083,7 @@ const stickerGrid = (
         h.button
           .key(`${sticker.fileId}:${index}`)
           .class(
-            'tg-sticker-choice aspect-square cursor-pointer rounded-xl border-0 bg-transparent p-1 hover:bg-tg-hover',
+            'tg-sticker-choice aspect-square cursor-pointer rounded-tg-media border-0 bg-transparent p-1 hover:bg-tg-hover',
           )
           .attrs({
             type: 'button',
@@ -1032,7 +1099,7 @@ const stickerGrid = (
     )
 
 export const tabClass = (active: boolean) =>
-  `cursor-pointer rounded-full border-0 px-3 py-1 text-[14px] font-medium ${
+  `cursor-pointer rounded-tg-pill border-0 px-3 py-1 text-[14px] font-medium ${
     active
       ? 'bg-tg-primary text-tg-primary-text'
       : 'bg-transparent text-tg-muted hover:bg-tg-hover'
@@ -1075,14 +1142,14 @@ const emojiPicker = (model: Model, h: Html.H<Message>) => {
           return h.button
             .key(`pack:${emoji.id}`)
             .class(
-              'flex aspect-square cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent p-0 hover:bg-tg-hover',
+              'flex aspect-square cursor-pointer items-center justify-center rounded-tg-button border-0 bg-transparent p-0 hover:bg-tg-hover',
             )
             .attrs({ type: 'button', 'aria-label': name, title: name })
             .on('click', Message.ClickedPackEmoji({ insert }))
             .children(
               src === undefined
                 ? h.span
-                    .class('size-[1.75rem] rounded-full bg-tg-hover')
+                    .class('size-[1.75rem] rounded-tg-round bg-tg-hover')
                     .attr('aria-hidden', 'true')
                 : customEmojiView(
                     { src, mime: emoji.mime },
@@ -1096,7 +1163,7 @@ const emojiPicker = (model: Model, h: Html.H<Message>) => {
           h.button
             .key(emoji)
             .class(
-              'flex aspect-square cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent p-0 hover:bg-tg-hover',
+              'flex aspect-square cursor-pointer items-center justify-center rounded-tg-button border-0 bg-transparent p-0 hover:bg-tg-hover',
             )
             .attrs({ type: 'button', 'aria-label': emoji })
             .on('click', Message.ClickedEmojiChoice({ emoji }))
@@ -1113,7 +1180,7 @@ const emojiPicker = (model: Model, h: Html.H<Message>) => {
           h.button
             .key(packTab(one.id))
             .class(
-              `h-[2.25rem] max-w-[8rem] shrink-0 cursor-pointer truncate rounded-lg border-0 px-2 text-[13px] text-tg-text ${
+              `h-[2.25rem] max-w-[8rem] shrink-0 cursor-pointer truncate rounded-tg-button border-0 px-2 text-[13px] text-tg-text ${
                 one === pack ? 'bg-tg-hover' : 'bg-transparent opacity-60'
               }`,
             )
@@ -1130,7 +1197,7 @@ const emojiPicker = (model: Model, h: Html.H<Message>) => {
           h.button
             .key(section.name)
             .class(
-              `flex size-[2.25rem] shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 p-0 ${
+              `flex size-[2.25rem] shrink-0 cursor-pointer items-center justify-center rounded-tg-button border-0 p-0 ${
                 section === shown ? 'bg-tg-hover' : 'bg-transparent opacity-60'
               }`,
             )
@@ -1159,7 +1226,7 @@ export const composerPanel = (model: Model, h: Html.H<Message>) => {
   }
   return h.div
     .class(
-      'mx-auto mb-2 flex h-[min(18rem,40dvh)] w-[calc(100%-1.5rem)] max-w-[calc(var(--tg-column)+1rem)] flex-col overflow-hidden rounded-xl bg-tg-panel shadow-tg-edge md:w-[calc(100%-2rem)]',
+      'mx-auto mb-2 flex h-[min(18rem,40dvh)] w-[calc(100%-1.5rem)] max-w-[calc(var(--tg-column)+1rem)] flex-col overflow-hidden rounded-tg-bar bg-tg-panel shadow-tg-edge md:w-[calc(100%-2rem)]',
     )
     .attrs({
       role: 'dialog',
@@ -1237,7 +1304,7 @@ export const packDialog = (model: Model, h: Html.H<Message>) => {
           .children(
             h.button
               .class(
-                'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
               )
               .attrs({ type: 'button', 'aria-label': t('Close') })
               .on('click', Message.ClosedPack())
@@ -1272,7 +1339,7 @@ export const packDialog = (model: Model, h: Html.H<Message>) => {
           : h.div.class('border-t border-tg-border p-2').children(
               h.button
                 .class(
-                  `w-full cursor-pointer rounded-xl border-0 px-4 py-2.5 text-[15px] font-semibold uppercase disabled:opacity-60 ${
+                  `w-full cursor-pointer rounded-tg-button-lg border-0 px-4 py-2.5 text-[15px] font-semibold case-tg-action disabled:opacity-60 ${
                     loaded.installed
                       ? 'bg-transparent text-tg-danger hover:bg-tg-hover'
                       : 'bg-tg-primary text-tg-primary-text'
@@ -1357,7 +1424,7 @@ export const settingsDialog = (model: Model, h: Html.H<Message>) =>
                 .children(t('Settings')),
               h.button
                 .class(
-                  'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                  'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
                 )
                 .attrs({ type: 'button', 'aria-label': t('Close settings') })
                 .on('click', Message.ClosedSettings())
@@ -1428,7 +1495,19 @@ const generalSettings = (model: Model, h: Html.H<Message>) =>
             'WhatsApp sends this app no pushes, so the app stays connected by itself while it is closed and shows new messages. What that costs in battery is not measured yet. Off, it looks about every 15 minutes.',
           ),
           model.settings.stayConnected !== false,
-          Message.ToggledStayConnected(),
+          Message.ToggledStayConnected({ network: 'whatsapp' }),
+          h,
+        )
+      : null,
+    model.androidApp
+      ? switchRow(
+          bellIcon(h),
+          t('Stay connected to Messenger'),
+          t(
+            'Messenger sends this app no notifications for encrypted chats, and most of its chats are. While this is off and the app is closed, you hear of a message there only when you open the app. On, the app stays connected by itself while it is closed and shows new messages. What that costs in battery is not measured yet.',
+          ),
+          model.settings.stayMessenger === true,
+          Message.ToggledStayConnected({ network: 'messenger' }),
           h,
         )
       : null,
@@ -1448,6 +1527,7 @@ const generalSettings = (model: Model, h: Html.H<Message>) =>
         ),
     languageSettings(model, h),
     lookSettings(model, h),
+    storyBarSetting(model, h),
     appLockSettings(model, h),
     autoLoadSettings(model, h),
     switchRow(
@@ -1589,16 +1669,65 @@ export const firstLoadDialog = (model: Model, h: Html.H<Message>) =>
   )
 
 /** A short note at the top of the page; a tap dismisses it. */
-export const noticeToast = (model: Model, h: Html.H<Message>) =>
-  model.notice === ''
-    ? null
-    : h.button
-        .class(
-          'animate-menu-in fixed bottom-24 left-1/2 z-110 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 cursor-pointer rounded-xl border-0 bg-[rgba(0,0,0,0.78)] px-4 py-2 text-[14px] text-white',
-        )
+export const noticeToast = (model: Model, h: Html.H<Message>) => {
+  if (model.notice === '') {
+    return null
+  }
+  const look =
+    'animate-menu-in fixed bottom-24 left-1/2 z-110 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-tg-menu border-0 bg-[rgba(0,0,0,0.78)] text-[14px] text-white'
+  return undoable(model) === undefined
+    ? h.button
+        .key('notice')
+        .class(`${look} cursor-pointer px-4 py-2`)
         .attrs({ type: 'button', role: 'status' })
         .on('click', Message.DismissedNotice())
         .children(model.notice)
+    : h.div
+        .key('undo')
+        .class(`${look} flex items-center gap-1 py-1 pr-1 pl-4`)
+        .attr('role', 'status')
+        .children(
+          h.span.children(model.notice),
+          h.button
+            .class(
+              'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-1.5 text-[14px] font-semibold text-[#8ec5ff] hover:bg-white/10',
+            )
+            .attrs({ type: 'button' })
+            .on('click', Message.ClickedUndo())
+            .children(t('Undo')),
+        )
+}
+
+/**
+ * What went wrong, over everything, under the header so that it hides no
+ * name; it goes by itself, or with its cross. On a login page it stays.
+ */
+export const errorBanner = (
+  model: Model,
+  h: Html.H<Message>,
+  stays: boolean,
+) =>
+  model.error === ''
+    ? null
+    : h.div
+        .class(
+          `tg-error fixed left-1/2 z-110 flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-tg-menu bg-[#3a2428] py-1.5 text-sm text-[#ffb4b4] ${stays ? 'top-3 px-4' : 'top-[4.75rem] pr-1.5 pl-4'}`,
+        )
+        .children(
+          h.p
+            .attr('role', 'alert')
+            .class('m-0 py-0.5 [overflow-wrap:anywhere]')
+            .children(model.error),
+          stays
+            ? null
+            : h.button
+                .class(
+                  'flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-[#ffb4b4] hover:bg-white/10 [&_svg]:size-4',
+                )
+                .attrs({ type: 'button', 'aria-label': t('Dismiss') })
+                .on('click', Message.DismissedError())
+                .children(closeIcon(h)),
+        )
 
 /** The connection to Telegram while it is not ready, as its apps show it. */
 export const connectionStatus = (model: Model, h: Html.H<Message>) => {
@@ -1666,7 +1795,7 @@ export const composerBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
             })
   return h.div
     .class(
-      'tg-composer-bar mx-auto flex w-[calc(100%-1.5rem)] max-w-[calc(var(--tg-column)+1rem)] items-center gap-2 rounded-t-xl bg-tg-panel px-3 pt-2 pb-1 md:w-[calc(100%-2rem)]',
+      'tg-composer-bar mx-auto flex w-[calc(100%-1.5rem)] max-w-[calc(var(--tg-column)+1rem)] items-center gap-2 rounded-t-tg-bar bg-tg-panel px-3 pt-2 pb-1 md:w-[calc(100%-2rem)]',
     )
     .attrs({
       role: 'status',
@@ -1704,7 +1833,7 @@ export const composerBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
         ),
       h.button
         .class(
-          'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+          'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
         )
         .attrs({
           type: 'button',
@@ -1798,7 +1927,7 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
   // after the field, which must keep its focus.
   return h.div
     .class(
-      'tg-chat-search relative z-20 mx-auto mt-1 flex w-[calc(100%-1rem)] max-w-(--tg-column) items-center gap-1 rounded-xl bg-tg-panel px-2 py-1 shadow-tg-edge md:w-[calc(100%-2rem)]',
+      'tg-chat-search relative z-20 mx-auto mt-1 flex w-[calc(100%-1rem)] max-w-(--tg-column) items-center gap-1 rounded-tg-bar bg-tg-panel px-2 py-1 shadow-tg-edge md:w-[calc(100%-2rem)]',
     )
     .attrs({ role: 'search', 'data-no-swipe': '' })
     .children(
@@ -1850,7 +1979,7 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
         ? h.label
             .key('day')
             .class(
-              'relative flex size-8 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full text-tg-muted hover:bg-tg-hover',
+              'relative flex size-8 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-tg-round text-tg-muted hover:bg-tg-hover',
             )
             .children(
               dayIcon(h),
@@ -1866,7 +1995,7 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
         ? h.button
             .key('filters')
             .class(
-              'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+              'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
             )
             .attrs({ type: 'button', 'aria-label': t('More search options') })
             .on('click', Message.ClickedFinder({ chatId: chat.id }))
@@ -1874,7 +2003,7 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
         : null,
       h.button
         .class(
-          'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover disabled:opacity-40',
+          'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover disabled:opacity-40',
         )
         .key('older')
         .attrs({ type: 'button', 'aria-label': t('Older result') })
@@ -1884,7 +2013,7 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
       h.button
         .key('newer')
         .class(
-          'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover disabled:opacity-40',
+          'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover disabled:opacity-40',
         )
         .attrs({ type: 'button', 'aria-label': t('Newer result') })
         .disabled(search.index <= 0)
@@ -1892,7 +2021,7 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
         .children(downIcon(h)),
       h.button
         .class(
-          'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+          'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
         )
         .key('close')
         .attrs({ type: 'button', 'aria-label': t('Close search') })
@@ -1917,13 +2046,13 @@ export const selectionHeader = (
   const count = selection.ids.length
   return h.header
     .class(
-      'relative z-30 flex h-14 w-full shrink-0 items-center gap-2 bg-tg-panel px-2 text-tg-text shadow-tg-edge md:mx-auto md:mt-2 md:w-[calc(100%-2rem)] md:max-w-(--tg-column) md:rounded-xl',
+      'tg-header relative z-30 flex h-14 w-full shrink-0 items-center gap-2 bg-tg-panel px-2 text-tg-text shadow-tg-edge md:mx-auto md:mt-(--tg-bar-gap) md:w-[calc(100%-2*var(--tg-bar-side))] md:max-w-(--tg-bar-width) md:rounded-tg-header',
     )
     .attrs({ 'aria-label': t('Selected messages') })
     .children(
       h.button
         .class(
-          'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+          'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
         )
         .attrs({ type: 'button', 'aria-label': t('Cancel selection') })
         .on('click', Message.ClickedCancelSelection())
@@ -1936,7 +2065,7 @@ export const selectionHeader = (
         ),
       h.button
         .class(
-          'flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border-0 bg-transparent px-3 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover',
+          'flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-tg-pill border-0 bg-transparent px-3 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover',
         )
         .attrs({ type: 'button', 'aria-label': t('Forward selected') })
         .on(
@@ -1949,7 +2078,7 @@ export const selectionHeader = (
         .children(forwardIcon(h), t('Forward')),
       h.button
         .class(
-          'flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border-0 bg-transparent px-3 text-[14px] font-semibold text-tg-danger hover:bg-tg-hover',
+          'flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-tg-pill border-0 bg-transparent px-3 text-[14px] font-semibold text-tg-danger hover:bg-tg-hover',
         )
         .attrs({ type: 'button', 'aria-label': t('Delete selected') })
         .on(

@@ -80,6 +80,7 @@ import * as Camera from './cameraView'
 import * as Cards from './cardsView'
 import * as Carriage from './carriage'
 import { CarrierStates } from './carriageSchema'
+import type { ChatChange } from './chatChange'
 import * as ChatKeys from './chatKey'
 import { ChatKeyPanel } from './chatKeySchema'
 import * as Clone from './cloneLogin'
@@ -139,6 +140,7 @@ import { loginCancels, loginScreen } from './loginView'
 import {
   byHand,
   lookStyle,
+  styleNow,
   lookSubscriptions,
   lookUpdates,
   startTheme,
@@ -203,6 +205,8 @@ import * as Pins from './pins'
 import { PinsState, initialPins } from './pinsSchema'
 import { PlacesState, initialPlaces } from './places'
 import * as Places from './placesView'
+import * as PlayFiles from './playFiles'
+import { PlayFilesState, initialPlayFiles } from './playFilesState'
 import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
 import { PollState, initialPolls, pollMedia } from './poll'
 import * as Polls from './pollView'
@@ -244,9 +248,11 @@ import { StarsState } from './starsSchema'
 import * as Shelf from './stickerShelf'
 import * as Stories from './stories'
 import * as StoriesView from './storiesView'
+import * as StoryPlaces from './storyPlaces'
 import { StoriesState, initialStories, storedSeen } from './storySchema'
 import * as Suggest from './suggest'
 import { Caret, Suggestions } from './suggestSchema'
+import { Took, heardDraft, takeDraft, tookNothing } from './takenDraft'
 import {
   Account,
   MessageActions,
@@ -292,6 +298,7 @@ import { inAndroidApp, telegramApp } from './telegramApp'
 import { topicModel } from './topicSchema'
 import * as Topics from './topics'
 import { activityHandlers, activitySubscriptions } from './typing'
+import { Undoable, toldArchived, undoable } from './undo'
 import {
   UnreadMark,
   isPast,
@@ -306,6 +313,8 @@ import * as Unsent from './unsentTexts'
 import { canRecordVideoNotes } from './videoRecorder'
 import * as VideoSizesOf from './videoSizes'
 import { VideoSizes } from './videoSizesSchema'
+import { type WhoSteps, openWho, whoUpdates } from './who'
+import { WhoState, noWho } from './whoSchema'
 import { english, locale, speak, t, told } from './words'
 import * as WritingRules from './writing'
 import { Writing } from './writingSchema'
@@ -335,6 +344,9 @@ export const Settings = Schema.Struct({
   // The Android app stays connected to WhatsApp, which sends it no
   // pushes, while it is closed. On unless turned off.
   stayConnected: Schema.optional(Schema.Boolean),
+  // And to Messenger, which sends no pushes for its encrypted chats. Off
+  // unless turned on.
+  stayMessenger: Schema.optional(Schema.Boolean),
   // The browser shows new messages as notifications while the site is
   // closed (Web Push, docs/plans/web-push.md). Not in the apps.
   notify: Schema.optional(Schema.Boolean),
@@ -351,6 +363,9 @@ export const Settings = Schema.Struct({
   language: Schema.optional(KeptLanguage),
   // Colours, background, text size, night by itself (look.ts).
   look: Schema.optional(Look),
+  // The bar with everyone's stories above the chat list; off unless turned
+  // on (storyPlaces.ts).
+  storyBar: Schema.optional(Schema.Boolean),
   // What a chat loads before a tap (autoLoad.ts).
   autoLoad: Schema.optional(AutoLoad),
 })
@@ -392,6 +407,8 @@ export const Model = Schema.Struct({
   addressBook: AddressBookState,
   // Links' play and download buttons and their downloads (linkMedia.ts).
   linkMedia: LinkMediaState,
+  // Files sent as plain files that play (playFiles.ts).
+  playFiles: PlayFilesState,
   // Voice messages as text (speech.ts).
   speech: SpeechState,
   phone: Secret,
@@ -426,6 +443,13 @@ export const Model = Schema.Struct({
   // even when the page's draft looks unchanged (typed and sent before the
   // page drew the typing, it went from '' to '' again).
   draftTaken: Schema.Number,
+  // What the last of them took, and the field's text as it reported it while
+  // that still had it (takenDraft.ts).
+  draftTook: Took,
+  draftAhead: Schema.Option(Schema.String),
+  // The number of the last text heard from the composer's field: with an
+  // older one the field knows that `draft` lacks what was typed since.
+  draftHeard: Schema.Number,
   // Times the composer was asked to take the focus: a message was chosen to
   // answer or edit (composerFocus.ts).
   composerFocus: Schema.Number,
@@ -556,6 +580,8 @@ export const Model = Schema.Struct({
   chatInfos: Schema.Record(Schema.String, ProfileInfo),
   // The open chat's profile, beside it or over it.
   profile: Schema.Option(ProfileState),
+  // The page of someone with no chat here, and where Back goes (who.ts).
+  who: WhoState,
   // The round video message playing (or paused) in its circle.
   roundVideo: Schema.Option(Player),
   // The player bar's speed, for every track (1, 1.5 or 2).
@@ -796,6 +822,8 @@ export const Model = Schema.Struct({
   backfill: Schema.Record(Schema.String, BackfillStatus),
   // A short note at the top ("Saved to Downloads"); '' for none.
   notice: Schema.String,
+  // What that note's Undo takes back (undo.ts).
+  undo: Schema.Option(Undoable),
   // The page is on screen, for online status.
   visible: Schema.Boolean,
   // Since when the page has been hidden (ms since the epoch).
@@ -1049,6 +1077,7 @@ const leftChat = {
   linkField: Option.none(),
   unreadMark: Option.none(),
   profile: Option.none(),
+  who: noWho,
   // A round video plays in its thread: it stops when the chat is left.
   roundVideo: Option.none(),
   reply: Option.none(),
@@ -1774,8 +1803,7 @@ export const sendDraft = (
   if (Option.isSome(editing)) {
     const { messageId } = editing.value
     const next = $.evolve({
-      draft: draftFor(model, chatId),
-      draftTaken: taken => taken + 1,
+      ...takeDraft(model, draftFor(model, chatId)),
       editing: Option.none(),
       error: '',
       faces: faces =>
@@ -1832,8 +1860,7 @@ export const sendDraft = (
     (model.faces.find(face => face.id === chatId)?.draft ?? '') !== ''
   return WritingRules.wrote($, chatId)
     .evolve({
-      draft: '',
-      draftTaken: taken => taken + 1,
+      ...takeDraft(model),
       composerTool: 'Closed',
       reply: Option.none(),
       linkCard: () => initialLinkCard,
@@ -2840,6 +2867,53 @@ const startTrack = (
         [{ fileId: track.fileId, mime: track.mime }],
       )
 
+/** What a press on a file that is still to come does. */
+const fetchFile = (
+  $: Component.Step<Model, Message, never>,
+  fileId: number,
+  mime: string,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  // A file still on its way: there is nothing to fetch.
+  if (Outgoing.isPicked(fileId)) {
+    return $
+  }
+  // In the desktop and Android apps a document goes straight to
+  // Downloads, as in Telegram Desktop: TDLib fetches it to disk and the
+  // app copies it there. Its bytes never pass through the page, which a
+  // WebView cannot save, and any size works.
+  const media = mediaOfFile(model, fileId)
+  if (
+    media?.kind === 'document' &&
+    savesNatively() &&
+    model.selectedAccountId !== ''
+  ) {
+    return $.run(
+      Commands.SaveToDevice.make({
+        accountId: model.selectedAccountId,
+        fileId,
+        name: media.name || 'file',
+        mime: media.mime,
+      }),
+    )
+  }
+  return retryFiles($, model.selectedAccountId, [{ fileId, mime }])
+}
+
+/** Starts a message's sound in the player. */
+const playLine = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+  line: ChatLine,
+): Component.Step<Model, Message, never> =>
+  line.media === undefined
+    ? $
+    : startTrack(
+        $.evolve({ roundVideo: Option.none() }),
+        trackOf(chatId, line, line.media),
+        0,
+      )
+
 /** The track after (1) or before (-1) the one in the player. */
 const stepPlayer = (
   $: Component.Step<Model, Message, never>,
@@ -2942,7 +3016,7 @@ const loadProfileTab = (
   if (model.fixturePreview || model.selectedAccountId === '') {
     return next
   }
-  const accountId = model.selectedAccountId
+  const accountId = accountIdOf(model, profile.chatId)
   if (profile.tab === 'members') {
     return People.loadMembers(next, profile.chatId)
   }
@@ -2972,7 +3046,7 @@ const countShared = (
     ? $
     : $.run(
         Commands.LoadSharedCounts.make({
-          accountId: $.model.selectedAccountId,
+          accountId: accountIdOf($.model, profile.chatId),
           chatId: profile.chatId,
           ...(profile.topic === undefined ? {} : { topic: profile.topic }),
         }),
@@ -3033,7 +3107,7 @@ const openProfile = (
     ? shown
     : shown.run(
         Commands.LoadChatProfile.make({
-          accountId: model.selectedAccountId,
+          accountId: accountIdOf(model, chatId),
           chatId,
         }),
       )
@@ -3105,7 +3179,7 @@ const viewMedia = (
       mime: media.mime,
     })
   }
-  return retryFiles(opened, $.model.selectedAccountId, [
+  return retryFiles(opened, accountIdOf($.model, chatId), [
     {
       fileId: media.fileId,
       mime: media.kind === 'photo' ? 'image/jpeg' : media.mime,
@@ -4102,6 +4176,22 @@ const MESSAGE_NOT_FOUND = english(
   'That message could not be found in this chat.',
 )
 
+/** What opening someone's profile needs (who.ts). */
+const whoSteps: WhoSteps = {
+  openChatProfile: ($, chatId) =>
+    AsidePanels.askStatusText(
+      StoryPlaces.askChatStories(
+        People.loadPersonOfChat(openProfile($, chatId), chatId),
+        chatId,
+      ),
+      chatId,
+    ),
+  askStories: StoryPlaces.askStories,
+  loadTab: loadProfileTab,
+  loadPosts: Stories.loadPosts,
+  loadFiles,
+}
+
 /**
  * Opens where a forward's "Forwarded from" led: the chat joins the
  * account's list (a public channel not joined opens as a preview, as a
@@ -4116,6 +4206,7 @@ const openForwardTarget = (
   const accountId = accountIdOf($.model, face.id)
   const listed = $.evolve({
     profile: Option.none(),
+    who: noWho,
     viewer: Option.none(),
     faces: faces => mergeFaces(faces, [face]),
     accounts: accounts =>
@@ -4298,15 +4389,7 @@ const backToList = (
 const changeChat = (
   $: Component.Step<Model, Message, never>,
   chatId: string,
-  change:
-    | 'Pin'
-    | 'Unpin'
-    | 'Archive'
-    | 'Unarchive'
-    | 'Mute'
-    | 'Unmute'
-    | 'Read'
-    | 'Unread',
+  change: ChatChange,
   f: (face: StoredFace) => StoredFace,
 ): Component.Step<Model, Message, never> => {
   const { model } = $
@@ -4339,6 +4422,27 @@ const changeChat = (
       )
 }
 
+/** A row as before `change`, which the network refused. */
+const takenBack = (change: ChatChange): Partial<StoredFace> => {
+  switch (change) {
+    case 'Pin':
+    case 'Unpin':
+      return { pinned: change === 'Unpin' }
+    case 'Archive':
+    case 'Unarchive':
+    case 'UnarchivePinned':
+      return { archived: change !== 'Archive' }
+    case 'Mute':
+    case 'Unmute':
+      return { muted: change === 'Unmute' }
+    case 'Unread':
+      return { markedUnread: false }
+    // How many were unread comes with the network's next word.
+    case 'Read':
+      return {}
+  }
+}
+
 /** Pin, archive, mute or read, for a chat of the list: as its menu does. */
 const changeListed = (
   $: Component.Step<Model, Message, never>,
@@ -4354,10 +4458,11 @@ const changeListed = (
       }))
     case 'Archive':
     case 'Unarchive':
+    case 'UnarchivePinned':
       return changeChat($, chatId, change, face => ({
         ...face,
         archived: change === 'Archive',
-        pinned: false,
+        pinned: change === 'UnarchivePinned',
       }))
     case 'Mute':
     case 'Unmute':
@@ -4780,14 +4885,27 @@ export const update = AppDef.update({
   // Typing status (typing.ts), and joining chats and Telegram's links to
   // them (join.ts).
   ...activityHandlers,
-  ...Join.joinHandlers({ openChat: openForwardTarget, loadFiles }),
+  ...Join.joinHandlers({
+    openChat: openForwardTarget,
+    openWho: openWho(whoSteps),
+    loadFiles,
+  }),
   // People on the networks (people.ts).
-  ...People.peopleHandlers({ openChat: openForwardTarget, loadFiles }),
+  ...People.peopleHandlers({
+    openChat: openForwardTarget,
+    loadFiles,
+    knewPerson: ($, chatId) =>
+      Option.exists($.model.profile, open => open.chatId === chatId)
+        ? StoryPlaces.askChatStories($, chatId)
+        : $,
+  }),
+  ...whoUpdates(whoSteps),
   // Profile photos, stories and posts (stories.ts).
   ...Stories.storyUpdates({
     viewGallery,
     loadFiles,
   }),
+  ...StoryPlaces.storyPlaceUpdates({ viewGallery, loadFiles, storeSettings }),
   // Putting up a story of one's own (ownStories.ts).
   ...OwnStories.ownStoryUpdates,
   // The account's own photos and a group's (ownPhotos.ts).
@@ -4861,6 +4979,8 @@ export const update = AppDef.update({
   ...Rooms.roomUpdates({
     openChat: openForwardTarget,
     change: changeListed,
+    toldArchived,
+    loadMembers: People.loadMembers,
     copy: ($, text) => $.run(Commands.CopyText.make({ text })),
     gone: ($, chatId) => {
       const accountId = accountOfChat($.model.accounts, chatId)?.id
@@ -4873,6 +4993,7 @@ export const update = AppDef.update({
         ? $.evolve({
             maybeOpenChatId: Option.some(chatId),
             profile: Option.none(),
+            who: noWho,
           })
         : $
       return accountId === undefined
@@ -4911,6 +5032,17 @@ export const update = AppDef.update({
         step.model.selectedAccountId,
         [line],
       ),
+    view: viewMedia,
+    play: playLine,
+  }),
+  // Files sent as plain files that play (playFiles.ts).
+  ...PlayFiles.playFilesUpdates({
+    view: viewMedia,
+    play: playLine,
+    lineOf,
+    fetch: fetchFile,
+    load: (step, fileId, mime) =>
+      loadFiles(step, step.model.selectedAccountId, [{ fileId, mime }]),
   }),
   // Voice messages as text (speechUpdates.ts).
   ...Speech.speechUpdates,
@@ -5022,12 +5154,19 @@ export const update = AppDef.update({
           }
         : {}),
     }),
-  UpdatedDraft: ($, { value, caret }) =>
-    Bots.typedCommand(
+  UpdatedDraft: ($, { value, nonce, taken, caret }) => {
+    const heard = heardDraft($.model, value, taken)
+    return Bots.typedCommand(
       Suggest.suggest(
-        $.evolve({ draft: value, caret: Option.fromUndefinedOr(caret) }),
+        $.evolve({
+          ...heard.changes,
+          draftHeard: before => nonce ?? before,
+          // A caret in the text with what was sent is none in this one.
+          caret: Option.fromUndefinedOr(heard.cut ? undefined : caret),
+        }),
       ),
-    ),
+    )
+  },
   ClickedPhoneLogin: $ => startLogin($, false),
   ClickedQrLogin: $ =>
     startLogin(
@@ -5438,7 +5577,11 @@ export const update = AppDef.update({
   ClickedSend: $ => sendDraft($),
   // Enter in the composer: its text as it is then, which the field
   // reports with it so a keystroke just before is never lost.
-  SubmittedDraft: ($, { value }) => sendDraft($.evolve({ draft: value })),
+  SubmittedDraft: ($, { value, taken }) => {
+    const heard = heardDraft($.model, value, taken)
+    const next = $.evolve(heard.changes)
+    return heard.sends ? sendDraft(next) : next
+  },
   PausedTyping: $ => storeDraft($),
   CompletedSaveDraft: $ => $,
   // The sent message joins the thread's end and becomes the chat's preview.
@@ -5524,7 +5667,13 @@ export const update = AppDef.update({
           .run(...waiting.map(save => SaveFile.make({ url, name: save.name })))
   },
   FailedFile: ($, { key }) => {
-    const next = $.evolve({ files: files => ({ ...files, [key]: 'failed' }) })
+    const next = $.evolve({
+      files: files => ({ ...files, [key]: 'failed' }),
+      playFiles: state => ({
+        ...state,
+        looking: state.looking.filter(known => known !== key),
+      }),
+    })
     // A Save that waited for the download has nothing to save.
     const others = $.model.pendingSave.filter(
       save => fileKey($.model.selectedAccountId, save.fileId) !== key,
@@ -5538,33 +5687,7 @@ export const update = AppDef.update({
   },
   // A tap loads the full file: a video, a voice note, a document. A failed
   // download is tried again.
-  ClickedMedia: ($, { fileId, mime }) => {
-    const { model } = $
-    // A file still on its way: there is nothing to fetch.
-    if (Outgoing.isPicked(fileId)) {
-      return $
-    }
-    // In the desktop and Android apps a document goes straight to
-    // Downloads, as in Telegram Desktop: TDLib fetches it to disk and the
-    // app copies it there. Its bytes never pass through the page, which a
-    // WebView cannot save, and any size works.
-    const media = mediaOfFile(model, fileId)
-    if (
-      media?.kind === 'document' &&
-      savesNatively() &&
-      model.selectedAccountId !== ''
-    ) {
-      return $.run(
-        Commands.SaveToDevice.make({
-          accountId: model.selectedAccountId,
-          fileId,
-          name: media.name || 'file',
-          mime: media.mime,
-        }),
-      )
-    }
-    return retryFiles($, model.selectedAccountId, [{ fileId, mime }])
-  },
+  ClickedMedia: ($, { fileId, mime }) => fetchFile($, fileId, mime),
   // Telegram replaces a resent message with a new one (a NewLine) and
   // deletes the failed one; until then it shows as sending.
   ClickedRetrySend: ($, { chatId, messageId }) =>
@@ -5714,7 +5837,9 @@ export const update = AppDef.update({
         }),
     }),
   ClickedPlayerClose: $ =>
-    $.evolve({ audio: Option.none(), roundVideo: Option.none() }),
+    PlayFiles.leaveMaking(
+      $.evolve({ audio: Option.none(), roundVideo: Option.none() }),
+    ),
   ClickedPlayerRate: $ => {
     const at = PLAYBACK_RATES.findIndex(rate => rate === $.model.playbackRate)
     return $.evolve({
@@ -5769,7 +5894,7 @@ export const update = AppDef.update({
     }),
   ClickedViewMedia: ($, { chatId, messageId }) =>
     viewMedia($.evolve(closedMenus), chatId, messageId),
-  ClosedViewer: $ => $.evolve({ viewer: Option.none() }),
+  ClosedViewer: $ => PlayFiles.leaveMaking($.evolve({ viewer: Option.none() })),
   SteppedViewer: ($, { step }) => {
     const { model } = $
     if (Option.isNone(model.viewer)) {
@@ -5780,17 +5905,14 @@ export const update = AppDef.update({
     const next = items[items.findIndex(line => line.id === messageId) + step]
     return next?.id === undefined
       ? $
-      : viewMedia($, chatId, next.id, profile === true, gallery === true)
+      : viewMedia(
+          PlayFiles.leaveMaking($),
+          chatId,
+          next.id,
+          profile === true,
+          gallery === true,
+        )
   },
-  ClickedChatInfo: ($, { chatId }) =>
-    AsidePanels.askStatusText(
-      People.loadPersonOfChat(
-        openProfile($.evolve(closedMenus), chatId),
-        chatId,
-      ),
-      chatId,
-    ),
-  ClosedProfile: $ => $.evolve({ profile: Option.none() }),
   ClickedProfileTab: ($, { tab }) =>
     Option.match($.model.profile, {
       onNone: () => $,
@@ -5823,7 +5945,7 @@ export const update = AppDef.update({
               profile: Option.some({ ...profile, status: 'Loading' as const }),
             }).run(
               Commands.LoadSharedMedia.make({
-                accountId: $.model.selectedAccountId,
+                accountId: accountIdOf($.model, profile.chatId),
                 chatId: profile.chatId,
                 tab: profile.tab,
                 from: profile.next,
@@ -5845,6 +5967,13 @@ export const update = AppDef.update({
           ...current,
           wholeBio: current.wholeBio !== true,
         })),
+      who: who => ({
+        ...who,
+        page: Option.map(who.page, page => ({
+          ...page,
+          wholeBio: !page.wholeBio,
+        })),
+      }),
     }),
   LoadedChatProfile: ($, { chatId, info }) =>
     $.evolve({
@@ -5895,7 +6024,7 @@ export const update = AppDef.update({
     // Downloaded link media shows as the tab's own items (linkMedia.ts).
     const lines = sharedItems(tab, page)
     const items = more ? [...current.items, ...lines] : lines
-    const { selectedAccountId } = $.model
+    const accountId = accountIdOf($.model, chatId)
     // A GIF plays in its bubble, so its still is not asked for there; the
     // grid shows stills.
     return loadFiles(
@@ -5908,10 +6037,10 @@ export const update = AppDef.update({
             ...(next === undefined ? {} : { next }),
           }),
         }),
-        selectedAccountId,
+        accountId,
         lines,
       ),
-      selectedAccountId,
+      accountId,
       lines.map(({ media }) =>
         media?.kind === 'animation' && media.thumbFileId !== undefined
           ? { fileId: media.thumbFileId, mime: 'image/jpeg' }
@@ -6187,6 +6316,34 @@ export const update = AppDef.update({
       headerMenuOpen: false,
       autoDeleteOpen: false,
     }),
+  ClickedDeleteListed: ($, { chatId }) =>
+    $.evolve({
+      deletingChat: Option.some({ chatId, revoke: false }),
+      chatMenu: Option.none(),
+    }),
+  // It was shown done at once.
+  FailedChangeChat: ($, { chatId, change, error }) => {
+    const { undo } = $.model
+    const undone = Option.exists(undo, one => one.chatIds.includes(chatId))
+    return $.evolve({
+      error,
+      ...(undone ? { notice: '', undo: Option.none() } : {}),
+      faces: faces =>
+        faces.map(face =>
+          face.id === chatId
+            ? {
+                ...face,
+                ...takenBack(change),
+                // The Archive had unpinned it.
+                ...(change === 'Archive' &&
+                Option.exists(undo, one => one.pinned.includes(chatId))
+                  ? { pinned: true }
+                  : {}),
+              }
+            : face,
+        ),
+    })
+  },
   ToggledDeleteChatForAll: $ =>
     $.evolve({
       deletingChat: deleting =>
@@ -6203,6 +6360,8 @@ export const update = AppDef.update({
       return $
     }
     const { chatId, revoke } = model.deletingChat.value
+    // A row's menu asks for a chat of any account.
+    const accountId = accountIdOf(model, chatId)
     const next = $.evolve({ deletingChat: Option.none() })
     const kind = model.accounts
       .flatMap(account => account.chats)
@@ -6214,16 +6373,16 @@ export const update = AppDef.update({
       !revoke &&
       !canInChat(model, chatId, 'deleteChat') &&
       canInChat(model, chatId, 'groupAdmin')
-    return model.fixturePreview || model.selectedAccountId === ''
-      ? removeChat(next, model.selectedAccountId, chatId)
+    return model.fixturePreview || accountId === ''
+      ? removeChat(next, accountId, chatId)
       : next.run(
           leave
             ? People.LeaveGroup.make({
-                accountId: model.selectedAccountId,
+                accountId,
                 chatId,
               })
             : Commands.DeleteChat.make({
-                accountId: model.selectedAccountId,
+                accountId,
                 chatId,
                 revoke,
               }),
@@ -7246,7 +7405,30 @@ export const update = AppDef.update({
   ClickedPinChat: ($, { chatId, pinned }) =>
     changeListed($, chatId, pinned ? 'Pin' : 'Unpin'),
   ClickedArchiveChat: ($, { chatId, archived }) =>
-    changeListed($, chatId, archived ? 'Archive' : 'Unarchive'),
+    toldArchived(
+      changeListed($, chatId, archived ? 'Archive' : 'Unarchive'),
+      $.model,
+      [chatId],
+      archived,
+    ),
+  ClickedUndo: $ => {
+    const undo = undoable($.model)
+    return undo === undefined
+      ? $
+      : undo.chatIds.reduce(
+          (step, chatId) =>
+            changeListed(
+              step,
+              chatId,
+              !undo.archived
+                ? 'Archive'
+                : undo.pinned.includes(chatId)
+                  ? 'UnarchivePinned'
+                  : 'Unarchive',
+            ),
+          $.evolve({ notice: '', undo: Option.none() }),
+        )
+  },
   ClickedMuteChat: ($, { chatId, muted }) =>
     changeListed($, chatId, muted ? 'Mute' : 'Unmute'),
   ClickedMarkRead: ($, { chatId, read }) =>
@@ -7384,9 +7566,11 @@ export const update = AppDef.update({
   ClickedFoundMessage: ($, { chatId, messageId }) =>
     jumpTo(
       openChatStep(
+        // What was searched for stays in the list: the next one found is
+        // one press away, and on a phone Back leads to it.
         $.evolve({
-          query: '',
           profile: Option.none(),
+          who: noWho,
           viewer: Option.none(),
         }),
         chatId,
@@ -7735,11 +7919,18 @@ export const update = AppDef.update({
       storeSettings($, { ...$.model.settings, nativePush }),
     ).run(Commands.SetPushMode.make({ native: nativePush }))
   },
-  ToggledStayConnected: $ => {
-    const stayConnected = $.model.settings.stayConnected === false
-    return storeSettings($, { ...$.model.settings, stayConnected }).run(
-      Commands.SetStayConnected.make({ on: stayConnected }),
-    )
+  ToggledStayConnected: ($, { network }) => {
+    const { settings } = $.model
+    const on =
+      network === 'whatsapp'
+        ? settings.stayConnected === false
+        : settings.stayMessenger !== true
+    return storeSettings($, {
+      ...settings,
+      ...(network === 'whatsapp'
+        ? { stayConnected: on }
+        : { stayMessenger: on }),
+    }).run(Commands.SetStayConnected.make({ network, on }))
   },
   ToggledBackgroundDownload: $ => {
     const download = $.model.settings.download !== true
@@ -7876,7 +8067,8 @@ export const update = AppDef.update({
     return online && !model.browserOnline ? next.run(...reconnect(model)) : next
   },
   ChangedNetwork: $ => $.evolve({}).run(...reconnect($.model)),
-  DismissedNotice: $ => $.evolve({ notice: '' }),
+  DismissedNotice: $ => $.evolve({ notice: '', undo: Option.none() }),
+  DismissedError: $ => $.evolve({ error: '' }),
   ClickedActionPage: ($, { accountId }) => {
     const url = $.model.actionPages[accountId]
     return url === undefined ? $ : $.run(Commands.OpenLink.make({ url }))
@@ -7971,6 +8163,7 @@ export const initialModel: Model = {
   polls: initialPolls,
   places: initialPlaces,
   linkMedia: initialLinkMedia,
+  playFiles: initialPlayFiles,
   speech: initialSpeech,
   schedule: initialSchedule,
   later: initialLater,
@@ -7995,6 +8188,9 @@ export const initialModel: Model = {
   query: '',
   draft: '',
   draftTaken: 0,
+  draftTook: tookNothing,
+  draftAhead: Option.none(),
+  draftHeard: 0,
   composerFocus: 0,
   maybeOpenChatId: Option.none(),
   menuOpen: false,
@@ -8047,6 +8243,7 @@ export const initialModel: Model = {
   chatKey: Option.none(),
   chatInfos: {},
   profile: Option.none(),
+  who: noWho,
   roundVideo: Option.none(),
   playbackRate: 1,
   audio: Option.none(),
@@ -8125,6 +8322,7 @@ export const initialModel: Model = {
   firstLoad: Option.none(),
   backfill: {},
   notice: '',
+  undo: Option.none(),
   visible: true,
   browserOnline: true,
   hiddenSince: Option.none(),
@@ -8391,7 +8589,7 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   }
   // Menus and dialogs show over the profile, what the chat has open beside
   // it, or under it on a phone.
-  if (Option.isSome(model.profile)) {
+  if (Option.isSome(model.profile) || Option.isSome(model.who.page)) {
     return Option.some(Message.ClosedProfile())
   }
   if (Option.isSome(model.recording)) {
@@ -8445,7 +8643,7 @@ export const backMessage = (model: Model): Option.Option<Message> => {
 const themeToggle = (model: Model, h: Html.H<Message>) =>
   h.button
     .class(
-      'fixed right-4 top-4 z-70 flex h-10 w-10 items-center justify-center rounded-[999px] bg-tg-card text-[18px] text-tg-primary shadow-[0_1px_4px_rgba(0,0,0,0.18)]',
+      'fixed right-4 top-4 z-70 flex h-10 w-10 items-center justify-center rounded-tg-round bg-tg-card text-[18px] text-tg-primary shadow-[0_1px_4px_rgba(0,0,0,0.18)]',
     )
     .attr(
       'aria-label',
@@ -8464,7 +8662,7 @@ export const view = (h: Html.H<Message>, model: Model) => {
   speak(model.settings.language)
   return h.div
     .class(model.theme === 'Night' ? 'theme-night' : 'theme-day')
-    .attrs({ lang: locale() })
+    .attrs({ lang: locale(), 'data-style': styleNow(model) })
     .children(
       h.div
         .key('app')
@@ -8480,17 +8678,10 @@ const appView = (h: Html.H<Message>, model: Model) =>
     .class(
       `app-wallpaper relative min-h-dvh ${model.theme === 'Night' ? 'theme-night' : 'theme-day'}`,
     )
-    .attrs({ style: lookStyle(model) })
+    .attrs({ style: lookStyle(model), 'data-style': styleNow(model) })
     .children(
       !model.starting && showLogin(model) ? themeToggle(model, h) : null,
-      model.error === ''
-        ? null
-        : h.p
-            .attr('role', 'alert')
-            .class(
-              'absolute left-1/2 top-3 z-50 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-xl bg-[#3a2428] px-4 py-2 text-center text-sm text-[#ffb4b4]',
-            )
-            .children(model.error),
+      Overlays.errorBanner(model, h, model.starting || showLogin(model)),
       model.starting
         ? loadingShell(h)
         : showLogin(model)
@@ -8587,11 +8778,19 @@ const appView = (h: Html.H<Message>, model: Model) =>
                     rate: model.playbackRate,
                   }).pipe(
                     Mount.map(state =>
-                      Message.ReportedAudio({
-                        ...state,
-                        chatId: audio.track.chatId,
-                        messageId: audio.track.messageId,
-                      }),
+                      state.failed
+                        ? Message.FailedToPlay({
+                            fileId: audio.track.fileId,
+                            mime: audio.track.mime,
+                          })
+                        : Message.ReportedAudio({
+                            time: state.time,
+                            duration: state.duration,
+                            playing: state.playing,
+                            ended: state.ended,
+                            chatId: audio.track.chatId,
+                            messageId: audio.track.messageId,
+                          }),
                     ),
                   ),
                 ),
@@ -8786,8 +8985,11 @@ const onlineSubscriptions = (model: Model) =>
         )
       })
 
-// A notice shows this long.
+// A notice shows this long, one that can be undone longer, an error until
+// it could be read.
 const NOTICE_FOR = '2500 millis'
+const UNDO_FOR = '6 seconds'
+const ERROR_FOR = '10 seconds'
 
 /**
  * "Download all chats in the background": while the setting is on, each
@@ -8843,7 +9045,21 @@ const noticeSubscription = (model: Model) =>
     : [
         Subscription.make('notice', model.notice, () =>
           Stream.fromEffect(
-            Effect.sleep(NOTICE_FOR).pipe(Effect.as(Message.DismissedNotice())),
+            Effect.sleep(
+              undoable(model) === undefined ? NOTICE_FOR : UNDO_FOR,
+            ).pipe(Effect.as(Message.DismissedNotice())),
+          ),
+        ),
+      ]
+
+// A login's error stays: it says why the page is as it is.
+const errorSubscription = (model: Model) =>
+  model.error === '' || model.starting || showLogin(model)
+    ? []
+    : [
+        Subscription.make('error', model.error, () =>
+          Stream.fromEffect(
+            Effect.sleep(ERROR_FOR).pipe(Effect.as(Message.DismissedError())),
           ),
         ),
       ]
@@ -8862,10 +9078,12 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...WritingRules.writingSubscriptions(model),
     ...Rooms.roomSubscriptions(model),
     ...Rooms.countSubscriptions(model),
+    ...PlayFiles.makingSubscriptions(model),
     ...searchSubscriptions(model),
     ...linkCardSubscriptions(model),
     ...SenderSearch.memberSearchSubscriptions(model),
     ...noticeSubscription(model),
+    ...errorSubscription(model),
     // Files pasted or dropped into the open chat (filesIn.ts); a dialog over
     // it takes none.
     ...(Option.isSome(model.maybeOpenChatId) &&
@@ -8991,7 +9209,12 @@ export const App = AppDef.make({
                 native: next.model.settings.nativePush === true,
               }),
               Commands.SetStayConnected.make({
+                network: 'whatsapp',
                 on: next.model.settings.stayConnected !== false,
+              }),
+              Commands.SetStayConnected.make({
+                network: 'messenger',
+                on: next.model.settings.stayMessenger === true,
               }),
             ]
           : []),

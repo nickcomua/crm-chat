@@ -145,6 +145,9 @@ pub struct Reply {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub chat_id: String,
     pub sender: String,
+    /// That author's [`Sender::id`]; "" where the network does not say.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sender_id: String,
     pub text: String,
     /// `text` is this app's own words, as [`Message::label`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -182,7 +185,7 @@ pub struct Forward {
 
 /// One emoji reaction on a message: how many reacted, and whether this
 /// account did.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct Reaction {
     pub emoji: String,
     pub count: i32,

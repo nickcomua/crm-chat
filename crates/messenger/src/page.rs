@@ -15,7 +15,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
 use base64::Engine;
@@ -25,7 +25,7 @@ use crm_chat_network::kept_texts::{KeptTexts, FOUND};
 use crm_chat_network::outbox::{Attempt, Outbox};
 use crm_chat_network::pace::{self, Clock, Pace, Pacer};
 use crm_chat_network::renewal;
-use crm_chat_network::Ghosts;
+use crm_chat_network::{news::News, Ghosts};
 use tokio::sync::{mpsc, watch, Notify};
 use tokio::time::Instant;
 
@@ -84,6 +84,8 @@ pub struct Accounts {
     hidden: Arc<AtomicBool>,
     /// Where ghost mode is on (`Network::ghosts`).
     pub(crate) ghosts: Ghosts,
+    /// Counts what happened in any account (`Network::news`).
+    pub(crate) news: Arc<News>,
 }
 
 /// Where an account's chats come from: the client once Messenger has been
@@ -204,6 +206,8 @@ impl Opener {
 /// yet.
 struct Live {
     id: String,
+    /// [`Accounts::news`], once the account is one of them.
+    news: OnceLock<Arc<News>>,
     /// Replaced by each new connection.
     source: RwLock<Arc<Source>>,
     events: Mutex<Vec<core::LiveEvent>>,
@@ -512,6 +516,7 @@ impl Live {
             hidden,
             names_asked: Mutex::default(),
             id: id.to_owned(),
+            news: OnceLock::new(),
             source: RwLock::new(Arc::new(source)),
             events: Mutex::new(Vec::new()),
             notify: Notify::new(),
@@ -656,10 +661,14 @@ impl Live {
         self.keep(&events);
         let mut queue = lock(&self.events);
         let before = queue.len();
+        let news = events.iter().any(crm_chat_network::news::is_news);
         queue.extend(events);
         if queue.len() > before {
             drop(queue);
             self.notify.notify_one();
+            if let (true, Some(count)) = (news, self.news.get()) {
+                count.raise();
+            }
         }
     }
 
@@ -792,6 +801,7 @@ impl Live {
                 message_id: reply.message_id.clone(),
                 chat_id: String::new(),
                 sender: reply.sender_id.as_deref().map(name).unwrap_or_default(),
+                sender_id: reply.sender_id.clone().unwrap_or_default(),
                 text: reply.text.clone().unwrap_or_default(),
                 label: false,
                 quoted: false,
@@ -1390,6 +1400,7 @@ impl Accounts {
             clock: pace::wall_clock(),
             hidden: Arc::default(),
             ghosts: Ghosts::default(),
+            news: Arc::default(),
         }
     }
 
@@ -1477,6 +1488,7 @@ impl Accounts {
             self.hidden.clone(),
             &dir,
         ));
+        let _ = live.news.set(self.news.clone());
         self.run(&live, Some((base, events)));
         open.insert(id.to_owned(), live.clone());
         Ok(live)
@@ -1514,6 +1526,7 @@ impl Accounts {
                 self.hidden.clone(),
                 &dir,
             ));
+            let _ = live.news.set(self.news.clone());
             self.run(&live, None);
             live
         };
@@ -3213,6 +3226,26 @@ mod tests {
         assert_ne!(row.expect("the dialog").text, "I took this back");
         accounts.close().await;
         std::fs::remove_dir_all(root).expect("cleans up");
+    }
+
+    #[tokio::test]
+    async fn a_message_that_comes_live_is_news() {
+        use crm_chat_network::Network;
+        let root = saved_account("a");
+        let messenger = Messenger::new(&[Ok(())]);
+        let accounts = messenger.accounts(&root);
+        accounts.restore().await.expect("restores");
+        until(&accounts, core::Connection::Ready).await;
+        let seen = accounts.news(0, Duration::ZERO).await.expect("told");
+        let message = encrypted("m9", 9_000, "hello", false);
+        lock(&messenger.wire)
+            .as_ref()
+            .expect("connected")
+            .send(Event::Message { message })
+            .expect("heard");
+        let now = accounts.news(seen, Duration::from_secs(5)).await;
+        assert!(now > Some(seen));
+        accounts.close().await;
     }
 
     #[tokio::test(start_paused = true)]

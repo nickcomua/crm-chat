@@ -707,6 +707,7 @@ impl WhatsApp {
                     .into_iter()
                     .map(|(id, at)| {
                         Ok(crm_chat_core::PersonAt {
+                            reaction: String::new(),
                             who: crm_chat_core::Sender {
                                 name: view::person_name(db, &id)?,
                                 id,

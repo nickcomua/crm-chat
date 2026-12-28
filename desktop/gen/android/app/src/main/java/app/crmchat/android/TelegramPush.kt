@@ -57,15 +57,21 @@ object TelegramPush {
   // name for them): a push wakes the account. Instagram's push is first
   // shown as it says.
 
-  /** Wakes the account: every chat that should show a notification now, as [process]. */
-  @JvmStatic external fun wake(dataDir: String, network: String, account: String): String
+  /**
+   * Wakes the account and answers what came since `since` (Unix seconds, 0:
+   * nobody knows), as [unread] does.
+   */
+  @JvmStatic external fun wake(dataDir: String, network: String, account: String, since: Long): String
 
   /**
-   * Waits up to `waitSeconds` for something to happen in an account of
-   * `network` since `seen`, an earlier answer (0: answers at once), and
-   * says what to pass next.
+   * Waits up to `waitSeconds` for something to happen in an account of any
+   * network since `seen`, an earlier answer ("{}": answers at once), and says
+   * what to pass next: a count for each network, as JSON.
    */
-  @JvmStatic external fun news(dataDir: String, network: String, seen: Long, waitSeconds: Int): Long
+  @JvmStatic external fun heard(dataDir: String, seen: String, waitSeconds: Int): String
+
+  /** Telegram's client still holds notifications back: they come within half a minute. */
+  @JvmStatic external fun holds(): Boolean
 
   /**
    * The account's unread chats: as [process], the groups of those with a

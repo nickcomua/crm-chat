@@ -190,8 +190,16 @@ pub trait Stories: MaybeSendSync {
         text: &str,
     ) -> Result<Message>;
 
-    /// Gives a story an emoji; "" takes it back.
+    /// Gives a story an emoji; "" takes it back. From then on
+    /// [`Stories::stories`] answers the story with this account's reaction
+    /// chosen among its message's, over restarts too.
     async fn react_to_story(&self, id: &str, user: &str, story: &str, emoji: &str) -> Result<()>;
+
+    /// Whether a reaction can be taken back (`undoStoryReaction`). A
+    /// network that cannot refuses "".
+    fn undoes_reactions(&self) -> bool {
+        true
+    }
 }
 
 /// Stories of one's own (`postStories`). The ones up are among

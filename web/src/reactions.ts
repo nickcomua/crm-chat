@@ -25,12 +25,19 @@ import {
 } from './main'
 import { loaded } from './mediaView'
 import { Message } from './message'
-import { can, canInChat, networkOfChat, selectedNetwork } from './networks'
+import {
+  accountIdOf,
+  can,
+  canInChat,
+  networkOfChat,
+  selectedNetwork,
+} from './networks'
 import { ReactorPage } from './reactionsSchema'
 import { emojiText } from './richText'
 import { SIDE_SCROLL } from './sideScroll'
 import { accountCall, desktopFailure } from './telegram'
 import { reactionEmoji } from './threadView'
+import { WHO_ROW, whoButton } from './whoButton'
 import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
@@ -351,7 +358,7 @@ const tab = (
   h.button
     .key(name)
     .class(
-      `flex shrink-0 cursor-pointer items-center gap-1 rounded-full border-0 px-3 py-1 text-[14px] font-medium ${
+      `flex shrink-0 cursor-pointer items-center gap-1 rounded-tg-pill border-0 px-3 py-1 text-[14px] font-medium ${
         active
           ? 'bg-tg-primary text-tg-primary-text'
           : 'bg-transparent text-tg-muted hover:bg-tg-hover'
@@ -386,7 +393,7 @@ export const reactorsDialog = (model: Model, h: Html.H<Message>) => {
         .on('click', Message.ClosedReactors()),
       h.div
         .class(
-          'tg-reactors animate-menu-in relative flex max-h-[70dvh] w-full max-w-[22rem] flex-col rounded-2xl bg-tg-panel py-3 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
+          'tg-reactors animate-menu-in relative flex max-h-[70dvh] w-full max-w-[22rem] flex-col rounded-tg-panel bg-tg-panel py-3 text-tg-text shadow-tg-panel',
         )
         .attrs({
           role: 'dialog',
@@ -441,13 +448,23 @@ export const reactorsDialog = (model: Model, h: Html.H<Message>) => {
             .children(
               ...people.map((person, index) => {
                 const photo = loaded(model, person.photo)
-                return h.li
-                  .key(`${index} ${person.id}`)
-                  .class('flex items-center gap-3 px-4 py-1.5')
-                  .children(
+                return h.li.key(`${index} ${person.id}`).children(
+                  whoButton(
+                    {
+                      accountId: accountIdOf(model, chatId),
+                      id: person.id,
+                      name: person.name,
+                      ...(person.photo === undefined
+                        ? {}
+                        : { photo: person.photo }),
+                    },
+                    `${WHO_ROW} px-4 py-1.5`,
+                    h,
+                    true,
+                  ).children(
                     h.span
                       .class(
-                        'flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-tg-primary text-[15px] font-medium text-white',
+                        'flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-tg-avatar bg-tg-primary text-[15px] font-medium text-tg-primary-text',
                       )
                       .children(
                         photo !== undefined
@@ -473,7 +490,8 @@ export const reactorsDialog = (model: Model, h: Html.H<Message>) => {
                     h.span
                       .class('flex shrink-0 text-[18px] leading-none')
                       .children(...reactionEmoji(model, person, h)),
-                  )
+                  ),
+                )
               }),
               status === 'Loaded' && people.length > 0
                 ? null
@@ -492,7 +510,7 @@ export const reactorsDialog = (model: Model, h: Html.H<Message>) => {
           next !== undefined && status !== 'Loading'
             ? h.button
                 .class(
-                  'mx-3 mt-1 cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover',
+                  'mx-3 mt-1 cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover',
                 )
                 .attr('type', 'button')
                 .on('click', Message.ClickedMoreReactors())
@@ -527,7 +545,7 @@ export const quickReactionSetting = (model: Model, h: Html.H<Message>) => {
           h.button
             .key(emoji)
             .class(
-              `flex size-[2.4rem] cursor-pointer items-center justify-center rounded-full border-0 text-[1.3rem] hover:bg-tg-hover ${emoji === chosen ? 'bg-tg-hover outline-2 outline-tg-primary' : 'bg-transparent'}`,
+              `flex size-[2.4rem] cursor-pointer items-center justify-center rounded-tg-round border-0 text-[1.3rem] hover:bg-tg-hover ${emoji === chosen ? 'bg-tg-hover outline-2 outline-tg-primary' : 'bg-transparent'}`,
             )
             .attrs({
               type: 'button',

@@ -64,13 +64,13 @@ const FOUND: Readonly<Record<FoundTab, readonly [string, string]>> = {
 }
 
 const rowClass =
-  'flex w-full cursor-pointer items-center gap-3 rounded-lg border-0 bg-transparent px-3 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
+  'flex w-full cursor-pointer items-center gap-3 rounded-tg-item border-0 bg-transparent px-3 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
 
 const linkClass =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[15px] font-semibold text-tg-primary hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[15px] font-semibold text-tg-primary hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
 
 const fieldClass =
-  'block w-full min-w-0 rounded-lg border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary disabled:opacity-50'
+  'block w-full min-w-0 rounded-tg-field border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary disabled:opacity-50'
 
 const headingClass = 'm-0 mt-1 text-[14px] font-semibold text-tg-muted'
 
@@ -101,7 +101,7 @@ const choice = (
     .children(
       h.span
         .class(
-          `size-4 shrink-0 rounded-full border-2 ${on ? 'border-tg-primary bg-tg-primary' : 'border-tg-muted'}`,
+          `size-4 shrink-0 rounded-tg-tick border-2 ${on ? 'border-tg-primary bg-tg-primary' : 'border-tg-muted'}`,
         )
         .attr('aria-hidden', 'true'),
       h.span
@@ -196,7 +196,7 @@ const found = (model: Model, panel: Panel<'Found'>, h: H) => {
               h.button
                 .key(account.id)
                 .class(
-                  `cursor-pointer rounded-full border-0 px-3 py-1 text-[14px] ${account.id === panel.accountId ? 'bg-tg-primary text-tg-primary-text' : 'bg-tg-hover text-tg-text'}`,
+                  `cursor-pointer rounded-tg-pill border-0 px-3 py-1 text-[14px] ${account.id === panel.accountId ? 'bg-tg-primary text-tg-primary-text' : 'bg-tg-hover text-tg-text'}`,
                 )
                 .attrs({
                   type: 'button',
@@ -258,7 +258,7 @@ const found = (model: Model, panel: Panel<'Found'>, h: H) => {
                   .children(
                     h.button
                       .class(
-                        'min-w-0 flex-1 cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-left text-tg-text hover:bg-tg-hover',
+                        'min-w-0 flex-1 cursor-pointer rounded-tg-item border-0 bg-transparent px-3 py-2 text-left text-tg-text hover:bg-tg-hover',
                       )
                       .attrs({ type: 'button' })
                       .on(
@@ -293,7 +293,7 @@ const found = (model: Model, panel: Panel<'Found'>, h: H) => {
                       ),
                     h.button
                       .class(
-                        'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                        'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
                       )
                       .attrs({
                         type: 'button',
@@ -428,7 +428,7 @@ const ownName = (panel: Panel<'OwnName'>, h: H) => [
 const planned = (panel: Panel<'Plans'>, event: PlannedEvent, h: H) =>
   h.li
     .key(event.id)
-    .class('tg-planned rounded-xl bg-tg-hover px-3 py-2')
+    .class('tg-planned rounded-tg-card bg-tg-hover px-3 py-2')
     .children(
       h.div
         .class('text-[13px] font-medium text-tg-primary')
@@ -871,7 +871,7 @@ export const asideDialog = (model: Model, h: H) => {
     .children(
       h.div
         .class(
-          'tg-aside animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col gap-2 rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
+          'tg-aside animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col gap-2 rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
         )
         .attrs({
           role: 'dialog',
@@ -886,7 +886,7 @@ export const asideDialog = (model: Model, h: H) => {
               .children(...emojiText(title, h)),
             h.button
               .class(
-                'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
               )
               .attrs({ type: 'button', 'aria-label': t('Close') })
               .on('click', Message.ClosedAside())

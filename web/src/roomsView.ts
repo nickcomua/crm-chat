@@ -10,12 +10,14 @@ import type { Html } from 'effect/ui/html'
 import { accountName } from './accountManager'
 import {
   type Badge,
+  type Sender,
   type Shop,
   clockTime,
   dayLabel,
   markFor,
   tintFor,
 } from './chatFace'
+import { canDeleteChat, deleteChatLabel } from './deleteChat'
 import {
   dropForumView,
   dropTopicView,
@@ -65,19 +67,21 @@ import type {
   RoomView,
 } from './roomsSchema'
 import { opensTopics } from './topics'
+import { whoButton, whoIn } from './whoButton'
 import { english, t, tCount, told, toldDeed } from './words'
 
 type H = Html.H<Message>
 type Child = View.Input<Message>
 
 export const textButton =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-2 py-1 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
-export const danger = `${textButton} text-tg-danger`
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
+// Important: the stylesheet has `text-tg-primary` after it.
+export const danger = `${textButton} text-tg-danger!`
 export const fieldClass =
-  'w-full min-w-0 rounded-lg border border-tg-border bg-transparent px-3 py-2 text-[15px] text-tg-text outline-none focus:border-tg-primary disabled:opacity-50'
+  'w-full min-w-0 rounded-tg-field border border-tg-border bg-transparent px-3 py-2 text-[15px] text-tg-text outline-none focus:border-tg-primary disabled:opacity-50'
 export const muted = 'm-0 text-[14px] text-tg-muted'
 const rowClass =
-  'tg-room-row flex w-full items-center gap-3 rounded-xl border-0 bg-transparent px-2 py-2 text-left text-tg-text'
+  'tg-room-row flex w-full items-center gap-3 rounded-tg-row border-0 bg-transparent px-2 py-2 text-left text-tg-text'
 export const listClass = 'm-0 flex list-none flex-col p-0'
 
 export const button = (
@@ -98,6 +102,59 @@ export const button = (
 export const field = (panel: RoomPanel, name: string) =>
   panel.fields[name] ?? ''
 
+/** The panel's field that says which asking button was pressed. */
+const ASKED = 'asked'
+
+/**
+ * A button for what cannot simply be taken back: it asks in its own place.
+ * Cancel stands where the button stood and keeps its focus, so that a double
+ * press does nothing.
+ */
+const askingButton = (
+  panel: RoomPanel,
+  label: string,
+  question: string,
+  message: Message,
+  h: H,
+  // Where the panel has several with one label: whose it is.
+  of = '',
+) => {
+  const own = `${label} ${of}`
+  const asks = field(panel, ASKED) === own
+  const press = (value: string) =>
+    Message.EditedRoomField({ name: ASKED, value })
+  const off = panel.status !== 'Loaded'
+  const one = (
+    key: string,
+    words: string,
+    pressed: Message,
+    style: string,
+    disabled: boolean,
+  ) =>
+    h.button
+      .key(key)
+      .class(style)
+      .attrs({ type: 'button' })
+      .disabled(disabled)
+      .on('click', pressed)
+      .children(words)
+  return h.div
+    .key(label)
+    .class('flex flex-wrap items-center gap-1')
+    .children(
+      asks
+        ? h.p
+            .key('question')
+            .class('m-0 w-full px-2 text-[14px]')
+            .attr('role', 'alert')
+            .children(question)
+        : null,
+      asks
+        ? one('first', t('Cancel'), press(''), textButton, false)
+        : one('first', label, press(own), danger, off),
+      asks ? one('sure', label, message, danger, off) : null,
+    )
+}
 /** A form's text field, named by its label. */
 export const text = (
   panel: RoomPanel,
@@ -165,7 +222,7 @@ const tick = (panel: RoomPanel, pick: string, label: Child, h: H) =>
   h.li.key(pick).children(
     h.label
       .class(
-        'flex cursor-pointer items-center gap-3 rounded-lg px-2 py-1.5 text-[15px] hover:bg-tg-hover',
+        'flex cursor-pointer items-center gap-3 rounded-tg-item px-2 py-1.5 text-[15px] hover:bg-tg-hover',
       )
       .children(
         h.input
@@ -218,7 +275,7 @@ const face = (
 ) =>
   h.span
     .class(
-      `flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full text-[16px] font-medium text-white ${tintFor(kind)}`,
+      `flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-tg-avatar text-[16px] font-medium text-white ${tintFor(kind)}`,
     )
     .attr('aria-hidden', 'true')
     .children(
@@ -274,6 +331,14 @@ const FILTERS: ReadonlyArray<readonly [MemberFilter, string]> = [
   ['Banned', english('Banned##people')],
 ]
 
+/** A row's name and picture, which open the profile. */
+const someone = (accountId: string, user: Sender, h: H, mini?: string) =>
+  whoButton(
+    { accountId, ...user, ...(mini === undefined ? {} : { mini }) },
+    `${rowClass} min-w-0 flex-1 hover:bg-tg-hover`,
+    h,
+  )
+
 /** A member: a tap opens them; an admin's Edit changes what they are. */
 const memberRow = (model: Model, panel: RoomPanel, member: Member, h: H) => {
   const { accountId, chatId } = panel
@@ -293,29 +358,16 @@ const memberRow = (model: Model, panel: RoomPanel, member: Member, h: H) => {
     .class('flex items-center')
     .attrs({ 'aria-label': member.user.name })
     .children(
-      h.button
-        .class(
-          `${rowClass} min-w-0 flex-1 ${own ? 'cursor-default' : 'cursor-pointer hover:bg-tg-hover'}`,
-        )
-        .attrs({
-          type: 'button',
-          'aria-label': t('Open {user}', { user: member.user.name }),
-        })
-        .disabled(own)
-        .on(
-          'click',
-          Message.ClickedPersonMessage({ accountId, user: member.user.id }),
-        )
-        .children(
-          face(member.user.name, member.mini, 'Dialog', h),
-          named(
-            own
-              ? t('{user} (you)', { user: member.user.name })
-              : member.user.name,
-            words.join(' · '),
-            h,
-          ),
+      someone(accountId, member.user, h, member.mini).children(
+        face(member.user.name, member.mini, 'Dialog', h),
+        named(
+          own
+            ? t('{user} (you)', { user: member.user.name })
+            : member.user.name,
+          words.join(' · '),
+          h,
         ),
+      ),
       changes
         ? h.button
             .class(textButton)
@@ -362,7 +414,7 @@ const membersView = (
             h.button
               .key(filter)
               .class(
-                `cursor-pointer rounded-full border-0 px-3 py-1 text-[13px] font-medium ${filter === panel.filter ? 'bg-tg-primary text-tg-primary-text' : 'bg-transparent text-tg-muted'}`,
+                `cursor-pointer rounded-tg-pill border-0 px-3 py-1 text-[13px] font-medium ${filter === panel.filter ? 'bg-tg-primary text-tg-primary-text' : 'bg-transparent text-tg-muted'}`,
               )
               .attrs({
                 type: 'button',
@@ -428,9 +480,8 @@ const memberView = (
     then: 'Back' as const,
   }
   return [
-    h.div
+    someone(panel.accountId, member.user, h, member.mini)
       .key('who')
-      .class('flex items-center gap-3')
       .children(
         face(member.user.name, member.mini, 'Dialog', h),
         named(member.user.name, t(roleWords[member.role._tag]), h),
@@ -468,12 +519,12 @@ const memberView = (
       .class('flex justify-between')
       .children(
         may(model, chatId, 'Ban') && member.role._tag !== 'Banned'
-          ? button(
+          ? askingButton(
+              panel,
               channel ? t('Remove from channel') : t('Remove from group'),
+              t('Remove {name}?', { name: member.user.name }),
               Message.PressedRoom(removed),
               h,
-              danger,
-              panel.status !== 'Loaded',
             )
           : h.span,
         roles.length === 1 ? null : submit(panel, t('Save'), h),
@@ -618,7 +669,7 @@ const linksView = (
         ...panel.links.map(link =>
           h.li
             .key(link.link)
-            .class('flex flex-col gap-0.5 rounded-xl px-2 py-2')
+            .class('flex flex-col gap-0.5 rounded-tg-row px-2 py-2')
             .attrs({ 'aria-label': link.name || link.link })
             .children(
               h.span
@@ -646,8 +697,10 @@ const linksView = (
                     ),
                 link.ended
                   ? null
-                  : button(
+                  : askingButton(
+                      panel,
                       many ? t('End##link') : t('Make another'),
+                      t('Nobody can join by this link any more. Go on?'),
                       Message.PressedRoom({
                         calls: [
                           {
@@ -658,8 +711,7 @@ const linksView = (
                         then: 'Again',
                       }),
                       h,
-                      danger,
-                      panel.status !== 'Loaded',
+                      link.link,
                     ),
               ),
             ),
@@ -762,11 +814,13 @@ const asksView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
           .class(`${rowClass} flex-wrap`)
           .attrs({ 'aria-label': user.name })
           .children(
-            face(user.name, undefined, 'Dialog', h),
-            named(
-              user.name,
-              (about ?? '') === '' ? day(date) : (about ?? ''),
-              h,
+            someone(panel.accountId, user, h).children(
+              face(user.name, undefined, 'Dialog', h),
+              named(
+                user.name,
+                (about ?? '') === '' ? day(date) : (about ?? ''),
+                h,
+              ),
             ),
             button(t('Let in'), answer(true), h, textButton, busy),
             button(t('Turn down'), answer(false), h, danger, busy),
@@ -789,9 +843,13 @@ const logView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
           .key(action.id)
           .class('px-2 py-1.5 text-[15px] wrap-anywhere')
           .children(
-            h.span
-              .class('font-medium')
-              .children(...emojiText(action.who.name, h)),
+            ...whoIn(
+              action.who.name,
+              [action.who],
+              h,
+              undefined,
+              panel.accountId,
+            ),
             ' ',
             ...emojiText(toldDeed(action.text), h),
             h.span
@@ -1028,8 +1086,10 @@ const replyView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
     .children(
       panel.reply === undefined
         ? null
-        : button(
+        : askingButton(
+            panel,
             t('Delete quick reply'),
+            t('Delete this quick reply?'),
             Message.PressedRoom({
               calls: [
                 {
@@ -1040,8 +1100,6 @@ const replyView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
               then: 'Back',
             }),
             h,
-            danger,
-            panel.status !== 'Loaded',
           ),
       submit(panel, t('Save'), h),
     ),
@@ -1093,12 +1151,12 @@ const folderView = (
       .children(
         folder === undefined
           ? null
-          : button(
+          : askingButton(
+              panel,
               t('Delete folder'),
+              t('Delete this folder? Its chats stay.'),
               press('delete_folder', 'Back'),
               h,
-              danger,
-              busy,
             ),
         folder === undefined ||
           !foldersCan(model, panel.accountId, 'shareFolders')
@@ -1193,7 +1251,7 @@ const topicView = (
               h.button
                 .key(icon.id)
                 .class(
-                  `flex size-10 cursor-pointer items-center justify-center rounded-lg border-0 text-[20px] ${field(panel, 'icon') === icon.id ? 'bg-tg-hover ring-2 ring-tg-primary' : 'bg-transparent'}`,
+                  `flex size-10 cursor-pointer items-center justify-center rounded-tg-button border-0 text-[20px] ${field(panel, 'icon') === icon.id ? 'bg-tg-hover ring-2 ring-tg-primary' : 'bg-transparent'}`,
                 )
                 .attrs({
                   type: 'button',
@@ -1301,7 +1359,7 @@ export const roomDialog = (model: Model, h: H) => {
   }
   const title = t(viewTitle[panel.view])
   const iconButton =
-    'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover'
+    'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover'
   return h.div
     .class(
       'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4',
@@ -1309,7 +1367,7 @@ export const roomDialog = (model: Model, h: H) => {
     .children(
       h.div
         .class(
-          'tg-room animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col gap-3 overflow-y-auto rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
+          'tg-room animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col gap-3 overflow-y-auto rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
         )
         .attrs({
           role: 'dialog',
@@ -1436,7 +1494,8 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
     ['dropForum', t(viewTitle.dropForum), run?.delete === true],
   ]
   const shown = rows.filter(([, , wanted]) => wanted)
-  return shown.length === 0
+  const leaves = chat.kind !== 'Saved' && canDeleteChat(model, chat)
+  return shown.length === 0 && !leaves
     ? null
     : h.div
         .key('rooms')
@@ -1452,6 +1511,17 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
               .on('click', Message.OpenedRoom({ view, chatId }))
               .children(label),
           ),
+          // As in the menus: a group is left where it is looked at.
+          leaves
+            ? h.button
+                .key('leave')
+                .class(
+                  'cursor-pointer border-0 bg-transparent px-4 py-2 text-left text-[15px] text-tg-danger hover:bg-tg-hover',
+                )
+                .attrs({ type: 'button' })
+                .on('click', Message.ClickedDeleteListed({ chatId }))
+                .children(deleteChatLabel(chat.kind))
+            : null,
         )
 }
 
@@ -1494,8 +1564,8 @@ export const personFacts = (
 const badgeLook: Readonly<Record<Badge, readonly [string, string, string]>> = {
   Verified: ['✓', 'bg-tg-primary text-tg-primary-text', english('Verified')],
   Premium: ['★', 'bg-[#8b6cf0] text-white', english('Premium')],
-  Scam: ['SCAM', 'bg-tg-danger text-white', english('Scam')],
-  Fake: ['FAKE', 'bg-tg-danger text-white', english('Fake')],
+  Scam: ['SCAM', 'bg-tg-danger text-tg-danger-text', english('Scam')],
+  Fake: ['FAKE', 'bg-tg-danger text-tg-danger-text', english('Fake')],
 }
 
 /** What stands after a name: checked, paying, or a warning. */
@@ -1508,7 +1578,7 @@ export const nameBadge = (badge: Badge | undefined, h: H) => {
   return h.span
     .key('badge')
     .class(
-      `tg-name-badge ml-1 inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 align-[1px] text-[10px] leading-none font-bold ${look}`,
+      `tg-name-badge ml-1 inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-tg-badge px-1 align-[1px] text-[10px] leading-none font-bold ${look}`,
     )
     .attrs({ role: 'img', 'aria-label': label, title: label })
     .children(mark)
@@ -1550,7 +1620,7 @@ export const chosenBar = (model: Model, h: H) => {
       h.button
         .key('close')
         .class(
-          'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+          'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
         )
         .attrs({ type: 'button', 'aria-label': t('Stop choosing chats') })
         .on('click', Message.ClosedChosenChats())

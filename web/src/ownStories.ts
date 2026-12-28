@@ -229,7 +229,7 @@ export const ownStoryUpdates = {
 // The view.
 
 const rowClass =
-  'flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2 text-[15px] hover:bg-tg-hover'
+  'flex cursor-pointer items-center gap-3 rounded-tg-item px-2 py-2 text-[15px] hover:bg-tg-hover'
 
 const fileRow = (draft: StoryDraft, busy: boolean, h: Html.H<Message>) =>
   draft.file === undefined
@@ -291,7 +291,7 @@ export const storyDraftDialog = (model: Model, h: Html.H<Message>) => {
           ? null
           : h.select
               .class(
-                'mb-3 rounded-lg border border-tg-border bg-tg-panel px-2 py-2 text-[14px] text-tg-text',
+                'mb-3 rounded-tg-field border border-tg-border bg-tg-panel px-2 py-2 text-[14px] text-tg-text',
               )
               .attrs({ 'aria-label': t('Account') })
               .disabled(draft.status === 'Posting')
@@ -309,7 +309,7 @@ export const storyDraftDialog = (model: Model, h: Html.H<Message>) => {
               ),
         h.textarea
           .class(
-            'mb-3 min-h-20 resize-none rounded-lg border border-tg-border bg-transparent px-3 py-2 text-[15px] text-tg-text outline-none focus:border-tg-primary',
+            'mb-3 min-h-20 resize-none rounded-tg-field border border-tg-border bg-transparent px-3 py-2 text-[15px] text-tg-text outline-none focus:border-tg-primary',
           )
           .attrs({
             placeholder: t('What is new?'),

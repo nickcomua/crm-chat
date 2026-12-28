@@ -61,7 +61,7 @@ export const hasPaste = (login: NetworkLogin): boolean =>
 const noteClass = 'text-tg-muted text-center text-[15px] leading-6'
 
 const linkClass =
-  'bg-transparent px-2 py-[0.35rem] text-[15px] font-medium uppercase tracking-[0.04em] text-tg-primary disabled:opacity-50'
+  'bg-transparent px-2 py-[0.35rem] text-[15px] font-medium case-tg-action tracking-tg-action text-tg-primary disabled:opacity-50'
 
 const headingClass = 'text-[15px] font-semibold text-tg-text'
 
@@ -141,7 +141,7 @@ export const pasteLogin = (
       .children(
         h.input
           .class(
-            'w-full rounded-xl border border-tg-border bg-transparent px-4 py-3 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary',
+            'w-full rounded-tg-field-lg border border-tg-border bg-transparent px-4 py-3 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary',
           )
           .attrs({
             type: 'password',
@@ -158,7 +158,7 @@ export const pasteLogin = (
           ),
         h.button
           .class(
-            'w-full rounded-xl bg-tg-primary px-4 py-[0.8rem] text-[15px] font-semibold uppercase tracking-[0.04em] text-tg-primary-text disabled:opacity-50',
+            'w-full rounded-tg-button-lg bg-tg-primary px-4 py-[0.8rem] text-[15px] font-semibold case-tg-action tracking-tg-action text-tg-primary-text disabled:opacity-50',
           )
           .attrs({ type: 'submit' })
           .disabled(busy || !hasPaste(login))

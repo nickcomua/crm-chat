@@ -49,9 +49,6 @@ export const eventually = async (bound, probe, what) => {
   }
 }
 
-/** Commands that ask again and again, so one is always running (join.ts). */
-const POLLS = new Set(['LoadRequests'])
-
 /** A negative check: true within `bound`, then for the quiet period. */
 export const stays = async (bound, probe, what) => {
   await eventually(bound, probe, what)
@@ -85,7 +82,10 @@ const readRows = () => {
     }
     return out
   }
-  return [...document.querySelectorAll('.chat-row')].map((row, index) => {
+  // The bars shown while the accounts are read look like rows and are none
+  // (`loadingShell`, web/src/shellView.ts).
+  const rows = [...document.querySelectorAll('.chat-row')].filter(row => row.closest('[aria-busy=true]') === null)
+  return rows.map((row, index) => {
     const body = row.querySelector('.min-w-0.flex-1')
     const [top, bottom] = body === null ? [] : body.children
     const marks = [...(bottom?.querySelectorAll('[role=img]') ?? [])].map(el => el.getAttribute('aria-label'))
@@ -400,8 +400,8 @@ export class World {
     return (await this.rows()).find(row => row.title === title && this.ours(row))
   }
 
-  /** Waits for the chat list (no login page). */
-  async chatList(bound = DEFAULT) {
+  /** Waits for the chat list (no login page): as long as a page may take to start. */
+  async chatList(bound = 30_000) {
     await eventually(
       bound,
       async () => {
@@ -467,6 +467,11 @@ export class World {
     const title = this.titleOf(chat)
     const index = async () => (await this.rows()).findIndex(row => row.title === title && this.ours(row))
     if ((await index()) < 0) {
+      // A page that has just started draws its list a while later on a busy
+      // machine. Until a row is there, B's is not missing from the list, and
+      // is not to be looked for in the Archive.
+      // As long as the press on Menu would wait for the page to start.
+      if (!(await this.inArchive())) await eventually(30_000, async () => (await this.rows()).length > 0, 'the list has rows').catch(() => undefined)
       await this.calm(1000)
       if ((await index()) < 0) {
         if (await this.inArchive()) await this.leaveArchive()
@@ -512,7 +517,7 @@ export class World {
     this.inspected ??= await this.page.inspected()
     if (!this.inspected) return delay(ms)
     const deadline = Date.now() + 3_000
-    while ((await this.page.pending()).some(name => !POLLS.has(name)) && Date.now() < deadline) await delay(50)
+    while ((await this.page.pending()).length > 0 && Date.now() < deadline) await delay(50)
     await this.page.evaluate(
       () =>
         new Promise(resolve => {
@@ -550,6 +555,9 @@ export class World {
       }
       await this.calm(300)
     }
+    // The list as it is without a search, which outlives a message found.
+    const search = this.page.getByRole('searchbox', { name: 'Search chats' })
+    if ((await search.count()) > 0 && (await search.inputValue()) !== '') await search.fill('')
     this.openChat = undefined
   }
 

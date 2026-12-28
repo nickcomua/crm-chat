@@ -32,12 +32,23 @@ import { PlayLottie, isLottie } from './lottie'
 import { type Model, customEmojiShown } from './main'
 import { Message } from './message'
 import { rowOf } from './messageRows'
-import { accountOfChat } from './networks'
+import { accountOfChat, ofAccount } from './networks'
+import { silentLoop } from './onScreenVideo'
 import { isPicked, withOutgoing } from './outgoing'
+import {
+  doesNotSound,
+  isLookedAt,
+  isOther,
+  makingOf,
+  playedLine,
+  playedMedia,
+} from './playFiles'
+import { mayPlay } from './playable'
 import { trackOf } from './player'
 import { emojiText, richText } from './richText'
 import { PlayRoundVideo, type RoundEvent } from './roundVideo'
 import { speechButton, speechText } from './speechView'
+import { opensElsewhere } from './telegram'
 import { withLinks } from './textLinks'
 import { sizeButtons, sizesOf } from './videoSizes'
 import {
@@ -102,7 +113,7 @@ export const avatar = (
   const blur = photo === undefined ? miniUrl(face.mini) : undefined
   const image = photo ?? blur
   const round = h.div.class(
-    `tg-avatar flex ${sizeClass} shrink-0 items-center justify-center overflow-hidden rounded-full font-medium text-white ${tintFor(chat.kind)}`,
+    `tg-avatar flex ${sizeClass} shrink-0 items-center justify-center overflow-hidden rounded-tg-avatar font-medium text-white ${tintFor(chat.kind)}`,
   )
   return (
     face.photo === undefined ||
@@ -168,9 +179,9 @@ const PROGRESS_LENGTH = 2 * Math.PI * PROGRESS_RADIUS
 type TransferPlace = 'media' | 'button' | 'viewer'
 
 const TRANSFER_BOX: Record<TransferPlace, string> = {
-  media: 'size-[54px] rounded-full bg-black/45 backdrop-blur-sm',
+  media: 'size-[54px] rounded-tg-round bg-black/45 backdrop-blur-sm',
   button: 'size-full',
-  viewer: 'size-[76px] rounded-full bg-black/55',
+  viewer: 'size-[76px] rounded-tg-round bg-black/55',
 }
 
 // The ring inside its box: inset so the stroke clears the box's edge.
@@ -293,7 +304,7 @@ const secondsLeft = (
 
 // The secret pill's shape; its colours say open, running or gone.
 const SECRET =
-  'min-w-0 self-start truncate rounded-full border-0 px-[10px] py-[4px] text-[12.5px] leading-[1.4] font-semibold'
+  'min-w-0 self-start truncate rounded-tg-pill border-0 px-[10px] py-[4px] text-[12.5px] leading-[1.4] font-semibold'
 
 /**
  * Secret media shows like any other media. This pill starts Telegram's
@@ -393,11 +404,11 @@ const CENTER = 'absolute inset-0 flex items-center justify-center'
 
 /** The round play button over a video. */
 const TAP =
-  'flex size-[54px] cursor-pointer items-center justify-center rounded-full border-0 bg-[rgba(0,0,0,0.45)] text-[20px] text-white backdrop-blur-[6px]'
+  'flex size-[54px] cursor-pointer items-center justify-center rounded-tg-round border-0 bg-[rgba(0,0,0,0.45)] text-[20px] text-white backdrop-blur-[6px]'
 
 /** A pill over media: a video's length, or GIF. */
 const BADGE =
-  'absolute rounded-full bg-[rgba(0,0,0,0.45)] px-[7px] py-px text-[12px] text-white'
+  'absolute rounded-tg-pill bg-[rgba(0,0,0,0.45)] px-[7px] py-px text-[12px] text-white'
 
 /** Where the secret pill sits over media; gone when there is none. It
  *  stops short of the time in the corner, so on a narrow phone it truncates. */
@@ -434,15 +445,17 @@ const stillImage = (
 // app's page (mediaOpening.ts); an element that goes is let go of safely
 // (videoTeardown.ts).
 
-/** A looping, muted video: GIFs and video stickers. */
-export const loopVideo = (src: string, fit: Fit, h: Html.H<Message>) =>
-  h.video
-    .key(`video:${src}`)
+/** A looping, muted video: GIFs and video stickers. `still` shows until it
+ *  plays. */
+export const loopVideo = (
+  src: string,
+  fit: Fit,
+  h: Html.H<Message>,
+  still?: string,
+) =>
+  silentLoop(`video:${src}`, src, h)
     .class(FILL[fit])
-    .attrs({ src, autoplay: '', ...looping(), playsinline: '' })
-    // The property, not the attribute, is what lets autoplay start.
-    .prop('muted', silent().muted)
-    .prop('volume', silent().volume)
+    .attrs(still === undefined ? {} : { poster: still })
 
 /** A video's first frame, paused and silent: a video with no still yet
  *  (one still uploading, its file the page's own) shows this instead. */
@@ -493,7 +506,7 @@ const visual = (
     media.kind === 'animation' &&
     full !== undefined &&
     media.mime !== 'image/gif'
-      ? loopVideo(full, 'cover', h)
+      ? loopVideo(full, 'cover', h, loaded(model, media.thumbFileId))
       : media.kind === 'animation' && full !== undefined
         ? stillImage(full, false, media.caption || 'GIF', 'cover', h)
         : media.kind === 'video' && image === undefined && full !== undefined
@@ -514,7 +527,7 @@ const visual = (
       h.div
         .class(
           cell === undefined
-            ? `tg-media-clickable ${BOX} cursor-pointer rounded-[12px] bg-[rgba(0,0,0,0.08)]`
+            ? `tg-media-clickable ${BOX} cursor-pointer rounded-tg-media bg-[rgba(0,0,0,0.08)]`
             : 'tg-media-clickable relative size-full cursor-pointer overflow-hidden bg-[rgba(0,0,0,0.08)]',
         )
         .style(cell === undefined ? boxSize(media) : {})
@@ -763,14 +776,14 @@ const roundViewer = (
     roundCircle(model, chatId, line, media, 'viewer', h),
     h.div
       .class(
-        'tg-viewer-round-controls flex w-[min(80vw,62dvh)] items-center gap-3 rounded-full bg-[rgba(0,0,0,0.45)] px-2 py-1',
+        'tg-viewer-round-controls flex w-[min(80vw,62dvh)] items-center gap-3 rounded-tg-pill bg-[rgba(0,0,0,0.45)] px-2 py-1',
       )
       .attr('role', 'group')
       .attr('aria-label', t('Video message controls'))
       .children(
         h.button
           .class(
-            'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-white hover:bg-white/15',
+            'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-white hover:bg-white/15',
           )
           .attrs({
             type: 'button',
@@ -812,7 +825,7 @@ const sticker = (model: Model, media: Media, h: Html.H<Message>) => {
   )
   const box = h.div
     .class(
-      `tg-sticker ${BOX} rounded-[12px] bg-transparent [&:has([data-lottie=playing])>img]:invisible${media.setId === undefined ? '' : ' cursor-pointer'}`,
+      `tg-sticker ${BOX} rounded-tg-media bg-transparent [&:has([data-lottie=playing])>img]:invisible${media.setId === undefined ? '' : ' cursor-pointer'}`,
     )
     .style({
       width: `${Math.round(media.width > 0 ? media.width * scale : 180)}px`,
@@ -833,7 +846,7 @@ const sticker = (model: Model, media: Media, h: Html.H<Message>) => {
           .on('click', Message.ClickedOpenPack({ setId: media.setId }))
   ).children(
     media.mime === 'video/webm' && full !== undefined
-      ? loopVideo(full, 'contain', h)
+      ? loopVideo(full, 'contain', h, loaded(model, media.thumbFileId))
       : stillImage(image, blurred, media.name || t('Sticker'), 'contain', h),
     animatedSticker(model, media, h),
   )
@@ -976,7 +989,7 @@ export const listen = (
     .children(
       h.button
         .class(
-          `flex size-[48px] shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-cover bg-center text-white [background-color:var(--listen-accent)] [transition:filter_0.15s] hover:brightness-[1.08] night:group-[.bubble-out]/bubble:text-tg-bubble-out [&_svg]:ml-px ${cover !== undefined && !voice ? '[&_svg]:[filter:drop-shadow(0_1px_2px_rgba(0,0,0,0.6))]' : ''}`,
+          `flex size-[48px] shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-cover bg-center text-white [background-color:var(--listen-accent)] [transition:filter_0.15s] hover:brightness-[1.08] night:group-[.bubble-out]/bubble:text-tg-bubble-out [&_svg]:ml-px ${cover !== undefined && !voice ? '[&_svg]:[filter:drop-shadow(0_1px_2px_rgba(0,0,0,0.6))]' : ''}`,
         )
         .attrs({
           type: 'button',
@@ -1053,21 +1066,44 @@ export const listen = (
                     .on('click', seek(part / 20)),
                 ),
               ),
-        h.div
-          .class(META)
-          .children(
-            line.sending === true
-              ? t('Sending…')
-              : active === undefined
+        h.div.class(META).children(
+          line.sending === true
+            ? t('Sending…')
+            : active !== undefined &&
+                makingOf(model, media.fileId) !== undefined
+              ? t('Getting it ready to play… {percent}%', {
+                  percent: makingOf(model, media.fileId) ?? 0,
+                })
+              : active === undefined && doesNotSound(model, media.fileId)
                 ? [
-                    durationLabel(duration),
-                    voice || media.size <= 0 ? '' : sizeLabel(media.size),
+                    t("This file doesn't play here."),
+                    opensElsewhere()
+                      ? h.button
+                          .class(
+                            'ml-[6px] cursor-pointer border-0 bg-transparent p-0 font-semibold text-inherit underline',
+                          )
+                          .attrs({ type: 'button' })
+                          .on(
+                            'click',
+                            Message.ClickedOpenElsewhere({
+                              fileId: media.fileId,
+                              mime: media.mime,
+                              name: media.name || 'audio',
+                            }),
+                          )
+                          .children(t('Open in another app'))
+                      : null,
                   ]
-                    .filter(part => part !== '')
-                    .join(' · ')
-                : `${durationLabel(time)} / ${durationLabel(duration)}`,
-            unplayedDot(line, media, h),
-          ),
+                : active === undefined
+                  ? [
+                      durationLabel(duration),
+                      voice || media.size <= 0 ? '' : sizeLabel(media.size),
+                    ]
+                      .filter(part => part !== '')
+                      .join(' · ')
+                  : `${durationLabel(time)} / ${durationLabel(duration)}`,
+          unplayedDot(line, media, h),
+        ),
       ),
       voice ? speechButton(model, chatId, line, 'voice', h) : null,
     )
@@ -1094,7 +1130,7 @@ export const file = (
     .children(
       h.button
         .class(
-          'flex size-[46px] shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-[12px] border-0 bg-tg-primary text-[12px] font-bold text-white group-[.bubble-out]/bubble:bg-tg-bubble-meta',
+          'flex size-[46px] shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-tg-media border-0 bg-tg-primary text-[12px] font-bold text-tg-primary-text group-[.bubble-out]/bubble:bg-tg-bubble-meta',
         )
         .attrs({
           type: 'button',
@@ -1124,7 +1160,7 @@ export const file = (
                 ? '↓'
                 : extension.toUpperCase() || t('FILE')
             : h.img
-                .class('size-full rounded-lg object-cover')
+                .class('size-full rounded-tg-thumb object-cover')
                 .attrs({ src: thumb, alt: '' }),
         ),
       h.div.class('min-w-0 flex-1').children(
@@ -1145,6 +1181,118 @@ export const file = (
         ),
       ),
     )
+}
+
+const FILE_ROW =
+  'flex min-w-[220px] items-center gap-[10px] px-[2px] pt-[4px] pb-[2px]'
+const FILE_BUTTON =
+  'flex size-[46px] shrink-0 cursor-pointer items-center justify-center overflow-hidden border-0 bg-tg-primary text-[12px] font-bold text-tg-primary-text group-[.bubble-out]/bubble:bg-tg-bubble-meta'
+
+/** Saves a file that plays: there is no other press that would. */
+const saveBeside = (media: Media, h: Html.H<Message>) =>
+  h.button
+    .class(
+      'flex size-[36px] shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-primary hover:bg-tg-hover group-[.bubble-out]/bubble:text-tg-bubble-meta',
+    )
+    .attrs({
+      type: 'button',
+      'aria-label': t('Save {file}', { file: media.name || t('File') }),
+    })
+    .on(
+      'click',
+      Message.ClickedMedia({ fileId: media.fileId, mime: media.mime }),
+    )
+    .children(downloadIcon(h))
+
+/**
+ * A message's plain file. A video or music sent as one plays like the
+ * network's own (playable.ts), and can be saved beside that. One whose type
+ * and name say nothing is looked at when it is pressed, and plays if it can.
+ */
+export const fileOrPlayer = (
+  model: Model,
+  chatId: string,
+  line: ChatLine,
+  media: Media,
+  h: Html.H<Message>,
+  // In the chat's profile: its viewer steps through what the tab lists.
+  profile = false,
+): View.Input<Message> => {
+  const sending = line.sending === true || isPicked(media.fileId)
+  const messageId = line.id
+  const played = playedMedia(model, media)
+  if (sending || messageId === undefined || media.destroyed === true) {
+    return file(model, media, sending, h)
+  }
+  if (played.kind === 'audio') {
+    return h.div
+      .class('flex items-center gap-[4px]')
+      .children(
+        h.div
+          .class('min-w-0 flex-1')
+          .children(
+            listen(model, chatId, { ...line, media: played }, played, h),
+          ),
+        saveBeside(media, h),
+      )
+  }
+  const looking = isLookedAt(model, media.fileId)
+  const gif = played.kind === 'animation'
+  const video = played.kind === 'video' || gif
+  if (!video && !looking && (isOther(model, media) || !mayPlay(media))) {
+    return file(model, media, sending, h)
+  }
+  const thumb = loaded(model, media.thumbFileId)
+  return h.div.class(FILE_ROW).children(
+    h.button
+      .class(
+        `${FILE_BUTTON} ${video ? 'rounded-tg-round bg-cover bg-center [&_svg]:ml-px' : 'rounded-tg-media'}`,
+      )
+      .attrs({
+        type: 'button',
+        'aria-label': gif
+          ? t('Open GIF')
+          : video
+            ? t('Play video')
+            : t('Open {file}', { file: media.name || t('File') }),
+      })
+      .style(thumb === undefined ? {} : { backgroundImage: `url("${thumb}")` })
+      .on(
+        'click',
+        !video
+          ? Message.ClickedUnknownFile({
+              chatId,
+              messageId,
+              fileId: media.fileId,
+              mime: media.mime,
+            })
+          : profile
+            ? Message.ClickedProfileMedia({ messageId })
+            : Message.ClickedViewMedia({ chatId, messageId }),
+      )
+      .children(
+        video
+          ? playGlyph(h)
+          : looking || transferOf(model, media.fileId) !== undefined
+            ? transfer(model, media.fileId, 'button', h)
+            : '↓',
+      ),
+    h.div
+      .class('min-w-0 flex-1')
+      .children(
+        h.div
+          .class('truncate text-[14px] font-medium')
+          .children(media.name || (video ? t('Video') : t('File'))),
+        h.div
+          .class(META)
+          .children(
+            failed(model, media.fileId) && !video
+              ? t('Download failed · tap to retry')
+              : (transferLabel(model, media.fileId) ?? sizeLabel(media.size)),
+          ),
+      ),
+    video ? saveBeside(media, h) : null,
+  )
 }
 
 /** How a media message is laid out in the thread. */
@@ -1200,7 +1348,7 @@ export const mediaBubble = (
   }
   const overlayTime = h.span
     .class(
-      'pointer-events-none absolute right-[6px] bottom-[6px] z-2 rounded-full bg-[rgba(0,0,0,0.42)] px-[7px] py-[2px] [&_.bubble-time]:float-none [&_.bubble-time]:m-0 [&_.bubble-time]:text-white',
+      'pointer-events-none absolute right-[6px] bottom-[6px] z-2 rounded-tg-pill bg-[rgba(0,0,0,0.42)] px-[7px] py-[2px] [&_.bubble-time]:float-none [&_.bubble-time]:m-0 [&_.bubble-time]:text-white',
     )
     .children(time)
   switch (layoutOf(line)) {
@@ -1238,7 +1386,7 @@ export const mediaBubble = (
     case 'row':
       return [
         media.kind === 'document'
-          ? file(model, media, line.sending === true, h)
+          ? fileOrPlayer(model, chatId, line, media, h)
           : listen(model, chatId, line, media, h),
         speechText(model, chatId, line, h),
         media.secret && line.id !== undefined
@@ -1304,14 +1452,16 @@ export const viewerItems = (
         : withLinkItems(
             withOutgoing(model, chatId, faceFor(model.faces, chatId)),
           )
-      ).filter(
-        line =>
-          line.id !== undefined &&
-          (line.media?.kind === 'photo' ||
-            line.media?.kind === 'video' ||
-            line.media?.kind === 'animation' ||
-            line.media?.kind === 'videoNote'),
       )
+        .map(line => playedLine(model, line))
+        .filter(
+          line =>
+            line.id !== undefined &&
+            (line.media?.kind === 'photo' ||
+              line.media?.kind === 'video' ||
+              line.media?.kind === 'animation' ||
+              line.media?.kind === 'videoNote'),
+        )
 
 const viewerButton = (
   label: string,
@@ -1325,7 +1475,7 @@ const viewerButton = (
   h.button
     .key(label)
     .class(
-      `flex cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-white hover:bg-[rgba(255,255,255,0.12)] ${
+      `flex cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-white hover:bg-[rgba(255,255,255,0.12)] ${
         size === 'side' ? 'size-[56px]' : 'size-[44px]'
       }`,
     )
@@ -1348,16 +1498,17 @@ const VIEWER_SIDE = 'absolute top-1/2 z-2 -translate-y-1/2'
  * full size on a dark backdrop, with previous/next, save and close. Escape
  * and the arrow keys work too.
  */
-export const mediaViewer = (model: Model, h: Html.H<Message>) => {
-  if (model.viewer._tag === 'None') {
+export const mediaViewer = (whole: Model, h: Html.H<Message>) => {
+  if (whole.viewer._tag === 'None') {
     return null
   }
-  const { chatId, messageId } = model.viewer.value
-  const gallery = model.viewer.value.gallery === true
+  const { chatId, messageId } = whole.viewer.value
+  const model = ofAccount(whole, chatId)
+  const gallery = whole.viewer.value.gallery === true
   const items = viewerItems(
     model,
     chatId,
-    model.viewer.value.profile === true,
+    whole.viewer.value.profile === true,
     gallery,
   )
   const index = items.findIndex(line => line.id === messageId)
@@ -1378,6 +1529,7 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
     media.kind === 'video' && !gallery ? sizesOf(model, messageId) : undefined
   const fileId = sizes?.chosen ?? media.fileId
   const { full, image, blurred } = stillOf(model, { ...media, fileId })
+  const making = makingOf(model, fileId)
   const save = Message.ClickedSaveFile({
     fileId,
     name:
@@ -1400,40 +1552,62 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
               draggable: 'false',
             })
         : full !== undefined
-          ? media.kind === 'animation'
-            ? h.video
-                // By its file alone: a message just sent gets another id.
+          ? media.kind === 'animation' && media.mime === 'image/gif'
+            ? // No <video> but WebKitGTK's plays a GIF file.
+              h.img
                 .key(`viewer:${full}`)
                 .class(`${VIEWER_MEDIA} object-contain`)
                 .attrs({
                   src: full,
-                  autoplay: '',
-                  ...looping(),
-                  playsinline: '',
+                  alt: media.caption || t('GIF'),
+                  draggable: 'false',
                 })
-                .prop('muted', silent().muted)
-                .prop('volume', silent().volume)
-            : // The viewer's own player: its timeline moves the picture
-              // while it is dragged, as Telegram's does (a WebView's native
-              // one shows the frame only once the handle is let go).
-              h.div
-                .key(`viewer:${full}`)
-                .class('flex')
-                .onMount(
-                  ViewerVideo({
+            : media.kind === 'animation'
+              ? h.video
+                  // By its file alone: a message just sent gets another id.
+                  .key(`viewer:${full}`)
+                  .class(`${VIEWER_MEDIA} object-contain`)
+                  .attrs({
                     src: full,
-                    rate: model.playbackRate,
-                    ...(sizes?.from === undefined ? {} : { from: sizes.from }),
-                  }).pipe(
-                    Mount.map((event: ViewerVideoEvent) =>
-                      event.kind === 'playing'
-                        ? Message.PlayedViewerVideo()
-                        : event.kind === 'save'
-                          ? save
-                          : Message.CompletedQuietly(),
+                    autoplay: '',
+                    ...looping(),
+                    playsinline: '',
+                  })
+                  .prop('muted', silent().muted)
+                  .prop('volume', silent().volume)
+              : // The viewer's own player: its timeline moves the picture
+                // while it is dragged, as Telegram's does (a WebView's native
+                // one shows the frame only once the handle is let go).
+                h.div
+                  .key(`viewer:${full}`)
+                  .class('flex')
+                  .onMount(
+                    ViewerVideo({
+                      src: full,
+                      rate: model.playbackRate,
+                      ...(making === undefined ? {} : { making }),
+                      ...(opensElsewhere() ? { opens: true } : {}),
+                      ...(sizes?.from === undefined
+                        ? {}
+                        : { from: sizes.from }),
+                    }).pipe(
+                      Mount.map((event: ViewerVideoEvent) =>
+                        event.kind === 'playing'
+                          ? Message.PlayedViewerVideo()
+                          : event.kind === 'failed'
+                            ? Message.FailedToPlay({ fileId, mime: media.mime })
+                            : event.kind === 'save'
+                              ? save
+                              : event.kind === 'open'
+                                ? Message.ClickedOpenElsewhere({
+                                    fileId,
+                                    mime: media.mime,
+                                    name: media.name || 'video',
+                                  })
+                                : Message.CompletedQuietly(),
+                      ),
                     ),
-                  ),
-                )
+                  )
           : image === undefined
             ? null
             : h.img
@@ -1583,7 +1757,7 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
         ? null
         : h.div
             .class(
-              'absolute bottom-[18px] left-1/2 z-2 w-max max-w-[min(640px,calc(100vw_-_2rem))] -translate-x-1/2 rounded-[12px] bg-[rgba(0,0,0,0.5)] px-[14px] py-[8px] text-center text-[15px]',
+              'absolute bottom-[18px] left-1/2 z-2 w-max max-w-[min(640px,calc(100vw_-_2rem))] -translate-x-1/2 rounded-tg-media bg-[rgba(0,0,0,0.5)] px-[14px] py-[8px] text-center text-[15px]',
             )
             .children(media.caption),
     )

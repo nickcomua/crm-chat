@@ -56,6 +56,8 @@ import { Message } from './message'
 import { type Network, networkName } from './networks'
 import { switchRow } from './switchRow'
 import { desktopFailure } from './telegram'
+import { NAME, whoButton } from './whoButton'
+import { noWho } from './whoSchema'
 import { english, t, tCount } from './words'
 
 type Step = Component.Step<Model, Message, never>
@@ -348,6 +350,7 @@ export const addressBookUpdates = ({ openFace, readOpen }: PeopleSteps) => ({
       return openMessage(
         evolvePeople($, () => ({ open: false })).evolve({
           profile: Option.none(),
+          who: noWho,
         }),
         chat,
       )
@@ -429,14 +432,14 @@ type H = Html.H<Message>
 const dialogBackdrop =
   'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
 const dialogClass =
-  'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[28rem] flex-col rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]'
+  'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[28rem] flex-col rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel'
 const rowButton =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-2 py-1 text-[13px] font-semibold text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1 text-[13px] font-semibold text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 const headingClass = 'm-0 mt-3 mb-1 text-[14px] font-semibold text-tg-muted'
 const listClass = 'm-0 flex list-none flex-col gap-1 p-0'
 const lineClass = 'text-[13px] text-tg-muted'
 const chipClass =
-  'inline-flex max-w-full cursor-pointer items-center gap-1 rounded-full border-0 bg-tg-hover px-2 py-0.5 text-[13px] text-tg-text hover:bg-tg-selected hover:text-tg-selected-text'
+  'inline-flex max-w-full cursor-pointer items-center gap-1 rounded-tg-pill border-0 bg-tg-hover px-2 py-0.5 text-[13px] text-tg-text hover:bg-tg-selected hover:text-tg-selected-text'
 
 /** At most this many contacts show at once; a search finds the others. */
 const SHOWN_CONTACTS = 200
@@ -467,6 +470,30 @@ const memberIcon = (member: Member, h: H, className = 'size-3.5 shrink-0') =>
     ? networkIcon(h, member.network, className)
     : null
 
+/**
+ * A contact's or a joined person's name: their profile on the first network
+ * they are on. A contact found on none is this device's alone, and all there
+ * is of it is in its row.
+ */
+const nameOf = (
+  name: string,
+  member: Member | undefined,
+  classes: string,
+  h: H,
+) =>
+  member === undefined
+    ? h.div.class(`min-w-0 truncate text-[15px] ${classes}`).children(name)
+    : whoButton(
+        {
+          accountId: member.account,
+          id: member.user ?? '',
+          name: (member.name ?? '') || name,
+          ...((member.chat ?? '') === '' ? {} : { chatId: member.chat ?? '' }),
+        },
+        `block w-fit max-w-full min-w-0 truncate text-[15px] text-tg-text ${NAME} ${classes}`,
+        h,
+      ).children(name)
+
 /** A member as a chip: one tap opens their chat. */
 const memberChip = (model: Model, member: Member, h: H) =>
   h.button
@@ -491,10 +518,10 @@ const REASONS = {
 const suggestionRow = (model: Model, suggestion: Suggestion, h: H) =>
   h.li
     .key(suggestion.key)
-    .class('rounded-xl bg-tg-card px-3 py-2')
+    .class('rounded-tg-card bg-tg-card px-3 py-2')
     .attrs({ 'aria-label': `Suggested: ${suggestion.name}` })
     .children(
-      h.div.class('text-[15px] font-medium').children(suggestion.name),
+      nameOf(suggestion.name, suggestion.members[0], 'font-medium', h),
       h.div.class(lineClass).children(t(REASONS[suggestion.reason])),
       h.div
         .class('mt-1 flex flex-wrap gap-1')
@@ -518,13 +545,11 @@ const suggestionRow = (model: Model, suggestion: Suggestion, h: H) =>
 const personRow = (model: Model, person: Joined, h: H) =>
   h.li
     .key(person.id)
-    .class('rounded-xl px-3 py-2 hover:bg-tg-hover')
+    .class('rounded-tg-row px-3 py-2 hover:bg-tg-hover')
     .attrs({ 'aria-label': `Person: ${person.name}` })
     .children(
       h.div.class('flex items-center gap-2').children(
-        h.span
-          .class('min-w-0 flex-1 truncate text-[15px] font-medium')
-          .children(person.name),
+        nameOf(person.name, person.members[0], 'flex-1 font-medium', h),
         h.button
           .class(rowButton)
           .attrs({
@@ -549,10 +574,17 @@ const contactRow = (
   const found = foundFor(model.addressBook.book, card)
   return h.li
     .key(`${index}`)
-    .class('rounded-xl px-3 py-1.5 hover:bg-tg-hover')
+    .class('rounded-tg-row px-3 py-1.5 hover:bg-tg-hover')
     .attrs({ 'aria-label': t('Contact: {name}', { name: card.name }) })
     .children(
-      h.div.class('truncate text-[15px]').children(card.name),
+      nameOf(
+        card.name,
+        found[0] === undefined
+          ? undefined
+          : memberOf(found[0].place, found[0].match),
+        '',
+        h,
+      ),
       h.div.class(`${lineClass} truncate`).children(cardDetails(card)),
       found.length === 0
         ? null
@@ -671,7 +703,7 @@ export const contactsPanel = (model: Model, h: H) => {
             .children(t('Contacts')),
           h.button
             .class(
-              'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+              'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
             )
             .attrs({ type: 'button', 'aria-label': t('Close') })
             .on('click', Message.ClosedContacts())
@@ -724,7 +756,7 @@ export const contactsPanel = (model: Model, h: H) => {
             : h.div.key('list').children(
                 h.label
                   .class(
-                    'mb-1 flex items-center gap-2 rounded-xl bg-tg-hover px-3 py-1.5 text-tg-muted',
+                    'mb-1 flex items-center gap-2 rounded-tg-card bg-tg-hover px-3 py-1.5 text-tg-muted',
                   )
                   .children(
                     searchIcon(h),
@@ -926,7 +958,7 @@ export const alsoOn = (
         h.button
           .key(memberKey(member))
           .class(
-            'flex w-full cursor-pointer items-center gap-3 rounded-xl border-0 bg-transparent px-2 py-1.5 text-left text-tg-text hover:bg-tg-hover',
+            'flex w-full cursor-pointer items-center gap-3 rounded-tg-row border-0 bg-transparent px-2 py-1.5 text-left text-tg-text hover:bg-tg-hover',
           )
           .attrs({
             type: 'button',
@@ -991,7 +1023,7 @@ export const networkSwitch = (
           return h.button
             .key(memberKey(member))
             .class(
-              `flex size-8 cursor-pointer items-center justify-center rounded-full border-0 ${open ? 'bg-tg-primary text-tg-primary-text' : 'bg-transparent text-tg-muted hover:bg-tg-hover'}`,
+              `flex size-8 cursor-pointer items-center justify-center rounded-tg-round border-0 ${open ? 'bg-tg-primary text-tg-primary-text' : 'bg-transparent text-tg-muted hover:bg-tg-hover'}`,
             )
             .attrs({
               type: 'button',

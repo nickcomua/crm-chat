@@ -20,7 +20,7 @@ import { t } from './words'
 // View
 
 const BUTTON =
-  'tg-link-media-button mt-[6px] flex w-full cursor-pointer items-center justify-center gap-[8px] rounded-[8px] border-0 bg-tg-primary/10 px-[10px] py-[7px] text-[14px] font-medium text-tg-primary hover:bg-tg-primary/15 disabled:cursor-default disabled:opacity-70 group-[.bubble-out]/bubble:bg-tg-bubble-meta/15 group-[.bubble-out]/bubble:text-tg-bubble-meta'
+  'tg-link-media-button mt-[6px] flex w-full cursor-pointer items-center justify-center gap-[8px] rounded-tg-thumb border-0 bg-tg-primary/10 px-[10px] py-[7px] text-[14px] font-medium text-tg-primary hover:bg-tg-primary/15 disabled:cursor-default disabled:opacity-70 group-[.bubble-out]/bubble:bg-tg-bubble-meta/15 group-[.bubble-out]/bubble:text-tg-bubble-meta'
 
 /** "Downloading… 42%" from the first file's reported progress. */
 const progressLabel = (model: Model, chatId: string, messageId: string) => {
@@ -53,7 +53,7 @@ const keptMedia = (
       ? null
       : h.div
           .class(
-            'tg-album flex w-[min(22.5rem,70vw)] flex-wrap gap-[2px] overflow-hidden rounded-[8px]',
+            'tg-album flex w-[min(22.5rem,70vw)] flex-wrap gap-[2px] overflow-hidden rounded-tg-thumb',
           )
           .attrs({
             role: 'group',

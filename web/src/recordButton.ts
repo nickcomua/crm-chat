@@ -29,7 +29,7 @@ export type RecordGesture =
   // Enter or Space: start a hands-free recording, or send one.
   | { readonly kind: 'key' }
 
-// A press longer than this records; a shorter one is a click.
+// A press longer than this records; one that ends before is a click.
 export const HOLD_MS = 250
 // A finger's click comes at most this long after it lifts.
 const TOUCH_CLICK_MS = 500
@@ -40,17 +40,19 @@ export const CANCEL_PX = 120
 
 /**
  * Turns the button's pointer events into gestures. Pure, so it can be
- * tested without a page: `down`, `move` and `up` take where and when, and
+ * tested without a page: `down`, `move` and `up` take where, and
  * return what to tell the page (if anything); `held` is what the timer
- * calls once `HOLD_MS` passed with the button still down.
+ * calls once `HOLD_MS` passed with the button still down. Only that says
+ * a press is a hold, not how long it was: a busy page runs the timer late,
+ * and a press that ended first would be neither a hold nor a click.
  */
 export const recordGestures = () => {
-  let press: { x: number; y: number; at: number } | undefined
+  let press: { x: number; y: number } | undefined
   let held = false
   let cancelling = false
   return {
-    down: (x: number, y: number, at: number): RecordGesture | undefined => {
-      press = { x, y, at }
+    down: (x: number, y: number): RecordGesture | undefined => {
+      press = { x, y }
       held = false
       cancelling = false
       return undefined
@@ -79,11 +81,7 @@ export const recordGestures = () => {
       }
       return undefined
     },
-    up: (
-      x: number,
-      at: number,
-      aborted: boolean,
-    ): RecordGesture | undefined => {
+    up: (x: number, aborted: boolean): RecordGesture | undefined => {
       const pressed = press
       const wasHeld = held
       press = undefined
@@ -98,7 +96,7 @@ export const recordGestures = () => {
           cancel: aborted || pressed.x - x >= CANCEL_PX,
         }
       }
-      return !aborted && at - pressed.at < HOLD_MS ? { kind: 'tap' } : undefined
+      return aborted ? undefined : { kind: 'tap' }
     },
   }
 }
@@ -149,7 +147,7 @@ export const RecordButton = Mount.makeStream(
           }
           // No text selection or focus change while held.
           event.preventDefault()
-          tell(gestures.down(event.clientX, event.clientY, event.timeStamp))
+          tell(gestures.down(event.clientX, event.clientY))
           stopTimer()
           timer = setTimeout(() => {
             timer = undefined
@@ -177,13 +175,7 @@ export const RecordButton = Mount.makeStream(
             },
             event.pointerType === 'touch' ? TOUCH_CLICK_MS : 0,
           )
-          tell(
-            gestures.up(
-              event.clientX,
-              event.timeStamp,
-              event.type !== 'pointerup',
-            ),
-          )
+          tell(gestures.up(event.clientX, event.type !== 'pointerup'))
         }
         // A click with no press before it, and no pointer behind it
         // (`detail` 0), is the keyboard's (Enter or Space). A pointer's click

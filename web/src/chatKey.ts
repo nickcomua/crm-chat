@@ -180,7 +180,9 @@ const SHADES = ['#ffffff', '#d5e6f3', '#2d5775', '#2f99c9'] as const
 const picture = (cells: ReadonlyArray<number>, h: H) => {
   const side = Math.round(Math.sqrt(cells.length))
   return h.div
-    .class('tg-key-picture mx-auto grid size-48 overflow-hidden rounded-lg')
+    .class(
+      'tg-key-picture mx-auto grid size-48 overflow-hidden rounded-tg-thumb',
+    )
     .attrs({
       role: 'img',
       'aria-label': t('The key as a picture'),
@@ -287,7 +289,7 @@ export const chatKeyDialog = (model: Model, h: H): View.Input<Message> => {
     .children(
       h.div
         .class(
-          'tg-chat-key animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col gap-3 overflow-y-auto rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
+          'tg-chat-key animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col gap-3 overflow-y-auto rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
         )
         .attrs({
           role: 'dialog',
@@ -301,7 +303,7 @@ export const chatKeyDialog = (model: Model, h: H): View.Input<Message> => {
               .children(t('Encryption')),
             h.button
               .class(
-                'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
               )
               .attrs({ type: 'button', 'aria-label': t('Close encryption') })
               .on('click', Message.ClosedChatKey())

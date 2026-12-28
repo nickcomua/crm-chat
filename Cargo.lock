@@ -1499,11 +1499,13 @@ name = "crm-chat-integration-networks"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "base64 0.23.1",
  "crm-chat-core",
  "crm-chat-discord",
  "crm-chat-instagram",
  "crm-chat-messenger",
+ "crm-chat-mock-network",
  "crm-chat-network",
  "crm-chat-share",
  "crm-chat-signal",

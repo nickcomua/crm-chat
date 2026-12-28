@@ -48,14 +48,14 @@ import { english, t, tCount } from './words'
 type H = Html.H<Message>
 
 const iconButton =
-  'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-tg-muted hover:bg-tg-hover disabled:cursor-default disabled:opacity-35'
+  'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent p-0 text-tg-muted hover:bg-tg-hover disabled:cursor-default disabled:opacity-35'
 const textButton =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold uppercase text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 const controlsClass = 'flex shrink-0 flex-wrap items-center gap-0.5 px-3 pb-1'
 const chip =
-  'flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border-0 px-3 text-[13.5px] font-medium hover:bg-tg-hover'
+  'flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-tg-pill border-0 px-3 text-[13.5px] font-medium hover:bg-tg-hover'
 const field =
-  'w-full rounded-lg border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary'
+  'w-full rounded-tg-field border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary'
 
 const show = (panel: LibraryPanel) => Message.OpenedLibraryPanel({ panel })
 
@@ -63,11 +63,11 @@ const cover = (song: Song, h: H) =>
   song.cover === ''
     ? h.span
         .class(
-          'flex size-11 shrink-0 items-center justify-center rounded-lg bg-tg-primary text-white',
+          'flex size-11 shrink-0 items-center justify-center rounded-tg-thumb bg-tg-primary text-tg-primary-text',
         )
         .children(song.kind === 'link' ? linkIcon(h) : musicIcon(h))
     : h.img
-        .class('size-11 shrink-0 rounded-lg object-cover')
+        .class('size-11 shrink-0 rounded-tg-thumb object-cover')
         .attrs({ src: song.cover, alt: '', draggable: 'false' })
 
 const songDetail = (song: Song): string =>
@@ -94,7 +94,7 @@ const songRow = (model: Model, song: Song, h: H) => {
         : t('Open')
   return h.li
     .key(song.id)
-    .class('tg-song flex items-center rounded-xl hover:bg-tg-hover')
+    .class('tg-song flex items-center rounded-tg-row hover:bg-tg-hover')
     .children(
       h.button
         .class(
@@ -114,7 +114,7 @@ const songRow = (model: Model, song: Song, h: H) => {
               current
                 ? h.span
                     .class(
-                      'absolute inset-0 flex items-center justify-center rounded-lg bg-black/50 text-white',
+                      'absolute inset-0 flex items-center justify-center rounded-tg-thumb bg-black/50 text-white',
                     )
                     .children(playing ? pauseIcon(h) : playIcon(h))
                 : null,
@@ -314,7 +314,7 @@ const playControls = (
           h.button
             .key(sort)
             .class(
-              `cursor-pointer rounded-lg border-0 bg-transparent px-2 py-1.5 text-[13px] hover:bg-tg-hover ${library.sort === sort ? 'font-semibold text-tg-primary' : 'text-tg-muted'}`,
+              `cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1.5 text-[13px] hover:bg-tg-hover ${library.sort === sort ? 'font-semibold text-tg-primary' : 'text-tg-muted'}`,
             )
             .attrs({
               type: 'button',
@@ -353,7 +353,7 @@ export const libraryDialog = (model: Model, h: H) => {
     .children(
       h.div
         .class(
-          'tg-library animate-menu-in flex h-full w-full flex-col overflow-hidden bg-tg-panel text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)] sm:h-[min(44rem,90dvh)] sm:max-w-[34rem] sm:rounded-2xl',
+          'tg-library animate-menu-in flex h-full w-full flex-col overflow-hidden bg-tg-panel text-tg-text shadow-tg-panel sm:h-[min(44rem,90dvh)] sm:max-w-[34rem] sm:rounded-tg-panel',
         )
         .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': title })
         .children(
@@ -381,7 +381,7 @@ export const libraryDialog = (model: Model, h: H) => {
               .children(searchIcon(h)),
             h.input
               .class(
-                'w-full rounded-full border-2 border-transparent bg-tg-hover py-[0.4rem] pr-4 pl-10 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary',
+                'w-full rounded-tg-search border-2 border-transparent bg-tg-hover py-[0.4rem] pr-4 pl-10 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary',
               )
               .attrs({
                 type: 'search',
@@ -460,7 +460,7 @@ const sheet = (
         .on('click', Message.ClosedLibraryPanel()),
       h.div
         .class(
-          'tg-library-panel animate-menu-in relative flex max-h-[85dvh] w-full max-w-[22rem] flex-col rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
+          'tg-library-panel animate-menu-in relative flex max-h-[85dvh] w-full max-w-[22rem] flex-col rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
         )
         .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': label })
         .children(...body),
@@ -482,7 +482,7 @@ const buttons = (
       .on('click', Message.ClosedLibraryPanel())
       .children(t('Cancel')),
     h.button
-      .class(`${textButton} ${look === 'danger' ? 'text-tg-danger' : ''}`)
+      .class(`${textButton} ${look === 'danger' ? 'text-tg-danger!' : ''}`)
       .attrs({ type: 'button' })
       .on('click', message)
       .children(done),
@@ -515,7 +515,7 @@ const row = (
 ) =>
   h.button
     .class(
-      `flex w-full cursor-pointer items-center gap-4 rounded-lg border-0 bg-transparent px-3 py-2.5 text-left text-[15px] hover:bg-tg-hover ${danger ? 'text-tg-danger' : 'text-tg-text'}`,
+      `flex w-full cursor-pointer items-center gap-4 rounded-tg-item border-0 bg-transparent px-3 py-2.5 text-left text-[15px] hover:bg-tg-hover ${danger ? 'text-tg-danger' : 'text-tg-text'}`,
     )
     .attrs({ type: 'button', role: 'menuitem' })
     .on('click', message)
@@ -592,7 +592,7 @@ const playlistsOf = (library: LibraryState, song: Song, h: H) =>
         return h.button
           .key(playlist.id)
           .class(
-            'flex w-full cursor-pointer items-center gap-4 rounded-lg border-0 bg-transparent px-3 py-2.5 text-left text-[15px] text-tg-text hover:bg-tg-hover',
+            'flex w-full cursor-pointer items-center gap-4 rounded-tg-item border-0 bg-transparent px-3 py-2.5 text-left text-[15px] text-tg-text hover:bg-tg-hover',
           )
           .attrs({
             type: 'button',
@@ -662,7 +662,7 @@ const chatPicker = (model: Model, song: Song, query: string, h: H) => {
             h.button
               .key(chat.id)
               .class(
-                'flex w-full cursor-pointer items-center gap-3 rounded-xl border-0 bg-transparent px-2.5 py-2 text-left text-tg-text hover:bg-tg-hover',
+                'flex w-full cursor-pointer items-center gap-3 rounded-tg-row border-0 bg-transparent px-2.5 py-2 text-left text-tg-text hover:bg-tg-hover',
               )
               .attrs({
                 type: 'button',

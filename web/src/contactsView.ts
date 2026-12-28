@@ -43,6 +43,7 @@ import {
 } from './placesCalls'
 import { emojiText } from './richText'
 import { desktopFailure, lineFrom } from './telegram'
+import { whoButton } from './whoButton'
 import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
@@ -300,7 +301,7 @@ const phoneIcon = (h: Html.H<Message>) =>
 const face = (contact: Contact, h: Html.H<Message>) =>
   h.span
     .class(
-      `flex size-10 shrink-0 items-center justify-center rounded-full text-[17px] font-semibold text-white ${tintFor('Dialog')}`,
+      `flex size-10 shrink-0 items-center justify-center rounded-tg-avatar text-[17px] font-semibold text-white ${tintFor('Dialog')}`,
     )
     .attr('aria-hidden', 'true')
     .children(...emojiText(markFor(contactName(contact)), h))
@@ -332,7 +333,7 @@ const cardAction = (
   h.button
     .key(label)
     .class(
-      'min-w-0 flex-1 cursor-pointer rounded-lg border-0 bg-transparent px-1 py-1.5 text-[14px] font-semibold text-tg-primary group-[.bubble-out]/bubble:text-tg-bubble-meta hover:bg-tg-hover',
+      'min-w-0 flex-1 cursor-pointer rounded-tg-button border-0 bg-transparent px-1 py-1.5 text-[14px] font-semibold text-tg-primary group-[.bubble-out]/bubble:text-tg-bubble-meta hover:bg-tg-hover',
     )
     .attrs({ type: 'button', 'aria-label': `${label} ${name}` })
     .on('click', message)
@@ -360,16 +361,19 @@ export const contactsView = (
             'aria-label': t('Contact: {name}', { name }),
           })
           .children(
-            h.div
-              .class('flex items-center gap-2.5')
-              .children(
-                face(contact, h),
-                nameAndNumbers(
-                  contact,
-                  'text-tg-muted group-[.bubble-out]/bubble:text-tg-bubble-meta',
-                  h,
-                ),
+            whoButton(
+              { id: contact.user ?? '', name },
+              'flex w-full items-center gap-2.5 border-0 bg-transparent p-0 text-left text-inherit',
+              h,
+              true,
+            ).children(
+              face(contact, h),
+              nameAndNumbers(
+                contact,
+                'text-tg-muted group-[.bubble-out]/bubble:text-tg-bubble-meta',
+                h,
               ),
+            ),
             h.div
               .class('mt-1 flex gap-1')
               .children(
@@ -409,11 +413,11 @@ const canInChatHere = (model: Model): boolean =>
 const dialogBackdrop =
   'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
 const dialogClass =
-  'animate-menu-in flex max-h-[min(38rem,calc(100dvh-2rem))] w-full max-w-[24rem] flex-col overflow-hidden rounded-2xl bg-tg-panel text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]'
+  'animate-menu-in flex max-h-[min(38rem,calc(100dvh-2rem))] w-full max-w-[24rem] flex-col overflow-hidden rounded-tg-panel bg-tg-panel text-tg-text shadow-tg-panel'
 const textButton =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold uppercase text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 const rowClass =
-  'flex w-full cursor-pointer items-center gap-3 rounded-lg border-0 bg-transparent px-2 py-1.5 text-left text-tg-text hover:bg-tg-hover'
+  'flex w-full cursor-pointer items-center gap-3 rounded-tg-item border-0 bg-transparent px-2 py-1.5 text-left text-tg-text hover:bg-tg-hover'
 
 // More rows than this only slow the list down: a search finds the rest.
 const ROWS_MAX = 200
@@ -469,7 +473,7 @@ export const contactPicker = (model: Model, h: Html.H<Message>) => {
                           .children(
                             h.span
                               .class(
-                                'flex size-10 shrink-0 items-center justify-center rounded-full bg-tg-hover text-tg-primary',
+                                'flex size-10 shrink-0 items-center justify-center rounded-tg-round bg-tg-hover text-tg-primary',
                               )
                               .children(phoneIcon(h)),
                             h.span
@@ -482,7 +486,7 @@ export const contactPicker = (model: Model, h: Html.H<Message>) => {
                   ? h.input
                       .key('search')
                       .class(
-                        'mx-4 mb-2 min-w-0 rounded-lg border-2 border-tg-border bg-transparent px-3 py-1.5 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary',
+                        'mx-4 mb-2 min-w-0 rounded-tg-field border-2 border-tg-border bg-transparent px-3 py-1.5 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary',
                       )
                       .attrs({
                         type: 'search',

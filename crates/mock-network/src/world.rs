@@ -1565,6 +1565,7 @@ impl State {
             message_id: shown(original.id),
             chat_id: elsewhere.map_or_else(String::new, |key| Self::chat_id(who, key, None)),
             sender: name_of(&original.from).into(),
+            sender_id: format!("user:{}", original.from),
             text: match &m.extra.quote {
                 Some(quote) => quote.text.clone(),
                 None if original.deleted => String::new(),
@@ -2586,7 +2587,7 @@ impl State {
     pub fn pin_message(&mut self, who: Who, key: &str, id: u64, pinned: bool) -> Result<()> {
         self.chat_mut(key)?.msg_mut(id)?.pinned = pinned;
         if pinned {
-            let message_id = id.to_string();
+            let message_id = manners::shown_id(self.pose, id);
             self.tell_line(who, key, crm_chat_core::ServiceEvent::Pinned { message_id })?;
         }
         let from_device = who.account.map(str::to_owned);

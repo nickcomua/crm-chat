@@ -181,6 +181,33 @@ test('newest messages that are not shown are not read', () => {
   expect(shown(after(away, back).model)).toBe(0)
 })
 
+test('at the first message a chat is as read as it was at its newest', () => {
+  const start = Message.LoadedAround({
+    id: CHAT,
+    messageId: '0',
+    lines: [line('0')],
+    oldestId: '0',
+    newest: false,
+    start: true,
+  })
+  const newest = Message.LoadedHistory({
+    id: CHAT,
+    lines: [line('1'), line('2'), line('3')],
+    oldestId: '1',
+  })
+  const closed = ghostOn(
+    list('telegram', 'Ready', face(2, { history: undefined, lines: [] })),
+  )
+  // Its newest messages were shown first: read, here only.
+  const seen = after(closed, open, newest, start, back)
+  expect(seen.commands).not.toContain('MarkRead')
+  expect(seen.model.faces[0]?.unread).toBe(2)
+  expect(shown(seen.model)).toBe(0)
+  expect(shown(after(seen.model, live(counts(3))).model)).toBe(1)
+  // They never were: nothing was read.
+  expect(shown(after(closed, open, start, back).model)).toBe(2)
+})
+
 test('marked unread after it was read, it stays so once the read mark went', () => {
   const unread = Message.ClickedMarkRead({ chatId: CHAT, read: false })
   const marked = after(readOffline(), unread)

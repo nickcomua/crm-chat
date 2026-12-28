@@ -637,7 +637,15 @@ impl MockNetwork {
             .chats
             .values()
             .find(|c| !c.username.is_empty() && c.username == name)
-            .map(|c| (c.key.clone(), post, false))
+            .map(|c| c.key.clone())
+            // Somebody's own name: their private chat, one's own the notes.
+            .or_else(|| {
+                if name == A {
+                    return Some(crate::world::notes_key(A));
+                }
+                crate::people::dialog_key(state, A, name)
+            })
+            .map(|key| (key, post, false))
     }
 
     fn membership(chat: &ChatData) -> Membership {
@@ -2257,7 +2265,10 @@ impl PinChats for MockNetwork {
 impl Archive for MockNetwork {
     async fn set_archived(&self, id: &str, chat_id: &str, archived: bool) -> Result<()> {
         let (key, _) = self.chat(id, chat_id)?;
-        self.write(|state| state.set_member(A, &key, |m, _| m.archived = archived))
+        self.write(|state| {
+            state.refuse("archive")?;
+            state.set_member(A, &key, |m, _| m.archived = archived)
+        })
     }
 }
 
@@ -3671,12 +3682,26 @@ struct MockSlot {
 #[async_trait]
 impl LinkSlot for MockSlot {
     fn file(&self, index: usize) -> Result<(i32, PathBuf)> {
-        let mut state = self.network.lock();
-        let id = state.world.next_file.max(1);
-        state.world.next_file = id + 1;
-        let path = self.staging.join(format!("{}-{index}", self.message));
-        drop(state);
-        Ok((id, path))
+        // Negative, as the networks' own: apart from their files.
+        self.network.write(|state| {
+            let id = state.world.next_file.max(1);
+            state.world.next_file = id + 1;
+            let path = format!("link-{}-{index}-{id}", self.message);
+            let dir = state.root.join("files");
+            std::fs::create_dir_all(&dir).map_err(|e| bad(e.to_string()))?;
+            let place = dir.join(&path);
+            state.world.files.insert(
+                -id,
+                crate::world::FileData {
+                    name: path.clone(),
+                    mime: String::new(),
+                    size: 0,
+                    path,
+                    sha256: String::new(),
+                },
+            );
+            Ok((-id, place))
+        })
     }
 
     fn staging(&self) -> PathBuf {

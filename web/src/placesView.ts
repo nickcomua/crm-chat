@@ -61,6 +61,7 @@ import {
 } from './placesCalls'
 import { emojiText } from './richText'
 import { desktopFailure, lineFrom } from './telegram'
+import { whoIn } from './whoButton'
 import { english, t } from './words'
 
 type Step = Component.Step<Model, Message, never>
@@ -666,7 +667,7 @@ const liveIcon = (h: Html.H<Message>, className = 'size-5') =>
 const drawnMap = (live: boolean, h: Html.H<Message>) =>
   h.span
     .class(
-      'relative flex h-[7rem] w-full items-center justify-center overflow-hidden rounded-lg bg-[#dfe9dc]',
+      'relative flex h-[7rem] w-full items-center justify-center overflow-hidden rounded-tg-thumb bg-[#dfe9dc]',
     )
     .attr('aria-hidden', 'true')
     .children(
@@ -692,7 +693,7 @@ const drawnMap = (live: boolean, h: Html.H<Message>) =>
         ),
       h.span
         .class(
-          `relative mb-5 flex size-10 items-center justify-center rounded-full text-white shadow-[0_2px_6px_rgba(0,0,0,0.35)] ${live ? 'bg-[#31b545]' : 'bg-[#3390ec]'}`,
+          `relative mb-5 flex size-10 items-center justify-center rounded-tg-round text-white shadow-[0_2px_6px_rgba(0,0,0,0.35)] ${live ? 'bg-[#31b545]' : 'bg-[#3390ec]'}`,
         )
         .children(live ? liveIcon(h) : locationIcon(h)),
     )
@@ -759,7 +760,7 @@ const stopButton = (chatId: string, messageId: string, h: Html.H<Message>) =>
   h.button
     .key('stop')
     .class(
-      'cursor-pointer rounded-lg border-0 bg-transparent py-1.5 text-[14px] font-semibold text-tg-danger hover:bg-tg-hover',
+      'cursor-pointer rounded-tg-button border-0 bg-transparent py-1.5 text-[14px] font-semibold text-tg-danger hover:bg-tg-hover',
     )
     .attrs({ type: 'button' })
     .on('click', Message.ClickedStopLive({ chatId, messageId }))
@@ -777,7 +778,7 @@ export const sharingBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
     ? null
     : h.div
         .class(
-          'tg-sharing relative z-20 mx-auto mt-1 flex w-[calc(100%-1rem)] max-w-(--tg-column) flex-col rounded-xl bg-tg-panel text-tg-text shadow-tg-edge md:w-[calc(100%-2rem)]',
+          'tg-sharing relative z-20 mx-auto mt-1 flex w-[calc(100%-1rem)] max-w-(--tg-column) flex-col rounded-tg-bar bg-tg-panel text-tg-text shadow-tg-edge md:w-[calc(100%-2rem)]',
         )
         .attrs({
           role: 'status',
@@ -814,7 +815,13 @@ const sharingRow = (
           h.span
             .class('block truncate text-[14px] font-semibold')
             .children(
-              ...emojiText(t('Live location in {chat}', { chat: title }), h),
+              ...whoIn(
+                t('Live location in {chat}', { chat: title }),
+                chatId === chat?.id
+                  ? []
+                  : [{ id: `chat:${chatId}`, name: title }],
+                h,
+              ),
             ),
           h.span
             .class('block text-[13px] text-tg-muted')
@@ -822,7 +829,7 @@ const sharingRow = (
         ),
       h.button
         .class(
-          'shrink-0 cursor-pointer rounded-lg border-0 bg-transparent px-2.5 py-1.5 text-[14px] font-semibold text-tg-danger hover:bg-tg-hover',
+          'shrink-0 cursor-pointer rounded-tg-button border-0 bg-transparent px-2.5 py-1.5 text-[14px] font-semibold text-tg-danger hover:bg-tg-hover',
         )
         .attrs({
           type: 'button',
@@ -852,10 +859,10 @@ export const sharingList = (model: Model, h: Html.H<Message>) => {
 const dialogBackdrop =
   'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-3'
 const dialogClass =
-  'animate-menu-in flex max-h-[calc(100dvh-1.5rem)] w-full max-w-[30rem] flex-col overflow-hidden rounded-2xl bg-tg-panel text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]'
+  'animate-menu-in flex max-h-[calc(100dvh-1.5rem)] w-full max-w-[30rem] flex-col overflow-hidden rounded-tg-panel bg-tg-panel text-tg-text shadow-tg-panel'
 const mapClass = 'tg-map relative h-[min(24rem,50dvh)] w-full bg-[#e8e6e0]'
 const rowButton =
-  'flex w-full cursor-pointer items-center gap-3 rounded-lg border-0 bg-transparent px-2 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
+  'flex w-full cursor-pointer items-center gap-3 rounded-tg-item border-0 bg-transparent px-2 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
 
 const dialogHead = (title: string, close: Message, h: Html.H<Message>) =>
   h.div.class('flex items-center gap-2 px-4 py-2.5').children(
@@ -864,7 +871,7 @@ const dialogHead = (title: string, close: Message, h: Html.H<Message>) =>
       .children(...emojiText(title, h)),
     h.button
       .class(
-        'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-tg-muted hover:bg-tg-hover',
+        'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent p-0 text-tg-muted hover:bg-tg-hover',
       )
       .attrs({ type: 'button', 'aria-label': t('Close') })
       .on('click', close)
@@ -881,7 +888,7 @@ const rowLabel = (
 ) => [
   h.span
     .class(
-      `flex size-9 shrink-0 items-center justify-center rounded-full text-white ${tone}`,
+      `flex size-9 shrink-0 items-center justify-center rounded-tg-round text-white ${tone}`,
     )
     .children(mark),
   h.span
@@ -951,7 +958,7 @@ export const locationPicker = (model: Model, h: Html.H<Message>) => {
           h.button
             .key('here')
             .class(
-              'absolute right-3 bottom-9 flex size-10 cursor-pointer items-center justify-center rounded-full border-0 bg-tg-panel p-0 text-tg-primary shadow-[0_1px_4px_rgba(0,0,0,0.35)] disabled:opacity-60',
+              'absolute right-3 bottom-9 flex size-10 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-tg-panel p-0 text-tg-primary shadow-[0_1px_4px_rgba(0,0,0,0.35)] disabled:opacity-60',
             )
             .attrs({ type: 'button', 'aria-label': t('My location') })
             .disabled(picker.locating)
@@ -976,7 +983,7 @@ export const locationPicker = (model: Model, h: Html.H<Message>) => {
           h.input
             .key('title')
             .class(
-              'mx-1 mb-1 min-w-0 rounded-lg border-2 border-tg-border bg-transparent px-3 py-1.5 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary',
+              'mx-1 mb-1 min-w-0 rounded-tg-field border-2 border-tg-border bg-transparent px-3 py-1.5 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary',
             )
             .attrs({
               type: 'text',
@@ -1034,7 +1041,7 @@ export const locationPicker = (model: Model, h: Html.H<Message>) => {
                     h.button
                       .key(label)
                       .class(
-                        'min-w-0 flex-1 cursor-pointer rounded-lg border-0 bg-tg-hover px-2 py-2 text-[14px] font-semibold text-tg-primary',
+                        'min-w-0 flex-1 cursor-pointer rounded-tg-button border-0 bg-tg-hover px-2 py-2 text-[14px] font-semibold text-tg-primary',
                       )
                       .attrs({
                         type: 'button',

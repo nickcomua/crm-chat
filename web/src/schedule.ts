@@ -583,15 +583,15 @@ const onlineIcon = (h: Html.H<Message>) =>
 const closeIcon = (h: Html.H<Message>) => icon(h, 'M6 6l12 12M18 6 6 18')
 
 const menuClass =
-  'animate-menu-in rounded-xl bg-tg-menu py-1.5 text-tg-text shadow-[0_0.25rem_1rem_rgba(0,0,0,0.35)] backdrop-blur-[12px]'
+  'animate-menu-in rounded-tg-menu bg-tg-menu py-1.5 text-tg-text shadow-tg-menu backdrop-blur-[12px]'
 const menuItemClass =
-  'mx-[0.3rem] flex w-[calc(100%-0.6rem)] cursor-pointer items-center gap-[1.1rem] rounded-lg border-0 bg-transparent px-3 py-[0.45rem] text-left text-[14px] font-medium text-tg-text hover:bg-tg-hover'
+  'mx-[0.3rem] flex w-[calc(100%-0.6rem)] cursor-pointer items-center gap-[1.1rem] rounded-tg-item border-0 bg-transparent px-3 py-[0.45rem] text-left text-[14px] font-medium text-tg-text hover:bg-tg-hover'
 const dialogBackdrop =
   'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
 const dialogClass =
-  'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]'
+  'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel'
 const textButton =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold uppercase text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 
 const menuItem = (
   label: string,
@@ -656,7 +656,7 @@ export const sendMenu = (model: Model, h: Html.H<Message>) => {
                   h.button
                     .key(id)
                     .class(
-                      'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent text-[20px] hover:bg-tg-hover',
+                      'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-button border-0 bg-transparent text-[20px] hover:bg-tg-hover',
                     )
                     .attrs({
                       type: 'button',
@@ -778,7 +778,7 @@ export const schedulePicker = (model: Model, h: Html.H<Message>) => {
 }
 
 const rowButton =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-2 py-1 text-[13px] font-semibold text-tg-primary hover:bg-tg-hover'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1 text-[13px] font-semibold text-tg-primary hover:bg-tg-hover'
 
 /** The open chat's scheduled messages, each with what can be done to it. */
 export const scheduledList = (model: Model, h: Html.H<Message>) => {
@@ -806,7 +806,7 @@ export const scheduledList = (model: Model, h: Html.H<Message>) => {
             .children(t('Scheduled messages')),
           h.button
             .class(
-              'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+              'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
             )
             .attrs({ type: 'button', 'aria-label': t('Close') })
             .on('click', Message.ClosedScheduledMessages())
@@ -842,7 +842,7 @@ export const scheduledList = (model: Model, h: Html.H<Message>) => {
                       return h.li
                         .key(messageId)
                         .class(
-                          'tg-scheduled flex flex-col gap-1 rounded-xl bg-tg-hover px-3 py-2',
+                          'tg-scheduled flex flex-col gap-1 rounded-tg-card bg-tg-hover px-3 py-2',
                         )
                         .attrs({
                           'aria-label': t('Scheduled message: {text}', {
@@ -906,7 +906,7 @@ export const scheduledList = (model: Model, h: Html.H<Message>) => {
                                 )
                                 .children(t('Reschedule')),
                               h.button
-                                .class(`${rowButton} text-tg-danger`)
+                                .class(`${rowButton} text-tg-danger!`)
                                 .attrs({ type: 'button' })
                                 .on(
                                   'click',

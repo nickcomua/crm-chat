@@ -846,6 +846,26 @@ impl Accounts {
         Ok(())
     }
 
+    /// The emoji `id` was told others gave its status.
+    pub async fn test_status_reactions(
+        &self,
+        id: &str,
+        status: &str,
+    ) -> Result<Vec<String>, String> {
+        let live = self.live(id).await?;
+        let given = live
+            .whatsapp
+            .inner
+            .store
+            .read(|db| db.reactions(STATUS_CHAT, status))
+            .map_err(|error| error.to_string())?;
+        Ok(given
+            .into_iter()
+            .filter(|(who, _)| who != view::ME)
+            .map(|(_, emoji)| emoji)
+            .collect())
+    }
+
     /// The status messages someone in this process was told were read
     /// (or played).
     pub fn test_status_reads(&self) -> Vec<String> {

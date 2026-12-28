@@ -347,6 +347,7 @@ impl Client {
         for voter in &found.voters {
             let who = crate::sender_ref(&voter.voter_id);
             people.push(PersonAt {
+                reaction: String::new(),
                 who: Sender {
                     name: names.of(&who, client_id).await,
                     id: who,

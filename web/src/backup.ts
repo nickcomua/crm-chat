@@ -263,7 +263,7 @@ const canSubmit = (dialog: BackupDialog): boolean =>
   (dialog.method === 'code' || pinReady(dialog))
 
 const offerClass =
-  'cursor-pointer rounded-full border-0 bg-tg-primary px-4 py-2 text-[14px] font-semibold text-tg-primary-text'
+  'cursor-pointer rounded-tg-pill border-0 bg-tg-primary px-4 py-2 text-[14px] font-semibold text-tg-primary-text'
 
 /**
  * The control, where an encrypted chat's messages on this device begin.
@@ -302,10 +302,10 @@ export const restoreOffer = (
 }
 
 const textButton =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold uppercase text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 
 const fieldClass =
-  'w-full min-w-0 rounded-lg border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary disabled:opacity-50'
+  'w-full min-w-0 rounded-tg-field border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary disabled:opacity-50'
 
 const attemptsText = (check: BackupCheck): string =>
   (check.refusal === null ? undefined : told(check.refusal)) ??
@@ -319,14 +319,14 @@ const attemptsText = (check: BackupCheck): string =>
 
 const methodChoice = (dialog: BackupDialog, h: Html.H<Message>) =>
   h.div
-    .class('mb-3 flex gap-1 rounded-lg bg-tg-hover p-1')
+    .class('mb-3 flex gap-1 rounded-tg-well bg-tg-hover p-1')
     .attrs({ role: 'radiogroup', 'aria-label': t('Open the backup with') })
     .children(
       ...(['code', 'pin'] as const).map(method =>
         h.button
           .key(method)
           .class(
-            `flex-1 cursor-pointer rounded-md border-0 px-2 py-1.5 text-[14px] font-medium disabled:opacity-50 ${dialog.method === method ? 'bg-tg-panel text-tg-primary' : 'bg-transparent text-tg-muted'}`,
+            `flex-1 cursor-pointer rounded-tg-inset border-0 px-2 py-1.5 text-[14px] font-medium disabled:opacity-50 ${dialog.method === method ? 'bg-tg-panel text-tg-primary' : 'bg-transparent text-tg-muted'}`,
           )
           .attrs({
             type: 'button',
@@ -417,7 +417,7 @@ export const backupDialog = (model: Model, h: Html.H<Message>) => {
     .children(
       h.form
         .class(
-          'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col overflow-y-auto rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
+          'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col overflow-y-auto rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
         )
         .attrs({
           role: 'dialog',

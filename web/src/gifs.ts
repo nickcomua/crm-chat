@@ -412,7 +412,7 @@ const tile = (
   h.li
     .key(gif.id)
     .class(
-      'relative h-24 min-w-16 flex-auto overflow-hidden rounded-md bg-tg-hover',
+      'relative h-24 min-w-16 flex-auto overflow-hidden rounded-tg-inset bg-tg-hover',
     )
     .style({
       width: `${(6 * Math.max(gif.width, 1)) / Math.max(gif.height, 1)}rem`,
@@ -437,7 +437,7 @@ const tile = (
       saved
         ? h.button
             .class(
-              'absolute top-1 right-1 flex size-6 cursor-pointer items-center justify-center rounded-full border-0 bg-black/50 p-0 text-white [&_svg]:size-3.5',
+              'absolute top-1 right-1 flex size-6 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-black/50 p-0 text-white [&_svg]:size-3.5',
             )
             .attrs({
               type: 'button',
@@ -477,7 +477,7 @@ const body = (model: Model, h: Html.H<Message>) => {
       found.length > 0 && next !== undefined
         ? h.button
             .class(
-              'mx-auto mb-2 block cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover disabled:opacity-50',
+              'mx-auto mb-2 block cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover disabled:opacity-50',
             )
             .attrs({
               type: 'button',
@@ -510,7 +510,7 @@ export const gifPanel = (model: Model, h: Html.H<Message>) =>
   h.div.class('flex min-h-0 flex-1 flex-col').children(
     h.input
       .class(
-        'mx-2 mt-1.5 shrink-0 rounded-full border-2 border-transparent bg-tg-hover px-3 py-[0.25rem] text-[14px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary pointer-coarse:text-[16px]',
+        'mx-2 mt-1.5 shrink-0 rounded-tg-search border-2 border-transparent bg-tg-hover px-3 py-[0.25rem] text-[14px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary pointer-coarse:text-[16px]',
       )
       .attrs({
         type: 'search',

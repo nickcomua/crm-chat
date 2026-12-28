@@ -78,6 +78,7 @@ pub mod inbox;
 pub mod kept_texts;
 pub mod login;
 pub mod markup;
+pub mod news;
 pub mod notices;
 pub mod outbox;
 pub mod pace;
@@ -451,6 +452,13 @@ pub trait Network: MaybeSendSync {
     /// caller's ([`notices::after_catching_up`]).
     async fn notices(&self, id: &str) -> Result<Vec<NoticeGroup>> {
         notices::from_chats(self, id).await
+    }
+
+    /// Whether an unread, unmuted chat makes notifications: a network has
+    /// finer settings of its own (Discord: mentions only, nothing).
+    async fn notifies_of(&self, id: &str, chat_id: &str) -> bool {
+        let _ = (id, chat_id);
+        true
     }
 
     /// Reply from a chat's notification: sends `text`, then marks the chat

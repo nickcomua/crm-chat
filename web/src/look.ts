@@ -21,10 +21,12 @@ import {
   NightWhen,
   type ThemeColours,
 } from './lookSchema'
+import { USUAL_STYLE, accentIn, contrast, knownStyle } from './looks'
 import type { Model, Settings } from './main'
 import { Message } from './message'
 import { accountOfChat, can, canInChat } from './networks'
 import { panelHeading, panelHint, panelSelect } from './panelParts'
+import { stylePicker } from './stylePicker'
 import { accountCall, desktopFailure } from './telegram'
 import { english, t } from './words'
 
@@ -377,25 +379,50 @@ const accentStyle = (accent: string, mine: string): ReadonlyArray<string> => [
   `--tg-bubble-meta: color-mix(in srgb, ${accent} 60%, var(--tg-muted))`,
 ]
 
+/** The chosen colours, as a style takes them; nothing for the usual ones. */
+const colourStyle = (
+  look: Look,
+  style: string,
+  at: 'day' | 'night',
+): ReadonlyArray<string> => {
+  const [accent, mine] = COLOURS[look.colour]?.[at].split(' ') ?? []
+  return accent === undefined || mine === undefined
+    ? []
+    : style === USUAL_STYLE
+      ? accentStyle(accent, mine)
+      : accentIn(style, at, accent)
+}
+
 const css = (parts: ReadonlyArray<string>): string => parts.join('; ')
 
 /** The root's style: what the person chose over the usual colours. */
 export const lookStyle = (model: Model): string => {
   const look = lookOf(model.settings)
   const at = model.theme === 'Night' ? 'night' : 'day'
-  const [accent, mine] = COLOURS[look.colour]?.[at].split(' ') ?? []
   const behind =
     look.wallpaper === 'picture' && model.wallpaper !== ''
       ? `url("${model.wallpaper}") center / cover fixed`
       : WALLPAPERS[look.wallpaper]?.[at]
   return css([
     ...(look.text === usualLook.text ? [] : [`--tg-text-size: ${look.text}px`]),
-    ...(accent === undefined || mine === undefined
-      ? []
-      : accentStyle(accent, mine)),
+    ...colourStyle(look, knownStyle(look.style), at),
     ...(behind === undefined ? [] : [`background: ${behind}`]),
   ])
 }
+
+/** The style in use, as the page's `data-style` says it. */
+export const styleNow = (model: Model): string =>
+  knownStyle(lookOf(model.settings).style)
+
+/** The style of the picker's sample: the chosen colours, in that style. */
+export const sampleStyle = (model: Model, style: string): string =>
+  css(
+    colourStyle(
+      lookOf(model.settings),
+      style,
+      model.theme === 'Night' ? 'night' : 'day',
+    ),
+  )
 
 const isColour = (colour: string): boolean => /^#[0-9a-f]{6}$/iu.test(colour)
 
@@ -407,19 +434,6 @@ const blend = (colours: ReadonlyArray<string>): string | undefined => {
     : known.length === 1
       ? first
       : `linear-gradient(160deg, ${known.join(', ')})`
-}
-
-/** How far two colours are apart, from 1 to 21, as WCAG counts it. */
-const contrast = (one: string, other: string): number => {
-  const light = (colour: string): number => {
-    const [red = 0, green = 0, blue = 0] = [1, 3, 5].map(at => {
-      const part = Number.parseInt(colour.slice(at, at + 2), 16) / 255
-      return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4
-    })
-    return red * 0.2126 + green * 0.7152 + blue * 0.0722
-  }
-  const [a, b] = [light(one), light(other)]
-  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
 }
 
 /** White or black, whichever is read better on a colour. */
@@ -447,6 +461,20 @@ export const chatStyle = (model: Model, chatId: string): string => {
     model.theme === 'Night' ? theme.night : theme.day
   const mine = colours.mine.find(isColour)
   const behind = blend(colours.background)
+  const style = styleNow(model)
+  if (style !== USUAL_STYLE) {
+    return css([
+      ...(isColour(colours.accent) && mine !== undefined
+        ? accentIn(
+            style,
+            model.theme === 'Night' ? 'night' : 'day',
+            colours.accent,
+            mine,
+          )
+        : []),
+      ...(behind === undefined ? [] : [`background: ${behind}`]),
+    ])
+  }
   return css([
     ...(isColour(colours.accent) && mine !== undefined
       ? [
@@ -478,7 +506,7 @@ const hourField = (what: 'from' | 'until', label: string, look: Look, h: H) =>
     label,
     h.input
       .class(
-        'rounded-lg border-2 border-tg-border bg-tg-panel px-2 py-1.5 text-[15px] text-tg-text outline-none focus:border-tg-primary',
+        'rounded-tg-field border-2 border-tg-border bg-tg-panel px-2 py-1.5 text-[15px] text-tg-text outline-none focus:border-tg-primary',
       )
       .attrs({ type: 'time' })
       .value(look[what])
@@ -496,6 +524,7 @@ export const lookSettings = (model: Model, h: H) => {
     .attrs({ 'aria-label': t('Look') })
     .children(
       panelHeading(t('Look'), h),
+      stylePicker(model, h),
       panelSelect(
         {
           label: t('Night mode'),
@@ -546,7 +575,7 @@ export const lookSettings = (model: Model, h: H) => {
       ),
       h.label
         .class(
-          'flex cursor-pointer items-center self-start rounded-lg px-3 py-2 text-[15px] font-semibold text-tg-primary focus-within:bg-tg-hover hover:bg-tg-hover',
+          'flex cursor-pointer items-center self-start rounded-tg-button px-3 py-2 text-[15px] font-semibold text-tg-primary focus-within:bg-tg-hover hover:bg-tg-hover',
         )
         .children(
           t('Choose a picture'),

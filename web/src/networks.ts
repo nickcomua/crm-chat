@@ -26,6 +26,9 @@ export const NETWORKS = [
   'tiktok',
 ] as const satisfies ReadonlyArray<CoreNetwork>
 
+/** The networks the Android app can stay connected to (StayConnected.kt). */
+export const StaysConnected = Schema.Literals(['whatsapp', 'messenger'])
+
 export const Network = Schema.Literals(NETWORKS)
 export type Network = typeof Network.Type
 
@@ -216,6 +219,8 @@ export const FEATURES = [
   'stories',
   // Putting up a story of one's own, and who saw it.
   'postStories',
+  // Taking back a reaction to someone's story.
+  'undoStoryReaction',
   // The posts on someone's profile.
   'posts',
   // Sending a refused message again.
@@ -485,6 +490,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'editFolders',
     'stories',
     'postStories',
+    'undoStoryReaction',
     'suggestMentions',
     'anyReaction',
     'muteFor',
@@ -886,6 +892,18 @@ export const accountOfChat = <A extends Listed>(
 /** That account's id; the selected one's for a chat of no account. */
 export const accountIdOf = (model: Accounts, chatId: string): string =>
   accountOfChat(model.accounts, chatId)?.id ?? model.selectedAccountId
+
+/**
+ * The Model as what is a chat's own is drawn with: files and media are the
+ * selected account's (the open chat's), and a profile or a photo opened from
+ * elsewhere may be another's.
+ */
+export const ofAccount = <M extends Accounts>(model: M, chatId: string): M => {
+  const id = accountIdOf(model, chatId)
+  return id === model.selectedAccountId
+    ? model
+    : { ...model, selectedAccountId: id }
+}
 
 /** The networks the accounts are on, in `NETWORKS` order. */
 export const networksOf = (

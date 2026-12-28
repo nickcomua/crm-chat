@@ -48,6 +48,8 @@ import { askingCount, askingList } from './peopleView'
 import { emojiText } from './richText'
 import { desktopFailure } from './telegram'
 import { baseChatId, isTopic } from './topics'
+import { NAME, whoButton } from './whoButton'
+import type { Who } from './whoSchema'
 import { english, t, tCount, told } from './words'
 
 type Step = Component.Step<Model, Message, never>
@@ -62,6 +64,7 @@ export type JoinSteps = {
     face: StoredFace,
     messageId: string | undefined,
   ) => Step
+  readonly openWho: (step: Step, who: Who) => Step
   readonly loadFiles: (
     step: Step,
     accountId: string,
@@ -75,12 +78,23 @@ export const REQUEST_SENT = english('Request sent')
 /** What a Telegram link opens, as the client says. */
 export const OpenNetworkLink = Command.make(
   'OpenNetworkLink',
-  { args: { accountId: Schema.String, url: Schema.String } },
-  ({ accountId, url }) =>
+  {
+    args: {
+      accountId: Schema.String,
+      url: Schema.String,
+      handle: Schema.optional(Schema.Boolean),
+    },
+  },
+  ({ accountId, url, handle }) =>
     Effect.tryPromise(() => openNetworkLink(accountId, url)).pipe(
       Effect.match({
         onSuccess: target =>
-          Message.FoundLinkTarget({ accountId, url, target }),
+          Message.FoundLinkTarget({
+            accountId,
+            url,
+            target,
+            ...(handle === true ? { handle } : {}),
+          }),
         // The client could not say: the link opens outside, as before.
         onFailure: () =>
           Message.FoundLinkTarget({
@@ -314,9 +328,23 @@ const named = ($: Step, face: StoredFace): Step =>
 
 /** The update's handlers for joining and links, given main.ts's steps. */
 export const joinHandlers = (steps: JoinSteps) => ({
+  ClickedHandle: ($: Step, { url }: Of<'ClickedHandle'>): Step => {
+    const { model } = $
+    return model.fixturePreview ||
+      model.selectedAccountId === '' ||
+      networkOfLink(url, model.reportedFeatures) !== selectedNetwork(model)
+      ? clickedLink($, url)
+      : $.run(
+          OpenNetworkLink.make({
+            accountId: model.selectedAccountId,
+            url,
+            handle: true,
+          }),
+        )
+  },
   FoundLinkTarget: (
     $: Step,
-    { accountId, url, target }: Of<'FoundLinkTarget'>,
+    { accountId, url, target, handle }: Of<'FoundLinkTarget'>,
   ): Step => {
     if (!signedIn($.model, accountId)) {
       return $
@@ -342,6 +370,22 @@ export const joinHandlers = (steps: JoinSteps) => ({
             : [{ fileId: target.info.photo, mime: 'image/jpeg' }],
         )
       case 'Chat':
+        if (
+          handle === true &&
+          (target.face.kind === 'Dialog' || target.face.kind === 'Saved')
+        ) {
+          return steps.openWho($, {
+            accountId,
+            id: '',
+            chatId: target.face.id,
+            ...(target.face.kind === 'Saved'
+              ? {
+                  name: `@${url.slice(url.lastIndexOf('/') + 1)}`,
+                  oneself: true,
+                }
+              : { name: target.face.title ?? '' }),
+          })
+        }
         return withMembership(
           steps.openChat(named($, target.face), target.face, undefined),
           target.face.id,
@@ -546,7 +590,7 @@ export const joinable = (model: Model, chatId: string): boolean => {
 const rowClass =
   'mx-auto flex w-full max-w-[calc(var(--tg-column)+2rem)] shrink-0 gap-2 px-3 pt-1 pb-3 md:px-4 md:pb-4'
 const cardClass =
-  'min-h-[3.375rem] rounded-xl bg-tg-panel text-tg-text shadow-tg-edge'
+  'tg-composer min-h-[3.375rem] rounded-tg-bar bg-tg-panel text-tg-text shadow-tg-edge'
 
 const joinLabel = (kind: string, request: boolean): string =>
   request
@@ -567,7 +611,7 @@ export const joinBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
     .children(
       h.button
         .class(
-          `${cardClass} tg-join flex flex-1 cursor-pointer items-center justify-center border-0 text-[15px] font-semibold uppercase text-tg-primary hover:bg-tg-hover disabled:cursor-default disabled:opacity-60`,
+          `${cardClass} tg-join flex flex-1 cursor-pointer items-center justify-center border-0 text-[15px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:cursor-default disabled:opacity-60`,
         )
         .attrs({ type: 'button' })
         .disabled(membership.busy === true)
@@ -577,7 +621,7 @@ export const joinBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
 }
 
 const requestsRow =
-  'mx-2 flex w-[calc(100%-1rem)] cursor-pointer items-center gap-3 rounded-xl border-0 bg-transparent px-3 py-2 text-left text-tg-text hover:bg-tg-hover'
+  'mx-2 flex w-[calc(100%-1rem)] cursor-pointer items-center gap-3 rounded-tg-row border-0 bg-transparent px-3 py-2 text-left text-tg-text hover:bg-tg-hover'
 
 /** "Message requests" over the chat list, while any wait. */
 export const requestsButton = (model: Model, h: Html.H<Message>) => {
@@ -599,7 +643,7 @@ export const requestsButton = (model: Model, h: Html.H<Message>) => {
             .children(t('Message requests')),
           h.span
             .class(
-              'min-w-[1.4rem] rounded-full bg-tg-primary px-[0.4rem] text-center text-[12.5px] leading-[1.4rem] text-tg-primary-text',
+              'min-w-[1.4rem] rounded-tg-badge bg-tg-primary px-[0.4rem] text-center text-[12.5px] leading-[1.4rem] text-tg-primary-text',
             )
             .children(String(count)),
         )
@@ -618,7 +662,7 @@ export const requestsList = (model: Model, h: Html.H<Message>) =>
       h.div.class('flex items-center gap-2 px-1 pb-2').children(
         h.button
           .class(
-            'flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-[20px] text-tg-muted hover:bg-tg-hover',
+            'flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-[20px] text-tg-muted hover:bg-tg-hover',
           )
           .attrs({ type: 'button', 'aria-label': t('Back to chats') })
           .on('click', Message.ClickedRequests())
@@ -632,17 +676,20 @@ export const requestsList = (model: Model, h: Html.H<Message>) =>
           const title = face.title ?? ''
           return h.li
             .key(face.id)
-            .class('flex items-start gap-3 rounded-xl px-3 py-2')
+            .class('flex items-start gap-3 rounded-tg-row px-3 py-2')
             .children(
               h.div
+                .attr('aria-hidden', 'true')
                 .class(
-                  `flex size-12 shrink-0 items-center justify-center rounded-full text-[18px] font-medium text-white ${tintFor(face.kind ?? 'Dialog')}`,
+                  `flex size-12 shrink-0 items-center justify-center rounded-tg-avatar text-[18px] font-medium text-white ${tintFor(face.kind ?? 'Dialog')}`,
                 )
                 .children(markFor(title)),
               h.div.class('min-w-0 flex-1').children(
-                h.div
-                  .class('truncate text-[15px] font-medium')
-                  .children(...emojiText(title, h)),
+                whoButton(
+                  { id: '', chatId: face.id, name: title },
+                  `block w-fit max-w-full truncate text-[15px] font-medium text-tg-text ${NAME}`,
+                  h,
+                ).children(...emojiText(title, h)),
                 // What they wrote is all there is to choose by: the chat
                 // opens once it is accepted.
                 h.div
@@ -665,7 +712,7 @@ export const requestsList = (model: Model, h: Html.H<Message>) =>
                     )
                     .children(t('Accept')),
                   h.button
-                    .class(`${primaryButton} text-tg-danger`)
+                    .class(dangerButton)
                     .attrs({ type: 'button' })
                     .on(
                       'click',
@@ -690,9 +737,13 @@ export const requestsList = (model: Model, h: Html.H<Message>) =>
 const dialogBackdrop =
   'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
 const dialogClass =
-  'animate-menu-in w-full max-w-[24rem] rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]'
+  'animate-menu-in w-full max-w-[24rem] rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel'
 const primaryButton =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold uppercase text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+// Whole, not `primaryButton` with a second colour: the stylesheet's order would
+// pick which of the two is seen.
+const dangerButton =
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-danger hover:bg-tg-hover disabled:opacity-50'
 
 /** "12 subscribers", "1 member". */
 export const memberCount = (members: number, channel: boolean): string =>
@@ -736,7 +787,7 @@ export const inviteDialog = (model: Model, h: Html.H<Message>) =>
           .children(
             h.div
               .class(
-                `tg-avatar flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-full text-[2rem] font-medium text-white ${tintFor(info.kind)}`,
+                `tg-avatar flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-tg-avatar text-[2rem] font-medium text-white ${tintFor(info.kind)}`,
               )
               .children(
                 image === undefined

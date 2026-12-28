@@ -56,7 +56,14 @@ Object.defineProperty(globalThis, 'crmChatInspector', {
 // `panel` is the package's own option for no overlay (its Vite plugin's
 // `overlay: false`): a button over a corner of the page would take clicks
 // meant for the app.
-const options = { panel: false, size: 2_000, webMcp: { dispatch: true } }
+// The drivers tell a Command that waits before it asks again by its `wait`
+// (integration/driver.mjs, `pending`).
+const options = {
+  panel: false,
+  size: 2_000,
+  fields: ['wait'],
+  webMcp: { dispatch: true },
+}
 // Only debug builds have this entry, so an experimental API is fine here.
 // oxlint-disable-next-line effecttsgo/experimental-api-usage
 start(DevTools.layer(options))

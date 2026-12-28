@@ -20,9 +20,10 @@ import * as Commands from './commands'
 import type { Model } from './main'
 import { Message } from './message'
 import { detailRows, lineOf, serverNumber, shownId } from './messageInfo'
-import { networkOfChat } from './networks'
+import { accountIdOf, networkOfChat } from './networks'
 import { emojiText } from './richText'
 import { messageDetails } from './telegram'
+import { NAME, whoButton } from './whoButton'
 import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
@@ -113,10 +114,10 @@ const dialogBackdrop =
   'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
 
 const dialogClass =
-  'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]'
+  'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel'
 
 const textButton =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold uppercase text-tg-primary hover:bg-tg-hover disabled:opacity-50'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 
 /** The Details dialog, over everything. */
 export const detailsDialog = (model: Model, h: Html.H<Message>) => {
@@ -170,12 +171,27 @@ export const detailsDialog = (model: Model, h: Html.H<Message>) => {
                     .class(
                       'm-0 min-w-0 flex-1 text-[14.5px] break-words select-text tabular-nums',
                     )
-                    .children(...emojiText(row.value, h)),
+                    .children(
+                      ...(row.who === undefined
+                        ? emojiText(row.value, h)
+                        : [
+                            whoButton(
+                              {
+                                accountId: accountIdOf(model, chatId),
+                                id: row.who.id,
+                                name: row.who.name,
+                              },
+                              `${NAME} text-tg-primary`,
+                              h,
+                              true,
+                            ).children(...emojiText(row.value, h)),
+                          ]),
+                    ),
                   row.copy === undefined
                     ? null
                     : h.button
                         .class(
-                          'shrink-0 cursor-pointer rounded-md border-0 bg-transparent px-1.5 py-0.5 text-[12.5px] font-medium text-tg-primary hover:bg-tg-hover',
+                          'shrink-0 cursor-pointer rounded-tg-inset border-0 bg-transparent px-1.5 py-0.5 text-[12.5px] font-medium text-tg-primary hover:bg-tg-hover',
                         )
                         .attrs({
                           type: 'button',

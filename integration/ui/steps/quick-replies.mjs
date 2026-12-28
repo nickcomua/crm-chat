@@ -1,7 +1,7 @@
 // The sentences of scenarios/quick-replies.feature, word for word the network
 // half's (integration/networks/src/steps/quick.rs): the panel "Quick replies"
 // of web/src/roomsView.ts, and what "/" offers over the message field.
-import { fill, leave, menu, press, saved, settled } from './rooms.mjs'
+import { fill, leave, menu, press, removed, saved, settled } from './rooms.mjs'
 import { DEFAULT, eventually } from '../world.mjs'
 
 const LIST = 'Quick replies'
@@ -68,7 +68,7 @@ export const quickReplySteps = [
     async (w, a) => {
       await press(await opened(w), change(a.text(0)))
       await settled(w, FORM)
-      await saved(w, FORM, 'Delete quick reply')
+      await removed(w, FORM, 'Delete quick reply')
       await settled(w, LIST)
     },
   ],
