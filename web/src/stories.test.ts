@@ -17,12 +17,13 @@ import {
   LoadPosts,
   LoadProfilePhotos,
   LoadStories,
+  ReactToStory,
   ReplyToStory,
   StoreSeenStories,
   StoryTimer,
 } from './stories'
 import { StoryGestures } from './storiesView'
-import { type StoryItem, initialStories } from './storySchema'
+import { type StoryItem, initialStories, storyReactions } from './storySchema'
 import { ZoomPhoto } from './viewerZoom'
 
 const line = (id: string, text: string, media = true): ChatLine => ({
@@ -213,6 +214,172 @@ test('a reply holds the story and goes to its author', () => {
       'Reply sent',
     ])
     drain(s)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+/** The viewer open on C's story, on `network`. */
+const watching = (network: 'telegram' | 'instagram', shown: StoryItem): Model =>
+  UiStruct.evolve(seeded, {
+    accounts: accounts =>
+      accounts.map(account =>
+        account.id === 'a' ? { ...account, network } : account,
+      ),
+    reportedFeatures: [],
+    stories: stories => ({
+      ...stories,
+      viewer: Option.some({
+        order: [{ accountId: 'a', user: 'c' }],
+        at: 0,
+        status: 'Loaded' as const,
+        stories: [shown, story('s10')],
+        index: 0,
+        paused: false,
+        timer: 1,
+        reply: '',
+        sending: false,
+        note: '',
+      }),
+    }),
+  })
+
+const asked = (s: Story.Steps<typeof App>) =>
+  s.pending
+    .filter(({ command }) => command.name === 'ReactToStory')
+    .map(({ command }) => command.args)
+
+test('a reaction shows at once, holds its story, and is taken back', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const viewer = () => Option.getOrThrow(s.model.stories.viewer)
+    s.given(watching('telegram', story('s9'))).send(
+      Message.ClickedStoryReaction({ emoji: '❤' }),
+    )
+    expect(viewer().stories[0]?.reaction).toBe('❤')
+    // The story does not run on under the finger, and a second press waits.
+    s.keepPending(ReactToStory).send(
+      Message.EndedStoryTime({ timer: viewer().timer }),
+    )
+    expect(viewer().index).toBe(0)
+    s.keepPending(ReactToStory).send(
+      Message.ClickedStoryReaction({ emoji: '🔥' }),
+    )
+    expect(asked(s)).toEqual([
+      { accountId: 'a', user: 'c', story: 's9', emoji: '❤' },
+    ])
+    s.resolve(
+      ReactToStory,
+      Message.ReactedToStory({ user: 'c', storyId: 's9', emoji: '❤' }),
+    )
+    expect(pending(s)).toContain('StoryTimer')
+    drain(s)
+    // The page's own heart is the same one: it takes it back.
+    s.send(Message.ClickedStoryReaction({ emoji: '❤️' }))
+    expect(asked(s)).toEqual([
+      { accountId: 'a', user: 'c', story: 's9', emoji: '' },
+    ])
+    expect(viewer().stories[0]?.reaction).toBeUndefined()
+    s.resolve(
+      ReactToStory,
+      Message.ReactedToStory({ user: 'c', storyId: 's9', emoji: '' }),
+    )
+    drain(s)
+    s.send(Message.EndedStoryTime({ timer: viewer().timer }))
+    expect(viewer().index).toBe(1)
+    drain(s)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a refused reaction goes back to the one before, and says so', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const viewer = () => Option.getOrThrow(s.model.stories.viewer)
+    const refuse = () =>
+      s.resolve(
+        ReactToStory,
+        Message.FailedStoryReaction({
+          storyId: 's9',
+          error: 'REACTION_INVALID',
+        }),
+      )
+    s.given(watching('telegram', { ...story('s9'), reaction: '🔥' })).send(
+      Message.ClickedStoryReaction({ emoji: '👍' }),
+    )
+    refuse()
+    expect(viewer().stories[0]?.reaction).toBe('🔥')
+    expect(viewer().note).toBe('The reaction was not sent')
+    drain(s)
+    // The next story meanwhile is not held, and the failure is still said.
+    s.send(Message.ClickedStoryReaction({ emoji: '👍' }))
+    s.keepPending(ReactToStory).send(Message.SteppedStory({ step: 1 }))
+    expect(pending(s)).toContain('StoryTimer')
+    refuse()
+    expect(viewer().index).toBe(1)
+    expect(viewer().note).toBe('The reaction was not sent')
+    expect(viewer().stories[0]?.reaction).toBe('🔥')
+    drain(s)
+    // So it is with the viewer closed.
+    s.send(Message.SteppedStory({ step: -1 }))
+    drain(s).send(Message.ClickedStoryReaction({ emoji: '👍' }))
+    s.keepPending(ReactToStory).send(Message.ClosedStories())
+    refuse()
+    expect(s.model.notice).toBe('The reaction was not sent')
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a network that takes no reaction back is not asked to', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(watching('instagram', { ...story('s9'), reaction: '❤️' })).send(
+      Message.ClickedStoryReaction({ emoji: '❤️' }),
+    )
+    expect(asked(s)).toEqual([])
+    expect(Option.getOrThrow(s.model.stories.viewer).stories[0]?.reaction).toBe(
+      '❤️',
+    )
+    s.send(Message.ClickedStoryReaction({ emoji: '🔥' }))
+    expect(asked(s)).toHaveLength(1)
+    s.resolve(
+      ReactToStory,
+      Message.ReactedToStory({ user: 'c', storyId: 's9', emoji: '🔥' }),
+    )
+    drain(s)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a story offers what its network takes, the given one among them', () => {
+  expect(storyReactions(story('s1')).quick).toEqual(['❤️', '🔥', '👍', '😂'])
+  const telegram = {
+    ...story('s1'),
+    reactions: ['👍', '❤', '🥰', '🔥', '🎉', '🤣'],
+  }
+  expect(storyReactions(telegram).quick).toEqual(['❤', '🔥', '👍', '🥰'])
+  expect(storyReactions({ ...telegram, reaction: '🤣' }).quick).toEqual([
+    '❤',
+    '🔥',
+    '👍',
+    '🤣',
+  ])
+  expect(storyReactions({ ...telegram, reaction: '🌭' }).quick).toContain('🌭')
+  expect(storyReactions({ ...story('s1'), reactions: ['💚'] }).quick).toEqual([
+    '💚',
+  ])
+})
+
+test('all the reactions open while the story waits', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    const reactions = ['👍', '❤', '🥰', '🔥', '🎉', '🤣']
+    s.given(watching('telegram', { ...story('s9'), reactions, reaction: '❤️' }))
+      .expectMount(StoryGestures({ paused: false }))
+      .expect(HtmlLocator.role('button', { name: 'React ❤' }))
+      .toHaveAttribute('aria-pressed', 'true')
+      .expect(HtmlLocator.role('button', { name: 'React 🎉' }))
+      .toBeAbsent()
+      .click(HtmlLocator.role('button', { name: 'More reactions' }))
+      .expect(HtmlLocator.role('button', { name: 'React 🎉' }))
+      .toHaveAttribute('aria-pressed', 'false')
+      .expect(HtmlLocator.role('button', { name: 'Fewer reactions' }))
+      .toExist()
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

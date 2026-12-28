@@ -2290,6 +2290,8 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | The network does not say who this chat is with. | Мережа не повідомляє, з ким цей чат. |
 | These stories are over. | Ці історії вже закінчилися. |
 | Reply sent | Відповідь надіслано |
+| The reaction was not sent | Реакцію не надіслано |
+| The reaction was not sent: {error} | Реакцію не надіслано: {error} |
 
 ## Telegram in the browser
 

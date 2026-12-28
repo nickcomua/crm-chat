@@ -54,6 +54,7 @@ page says what is to come of it, and who does what.
 | `groupMembers` | `GroupMembers` | who is in a group, a page at a time, with its owner and admins where the network says |
 | `stories` | `Stories` | stories, replies, reactions |
 | `postStories` | `OwnStories` | a story of one's own: who may see it, putting it up, who saw it, taking it down |
+| `undoStoryReaction` | `Stories::undoes_reactions` | taking a reaction to a story back (Telegram, WhatsApp) |
 | `posts` | `Posts` | posts on a profile |
 
 `Person::actions` says what can be done about someone now, so the page has no

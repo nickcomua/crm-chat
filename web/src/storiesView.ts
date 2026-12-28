@@ -18,18 +18,27 @@ import type { Html } from 'effect/ui/html'
 import { type ChatLine, durationLabel, fileKey, markFor } from './chatFace'
 import {
   closeIcon,
+  downIcon,
   nextIcon,
   pauseIcon,
   playIcon,
   plusIcon,
   previousIcon,
+  upIcon,
 } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { storyAccounts } from './ownStories'
 import { emojiText } from './richText'
 import { SIDE_SCROLL } from './sideScroll'
-import { type StoryAuthor, type StoryItem, isOwn, watched } from './storySchema'
+import {
+  type StoryAuthor,
+  type StoryItem,
+  isOwn,
+  sameEmoji,
+  storyReactions,
+  watched,
+} from './storySchema'
 import { PRESS_WHOLE, whoButton, whoIn } from './whoButton'
 import { t } from './words'
 
@@ -254,8 +263,6 @@ export const StoryGestures = Mount.makeStream(
     ),
 )
 
-const REACTIONS = ['❤️', '🔥', '👍', '😂']
-
 const roundButton = (
   label: string,
   icon: View.Input<Message>,
@@ -306,6 +313,31 @@ const storyContent = (
           })
 }
 
+/** One reaction to a story; the one given is lit. */
+const reactionButton = (
+  story: StoryItem,
+  emoji: string,
+  h: Html.H<Message>,
+) => {
+  const given = sameEmoji(story.reaction, emoji)
+  return h.button
+    .key(emoji)
+    .class(
+      `flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 text-[20px] ${
+        given
+          ? 'bg-white/30 outline-2 -outline-offset-2 outline-white/80'
+          : 'bg-transparent hover:bg-white/15'
+      }`,
+    )
+    .attrs({
+      type: 'button',
+      'aria-label': t('React {emoji}', { emoji }),
+      'aria-pressed': given ? 'true' : 'false',
+    })
+    .on('click', Message.ClickedStoryReaction({ emoji }))
+    .children(...emojiText(emoji, h))
+}
+
 /** Under a story of one's own: who saw it, and taking it down. */
 const ownBar = (
   accountId: string,
@@ -315,7 +347,10 @@ const ownBar = (
 ) => {
   const seen = story.viewers
   const people = seen?.people ?? []
-  const names = people.map(person => person.name)
+  // "Ann 💚": with what they gave it.
+  const names = people.map(({ name, reaction }) =>
+    reaction === '' ? name : `${name} ${reaction}`,
+  )
   return h.div
     .class('z-2 flex shrink-0 items-center gap-2 px-4 py-2 text-[14px]')
     .children(
@@ -376,6 +411,9 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
           newest: 0,
         })
   const story = viewer.stories[viewer.index]
+  const { quick, every } =
+    story === undefined ? { quick: [], every: [] } : storyReactions(story)
+  const picking = viewer.picking === true && every.length > quick.length
   const name =
     author === undefined
       ? ''
@@ -490,7 +528,7 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
               'tg-story-stage relative flex min-h-0 flex-1 touch-none items-center justify-center select-none',
             )
             .onMount(
-              StoryGestures({ paused: viewer.paused }).pipe(
+              StoryGestures({ paused: viewer.paused || picking }).pipe(
                 Mount.map((gesture: StoryGesture) =>
                   gesture.kind === 'hold'
                     ? Message.HeldStory({ held: gesture.held })
@@ -552,6 +590,16 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
           story?.line.mine === true
             ? ownBar(place?.accountId ?? '', story, viewer.sending, h)
             : null,
+          story?.canReact === true && picking
+            ? h.div
+                .class(
+                  'z-2 flex max-h-[11rem] shrink-0 flex-wrap justify-center gap-1 overflow-y-auto px-2 pt-2',
+                )
+                .attrs({ role: 'group', 'aria-label': t('React') })
+                .children(
+                  ...every.map(emoji => reactionButton(story, emoji, h)),
+                )
+            : null,
           story === undefined || (!story.canReply && !story.canReact)
             ? null
             : h.form
@@ -561,7 +609,7 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
                   story.canReply
                     ? h.input
                         .class(
-                          'min-w-0 flex-1 rounded-full border border-white/40 bg-transparent px-4 py-2 text-[15px] text-white outline-none placeholder:text-white/60 focus:border-white',
+                          'min-w-0 flex-1 truncate rounded-full border border-white/40 bg-transparent px-3 py-2 text-[15px] text-white outline-none placeholder:text-white/60 focus:border-white',
                         )
                         .attrs({
                           type: 'text',
@@ -586,26 +634,25 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
                         })
                         .children(t('Send'))
                     : null,
-                  ...(story.canReact
-                    ? (story.reactions ?? REACTIONS).map(emoji =>
-                        h.button
-                          .key(emoji)
-                          .class(
-                            `flex size-10 cursor-pointer items-center justify-center rounded-tg-round border-0 text-[20px] ${
-                              story.reaction === emoji
-                                ? 'bg-white/30'
-                                : 'bg-transparent hover:bg-white/15'
-                            }`,
-                          )
-                          .attrs({
-                            type: 'button',
-                            'aria-label': t('React {emoji}', { emoji }),
-                            'aria-pressed':
-                              story.reaction === emoji ? 'true' : 'false',
-                          })
-                          .on('click', Message.ClickedStoryReaction({ emoji }))
-                          .children(...emojiText(emoji, h)),
-                      )
+                  // A reply being written has the room to itself.
+                  ...(story.canReact && viewer.reply.trim() === ''
+                    ? [
+                        ...(picking
+                          ? []
+                          : quick.map(emoji =>
+                              reactionButton(story, emoji, h),
+                            )),
+                        every.length > quick.length
+                          ? roundButton(
+                              picking
+                                ? t('Fewer reactions')
+                                : t('More reactions'),
+                              picking ? downIcon(h) : upIcon(h),
+                              Message.ToggledStoryReactions(),
+                              h,
+                            )
+                          : null,
+                      ]
                     : []),
                 ),
         ),

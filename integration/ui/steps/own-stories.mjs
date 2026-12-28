@@ -93,7 +93,8 @@ export const ownStories = [
       await viewer.getByRole('button', { name: 'Delete story', exact: true }).click()
       await eventually(
         DEFAULT,
-        async () => (await viewer.count()) === 0 || !((await viewer.textContent()) ?? '').includes(a.text(0)),
+        // All at once: it may close between a count and a look at its text.
+        async () => !(await viewer.allTextContents()).join('').includes(a.text(0)),
         'the story is gone from the page',
       )
       await shut(w)
@@ -111,6 +112,33 @@ export const ownStories = [
 ]
 
 export const ownStoriesUi = [
+  [
+    "B gives A's story {text} the reaction {text}",
+    async (w, a) => {
+      const story = await seenBy(w, 'b', a.text(0))
+      if (story === undefined) throw new Error('B has no such story')
+      await w.peer('b', 'see_story', { id: story.id, reaction: a.text(1) })
+    },
+  ],
+  [
+    "A reads that B gave A's story {text} the reaction {text}",
+    async (w, a) => {
+      const viewer = await openOwn(w, a.text(0))
+      const line = viewer.locator('.tg-story-viewers')
+      await eventually(
+        a.bound(),
+        async () => {
+          // An emoji is a picture there, with the emoji as its words.
+          const said = await line.evaluate(node =>
+            [...node.childNodes].map(one => one.alt ?? one.textContent).join(''),
+          )
+          return said === `Seen by 1: B ${a.text(1)}` || { seen: said }
+        },
+        'the story says what B gave it',
+      )
+      await shut(w)
+    },
+  ],
   [
     "B looks at A's story {text}",
     async (w, a) => {

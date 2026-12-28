@@ -91,6 +91,21 @@ fn emoji_of(reactions: &[types::AvailableReaction]) -> impl Iterator<Item = Stri
         })
 }
 
+/// The emoji Telegram offers for a message or a story, each once, those
+/// people choose most first.
+pub(crate) fn offered(available: &types::AvailableReactions) -> Vec<String> {
+    let mut emoji = Vec::new();
+    for each in emoji_of(&available.top_reactions)
+        .chain(emoji_of(&available.recent_reactions))
+        .chain(emoji_of(&available.popular_reactions))
+    {
+        if !emoji.contains(&each) {
+            emoji.push(each);
+        }
+    }
+    emoji
+}
+
 /// Telegram's muted "forever" is any time past a year.
 pub(crate) const FOREVER: i32 = 366 * 24 * 60 * 60;
 
@@ -290,18 +305,7 @@ impl Client {
         )
         .await
         {
-            Ok(enums::AvailableReactions::AvailableReactions(available)) => {
-                let mut emoji = Vec::new();
-                for each in emoji_of(&available.top_reactions)
-                    .chain(emoji_of(&available.recent_reactions))
-                    .chain(emoji_of(&available.popular_reactions))
-                {
-                    if !emoji.contains(&each) {
-                        emoji.push(each);
-                    }
-                }
-                emoji
-            }
+            Ok(enums::AvailableReactions::AvailableReactions(available)) => offered(&available),
             Err(_) => Vec::new(),
         };
         let translatable = match functions::get_chat(td_chat_id, client_id).await {

@@ -91,7 +91,10 @@ const mine: StoryItem = {
   canReply: false,
   canReact: false,
   canDelete: true,
-  viewers: { people: [{ id: 'user:2', name: 'Bob' }], refusal: '' },
+  viewers: {
+    people: [{ id: 'user:2', name: 'Bob', reaction: '💚' }],
+    refusal: '',
+  },
   link: '',
 }
 

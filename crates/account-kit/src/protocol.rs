@@ -92,6 +92,9 @@ pub struct Features {
     pub auto_delete: bool,
     /// Any emoji is a reaction, not only the ones offered.
     pub any_reaction: bool,
+    /// A reaction to a story can be taken back
+    /// ([`Client::react_to_story`] with "").
+    pub undo_story_reactions: bool,
     /// Chats can be pinned to the top of the list.
     pub pin: bool,
     /// A chat can be marked unread.
@@ -193,6 +196,7 @@ impl Features {
         service_lines: false,
         auto_delete: false,
         any_reaction: false,
+        undo_story_reactions: false,
         pin: false,
         mark_unread: false,
         delete_chat: false,

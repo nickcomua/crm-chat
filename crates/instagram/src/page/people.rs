@@ -2,6 +2,8 @@
 //! answers (`crate::people`) as the page's `Person`, `Story` and `Post`,
 //! their pictures and videos as this account's files.
 
+use std::collections::HashMap;
+
 use crm_chat_core as core;
 
 use super::{clamp, lock, picture_key, Accounts, ChatKind, File, Live};
@@ -504,13 +506,26 @@ impl Accounts {
             ..IgUser::default()
         };
         let sender = live.sender_of(&author);
+        let given: HashMap<String, String> = lock(&live.overview)
+            .story_reactions
+            .iter()
+            .map(|(story, given)| (story.clone(), given.emoji.clone()))
+            .collect();
         let mut stories: Vec<core::Story> = items
             .iter()
             .filter_map(|item| {
-                let message = live
+                let mut message = live
                     .media_messages(&format!("story:{}", item.pk), item, &sender)
                     .into_iter()
                     .next()?;
+                if let Some(emoji) = given.get(&item.pk) {
+                    message.reactions = vec![core::Reaction {
+                        emoji: emoji.clone(),
+                        count: 1,
+                        chosen: true,
+                        ..core::Reaction::default()
+                    }];
+                }
                 Some(core::Story {
                     message,
                     until: clamp(item.expiring_at.unwrap_or(0)),
@@ -550,6 +565,10 @@ impl Accounts {
             .reply_to_story(user, story, text, emoji)
             .await
             .map_err(super::shown)?;
+        if let Some(emoji) = emoji {
+            lock(&live.overview).note_story_reaction(story, emoji, super::now());
+            live.save(true);
+        }
         let me = live.me();
         let name = lock(&live.overview).name_of(&me);
         Ok(core::Message {

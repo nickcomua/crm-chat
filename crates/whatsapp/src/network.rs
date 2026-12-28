@@ -1729,6 +1729,7 @@ mod tests {
                 "editFolders",
                 "stories",
                 "postStories",
+                "undoStoryReaction",
                 "suggestMentions",
                 "anyReaction",
                 "muteFor",

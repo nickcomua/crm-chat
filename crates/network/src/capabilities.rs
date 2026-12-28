@@ -597,6 +597,7 @@ pub trait Polls: MaybeSendSync {
         }
         let names = self.poll_voters(id, chat_id, message, option_id).await?;
         let person = |name| PersonAt {
+            reaction: String::new(),
             who: Sender {
                 id: String::new(),
                 name,
