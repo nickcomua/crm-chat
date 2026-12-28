@@ -31,23 +31,31 @@ const openStories = async w => {
 
 const closeStories = async w => {
   const close = storyViewer(w).getByRole('button', { name: 'Close stories', exact: true })
-  if ((await close.count()) > 0) await close.click()
+  // The last story's end closes them too, maybe just before the press.
+  if ((await close.count()) > 0) await close.click({ timeout: 3000 }).catch(() => undefined)
   await eventually(DEFAULT, async () => (await storyViewer(w).count()) === 0, 'the stories close')
 }
 
 const reactionsIn = w => storyViewer(w).getByRole('button', { name: /^React / })
 const lit = w => storyViewer(w).locator('button[aria-pressed="true"]')
 
-/** The story shown stays while it is read. */
-const hold = async w => {
-  const pause = storyViewer(w).getByRole('button', { name: 'Pause', exact: true })
-  if ((await pause.count()) > 0) await pause.click()
-}
-
-/** Opens B's first story, held. The one watched before may not be first. */
-const openFirst = async w => {
+/**
+ * Opens B's first story, held: it stays while it is read, and it may not be
+ * the one the viewer opens on. On a slow machine a story's time may be over
+ * before the press, and after the last one the viewer closes: then it is
+ * opened again.
+ */
+const openFirst = async (w, tries = 5) => {
   await openStories(w)
-  await hold(w)
+  await storyViewer(w)
+    .getByRole('button', { name: 'Pause', exact: true })
+    .click({ timeout: 3000 })
+    .catch(() => undefined)
+  if ((await storyViewer(w).getByRole('button', { name: 'Play', exact: true }).count()) === 0) {
+    if (tries <= 1) throw new Error("B's stories went on before one could be held")
+    await closeStories(w)
+    return openFirst(w, tries - 1)
+  }
   const first = (await views(w))[0].id
   await eventually(
     DEFAULT,
@@ -59,7 +67,6 @@ const openFirst = async w => {
     },
     "B's first story shows",
   )
-  await hold(w)
 }
 
 /** Looks at B's first story, opened anew, and closes it. */

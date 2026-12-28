@@ -609,7 +609,7 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
                   story.canReply
                     ? h.input
                         .class(
-                          'min-w-0 flex-1 rounded-full border border-white/40 bg-transparent px-4 py-2 text-[15px] text-white outline-none placeholder:text-white/60 focus:border-white',
+                          'min-w-0 flex-1 truncate rounded-full border border-white/40 bg-transparent px-3 py-2 text-[15px] text-white outline-none placeholder:text-white/60 focus:border-white',
                         )
                         .attrs({
                           type: 'text',

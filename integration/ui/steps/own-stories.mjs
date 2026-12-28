@@ -93,7 +93,8 @@ export const ownStories = [
       await viewer.getByRole('button', { name: 'Delete story', exact: true }).click()
       await eventually(
         DEFAULT,
-        async () => (await viewer.count()) === 0 || !((await viewer.textContent()) ?? '').includes(a.text(0)),
+        // All at once: it may close between a count and a look at its text.
+        async () => !(await viewer.allTextContents()).join('').includes(a.text(0)),
         'the story is gone from the page',
       )
       await shut(w)
