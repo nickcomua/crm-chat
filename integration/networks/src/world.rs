@@ -4,6 +4,7 @@
 //! account reported, and what the steps found.
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -335,11 +336,16 @@ impl Drop for World {
     }
 }
 
-/// The run the next scenario's world is made for.
-static CURRENT: Mutex<Option<Arc<Run>>> = Mutex::new(None);
+tokio::task_local! {
+    /// The run whose scenarios are being run. It goes with their future, not
+    /// with the process: of two runs at once each keeps to its own accounts.
+    static CURRENT: Arc<Run>;
+}
 
-pub fn set_current(run: Option<Arc<Run>>) {
-    *CURRENT.lock().unwrap_or_else(|e| e.into_inner()) = run;
+/// Runs `scenarios` (a cucumber run, which spawns no task) with their worlds
+/// made for `run`.
+pub async fn on_run<T>(run: Arc<Run>, scenarios: impl Future<Output = T>) -> T {
+    CURRENT.scope(run, scenarios).await
 }
 
 impl cucumber::World for World {
@@ -347,10 +353,8 @@ impl cucumber::World for World {
 
     async fn new() -> Result<Self> {
         let run = CURRENT
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-            .ok_or_else(|| anyhow!("no run is set"))?;
+            .try_with(Arc::clone)
+            .map_err(|_| anyhow!("no run is set"))?;
         Self::for_run(run).await
     }
 }
