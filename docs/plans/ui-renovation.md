@@ -139,11 +139,12 @@ Rows (`web/src/settingsParts.ts`):
 | Ghost mode, Streamer mode | General | Privacy and lock |
 | App lock (PIN, when, now, recovery code, off, fingerprint, names in notifications) | General | Privacy and lock |
 | Notifications of the website | General | Notifications |
-| Native notifications, Stay connected to WhatsApp (Android) | General | Notifications |
+| Native notifications, Stay connected to WhatsApp, Stay connected to Messenger (Android) | General | Notifications |
 | Keep running when closed, Open at login (desktop) | General | Notifications, "This computer" |
 | Style | (new, `styles.md`) | Appearance, first |
 | Night mode with its hours, Text size, Colours, Background, own picture | General, "Look" | Appearance, with a sample chat over them |
 | Double tap reaction | General | Chats |
+| Stories above the chat list | General | Chats |
 | One row per person | Contacts tab | Chats |
 | Photos and GIFs: load by themselves | General | Data and downloads, "Loading by itself" |
 | Download all chats in the background, and how far it is | General | Data and downloads |

@@ -9,9 +9,9 @@ import type { StoredFace } from './chatFace'
 import { EmojiField } from './emojiField'
 import { SwipeGestures } from './gestures'
 // main.ts first: the page's modules import each other.
-import { App, Message, type Model, initialModel } from './main'
+import { App, Message, type Model, SendMessage, initialModel } from './main'
 import { RecordButton } from './recordButton'
-import { closedChat, takes, waitLabel } from './writing'
+import { closedChat, takes, waitIn, waitLabel } from './writing'
 import type { WriteRule } from './writingSchema'
 
 const face = (over: Partial<StoredFace> & { id: string }): StoredFace => ({
@@ -116,6 +116,27 @@ test('slow mode keeps what is typed until the next message may go', () => {
     s.given(opened('a:2')).send(told('a:2', { slow: 30, nextAt: at() + 30 }))
     s.send(Message.UpdatedDraft({ value: 'wait' })).send(Message.ClickedSend())
     expect(s.model.draft).toBe('wait')
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a rule that comes after a message was sent counts slow mode from it', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(opened('a:2'))
+      .send(Message.UpdatedDraft({ value: 'first' }))
+      .send(Message.ClickedSend())
+      .keepPending(SendMessage)
+      .send(told('a:2', { slow: 30, nextAt: 0 }))
+    expect(s.model.draft).toBe('')
+    expect(waitIn(s.model, 'a:2')).toBeGreaterThan(28)
+    s.resolve(
+      SendMessage,
+      Message.SentMessage({
+        id: 'a:2',
+        line: { id: '1', text: 'first', mine: true, time: '12:00', date: at() },
+      }),
+    )
+    expect(waitIn(s.model, 'a:2')).toBeGreaterThan(28)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
