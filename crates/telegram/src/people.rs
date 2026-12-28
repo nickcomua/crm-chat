@@ -1162,6 +1162,12 @@ impl Client {
         Err(format!("story {} never reached Telegram", story.id))
     }
 
+    /// The reactions Telegram offers this account for a story, as the page
+    /// gets them.
+    pub async fn test_story_reactions(&self, id: &str) -> Result<Vec<String>, String> {
+        Ok(story_reactions(self.ready_client(id)?).await)
+    }
+
     /// The account's own story that is up now, the newest one.
     pub async fn test_story_up(&self, id: &str) -> Result<Option<i32>, String> {
         let client_id = self.ready_client(id)?;

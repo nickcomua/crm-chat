@@ -269,6 +269,7 @@ pub async fn reacts(w: &mut World, a: Args) -> Result<()> {
         b_has_reaction(w, a.bound(), None).await?;
     }
     let emoji = offered(&story.reactions);
+    println!("  A reacts with {emoji} ({})", emoji.escape_unicode());
     w.seen.reaction = Some(plain(emoji));
     give(w, &user, &story, emoji).await
 }
