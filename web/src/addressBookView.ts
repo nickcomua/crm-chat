@@ -772,9 +772,13 @@ export const contactsPanel = (model: Model, h: H) => {
                       ? t(
                           'None yet. Turn on the contacts of an account’s phone in Settings → Contacts, or import a .vcf file: they stay on this device.',
                         )
-                      : t(
-                          'None yet. Import your phone’s contacts or a .vcf file: they stay on this device. Settings → Contacts says which networks may look for them.',
-                        ),
+                      : hasPhoneBook()
+                        ? t(
+                            'None yet. Import your phone’s contacts or a .vcf file: they stay on this device. Settings → Contacts says which networks may look for them.',
+                          )
+                        : t(
+                            'None yet. Import a .vcf file: its contacts stay on this device. Settings → Contacts says which networks may look for them.',
+                          ),
                   // Not while the kept ones are read: a file chosen from a
                   // button that then moves would be lost.
                   action:

@@ -1464,6 +1464,8 @@ export const words: Words = {
     'Ще немає. Увімкніть контакти телефона облікового запису в розділі «Налаштування → Контакти» або імпортуйте файл .vcf: вони лишаються на цьому пристрої.',
   'None yet. Import your phone’s contacts or a .vcf file: they stay on this device. Settings → Contacts says which networks may look for them.':
     'Ще немає. Імпортуйте контакти телефона або файл .vcf: вони лишаються на цьому пристрої. У розділі «Налаштування → Контакти» видно, які мережі можуть їх шукати.',
+  'None yet. Import a .vcf file: its contacts stay on this device. Settings → Contacts says which networks may look for them.':
+    'Ще немає. Імпортуйте файл .vcf: контакти лишаються на цьому пристрої. У розділі «Налаштування → Контакти» видно, які мережі можуть їх шукати.',
   'Search contacts': 'Пошук контактів',
   '{value} more: search to find them': 'Ще {value}: скористайтеся пошуком',
   "Off. On, your contacts' numbers go to {name} to see who is on it.":
