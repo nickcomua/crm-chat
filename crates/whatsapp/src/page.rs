@@ -300,6 +300,7 @@ pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
         badge: None,
         sim: None,
         encrypted: false,
+        thread_name: None,
     }
 }
 

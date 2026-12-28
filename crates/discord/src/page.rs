@@ -268,6 +268,12 @@ struct AccountInner {
     next_file_id: i32,
     drafts: BTreeMap<String, String>,
     last_messages: HashMap<String, Message>,
+    /// The newest message Discord named of a chat or channel when its newest
+    /// page was read here: what `last_messages` has is that page's newest,
+    /// also when the named one is deleted.
+    read_upto: HashMap<String, u64>,
+    /// How many more rows this run may look up a line for (`rows`).
+    lines_left: usize,
     message_meta: HashMap<String, CachedMessageMeta>,
     meta_order: VecDeque<String>,
     /// Unread counts of DMs and group DMs, and of the servers' channels that
@@ -315,6 +321,8 @@ impl AccountInner {
             next_file_id: 1,
             drafts,
             last_messages: HashMap::new(),
+            read_upto: HashMap::new(),
+            lines_left: rows::MAX_LINES,
             message_meta: HashMap::new(),
             meta_order: VecDeque::new(),
             unread: HashMap::new(),
@@ -406,15 +414,11 @@ impl AccountInner {
 
     /// The unread count a chat shows. A DM's or group DM's is counted
     /// (`UnreadCount`); one not counted yet shows that there are some, and is
-    /// queued for `AccountRuntime::start_counts`. A server shows that there
-    /// are some, as Discord's own client does.
+    /// queued for `AccountRuntime::start_counts`. A server's is what is known
+    /// of its channels (`rows`).
     fn unread_of(&mut self, chat: &dmodel::ChatPreview) -> Unread {
         if chat.kind == dmodel::ChatKind::Forum {
-            return if chat.unread {
-                Unread::uncounted(chat.mentions)
-            } else {
-                Unread::NONE
-            };
+            return self.unread_in_server(chat);
         }
         if let Some(known) = self.counted(&chat.id, chat.unread, chat.last_message_id.as_deref()) {
             return known;
@@ -429,7 +433,8 @@ impl AccountInner {
 
     /// The unread count of a server's channel. Nobody asks Discord for its
     /// history to count it: a server has many, and Discord's own client shows
-    /// no number either. One read to the end is counted from there on.
+    /// no number either. One read to the end is counted from there on, and
+    /// one read for its server's row (`rows`) from what was read.
     fn unread_in(&mut self, topic: &dmodel::Topic) -> Unread {
         self.counted(&topic.id, topic.unread, topic.last_message_id.as_deref())
             .unwrap_or_else(|| Unread::uncounted(topic.mentions))
@@ -981,12 +986,14 @@ impl AccountRuntime {
     }
 
     /// What came while the app was closed or the account paused, then the
-    /// list.
+    /// list, then what its first rows say where that is not known.
     async fn come_back(self: &Arc<Self>) {
+        self.take_said().await;
         self.catch_up().await;
         for preview in self.build_previews().await.unwrap_or_default() {
             self.push_event(LiveEvent::Preview { preview });
         }
+        self.find_lines().await;
     }
 
     /// The account waits for the person: it says so, with Discord's page.
@@ -1158,10 +1165,22 @@ impl AccountRuntime {
     async fn keep_unread(&self) {
         let unread = {
             let mut inner = self.inner.lock().expect("discord account lock");
-            if inner.unread == inner.kept_unread {
+            // One read to its end is known to be so from Discord itself.
+            let some = |known: &&UnreadCount| known.count > 0;
+            let unread = &inner.unread;
+            if unread.values().filter(some).count() == inner.kept_unread.len()
+                && inner
+                    .kept_unread
+                    .iter()
+                    .all(|(id, kept)| unread.get(id) == Some(kept))
+            {
                 return;
             }
-            let unread = inner.unread.clone();
+            let unread: HashMap<_, _> = unread
+                .iter()
+                .filter(|(_, known)| known.count > 0)
+                .map(|(id, known)| (id.clone(), *known))
+                .collect();
             inner.kept_unread.clone_from(&unread);
             unread
         };
@@ -1190,26 +1209,15 @@ impl AccountRuntime {
                     return;
                 };
                 let counted = rt.count_unread(&chat_id).await;
-                let chat = {
+                {
                     let mut inner = rt.inner.lock().expect("discord account lock");
                     inner.counting.remove(&chat_id);
                     if let Some(counted) = counted {
                         inner.unread.insert(chat_id.clone(), counted);
                     }
-                    rt.client
-                        .get()
-                        .map(Arc::clone)
-                        .filter(|_| counted.is_some() && !inner.closed)
-                };
-                if let Some(client) = chat {
-                    let chats = client.chats().await.unwrap_or_default();
-                    if let Some(chat) = chats.iter().find(|c| c.id == chat_id) {
-                        let preview = {
-                            let mut inner = rt.inner.lock().expect("discord account lock");
-                            convert_preview(&rt.id, chat, &mut inner)
-                        };
-                        rt.push_event(LiveEvent::Preview { preview });
-                    }
+                }
+                if counted.is_some() {
+                    rt.tell_row(&chat_id).await;
                 }
             }
             if let Some(rt) = weak.upgrade() {
@@ -1239,24 +1247,12 @@ impl AccountRuntime {
                 return None;
             }
         };
-        let me = self.inner.lock().expect("discord account lock").me.clone();
-        let mut counted = UnreadCount::read(number_of(last.as_deref()));
-        // Until the end of them is met; a page that is not full has it.
-        let mut more = page.messages.len() >= usize::from(COUNT_PAGE);
-        // Newest first: up to the read marker, or this account's own
-        // message (Discord reads the chat as it is sent).
-        for message in &page.messages {
-            let id = snowflake::parse_id(&message.id).unwrap_or(0);
-            counted.newest = counted.newest.max(id);
-            if read.is_some_and(|read| id <= read) || message.outgoing {
-                more = false;
-                break;
-            }
-            counted.count = counted.count.saturating_add(1);
-            counted.mentions = counted.mentions.saturating_add(message.names(&me).into());
-        }
-        counted.more = Some(more);
-        Some(counted)
+        let last = number_of(last.as_deref());
+        let mut inner = self.inner.lock().expect("discord account lock");
+        // The row's line is on the same page.
+        inner.take_newest(chat_id, None, &page.messages, last);
+        let full = page.messages.len() >= usize::from(COUNT_PAGE);
+        Some(UnreadCount::of(&page.messages, full, read, last, &inner.me))
     }
 
     async fn handle_gateway_event(self: &Arc<Self>, event: dmodel::LiveEvent) {
@@ -1295,11 +1291,6 @@ impl AccountRuntime {
                 }
                 topic_changed = topic_id.is_some();
                 inner.last_messages.insert(target_key, parts[0].clone());
-                if topic_id.is_some() {
-                    inner
-                        .last_messages
-                        .insert(chat_id.clone(), parts[0].clone());
-                }
                 emitted.extend(parts.into_iter().map(|message| LiveEvent::Message {
                     chat_id: format!("{}:{chat_id}", self.id),
                     message,
@@ -1563,11 +1554,7 @@ impl AccountRuntime {
             if let Ok(chats) = self.chats().await {
                 if let Some(chat) = chats.iter().find(|c| c.id == raw_chat_id) {
                     let mut inner = self.inner.lock().expect("discord account lock");
-                    let thread = topic_id
-                        .as_deref()
-                        .map(|tid| format!("t{}", inner.topic_num(tid)));
-                    let mut preview = convert_preview(&self.id, chat, &mut inner);
-                    preview.thread = thread;
+                    let preview = convert_preview(&self.id, chat, &mut inner);
                     emitted.push(LiveEvent::Preview { preview });
                     let topic = topic_id
                         .filter(|_| topic_changed)
@@ -1693,7 +1680,8 @@ impl AccountRuntime {
     /// Brings the page the messages that came to DMs and group DMs while the
     /// app was closed (or the account offline): those past the newest
     /// message of the chat list kept from before, as live messages. A
-    /// server's topics are left to their unread marks.
+    /// server's topics are left to their unread marks, and its row to
+    /// `find_lines`.
     async fn catch_up(&self) {
         let Ok(client) = self.client().map(Arc::clone) else {
             return;
@@ -1719,10 +1707,10 @@ impl AccountRuntime {
         let newer = chats.iter().filter_map(|chat| {
             let since = *before.get(&chat.id)?;
             let now = snowflake::parse_id(chat.last_message_id.as_deref()?).ok()?;
-            (now > since).then_some((chat.id.clone(), since))
+            (now > since).then_some((chat.id.clone(), since, now))
         });
         let newer: Vec<_> = newer.take(CATCH_UP_CHATS).collect();
-        for (at, (chat_id, since)) in newer.into_iter().enumerate() {
+        for (at, (chat_id, since, upto)) in newer.into_iter().enumerate() {
             if at > 0 {
                 tokio::time::sleep(paced(CATCH_UP_SPACING)).await;
             }
@@ -1736,6 +1724,7 @@ impl AccountRuntime {
                 Err(_) => continue,
             };
             let mut inner = self.inner.lock().expect("discord account lock");
+            inner.read_upto.insert(chat_id.clone(), upto);
             // Oldest first, as they came.
             for message in page.messages.iter().rev() {
                 if snowflake::parse_id(&message.id).unwrap_or(0) <= since {
@@ -1936,11 +1925,6 @@ impl AccountRuntime {
         inner
             .last_messages
             .insert(target.key().to_owned(), parts[0].clone());
-        if target.forum_topic.is_some() {
-            inner
-                .last_messages
-                .insert(target.raw_chat_id.clone(), parts[0].clone());
-        }
         parts
     }
 
@@ -2193,6 +2177,11 @@ struct ResolvedTarget {
 }
 
 impl ResolvedTarget {
+    /// The channel of a server it is.
+    fn topic(&self) -> Option<&str> {
+        self.forum_topic.as_ref().map(|(_, topic)| topic.as_str())
+    }
+
     /// What `last_messages` calls it.
     fn key(&self) -> &str {
         match &self.forum_topic {
@@ -2598,6 +2587,8 @@ fn convert_preview(
         .as_deref()
         .map(|url| inner.register_file(url, &format!("avatar_{}.png", chat.id)));
     let last = inner.last_line(chat);
+    // A server's row says which channel its line is from.
+    let place = last_lines::newest_topic(chat).filter(|_| last.is_some());
     let kind = map_chat_kind(chat.kind);
     let by = last
         .as_ref()
@@ -2648,7 +2639,8 @@ fn convert_preview(
         auto_delete: 0,
         can_delete_for_all: false,
         forum: chat.kind == dmodel::ChatKind::Forum,
-        thread: None,
+        thread: place.map(|topic| format!("t{}", inner.topic_num(&topic.id))),
+        thread_name: place.map(|topic| topic.name.clone()),
         scheduled: false,
         mentions: i32::try_from(inner.mentions_of(chat)).unwrap_or(i32::MAX),
         carriage: None,
@@ -3555,22 +3547,14 @@ impl Accounts {
             if let Some(newest) = newest.cloned() {
                 {
                     let mut inner = rt.inner.lock().expect("discord account lock");
-                    let key = target
-                        .forum_topic
-                        .as_ref()
-                        .map(|(_, tid)| tid.clone())
-                        .unwrap_or_else(|| target.raw_chat_id.clone());
-                    inner.last_messages.insert(key, newest.clone());
-                    if target.forum_topic.is_some() {
-                        inner
-                            .last_messages
-                            .insert(target.raw_chat_id.clone(), newest);
-                    }
+                    inner.last_messages.insert(target.key().to_owned(), newest);
                 }
                 if let Ok(chats) = rt.chats().await {
                     if let Some(chat) = chats.iter().find(|c| c.id == target.raw_chat_id) {
                         let preview = {
                             let mut inner = rt.inner.lock().expect("discord account lock");
+                            let last = last_lines::line_end(chat, target.topic());
+                            inner.read_upto.insert(target.key().to_owned(), last);
                             convert_preview(&rt.id, chat, &mut inner)
                         };
                         rt.push_event(LiveEvent::Preview { preview });
@@ -4733,6 +4717,7 @@ mod joining;
 mod last_lines;
 mod making;
 mod members;
+mod rows;
 mod rules;
 mod servers;
 

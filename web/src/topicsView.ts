@@ -32,7 +32,7 @@ import { customEmojiView, emojiText, richText } from './richText'
 import { forumRule, may } from './rooms'
 import type { ForumTopic } from './topicSchema'
 import { baseChatId, commentsLabel, rowTopicName, topicRowKeys } from './topics'
-import { unreadLabel, unreadSaid } from './unreadBadge'
+import { unreadDot, unreadLabel, unreadSaid } from './unreadBadge'
 import { t, tCount } from './words'
 
 const iconButtonClass =
@@ -178,21 +178,31 @@ const topicRow = (
                   .attrs({ role: 'img', 'aria-label': t('Mentioned') })
                   .children('@')
               : null,
-            topic.unread > 0
-              ? h.span
-                  .class(
-                    `flex h-5 min-w-5 items-center justify-center rounded-tg-badge px-1.5 text-[11px] font-medium text-tg-primary-text ${topic.muted ? 'bg-tg-badge-muted' : 'bg-tg-primary'}`,
-                  )
-                  .attrs({
-                    'aria-label': unreadSaid(topic.unread, topic.unreadAtLeast),
-                  })
-                  .children(unreadLabel(topic.unread, topic.unreadAtLeast))
-              : topic.pinned
+            topic.unread > 0 &&
+              unreadLabel(topic.unread, topic.unreadAtLeast) === ''
+              ? unreadDot(
+                  unreadSaid(topic.unread, topic.unreadAtLeast),
+                  topic.muted === true,
+                  h,
+                )
+              : topic.unread > 0
                 ? h.span
-                    .class('flex shrink-0 text-tg-muted')
-                    .attrs({ role: 'img', 'aria-label': t('Pinned') })
-                    .children(pinIcon(h))
-                : null,
+                    .class(
+                      `flex h-5 min-w-5 items-center justify-center rounded-tg-badge px-1.5 text-[11px] font-medium text-tg-primary-text ${topic.muted ? 'bg-tg-badge-muted' : 'bg-tg-primary'}`,
+                    )
+                    .attrs({
+                      'aria-label': unreadSaid(
+                        topic.unread,
+                        topic.unreadAtLeast,
+                      ),
+                    })
+                    .children(unreadLabel(topic.unread, topic.unreadAtLeast))
+                : topic.pinned
+                  ? h.span
+                      .class('flex shrink-0 text-tg-muted')
+                      .attrs({ role: 'img', 'aria-label': t('Pinned') })
+                      .children(pinIcon(h))
+                  : null,
           ),
         ),
       ),
@@ -503,7 +513,9 @@ export const rowPreview = (
   h: Html.H<Message>,
 ): ReadonlyArray<View.Input<Message>> => {
   const name =
-    face.forum === true ? rowTopicName(model, chatId, face.thread) : undefined
+    face.forum === true
+      ? (rowTopicName(model, chatId, face.thread) ?? face.threadName)
+      : undefined
   const said = previewWithSpoilers(face, preview, h)
   // Some networks' own words name them already.
   const text =

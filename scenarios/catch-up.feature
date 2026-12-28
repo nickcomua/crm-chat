@@ -20,6 +20,16 @@ Feature: Catching up after being offline
       | B    | away 2 |
       | B    | away 3 |
 
+  # A network may name a forum's newest message without its words (Discord):
+  # they are looked up, slowly, and nobody has to open the forum.
+  @needs:forums
+  Scenario: A forum's row says what was written in it while A was offline
+    Given A and B are in the forum "Test forum"
+    And A goes offline
+    And B sends "written meanwhile" in the topic "Test topic" of the forum "Test forum"
+    When A comes online
+    Then the preview of the group "Test forum" reads "written meanwhile" within 30 seconds
+
   @needs:push
   Scenario: Messages sent while A was offline show in one notification
     Given A's push address is registered

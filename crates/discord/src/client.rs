@@ -212,6 +212,20 @@ impl Client {
         Ok(state.all_chats())
     }
 
+    /// The channels' newest messages that came with the servers since the
+    /// last call: nothing is asked for them.
+    pub(crate) async fn take_said(&self) -> Vec<Message> {
+        std::mem::take(&mut self.state.write().await.said)
+    }
+
+    /// Whether this account may read what was written in a channel before.
+    pub(crate) async fn may_look_back(&self, forum_id: &str, channel: &str) -> bool {
+        let me = self.self_user_id().await;
+        let state = self.state.read().await;
+        let server = state.servers.get(forum_id);
+        server.is_none_or(|server| server.may_look_back(&me, channel))
+    }
+
     /// Returns all readable text/announcement/thread Topics inside a Forum (Discord server).
     pub async fn topics(&self, forum_id: &str) -> Vec<Topic> {
         let mut state = self.state.write().await;

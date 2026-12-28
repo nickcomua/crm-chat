@@ -89,6 +89,7 @@ import { linkCardBar } from './linkCard'
 import type { Model } from './main'
 import { avatar } from './mediaView'
 import { Message } from './message'
+import { namesakeAccount } from './namesakes'
 import {
   type Feature,
   type Network,
@@ -158,7 +159,7 @@ import {
   threadStatus,
 } from './topics'
 import { rowPreview, topicListPane } from './topicsView'
-import { unreadLabel, unreadSaid } from './unreadBadge'
+import { unreadDot, unreadLabel, unreadSaid } from './unreadBadge'
 import { RecordVideo, VIDEO_NOTE_LIMIT_S } from './videoRecorder'
 import { type RecordEvent, RecordVoice } from './voiceRecorder'
 import { silent } from './webKitGtk'
@@ -519,6 +520,9 @@ const receipt = (
 ) => {
   if (unread > 0) {
     const label = unreadLabel(unread, atLeast)
+    if (label === '') {
+      return unreadDot(unreadSaid(unread, atLeast), muted, h)
+    }
     // Muted chats count in grey, as Telegram does.
     return h.div
       .class(
@@ -958,13 +962,14 @@ export const wordless = (face: Omit<StoredFace, 'id'>): string => {
 
 const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
   // A joined person's row: every chat's unread added up (addressBookState.ts).
-  const face = Option.getOrElse(
-    rowFace(mergedPeople(model), chat.id, id => {
-      const one = facesById(model.faces).get(id)
-      return one === undefined ? undefined : faceHere(model.readHere, one)
-    }),
-    () => shownFace(model, chat.id),
-  )
+  const joined = rowFace(mergedPeople(model), chat.id, id => {
+    const one = facesById(model.faces).get(id)
+    return one === undefined ? undefined : faceHere(model.readHere, one)
+  })
+  const face = Option.getOrElse(joined, () => shownFace(model, chat.id))
+  const account = Option.isSome(joined)
+    ? undefined
+    : namesakeAccount(model.accounts, () => shownAccounts(model), chat.id)
   const preview =
     face.preview === ''
       ? chat.kind === 'Saved'
@@ -1016,6 +1021,13 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
           h.div
             .class(`${rowMetaClass} shrink-0 text-xs`)
             .children(
+              account === undefined
+                ? null
+                : h.span
+                    .class(
+                      'tg-row-account mr-1.5 inline-block max-w-[7rem] truncate align-bottom',
+                    )
+                    .children(...emojiText(account, h)),
               carriageMark(face.carriage) === ''
                 ? null
                 : h.span
@@ -1056,12 +1068,8 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
                 .children('@')
             : null,
           face.unread === 0 && face.markedUnread === true
-            ? // Marked unread by hand: Telegram's badge without a count.
-              h.span
-                .class(
-                  `size-5 shrink-0 rounded-tg-badge ${face.muted === true ? 'bg-tg-badge-muted' : 'bg-tg-primary'} group-[.chat-row-selected]/row:bg-tg-selected-badge`,
-                )
-                .attrs({ role: 'img', 'aria-label': t('Marked unread') })
+            ? // Marked unread by hand.
+              unreadDot(t('Marked unread'), face.muted === true, h)
             : ((unread > 0 ? undefined : unsent(face, h)) ??
                 receipt(
                   unread,

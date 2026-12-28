@@ -1,0 +1,222 @@
+//! What the chat list's rows say after a start, of chats where something was
+//! written while the app was closed.
+
+use crm_chat_core::ChatPreview;
+
+use super::*;
+
+const HISTORY: &str = "GET /channels/7/messages?limit=50";
+
+fn club(id: &str, channels: &Value) -> Value {
+    json!({ "id": id, "properties": { "id": id, "name": "Club", "icon": null },
+        "channels": channels })
+}
+
+fn channel(id: &str, name: &str, last: &str) -> Value {
+    json!({ "id": id, "type": 0, "name": name, "position": 0, "last_message_id": last })
+}
+
+fn read(marks: &[(&str, &str)]) -> Value {
+    let marks = marks.iter();
+    let entries: Vec<Value> = marks
+        .map(|(id, last)| json!({ "id": id, "last_message_id": last, "mention_count": 0 }))
+        .collect();
+    json!({ "version": 1, "partial": false, "entries": entries })
+}
+
+impl Gateway {
+    fn answer_to(&self, what: &str, status: &'static str, answer: Value) {
+        let mut answers = self.answers.lock().unwrap();
+        answers.insert(what.to_owned(), (status, answer, None));
+    }
+
+    fn histories(&self) -> usize {
+        let requests = self.requests.lock().unwrap();
+        let histories = requests.iter();
+        histories
+            .filter(|asked| asked.what.contains("/messages?"))
+            .count()
+    }
+}
+
+async fn row(accounts: &Accounts, chat: &str) -> ChatPreview {
+    let rows = accounts.chat_previews("dc-1").await.expect("previews");
+    let mut rows = rows.into_iter();
+    rows.find(|row| row.id == chat).expect("a row")
+}
+
+/// The row once it has words.
+async fn said(accounts: &Accounts, chat: &str) -> ChatPreview {
+    for _ in 0..1_000 {
+        let row = row(accounts, chat).await;
+        if !row.text.is_empty() {
+            return row;
+        }
+        tokio::time::sleep(SOON).await;
+    }
+    panic!("{chat} says nothing");
+}
+
+/// Longer than the pause before a row is looked up.
+const LONG: Duration = Duration::from_secs(3);
+
+#[test]
+fn a_server_says_what_was_written_while_the_app_was_closed() {
+    block_on(async {
+        let root = saved_account("row-server").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        *gateway.ready.lock().unwrap() = json!({
+            "guilds": [club("30", &json!([
+                channel("7", "general", "903"), channel("31", "quiet", "500")]))],
+            "read_state": read(&[("7", "899"), ("31", "500")]),
+        });
+        let page = ["903", "902", "899"].map(|id| from_ann("7", id));
+        gateway.answer_to(HISTORY, "200 OK", json!(page));
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+
+        let known = said(&accounts, "dc-1:30").await;
+        assert_eq!(
+            (known.text.as_str(), known.by.as_deref()),
+            ("903", Some("ann"))
+        );
+        assert_eq!(known.thread_name.as_deref(), Some("general"));
+        assert_eq!((known.unread, known.unread_at_least), (2, false));
+        // Nothing was told as read by looking.
+        assert_eq!(*gateway.told.lock().unwrap(), Vec::<String>::new());
+        assert_eq!(gateway.histories(), 1);
+        tokio::time::sleep(A_MOMENT).await;
+        accounts.close().await;
+
+        // The next start knows it, and asks nothing.
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        let kept = row(&accounts, "dc-1:30").await;
+        assert_eq!(
+            (kept.text.as_str(), kept.by.as_deref()),
+            ("903", Some("ann"))
+        );
+        assert_eq!(kept.thread_name.as_deref(), Some("general"));
+        assert_eq!((kept.unread, kept.unread_at_least), (2, false));
+        tokio::time::sleep(LONG).await;
+        assert_eq!(gateway.histories(), 1);
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
+/// A group DM nobody opened, too, and one that is read.
+#[test]
+fn a_group_says_its_newest_message() {
+    block_on(async {
+        let root = saved_account("row-group").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        let ann = json!({ "id": "2", "username": "ann", "discriminator": "0",
+            "global_name": null, "avatar": null });
+        *gateway.ready.lock().unwrap() = json!({
+            "private_channels": [{ "id": "7", "type": 3, "name": "Trip",
+                "last_message_id": "903", "recipients": [ann] }],
+            "read_state": read(&[("7", "903")]),
+        });
+        gateway.answer_to(HISTORY, "200 OK", json!([from_ann("7", "903")]));
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        let known = said(&accounts, "dc-1:7").await;
+        assert_eq!((known.text.as_str(), known.unread), ("903", 0));
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
+#[test]
+fn rows_are_looked_up_no_more_after_a_refusal() {
+    block_on(async {
+        let captcha = json!({ "captcha_key": ["captcha-required"],
+            "captcha_service": "hcaptcha", "captcha_sitekey": "k" });
+        let failed = json!({ "code": 0, "message": "no" });
+        for (test, status, answer) in [
+            ("row-captcha", "400 Bad Request", captcha),
+            ("row-refused", "403 Forbidden", failed),
+        ] {
+            let root = saved_account(test).await;
+            let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+            *gateway.ready.lock().unwrap() = json!({
+                "guilds": [club("30", &json!([channel("7", "general", "903")])),
+                    club("40", &json!([channel("41", "general", "800")]))],
+            });
+            let other = "GET /channels/41/messages?limit=50";
+            for what in [HISTORY, other] {
+                gateway.answer_to(what, status, answer.clone());
+            }
+            let accounts = gateway.accounts(&root, &now);
+            let rt = open(&accounts).await;
+            until(&rt, Connection::Ready).await;
+            tokio::time::sleep(LONG + LONG).await;
+            assert_eq!(gateway.histories(), 1, "{test}");
+            // Nobody counted, and nobody knows the words.
+            let row = row(&accounts, "dc-1:40").await;
+            assert_eq!((row.unread, row.unread_at_least), (1, true));
+            assert_eq!((row.text.as_str(), row.thread_name), ("", None));
+            accounts.close().await;
+            let _ = tokio::fs::remove_dir_all(&root).await;
+        }
+    });
+}
+
+/// What comes with the servers is not asked for.
+#[test]
+fn the_messages_that_come_with_a_server_are_its_line() {
+    block_on(async {
+        let root = saved_account("row-said").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        let mut server = club("30", &json!([channel("7", "general", "903")]));
+        server["last_messages"] = json!([from_ann("7", "903"), { "of": "no known kind" }]);
+        *gateway.ready.lock().unwrap() = json!({ "guilds": [server] });
+        gateway.answer_to(HISTORY, "200 OK", json!([]));
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        assert_eq!(said(&accounts, "dc-1:30").await.text, "903");
+        tokio::time::sleep(LONG).await;
+        assert_eq!(gateway.histories(), 0);
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
+/// Discord names a server's every channel. One closed to the account is not
+/// its newest, and leaves nothing unread that nobody can ever read.
+#[test]
+fn a_channel_closed_to_the_account_says_nothing_of_its_server() {
+    block_on(async {
+        let root = saved_account("row-closed").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        let mut staff = channel("9", "staff", "999");
+        let view = (1_u64 << 10).to_string();
+        staff["permission_overwrites"] =
+            json!([{ "id": "30", "type": 0, "allow": "0", "deny": view }]);
+        let mut server = club("30", &json!([channel("7", "general", "903"), staff]));
+        let plain = ((1_u64 << 10) | (1 << 16)).to_string();
+        server["roles"] = json!([{ "id": "30", "name": "@everyone", "permissions": plain }]);
+        *gateway.ready.lock().unwrap() = json!({
+            "guilds": [server],
+            "merged_members": [[{ "user_id": "1", "roles": [] }]],
+            "read_state": read(&[("7", "903")]),
+        });
+        gateway.answer_to(HISTORY, "200 OK", json!([from_ann("7", "903")]));
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        let row = said(&accounts, "dc-1:30").await;
+        assert_eq!((row.text.as_str(), row.unread), ("903", 0));
+        let page = accounts.forum_topics("dc-1", "dc-1:30", None).await;
+        let topics = page.expect("topics").topics.into_iter();
+        let names: Vec<_> = topics.map(|topic| topic.info.name).collect();
+        assert_eq!(names, ["general"]);
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}

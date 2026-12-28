@@ -17,6 +17,7 @@ use super::tests::{block_on, saved_account, until, SOON};
 use super::*;
 
 mod making;
+mod rows;
 
 const PHONE: &str = "REQUIRE_VERIFIED_PHONE";
 

@@ -20,6 +20,41 @@ export const unreadCountSteps = [
     'the network counts what is unread in {chat} no further than {n}',
     async (w, a) => w.peer('elsewhere', 'change_chat', { chat: mockChat(a.chat(0)), countsTo: a.n(1) }),
   ],
+  [
+    'the network does not say what is written last in {chat}',
+    async (w, a) => w.peer('elsewhere', 'change_chat', { chat: mockChat(a.chat(0)), wordless: true }),
+  ],
+  [
+    'the network says what is written last in {chat}',
+    async (w, a) => w.peer('elsewhere', 'change_chat', { chat: mockChat(a.chat(0)), wordless: false }),
+  ],
+  [
+    'the last line of {chat} is {text}',
+    async (w, a) =>
+      eventually(
+        a.bound(),
+        async () => {
+          await w.back()
+          const row = await w.row(a.chat(0))
+          return row?.line === a.text(1) || { seen: row }
+        },
+        `the row's line is ${a.text(1)}`,
+      ),
+  ],
+  [
+    'the unread mark of {chat} is a dot',
+    async (w, a) => {
+      const row = await w.row(a.chat(0))
+      const dot = w.page.locator('.chat-row').nth(row.index).locator('.tg-unread-dot > span')
+      const { width, height, color, round } = await dot.evaluate(el => {
+        const { width, height } = el.getBoundingClientRect()
+        const look = getComputedStyle(el)
+        return { width, height, color: look.backgroundColor, round: parseFloat(look.borderTopLeftRadius) }
+      })
+      if (width !== height || width < 6 || width > 14 || round < width / 2 || color === 'rgba(0, 0, 0, 0)')
+        throw new Error(`no dot: ${JSON.stringify({ width, height, color, round })}`)
+    },
+  ],
   ['the row of {chat} says {text}', async (w, a) => says(w, a.chat(0), a.text(1), a.bound(), true)],
   ['the row of {chat} says {text}, without a number', async (w, a) => says(w, a.chat(0), a.text(1), a.bound(), false)],
   [

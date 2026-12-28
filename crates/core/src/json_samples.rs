@@ -244,6 +244,7 @@ fn sample_preview() -> crate::ChatPreview {
         can_delete_for_all: true,
         forum: true,
         thread: Some("t1".to_owned()),
+        thread_name: Some("Plans".to_owned()),
         scheduled: false,
         mentions: 0,
         carriage: Some(crate::Carriage::Sms),
