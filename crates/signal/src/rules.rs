@@ -743,6 +743,23 @@ pub(crate) mod tests {
             }
             Err(_) => None,
         };
+        for (_, record) in &open {
+            let one = StorageRecord::decode(record.as_slice()).ok();
+            let Some(Record::Contact(one)) = one.and_then(|one| one.record) else {
+                continue;
+            };
+            let is = |id: Option<Uuid>| id.is_some() && id == other;
+            let account = is(id_of(&one.aci_binary, &one.aci));
+            if account || is(id_of(&one.pni_binary, &one.pni)) {
+                println!(
+                    "the other test account, by the id of its {}: accepted {}, blocked {}, hidden {}",
+                    if account { "account" } else { "number" },
+                    one.whitelisted,
+                    one.blocked,
+                    one.hidden
+                );
+            }
+        }
         let mut people: BTreeMap<Vec<u8>, Vec<(usize, &[u8])>> = BTreeMap::new();
         for (id, record) in &open {
             let place = ids.iter().position(|one| one == id).unwrap_or(ids.len());
