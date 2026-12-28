@@ -8,9 +8,10 @@
 //! at their end, with the profile photo B got for the photo scenario.
 //! Telegram's story stays up for its day, and later runs use it again: an
 //! account may post only a few a week (`WeeklyLimitExceeded`).
+//! `CRM_CHAT_STORY_DOWN=1` takes one this run posted away as well.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{anyhow, Context as _, Result};
 use crm_chat_network::Network;
@@ -127,11 +128,26 @@ fn failed(error: String) -> anyhow::Error {
 struct TelegramHands {
     network: Arc<crm_chat_telegram::Telegram>,
     a: i64,
+    /// What came of posting a story: it is tried once a run, a refusal stays.
+    posted: OnceLock<std::result::Result<String, String>>,
+}
+
+impl TelegramHands {
+    async fn post(&self, id: &str) -> std::result::Result<String, String> {
+        // The runner may run away from its sources: the picture is in it.
+        let photo = std::env::temp_dir().join(format!("crm-chat-story-{}.jpg", std::process::id()));
+        std::fs::write(&photo, STORY).map_err(|error| error.to_string())?;
+        let client = self.network.client();
+        let story = client.post_test_story(id, &photo, self.a, true).await;
+        let _ = std::fs::remove_file(&photo);
+        Ok(story?.to_string())
+    }
 }
 
 impl Hands for TelegramHands {
     fn leaves_up(&self) -> bool {
-        true
+        let down = std::env::var("CRM_CHAT_STORY_DOWN").is_ok_and(|v| v == "1");
+        !(down && matches!(self.posted.get(), Some(Ok(_))))
     }
 
     fn post_story<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<String>> {
@@ -140,17 +156,11 @@ impl Hands for TelegramHands {
             if let Some(story) = up.map_err(failed)? {
                 return Ok(story.to_string());
             }
-            // The runner may run away from its sources: the picture is in it.
-            let photo =
-                std::env::temp_dir().join(format!("crm-chat-story-{}.jpg", std::process::id()));
-            std::fs::write(&photo, STORY)?;
-            let story = self
-                .network
-                .client()
-                .post_test_story(id, &photo, self.a, true)
-                .await;
-            let _ = std::fs::remove_file(&photo);
-            Ok(story.map_err(failed)?.to_string())
+            if let Some(posted) = self.posted.get() {
+                return posted.clone().map_err(failed);
+            }
+            let posted = self.post(id).await;
+            self.posted.get_or_init(|| posted).clone().map_err(failed)
         })
     }
 
@@ -231,6 +241,7 @@ pub fn telegram(dir: PathBuf, a: String) -> Result<(Arc<dyn Network>, Arc<dyn Ha
     let hands = TelegramHands {
         network: network.clone(),
         a,
+        posted: OnceLock::new(),
     };
     Ok((network, Arc::new(hands)))
 }

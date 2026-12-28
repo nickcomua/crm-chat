@@ -2351,6 +2351,9 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
         badge: None,
         sim: None,
         encrypted: false,
+        bot: false,
+        mute_for_good: false,
+        thread_name: None,
     }
 }
 
@@ -3192,6 +3195,9 @@ mod tests {
             badge: None,
             sim: None,
             encrypted: false,
+            bot: false,
+            mute_for_good: false,
+            thread_name: None,
         };
         assert_eq!(
             serde_json::to_value(&preview).unwrap(),

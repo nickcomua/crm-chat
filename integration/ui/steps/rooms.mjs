@@ -4,7 +4,9 @@
 // the menu) opens (web/src/roomsView.ts); B's side and what the network was
 // told are the mock's `room` and `folder_rules`
 // (crates/mock-network/src/rooms.rs).
+import { closeSettings } from '../../settings-pages.mjs'
 import { COUNTS_NO_MEMBERS, DEFAULT, eventually } from '../world.mjs'
+import { accountPage } from './ui-only.mjs'
 
 const group = name => ({ kind: 'group', name })
 const panel = (w, name) => w.page.getByRole('dialog', { name, exact: true })
@@ -33,6 +35,14 @@ export const leave = async w => {
   }
   const close = w.page.getByRole('button', { name: 'Close profile' })
   if ((await close.count()) > 0) await close.click()
+  await closeSettings(w.page)
+}
+
+/** Opens what a row of A's account's page of Settings leads to. */
+export const fromAccount = async (w, name) => {
+  await leave(w)
+  const settings = await accountPage(w)
+  await settings.getByRole('button', { name: new RegExp(`^${name} of `, 'u') }).click()
 }
 
 export const openProfile = async (w, chat) => {
@@ -42,10 +52,13 @@ export const openProfile = async (w, chat) => {
   await profile(w).waitFor({ timeout: DEFAULT })
 }
 
+/** A row's name, and the number it may show (how many members). */
+export const withValue = row => new RegExp(`^${row}\\s*\\d*$`, 'u')
+
 /** Opens a chat's profile and the panel its row `row` leads to. */
 export const openPanel = async (w, chat, row, name = row) => {
   await openProfile(w, chat)
-  await profile(w).locator('.tg-profile-rooms').getByRole('button', { name: row, exact: true }).click()
+  await profile(w).locator('.tg-profile-rooms').getByRole('button', { name: withValue(row) }).click()
   return settled(w, name)
 }
 
@@ -411,7 +424,7 @@ export const roomSteps = [
   [
     'A makes the folder {text} with {chat} in it',
     async (w, a) => {
-      await menu(w, 'Folders')
+      await fromAccount(w, 'Folders')
       await press(await settled(w, 'Folders'), 'New folder')
       const dialog = await settled(w, 'Folder')
       await fill(dialog, 'Folder name', a.text(0))
@@ -433,7 +446,7 @@ export const roomSteps = [
   [
     'A deletes the folder {text}',
     async (w, a) => {
-      await menu(w, 'Folders')
+      await fromAccount(w, 'Folders')
       await press(await settled(w, 'Folders'), `Change ${a.text(0)}`)
       await settled(w, 'Folder')
       await removed(w, 'Folder', 'Delete folder')

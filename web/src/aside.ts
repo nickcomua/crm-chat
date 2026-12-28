@@ -114,16 +114,6 @@ export const SetNoticeLevel = Command.make(
     ),
 )
 
-export const MuteFor = Command.make(
-  'MuteFor',
-  { args: { ...ofChat, seconds: Schema.Number } },
-  ({ accountId, chatId, seconds }) =>
-    finishing(
-      () => accountCall(accountId, 'mute_for', { chatId, seconds }),
-      true,
-    ),
-)
-
 const notedPage = orFail(
   Schema.Struct({
     messages: Schema.Array(
@@ -812,18 +802,6 @@ export const asideUpdates = (steps: Steps) => ({
         ? { ...panel, ...loaded, level }
         : panel,
     ),
-  ChoseMute: ($: Step, { seconds }: Of<'ChoseMute'>): Step => {
-    const panel = panelOf($.model, 'Notices')
-    if (panel === undefined) {
-      return $
-    }
-    const { accountId, chatId } = panel
-    return change($, 'Notices', open => ({
-      ...open,
-      status: 'Busy',
-      error: '',
-    })).run(MuteFor.make({ accountId, chatId, seconds }))
-  },
   ChoseNoticeLevel: ($: Step, { level }: Of<'ChoseNoticeLevel'>): Step => {
     const panel = panelOf($.model, 'Notices')
     return panel === undefined

@@ -13,6 +13,7 @@ import { EmojiField } from './emojiField'
 import { SwipeGestures } from './gestures'
 import {
   HideOnline,
+  ghostMode,
   ghostNotice,
   ghostRules,
   ghostSubscriptions,
@@ -82,7 +83,7 @@ test("a joined person's switch holds in every chat with them", () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
     s.given(model()).send(
-      Message.ChoseGhostWith({ chatId: 'wa:7', choice: 'Always' }),
+      Message.ChoseGhost({ chatId: 'wa:7', choice: 'Always' }),
     )
     s.resolve(StoreSettings, Message.CompletedQuietly())
     expect(s.model.settings.ghostPeople).toEqual({
@@ -104,9 +105,58 @@ test("a joined person's switch holds in every chat with them", () => {
       ),
     ).toBe('Always')
 
-    s.send(Message.ChoseGhostWith({ chatId: 'tg:1', choice: 'General' }))
+    s.send(Message.ChoseGhost({ chatId: 'tg:1', choice: 'General' }))
     s.resolve(StoreSettings, Message.CompletedQuietly())
     expect(s.model.settings.ghostPeople).toEqual({})
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('what was chosen with the two old switches keeps its meaning', () => {
+  const shown = (settings: Partial<Model['settings']>, chatId = 'tg:1') => {
+    const kept = model(settings)
+    return [ghostMode(kept, chatId), isGhost(kept, chatId)]
+  }
+  const always = { ghostPeople: { 'tg:1': 'Always' } } as const
+  const never = { ghostPeople: { 'tg:1': 'Never' } } as const
+  const here = { ghostChats: ['tg:1', 'tg:2'] }
+  expect(shown({})).toEqual(['General', false])
+  expect(shown({ ghost: true })).toEqual(['General', true])
+  expect(shown(here)).toEqual(['Chat', true])
+  expect(shown(here, 'tg:2')).toEqual(['Chat', true])
+  expect(shown(always)).toEqual(['Always', true])
+  expect(shown({ ghost: true, ...never })).toEqual(['Never', false])
+  // Both at once: on, everywhere with them; or on here, off elsewhere.
+  expect(shown({ ...here, ...always })).toEqual(['Always', true])
+  expect(shown({ ...here, ...never })).toEqual(['Chat', true])
+  expect(shown({ ...here, ...never }, 'wa:7')).toEqual(['Never', false])
+})
+
+test('one choice takes the place of the one before it', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(model({ ghostPeople: { 'tg:1': 'Always', 'wa:7': 'Always' } }))
+    const choose = (choice: 'General' | 'Always' | 'Never' | 'Chat') => {
+      s.send(Message.ChoseGhost({ chatId: 'tg:1', choice }))
+      s.resolve(StoreSettings, Message.CompletedQuietly())
+      return [ghostMode(s.model, 'tg:1'), isGhost(s.model, 'wa:7')]
+    }
+    // "Only here" ends it in their other chat, which had it by the person.
+    expect(choose('Chat')).toEqual(['Chat', false])
+    expect(s.model.settings).toMatchObject({
+      ghostChats: ['tg:1'],
+      ghostPeople: {},
+    })
+    expect(choose('Always')).toEqual(['Always', true])
+    expect(s.model.settings.ghostChats).toEqual([])
+    expect(choose('Never')).toEqual(['Never', false])
+    // Off with them elsewhere stays while it is on in this chat.
+    expect(choose('Chat')).toEqual(['Chat', false])
+    expect(s.model.settings.ghostPeople).toEqual({
+      'tg:1': 'Never',
+      'wa:7': 'Never',
+    })
+    expect(choose('General')).toEqual(['General', false])
+    expect(s.model.settings).toMatchObject({ ghostChats: [], ghostPeople: {} })
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -157,11 +207,17 @@ test('the menu of a private chat and the profile have the switch', () => {
           .expectMount(EmojiField({ text: '' }))
           .expectMount(RecordButton({})),
       )
-    const always = HtmlLocator.role('menuitemradio', { name: 'Always' })
+    const always = HtmlLocator.role('menuitemradio', {
+      name: 'On with Ann Lee',
+    })
+    const only = HtmlLocator.role('menuitemradio', {
+      name: 'Only in this chat',
+    })
     const open = yield* shown(
       UiStruct.evolve(model(), { headerMenuOpen: true, ghostMenuOpen: true }),
     )
     open.expect(always).toExist()
+    open.expect(only).toExist()
     const group = yield* shown(
       UiStruct.evolve(model(), {
         headerMenuOpen: true,
@@ -170,6 +226,7 @@ test('the menu of a private chat and the profile have the switch', () => {
       }),
     )
     group.expect(always).toBeAbsent()
+    group.expect(only).toExist()
   }).pipe(Effect.scoped, Effect.runSync)
   const said = ghostExplained(model({ ghostPeople: { 'tg:1': 'Always' } }), ann)
   expect(said).toMatch(/^Ann Lee does not see .* on Telegram and WhatsApp\./)
@@ -197,7 +254,7 @@ test('whom ghost mode is always on with sees no online status, where a network c
     expect(ghostExplained(s.model, ann)).toMatch(
       /On Telegram you two no longer see .* Where WhatsApp shows you online, everybody sees it/,
     )
-    s.send(Message.ChoseGhostWith({ chatId: 'tg:1', choice: 'General' }))
+    s.send(Message.ChoseGhost({ chatId: 'tg:1', choice: 'General' }))
     s.resolve(StoreSettings, Message.CompletedQuietly())
     expect(onlineChanges(s.model)).toEqual([{ ...change, hidden: false }])
     s.send(Message.FoundOnlineChange({ ...change, hidden: false }))

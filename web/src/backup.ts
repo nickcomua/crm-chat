@@ -1,16 +1,3 @@
-/**
- * "Restore earlier messages" in Messenger's encrypted chats: this device
- * has only what came since it was added, and older messages are in the
- * account's encrypted backup. The dialog opens the backup with the recovery
- * code or the PIN (crates/messenger's `backup`), which adds this app to it
- * as one more device; from then on older pages load as any chat's do.
- *
- * One press is one attempt. Nothing here sends a PIN or a code by itself,
- * and a PIN only after a check has said how many attempts are left.
- *
- * The client says whether this is offered at all (`BackupState`): it is
- * `off` while the client's own switch is.
- */
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Redacted from 'effect/Redacted'
@@ -26,6 +13,20 @@ import {
   BackupState,
 } from './backupSchema'
 import type { ChatFace } from './chatFace'
+/**
+ * "Restore earlier messages" in Messenger's encrypted chats: this device
+ * has only what came since it was added, and older messages are in the
+ * account's encrypted backup. The dialog opens the backup with the recovery
+ * code or the PIN (crates/messenger's `backup`), which adds this app to it
+ * as one more device; from then on older pages load as any chat's do.
+ *
+ * One press is one attempt. Nothing here sends a PIN or a code by itself,
+ * and a PIN only after a check has said how many attempts are left.
+ *
+ * The client says whether this is offered at all (`BackupState`): it is
+ * `off` while the client's own switch is.
+ */
+import { DIALOG } from './dialogParts'
 import type { Model } from './main'
 import { Message } from './message'
 import { accountOfChat } from './networks'
@@ -301,9 +302,6 @@ export const restoreOffer = (
         )
 }
 
-const textButton =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
-
 const fieldClass =
   'w-full min-w-0 rounded-tg-field border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary disabled:opacity-50'
 
@@ -360,7 +358,7 @@ const secretField = (dialog: BackupDialog, h: Html.H<Message>) => {
         Message.UpdatedBackupSecret({ value: Redacted.make(value) }),
       ),
     h.button
-      .class(textButton)
+      .class(DIALOG.button)
       .attrs({
         type: 'button',
         'aria-pressed': dialog.shown ? 'true' : 'false',
@@ -410,73 +408,65 @@ export const backupDialog = (model: Model, h: Html.H<Message>) => {
   const busy = dialog.busy !== 'No'
   const checks =
     !unfinished && dialog.method === 'pin' && Option.isNone(dialog.check)
-  return h.div
-    .class(
-      'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4',
-    )
-    .children(
-      h.form
-        .class(
-          'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col overflow-y-auto rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
-        )
-        .attrs({
-          role: 'dialog',
-          'aria-modal': 'true',
-          'aria-label': t('Restore earlier messages'),
-          novalidate: '',
-          autocomplete: 'off',
-        })
-        // Enter does what the button does.
-        .on(
-          'submit',
-          checks ? Message.ClickedBackupCheck() : Message.SubmittedBackup(),
-        )
-        .children(
-          h.h2
-            .class('m-0 mb-2 text-[18px] font-semibold')
-            .children(t('Restore earlier messages')),
-          h.p
-            .class('m-0 mb-3 text-[15px]')
-            .children(
-              unfinished
-                ? t(
-                    'Adding this app to your backup was begun, but Messenger’s answer did not arrive. Finishing sends the same request once more; the PIN or code is not needed again.',
-                  )
-                : t(
-                    'Messenger keeps an encrypted backup of your end-to-end encrypted chats. Restoring adds this app to that backup as one more device and changes nothing else in it. Facebook may log this account out here because of it.',
-                  ),
-            ),
-          ...(unfinished ? [] : openWith(dialog, h)),
-          dialog.error === ''
-            ? null
-            : h.p
-                .key('error')
-                .class('m-0 mt-3 text-[14px] text-tg-danger')
-                .attr('role', 'alert')
-                .children(dialog.error),
-          h.div.class('mt-3 flex justify-end gap-1').children(
-            h.button
-              .class(textButton)
-              .attrs({ type: 'button' })
-              .disabled(busy)
-              .on('click', Message.ClosedBackupDialog())
-              .children(t('Cancel')),
-            h.button
-              .class(textButton)
-              .attrs({ type: 'submit' })
-              .disabled(busy || (!checks && !unfinished && !canSubmit(dialog)))
-              .children(
-                dialog.busy === 'Checking'
-                  ? t('Checking…')
-                  : dialog.busy === 'Restoring'
-                    ? t('Restoring…')
-                    : checks
-                      ? t('Check attempts')
-                      : unfinished
-                        ? t('Finish')
-                        : t('Restore'),
-              ),
+  return h.div.class(DIALOG.backdrop).children(
+    h.form
+      .class(DIALOG.ask)
+      .attrs({
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-label': t('Restore earlier messages'),
+        novalidate: '',
+        autocomplete: 'off',
+      })
+      // Enter does what the button does.
+      .on(
+        'submit',
+        checks ? Message.ClickedBackupCheck() : Message.SubmittedBackup(),
+      )
+      .children(
+        h.h2.class(DIALOG.titleAlone).children(t('Restore earlier messages')),
+        h.p
+          .class('m-0 mb-3 text-[15px]')
+          .children(
+            unfinished
+              ? t(
+                  'Adding this app to your backup was begun, but Messenger’s answer did not arrive. Finishing sends the same request once more; the PIN or code is not needed again.',
+                )
+              : t(
+                  'Messenger keeps an encrypted backup of your end-to-end encrypted chats. Restoring adds this app to that backup as one more device and changes nothing else in it. Facebook may log this account out here because of it.',
+                ),
           ),
+        ...(unfinished ? [] : openWith(dialog, h)),
+        dialog.error === ''
+          ? null
+          : h.p
+              .key('error')
+              .class('m-0 mt-3 text-[14px] text-tg-danger')
+              .attr('role', 'alert')
+              .children(dialog.error),
+        h.div.class(DIALOG.actions).children(
+          h.button
+            .class(DIALOG.button)
+            .attrs({ type: 'button' })
+            .disabled(busy)
+            .on('click', Message.ClosedBackupDialog())
+            .children(t('Cancel')),
+          h.button
+            .class(DIALOG.button)
+            .attrs({ type: 'submit' })
+            .disabled(busy || (!checks && !unfinished && !canSubmit(dialog)))
+            .children(
+              dialog.busy === 'Checking'
+                ? t('Checking…')
+                : dialog.busy === 'Restoring'
+                  ? t('Restoring…')
+                  : checks
+                    ? t('Check attempts')
+                    : unfinished
+                      ? t('Finish')
+                      : t('Restore'),
+            ),
         ),
-    )
+      ),
+  )
 }

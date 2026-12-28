@@ -161,6 +161,12 @@ pub struct StoryAuthor {
     pub count: i32,
     /// When the newest was posted (Unix seconds).
     pub newest: i32,
+    /// When the last of them goes; 0 when the network does not say, and then
+    /// tells once it is gone (`LiveEvent::Stories`).
+    pub until: i32,
+    /// When the newest the account saw on another device was posted; 0 for
+    /// none, or when the network does not say.
+    pub seen: i32,
 }
 
 /// A story. Loading or showing one tells its author nothing.

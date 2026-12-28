@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import { Command, type Component } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+
+import * as Commands from './commands'
 /**
  * A message's Details, as AyuGram's "Message details": when it was sent
  * and edited, to the second; its id, its chat's and its sender's (with the
@@ -10,13 +17,7 @@
  * kept copy of a message Telegram deleted has nothing there: the dialog
  * shows what this client kept of it.
  */
-import * as Effect from 'effect/Effect'
-import * as Option from 'effect/Option'
-import * as Schema from 'effect/Schema'
-import { Command, type Component } from 'effect/ui'
-import type { Html } from 'effect/ui/html'
-
-import * as Commands from './commands'
+import { DIALOG, closeButton } from './dialogParts'
 import type { Model } from './main'
 import { Message } from './message'
 import { detailRows, lineOf, serverNumber, shownId } from './messageInfo'
@@ -110,15 +111,6 @@ export const detailsUpdates = {
     text === '' ? $ : $.run(Commands.CopyText.make({ text })),
 }
 
-const dialogBackdrop =
-  'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
-
-const dialogClass =
-  'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel'
-
-const textButton =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
-
 /** The Details dialog, over everything. */
 export const detailsDialog = (model: Model, h: Html.H<Message>) => {
   if (Option.isNone(model.details)) {
@@ -133,7 +125,7 @@ export const detailsDialog = (model: Model, h: Html.H<Message>) => {
   const rows = detailRows(line, details, chatId, network)
   const link = details?.link ?? ''
   const id = details?.messageId ?? shownId(line.id, network)
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.button
       .class('fixed inset-0 cursor-default border-0 bg-transparent')
       .attrs({
@@ -143,7 +135,7 @@ export const detailsDialog = (model: Model, h: Html.H<Message>) => {
       })
       .on('click', Message.ClosedDetails()),
     h.div
-      .class(`${dialogClass} relative`)
+      .class(`${DIALOG.form} relative`)
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
@@ -151,9 +143,12 @@ export const detailsDialog = (model: Model, h: Html.H<Message>) => {
         'aria-busy': status === 'Loading' ? 'true' : 'false',
       })
       .children(
-        h.h2
-          .class('m-0 mb-3 text-[18px] font-semibold')
-          .children(t('Message details')),
+        h.div
+          .class(DIALOG.head)
+          .children(
+            h.h2.class(DIALOG.title).children(t('Message details')),
+            closeButton(t('Close'), Message.ClosedDetails(), h),
+          ),
         h.dl
           .class('tg-details m-0 flex min-h-0 flex-col overflow-y-auto')
           .children(
@@ -223,26 +218,21 @@ export const detailsDialog = (model: Model, h: Html.H<Message>) => {
                       ),
                 )
             : null,
-        h.div.class('mt-3 flex flex-wrap justify-end gap-1').children(
+        h.div.class(DIALOG.actions).children(
           link === ''
             ? null
             : h.button
-                .class(textButton)
+                .class(DIALOG.button)
                 .attrs({ type: 'button' })
                 .on('click', Message.ClickedCopyDetail({ text: link }))
                 .children(t('Copy link')),
           id === ''
             ? null
             : h.button
-                .class(textButton)
+                .class(DIALOG.button)
                 .attrs({ type: 'button' })
                 .on('click', Message.ClickedCopyDetail({ text: id }))
                 .children(t('Copy ID')),
-          h.button
-            .class(textButton)
-            .attrs({ type: 'button' })
-            .on('click', Message.ClosedDetails())
-            .children(t('Close')),
         ),
       ),
   )

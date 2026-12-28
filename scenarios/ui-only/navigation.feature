@@ -230,3 +230,26 @@ Feature: Moving around
     Then the profile's Media tab lists B's last photo
     When A opens B's last photo from the Media tab
     Then the viewer shows the photo larger than half the screen
+
+  Scenario: The buttons that scroll down stand beside the messages
+    Given the chat with B has at least 2 pages of history
+    And A has the chat with B open
+    When A scrolls up the thread
+    Then the buttons that scroll stand beside the messages, or at the edge where there is no room
+
+  @needs:forums @needs:mute
+  Scenario: A forum's list of topics has its row's menu in the header
+    Given A and B are in the forum "Test forum"
+    When A opens the forum "Test forum"
+    And A mutes the forum in the menu of the topic list
+    Then the group "Test forum" is muted
+
+  @needs:forums @needs:search
+  Scenario: A forum is searched from its list of topics
+    Given A and B are in the forum "Test forum"
+    And B sends "the blue kettle" in the topic "Test topic" of the forum "Test forum"
+    When A opens the forum "Test forum"
+    And A searches the topic list for "no such words"
+    Then the topic list still shows, with nothing found
+    When A searches the topic list for "blue kettle"
+    Then "the blue kettle" shows highlighted

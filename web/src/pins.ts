@@ -1,9 +1,3 @@
-/**
- * All of a chat's pinned messages (`manyPins`): the bar under the header
- * steps through them, one further back with each tap, and has the list of
- * them, with Unpin all. Pinning asks first whether members get a
- * notification (`pinNotice`), as Telegram's apps ask.
- */
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
@@ -12,12 +6,19 @@ import type { Html } from 'effect/ui/html'
 
 import type { ChatLine } from './chatFace'
 import * as Commands from './commands'
+/**
+ * All of a chat's pinned messages (`manyPins`): the bar under the header
+ * steps through them, one further back with each tap, and has the list of
+ * them, with Unpin all. Pinning asks first whether members get a
+ * notification (`pinNotice`), as Telegram's apps ask.
+ */
+import { DIALOG } from './dialogParts'
 import type { Chat } from './generated/core'
 import { pinIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { accountIdOf, canInChat } from './networks'
-import { dialogBackdrop, previewText, primaryButton } from './overlays'
+import { previewText } from './overlays'
 import { type PinsState, initialPins } from './pinsSchema'
 import { emojiText } from './richText'
 import { accountCall, desktopFailure, lineFrom, messagesFrom } from './telegram'
@@ -340,13 +341,12 @@ export const pinsBack = (model: Model): Option.Option<Message> =>
 
 // The views.
 
-const dialog =
-  'tg-pins animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel'
+const dialog = `tg-pins ${DIALOG.form}`
 
 const press = (label: string, message: Message, h: Html.H<Message>) =>
   h.button
     .key(label)
-    .class(primaryButton)
+    .class(DIALOG.button)
     .attrs({ type: 'button' })
     .on('click', message)
     .children(label)
@@ -360,15 +360,15 @@ const ask = (
 ) =>
   h.div
     .key(title)
-    .class(dialogBackdrop)
+    .class(DIALOG.backdrop)
     .children(
       h.div
         .class(dialog)
         .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': title })
         .children(
-          h.h2.class('m-0 mb-2 text-[18px] font-semibold').children(title),
+          h.h2.class(DIALOG.titleAlone).children(title),
           body,
-          h.div.class('mt-3 flex justify-end gap-1').children(no, yes),
+          h.div.class(DIALOG.actions).children(no, yes),
         ),
     )
 
@@ -469,7 +469,7 @@ export const pinDialogs = (model: Model, h: Html.H<Message>) => {
   }
   return h.div
     .key('list')
-    .class(dialogBackdrop)
+    .class(DIALOG.backdrop)
     .children(
       h.div
         .class(dialog)
@@ -480,9 +480,7 @@ export const pinDialogs = (model: Model, h: Html.H<Message>) => {
           'aria-busy': pins.loading ? 'true' : 'false',
         })
         .children(
-          h.h2
-            .class('m-0 mb-2 text-[18px] font-semibold')
-            .children(t('Pinned messages')),
+          h.h2.class(DIALOG.titleAlone).children(t('Pinned messages')),
           h.ul
             .class('m-0 flex min-h-0 list-none flex-col overflow-y-auto p-0')
             .children(
@@ -517,7 +515,7 @@ export const pinDialogs = (model: Model, h: Html.H<Message>) => {
               ),
             ),
           h.div
-            .class('mt-2 flex justify-end gap-1')
+            .class(DIALOG.actions)
             .children(
               pins.next === undefined
                 ? null

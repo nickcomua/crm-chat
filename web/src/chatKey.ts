@@ -1,9 +1,3 @@
-/**
- * A chat's end-to-end encryption (`chatKeys`, `secretChats`,
- * crates/network/src/settings.rs): its key, for both people to compare, and
- * starting or ending an encrypted chat beside the usual one. Opened from a
- * private chat's profile. Schemas in `chatKeySchema.ts`.
- */
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
@@ -11,7 +5,14 @@ import { Command, type Component, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { ChatKey, type ChatKeyPanel } from './chatKeySchema'
-import { closeIcon } from './icons'
+/**
+ * A chat's end-to-end encryption (`chatKeys`, `secretChats`,
+ * crates/network/src/settings.rs): its key, for both people to compare, and
+ * starting or ending an encrypted chat beside the usual one. Opened from a
+ * private chat's profile. Schemas in `chatKeySchema.ts`.
+ */
+import { DIALOG, closeButton } from './dialogParts'
+import { lockIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { canInChat } from './networks'
@@ -23,6 +24,7 @@ import {
   panelNote,
 } from './panelParts'
 import { faceOf } from './people'
+import { navRow } from './settingsParts'
 import { accountCall, desktopFailure } from './telegram'
 import { t } from './words'
 
@@ -251,7 +253,7 @@ const keyView = (
                 ),
               ),
             h.div
-              .class('flex justify-end gap-1')
+              .class(DIALOG.partActions)
               .children(
                 panelButton(
                   t('Cancel'),
@@ -282,83 +284,68 @@ export const chatKeyDialog = (model: Model, h: H): View.Input<Message> => {
     return null
   }
   const key = Option.getOrUndefined(panel.key)
-  return h.div
-    .class(
-      'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4',
-    )
-    .children(
-      h.div
-        .class(
-          'tg-chat-key animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col gap-3 overflow-y-auto rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
-        )
-        .attrs({
-          role: 'dialog',
-          'aria-modal': 'true',
-          'aria-label': t('Encryption'),
-        })
-        .children(
-          h.div.class('flex items-center gap-2').children(
-            h.h2
-              .class('m-0 min-w-0 flex-1 truncate text-[18px] font-semibold')
-              .children(t('Encryption')),
-            h.button
-              .class(
-                'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-              )
-              .attrs({ type: 'button', 'aria-label': t('Close encryption') })
-              .on('click', Message.ClosedChatKey())
-              .children(closeIcon(h)),
+  return h.div.class(DIALOG.backdrop).children(
+    h.div
+      .class(`tg-chat-key ${DIALOG.ask} gap-3`)
+      .attrs({
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-label': t('Encryption'),
+      })
+      .children(
+        h.div
+          .class(DIALOG.head)
+          .children(
+            h.h2.class(DIALOG.title).children(t('Encryption')),
+            closeButton(t('Close encryption'), Message.ClosedChatKey(), h),
           ),
-          panelNote(panel.note, h),
-          ...(panel.status === 'Loading'
-            ? [panelLoading(h)]
-            : key !== undefined
-              ? keyView(model, panel, key, h)
-              : panel.status === 'Failed'
-                ? // Not known, so nothing is claimed.
-                  []
-                : [
-                    h.p
-                      .class('m-0 text-[15px]')
-                      .children(
-                        t(
-                          'This chat with {name} is not encrypted end to end: the network can read it.',
-                          { name: panel.title },
-                        ),
+        panelNote(panel.note, h),
+        ...(panel.status === 'Loading'
+          ? [panelLoading(h)]
+          : key !== undefined
+            ? keyView(model, panel, key, h)
+            : panel.status === 'Failed'
+              ? // Not known, so nothing is claimed.
+                []
+              : [
+                  h.p
+                    .class('m-0 text-[15px]')
+                    .children(
+                      t(
+                        'This chat with {name} is not encrypted end to end: the network can read it.',
+                        { name: panel.title },
                       ),
-                    canInChat(model, panel.chatId, 'secretChats')
-                      ? panelHint(
-                          t(
-                            'A secret chat can be read only on this device and on theirs, and stays on this device: your other devices do not show it.',
-                          ),
-                          h,
-                        )
-                      : null,
-                    canInChat(model, panel.chatId, 'secretChats')
-                      ? panelButton(
-                          t('Start secret chat'),
-                          Message.ClickedStartSecretChat(),
-                          false,
-                          h,
-                        )
-                      : null,
-                  ]),
-        ),
-    )
+                    ),
+                  canInChat(model, panel.chatId, 'secretChats')
+                    ? panelHint(
+                        t(
+                          'A secret chat can be read only on this device and on theirs, and stays on this device: your other devices do not show it.',
+                        ),
+                        h,
+                      )
+                    : null,
+                  canInChat(model, panel.chatId, 'secretChats')
+                    ? panelButton(
+                        t('Start secret chat'),
+                        Message.ClickedStartSecretChat(),
+                        false,
+                        h,
+                      )
+                    : null,
+                ]),
+      ),
+  )
 }
 
 /** The profile's way in, in a private chat of a network that has keys. */
 export const chatKeyButton = (model: Model, chatId: string, h: H) =>
   canInChat(model, chatId, 'chatKeys')
-    ? h.div
-        .key('encryption')
-        .class('border-t border-tg-border px-2 py-2')
-        .children(
-          panelButton(
-            t('Encryption'),
-            Message.ClickedChatKey({ chatId }),
-            false,
-            h,
-          ),
-        )
+    ? navRow(
+        {
+          icon: lockIcon(h),
+          title: t('Encryption'),
+          message: Message.ClickedChatKey({ chatId }),
+        },
+        h,
+      )
     : null

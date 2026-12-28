@@ -2236,6 +2236,8 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
         : []
     case 'Contacts':
       return [LiveEvent.Contacts()]
+    case 'Stories':
+      return [LiveEvent.Stories()]
     case 'PersonNote':
       return typeof value['user'] === 'string' &&
         typeof value['text'] === 'string'
@@ -2513,13 +2515,22 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
         : {}),
       ...(value['forum'] === true ? { forum: true } : {}),
       ...(typeof value['thread'] === 'string'
-        ? { thread: value['thread'] }
+        ? {
+            thread: value['thread'],
+            // Said also when it is not: an older row's is another topic's.
+            threadName:
+              typeof value['threadName'] === 'string'
+                ? value['threadName']
+                : undefined,
+          }
         : {}),
       ...(isCarriage(carriage) ? { carriage } : {}),
       ...(isClosed(closed) ? { closed } : {}),
       ...(isBadge(badge) ? { badge } : {}),
       ...(isSimCard(sim) ? { sim } : {}),
       ...(value['encrypted'] === true ? { encrypted: true } : {}),
+      ...(value['bot'] === true ? { bot: true } : {}),
+      ...(value['muteForGood'] === true ? { muteForGood: true } : {}),
       ...(typeof value['readOutbox'] === 'string'
         ? { readOutbox: value['readOutbox'] }
         : {}),

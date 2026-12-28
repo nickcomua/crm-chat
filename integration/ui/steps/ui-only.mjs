@@ -17,9 +17,10 @@ import { attachFiles, holdAndLock } from '../../driver.mjs'
 import { CLIPS, CLIP_SECONDS, FILES, clip, colourAt, sentAsFile } from '../clips.mjs'
 import { LINK_NAMES, putLink } from '../links.mjs'
 import { parseKind, parseMsg, showMsg } from '../sentence.mjs'
+import { accountSettings, closeSettings as closeWindow, settingsList, settingsPage } from '../../settings-pages.mjs'
 import { DEFAULT, NETWORK_NAMES, Skip, eventually, stays } from '../world.mjs'
 import { phoneOfB } from './contacts.mjs'
-import { bubbleOf, chatLayout, lookFor, openProfileTab, sendKind, withCamera } from './shared.mjs'
+import { bubbleOf, chatLayout, lookFor, muteIn, openProfileTab, sendKind, withCamera } from './shared.mjs'
 
 /** The music library's dialog. */
 const library = w => w.page.locator('.tg-library')
@@ -75,7 +76,7 @@ const bubbleWhere = async (w, pick) => {
   }
 }
 
-/** Settings, open on its Accounts tab. */
+/** Settings, with its list of accounts in view. */
 export const accountsTab = async w => {
   const settings = w.page.getByRole('dialog', { name: 'Settings', exact: true })
   if ((await settings.count()) === 0) {
@@ -83,15 +84,17 @@ export const accountsTab = async w => {
     await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
     await w.entry('Accounts').click()
   }
-  await settings.waitFor({ timeout: DEFAULT })
+  await settingsList(settings)
   return settings
 }
 
-const closeSettings = async w => {
-  const settings = w.page.getByRole('dialog', { name: 'Settings', exact: true })
-  await settings.getByRole('button', { name: 'Close settings', exact: true }).click()
-  await settings.waitFor({ state: 'detached', timeout: DEFAULT })
-}
+/** Settings, on A's account's own page; the first of `network`, if named. */
+export const accountPage = async (w, network) => accountSettings(await accountsTab(w), network)
+
+/** The person's ghost mode, in the open chat's profile. */
+const profileGhost = w => w.page.getByRole('complementary', { name: 'Profile' }).getByRole('combobox', { name: 'Ghost mode', exact: true })
+
+const closeSettings = async w => closeWindow(w.page)
 
 /** The words to look for in the open chat. */
 const searchField = w => w.page.getByRole('searchbox', { name: 'Search messages', exact: true })
@@ -363,7 +366,8 @@ export const uiOnly = [
   }, 'one row for the chat with B')],
   [/^A removes the account that was added twice$/u, async w => {
     const accounts = await accountsTab(w)
-    await accounts.locator('.tg-account', { hasText: 'Added twice' }).getByRole('button', { name: /^Remove / }).click()
+    await accounts.locator('.tg-account', { hasText: 'Added twice' }).getByRole('button').first().click()
+    await accounts.getByRole('button', { name: /^Remove / }).click()
     await w.page.getByRole('dialog', { name: 'Remove', exact: true }).getByRole('button', { name: 'Remove', exact: true }).click()
     await closeSettings(w)
   }],
@@ -620,6 +624,49 @@ export const uiOnly = [
   [/^A opens A's own notes$/u, async w => w.open({ kind: 'notes' })],
   [/^A opens the channel "([^"]*)"$/u, async (w, a) => w.open({ kind: 'channel', name: a.text(0) })],
   [/^A opens the group "([^"]*)"$/u, async (w, a) => w.open({ kind: 'group', name: a.text(0) })],
+  [/^A mutes the forum in the menu of the topic list$/u, async w => {
+    await w.page.locator('.tg-topic-list').getByRole('button', { name: 'Chat menu', exact: true }).click()
+    await muteIn(w, w.page.getByRole('menu', { name: 'Chat menu', exact: true }), 'Until unmuted')
+  }],
+  [/^A searches the topic list for "([^"]*)"$/u, async (w, a) => {
+    const list = w.page.locator('.tg-topic-list')
+    const field = list.getByRole('searchbox', { name: 'Search messages', exact: true })
+    if ((await field.count()) === 0) await list.getByRole('button', { name: 'Search', exact: true }).click()
+    await field.fill(a.text(0))
+    // Some networks search only once Enter is pressed.
+    await w.page.press('Enter')
+  }],
+  [/^the topic list still shows, with nothing found$/u, async w =>
+    eventually(DEFAULT, async () => {
+      const said = (await w.page.locator('.tg-topic-list [role=search] [role=status]').allTextContents()).join('')
+      const topics = await w.page.locator('.tg-topic-list .tg-topic').count()
+      return (/^No results/u.test(said) && topics > 0) || { seen: { said, topics } }
+    }, 'nothing is found')],
+  [/^under B's name in the chat list is "([^"]*)"$/u, async (w, a) => {
+    await w.back()
+    const wanted = a.text(0)
+    await eventually(DEFAULT, async () => {
+      const row = await w.row(B_ROW)
+      return row?.line === wanted || { seen: row }
+    }, `the row says ${wanted}`)
+  }],
+  [/^A scrolls up the thread$/u, async w =>
+    eventually(DEFAULT, async () => {
+      await w.page.evaluate(() => document.querySelector('.tg-open-chat .tg-scroll')?.scrollTo(0, 0))
+      return (await w.page.locator('.tg-thread-buttons').count()) > 0
+    }, 'the buttons that scroll show')],
+  [/^the buttons that scroll stand beside the messages, or at the edge where there is no room$/u, async w =>
+    eventually(DEFAULT, async () => {
+      const at = await w.page.evaluate(() => {
+        const box = selector => document.querySelector(`.tg-open-chat ${selector}`)?.getBoundingClientRect()
+        const [buttons, list, thread] = [box('.tg-thread-buttons'), box('.tg-scroll [role=list]'), box('.tg-scroll')]
+        return [buttons?.left, buttons?.right, list?.right, thread?.right].map(value => Math.round(value ?? -1))
+      })
+      const [left, right, column, edge] = at
+      const beside = Math.abs(left - column - 16) <= 8
+      const atEdge = edge - column < 88 && Math.abs(edge - right - 16) <= 8
+      return (left > 0 && (beside || atEdge)) || { seen: at }
+    }, 'the buttons are near the messages')],
   [/^A opens the forum "([^"]*)"$/u, async (w, a) => w.clickRow({ kind: 'group', name: a.text(0) })],
   [/^A opens the topic "([^"]*)"$/u, async (w, a) => w.page.locator('.tg-topic-list').getByText(a.text(0), { exact: true }).first().click()],
   [/^the topic list shows$/u, async w => w.page.locator('.tg-topic-list').waitFor({ timeout: DEFAULT })],
@@ -1299,30 +1346,22 @@ export const uiOnly = [
   [/^A switches Ghost mode (on|off) in Settings$/u, async (w, a) => switchSetting(w, 'Ghost mode', a.text(0) === 'on')],
   [/^A switches "Download all chats in the background" on in Settings$/u, async w => switchSetting(w, 'Download all chats in the background', true, false)],
   [/^A switches it off$/u, async w => switchSetting(w, 'Download all chats in the background', false)],
-  [/^the profile marks ghost mode with them "([^"]*)", and says what goes before what$/u, async (w, a) => {
-    const choice = w.page.getByRole('radiogroup', { name: 'Ghost mode with them' })
+  [/^the profile marks ghost mode "([^"]*)"$/u, async (w, a) => {
+    const choice = profileGhost(w)
     await eventually(DEFAULT, async () => {
-      const marked = await choice.locator('[role="radio"][aria-checked="true"]').allTextContents()
-      return (marked.length === 1 && marked[0] === a.text(0)) || { seen: marked }
+      const marked = await choice.evaluate(el => el.selectedOptions[0]?.textContent)
+      return marked === a.text(0) || { seen: marked }
     }, `${a.text(0)} is marked`)
+  }],
+  [/^the profile says that this goes before Settings, and who still sees A online$/u, async w => {
     const text = (await w.page.getByRole('complementary', { name: 'Profile' }).textContent()) ?? ''
-    for (const line of [/goes before this, and this before Settings/, /no longer see when the other is online|everybody sees it: only ghost mode in Settings/]) {
+    for (const line of [/goes before Settings/, /no longer see when the other is online|everybody sees it: only ghost mode in Settings/]) {
       if (!line.test(text)) throw new Error(`the profile does not say ${line}`)
     }
   }],
   [/^A chooses "([^"]*)" for ghost mode in the profile$/u, async (w, a) => {
-    const choice = w.page.getByRole('radiogroup', { name: 'Ghost mode with them' })
-    await choice.getByRole('radio', { name: a.text(0), exact: true }).click()
+    await profileGhost(w).selectOption({ label: a.text(0) })
     await w.page.getByRole('button', { name: 'Close profile' }).click()
-  }],
-  [/^the chat menu says ghost mode with them is "([^"]*)"$/u, async (w, a) => {
-    await w.chatMenu()
-    const line = w.entry('Ghost mode with them')
-    await eventually(DEFAULT, async () => {
-      const text = (await line.textContent()) ?? ''
-      return text.includes(a.text(0)) || { seen: text }
-    }, `the menu says ${a.text(0)}`)
-    await w.page.press('Escape')
   }],
   [/^Ghost mode is (on|off)$/u, async (w, a) => {
     const value = await settingValue(w, 'Ghost mode')
@@ -1954,6 +1993,9 @@ export const uiOnly = [
   [/^the browser downloads the document, whole$/u, skipOn(['desktop', 'android'], "the browser's download")],
 ]
 
+/** Which of Settings' pages a switch is on. */
+const PAGE_OF = { 'Ghost mode': 'Privacy', 'Download all chats in the background': 'Data' }
+
 const switchSetting = async (w, label, on, close = true) => {
   const settings = w.page.getByRole('dialog', { name: 'Settings', exact: true })
   if ((await settings.count()) === 0) {
@@ -1961,7 +2003,8 @@ const switchSetting = async (w, label, on, close = true) => {
     await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
     await w.entry('Settings').click()
   }
-  const toggle = settings.getByRole('switch', { name: label }).or(settings.getByRole('checkbox', { name: label }))
+  await settingsPage(settings, PAGE_OF[label])
+  const toggle = settings.getByRole('switch', { name: label })
   const checked = (await toggle.getAttribute('aria-checked')) === 'true' || (await toggle.evaluate(el => el.checked === true))
   if (checked !== on) await toggle.click()
   if (close) await w.page.getByRole('button', { name: 'Close settings' }).click()
@@ -1974,7 +2017,8 @@ const settingValue = async (w, label) => {
     await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
     await w.entry('Settings').click()
   }
-  const toggle = settings.getByRole('switch', { name: label }).or(settings.getByRole('checkbox', { name: label }))
+  await settingsPage(settings, PAGE_OF[label])
+  const toggle = settings.getByRole('switch', { name: label })
   const on = (await toggle.getAttribute('aria-checked')) === 'true' || (await toggle.evaluate(el => el.checked === true))
   await w.page.getByRole('button', { name: 'Close settings' }).click()
   return on

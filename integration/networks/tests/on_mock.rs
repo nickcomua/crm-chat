@@ -5,7 +5,7 @@
 //! ask B's account for. What it lacks says so.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -251,4 +251,45 @@ async fn a_chat_paged_back_in_ghost_mode_is_unread_on_the_network() {
         "skipped: {:?}",
         outcome.skipped
     );
+}
+
+/// With no test hooks B's story is the one it has up already, as on
+/// Instagram.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_story_b_has_up_already_is_reacted_to() {
+    let root = std::env::temp_dir().join(format!("crm-chat-stories-{}", std::process::id()));
+    let run = on_mock(&root, 0).await;
+    let scenarios = scenarios_dir().canonicalize().expect("the scenarios");
+    let only =
+        "B's story is among A's stories|A's reaction to B's story is still shown after a restart";
+    let outcome = run_one(run, &scenarios, Some(only), false).await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(
+        (outcome.passed, outcome.failed, outcome.errors),
+        (2, 0, 0),
+        "skipped: {:?}",
+        outcome.skipped
+    );
+}
+
+/// The tests of this file run side by side, each with accounts of its own: a
+/// scenario of one that opened on the other's would read its chats there.
+#[tokio::test]
+async fn runs_at_once_keep_to_their_own_accounts() {
+    let root = std::env::temp_dir().join(format!("crm-chat-at-once-{}", std::process::id()));
+    let (one, other) = (
+        on_mock(&root.join("one"), 0).await,
+        on_mock(&root.join("other"), 0).await,
+    );
+    let scenarios = scenarios_dir().canonicalize().expect("the scenarios");
+    // Two each: the second opens once the other run has begun.
+    let only = Some("A message from B shows live|Several messages arrive in the order");
+    let (first, second) = tokio::join!(
+        run_one(one.clone(), &scenarios, only, false),
+        run_one(other.clone(), &scenarios, only, false),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let opened = |run: &Run| run.scenarios.load(Ordering::SeqCst);
+    assert_eq!((opened(&one), opened(&other)), (2, 2));
+    assert_eq!((first.passed, second.passed), (2, 2));
 }

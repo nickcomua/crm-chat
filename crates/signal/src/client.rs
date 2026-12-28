@@ -1460,6 +1460,9 @@ impl Worker {
         if let Err(error) = self.hear_key(content).await {
             tracing::warn!("the profile key in a message was not looked at: {error}");
         }
+        if matches!(content.body, ContentBody::StoryMessage(_)) {
+            self.hub.stories_changed();
+        }
         for fact in read(self.me, content, &|who| self.name(who)) {
             self.apply(fact).await?;
         }

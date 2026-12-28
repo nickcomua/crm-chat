@@ -254,7 +254,8 @@ are given when it is built. Every account method takes `id` first.
     network's own page to open; an empty text takes it back. A network that
     needs the state keeps its pauses with `crm_chat_network::pace`.
 - Chats: `chat_previews`, `messages(id, chat_id, before)` (oldest first),
-  `updates(id, first)`.
+  `updates(id, first)`. A row also says what holds for that chat alone:
+  `bot`, and `mute_for_good` where `Mute::mute_for` refuses it.
 - Sending and reading: `send_message(id, chat_id, text, reply_to,
   &SendOptions)`, `mark_read`, `react`, `set_draft`, and `message_actions`.
   The default `message_actions` is derived from the capabilities.
@@ -766,8 +767,9 @@ account C (`third()`), all acting on one world. The crate documentation
   a video, a text) and C one, each for a day; B has posts (a photo, an
   album of three, a video, a text). Nothing A calls tells an author it
   looked: a story's id handed to a message call fails loudly, and the
-  peers' `story_views` says who was told (never A). `post_story`,
-  `add_post` and `add_photo` make more on the peer's side.
+  peers' `story_views` says who was told (never A). `post_story`
+  (`seconds` for one that runs out soon), `add_post` and `add_photo` make
+  more on the peer's side, and `take_down_stories` ends the peer's.
 
 ### The control port
 

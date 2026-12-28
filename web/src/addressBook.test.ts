@@ -29,8 +29,10 @@ import {
 import { LoadBots } from './botCalls'
 import { LiveEvent, type StoredFace } from './chatFace'
 import { StoreSettings } from './commands'
+import { FindContactChat } from './contactsView'
 import { EmojiField } from './emojiField'
 import { SwipeGestures } from './gestures'
+import { LoadKnown, knownPeople, matching } from './knownPeople'
 import {
   App,
   LoadHistory,
@@ -220,6 +222,121 @@ test('the Contacts panel reads the book with the private chats, and Back closes 
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('the panel lists whom the networks know, each once, and opens their chat', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(
+      UiStruct.evolve(base, { connection: { t: 'Ready', w: 'Updating' } }),
+    ).send(Message.ClickedContacts())
+    // Only what is connected is asked, once.
+    expect(pendingArgs(s, 'LoadKnown')).toEqual([{ accountId: 't' }])
+    s.resolve(
+      CallPeople,
+      Message.GotBook({ book: book(), request: PeopleRequest.Book() }),
+    )
+    const zoe = { name: 'Zoe', phones: ['+1 555 0109'], user: 'user:9' }
+    s.resolve(
+      LoadKnown,
+      Message.LoadedKnown({
+        accountId: 't',
+        contacts: [{ name: 'ann' }, { name: 'Bob' }, { name: 'Bob' }, zoe],
+      }),
+    )
+    const listed = (from: Model) =>
+      knownPeople(from).map(({ account, name, chat }) => [account, name, chat])
+    // A second Bob is another person.
+    expect(listed(s.model)).toEqual([
+      ['t', 'Ann', 't:1'],
+      ['w', 'Ann W', 'w:1'],
+      ['t', 'Bob', 't:2'],
+      ['t', 'Bob', undefined],
+      ['t', 'Zoe', undefined],
+    ])
+    expect(
+      matching(knownPeople(s.model), '0109').map(({ name }) => name),
+    ).toEqual(['Zoe'])
+    // Who is joined is in the panel already.
+    expect(
+      listed(
+        UiStruct.evolve(s.model, {
+          addressBook: kept => ({
+            ...kept,
+            book: book({
+              people: [
+                {
+                  id: 'p',
+                  name: 'Ann',
+                  members: [annOnTelegram, annOnWhatsApp],
+                },
+              ],
+            }),
+          }),
+        }),
+      ).map(([, name]) => name),
+    ).toEqual(['Bob', 'Bob', 'Zoe'])
+    s.send(Message.ClickedKnown({ accountId: 't', contact: zoe }))
+    expect(s.model.addressBook.open).toBe(false)
+    expect(pendingArgs(s, 'FindContactChat')).toEqual([
+      { accountId: 't', contact: zoe },
+    ])
+    s.resolve(
+      FindContactChat,
+      Message.FoundContactChat({ accountId: 't', contact: zoe }),
+    )
+    expect(s.model.notice).toBe('Zoe is not on Telegram')
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a bot is nobody: not listed, and suggested as no person', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const bob = face('t:2', { unread: 1, date: 90, order: '90' })
+    s.given(
+      UiStruct.evolve(base, {
+        faces: faces =>
+          faces.map(one => (one.id === 't:2' ? { ...bob, bot: true } : one)),
+      }),
+    ).send(Message.ClickedContacts())
+    expect(knownPeople(s.model).map(({ name }) => name)).toEqual([
+      'Ann',
+      'Ann W',
+    ])
+    const [asked] = pendingArgs(s, 'CallPeople')
+    expect(
+      Object(asked).chats.map(({ name }: { name: string }) => name),
+    ).toEqual(['Ann', 'Ann W'])
+    // A person of the bot's name is one still.
+    const named = UiStruct.evolve(s.model, {
+      addressBook: book => ({ ...book, known: { t: [{ name: 'Bob' }] } }),
+    })
+    expect(
+      knownPeople(named).map(({ name, chat }) => [name, chat]),
+    ).toContainEqual(['Bob', undefined])
+    s.resolve(
+      CallPeople,
+      Message.GotBook({ book: book(), request: PeopleRequest.Book() }),
+    )
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a phone’s own contacts are not asked for: they have their switch', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(
+      UiStruct.evolve(base, {
+        accounts: all =>
+          all.map(one => ({ ...one, network: 'googlemessages' as const })),
+        connection: { t: 'Ready', w: 'Ready' },
+      }),
+    ).send(Message.ClickedContacts())
+    expect(pendingArgs(s, 'LoadKnown')).toEqual([])
+    s.resolve(
+      CallPeople,
+      Message.GotBook({ book: book(), request: PeopleRequest.Book() }),
+    )
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('suggestions come first: Join joins them, Not the same dismisses', () => {
   const suggestion = {
     key: 'k1',
@@ -376,8 +493,6 @@ test('Settings → Contacts: a switch per account whose network can match, off a
       .toHaveAttribute('aria-checked', 'false')
       .expect(HtmlLocator.role('switch', { name: /^Find contacts on Me$/ }))
       .toBeAbsent()
-      .expect(HtmlLocator.role('switch', { name: 'One row per person' }))
-      .toHaveAttribute('aria-checked', 'false')
       .click(HtmlLocator.role('switch', { name: /^Find contacts on Me too/ }))
     expect(pendingArgs(s, 'CallPeople')).toMatchObject([
       {

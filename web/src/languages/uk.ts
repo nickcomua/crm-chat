@@ -81,8 +81,7 @@ export const words: Words = {
   Always: 'Завжди',
   'Not on mobile data': 'Не через мобільний інтернет',
   Never: 'Ніколи',
-  'Load photos by themselves': 'Завантажувати фото автоматично',
-  'Load GIFs by themselves': 'Завантажувати GIF автоматично',
+  'Loading by itself': 'Автоматичне завантаження',
   'Everything else loads when you tap it.':
     'Решта завантажується, коли ви її торкнетеся.',
 
@@ -146,10 +145,12 @@ export const words: Words = {
   Largest: 'Найбільший',
   'This picture could not be read.': 'Не вдалося прочитати це зображення.',
   'This picture could not be used.': 'Не вдалося використати це зображення.',
-  Look: 'Вигляд',
+  'Is this how it should look?': 'Отак має бути?',
+  'Just like this': 'Саме так',
   Style: 'Стиль',
   'Usual##style': 'Звичайний',
   'Rounded cards over a background': 'Заокруглені картки на тлі',
+  'Story##under the plus': 'Історія',
   Gallery: 'Галерея',
   'Soft bubbles in a gradient, rings and room':
     'М’які бульбашки з переливом, кільця й простір',
@@ -230,8 +231,6 @@ export const words: Words = {
   Continue: 'Продовжити',
   'Are you sure?': 'Ви впевнені?',
   'Nobody was found.': 'Нікого не знайдено.',
-  'Settings of {account}': 'Налаштування: {account}',
-  'Close account settings': 'Закрити налаштування облікового запису',
   'Name and username': 'Ім’я та ім’я користувача',
   Privacy: 'Приватність',
   'Disappearing messages in new chats': 'Зникомі повідомлення в нових чатах',
@@ -475,6 +474,7 @@ export const words: Words = {
   'Send a code to the recovery address?':
     'Надіслати код на адресу для відновлення?',
   'Set a password': 'Установити пароль',
+  'Turn off the password': 'Вимкнути пароль',
   'It has no recovery address: if you forget it, nobody can bring it back.':
     'Адреси для відновлення немає: якщо ви забудете пароль, його ніхто не зможе відновити.',
   'The recovery address {to} waits for its code.':
@@ -516,10 +516,13 @@ export const words: Words = {
   'Waiting for network…': 'Очікування мережі…',
   'Added twice': 'Додано двічі',
   '{named}, {network}, added twice': '{named}, {network}, додано двічі',
+  'Privacy and security': 'Приватність і безпека',
   'Photos of {named}': 'Фото: {named}',
   'Status of {named}': 'Статус: {named}',
   Status: 'Статус',
   'Bio of {named}': 'Про себе: {named}',
+  'Folders of {named}': 'Папки: {named}',
+  'Quick replies of {named}': 'Швидкі відповіді: {named}',
   'Settings of {named}': 'Налаштування: {named}',
   Settings: 'Налаштування',
   'Remove {named}': 'Прибрати: {named}',
@@ -599,10 +602,18 @@ export const words: Words = {
   'Logging in…': 'Вхід…',
   'Log in': 'Увійти',
 
+  // muteMenu
+  'For an hour': 'На годину',
+  'Until…': 'До…',
+  'Until unmuted': 'Доки не ввімкну',
+  Sounds: 'Звуки',
+
   // ghostView
   'As in Settings': 'Як усюди',
-  'Always##ghost mode': 'Завжди',
-  'Never##ghost mode': 'Ніколи',
+  'As in the whole chat': 'Як у всьому чаті',
+  'On with {name}': 'Увімкнено: {name}',
+  'Off with {name}': 'Вимкнено: {name}',
+  'Only in this chat': 'Лише в цьому чаті',
   'this app': 'ця програма',
   'On {names} you two no longer see when the other is online.':
     '{names}: ви двоє більше не бачите, коли інший онлайн.',
@@ -615,12 +626,12 @@ export const words: Words = {
     '{name} бачить, що ви читаєте, відтворюєте й набираєте{where}, навіть коли в налаштуваннях увімкнено режим привида. Ваш статус «онлайн» і далі залежить від налаштувань.',
   'Ghost mode could not be saved. It works now, but may be off when the app starts again.':
     'Не вдалося зберегти режим привида. Зараз він діє, але після перезапуску програми може бути вимкнений.',
+  '{name} does not see what you read or play here, or that you type.':
+    '{name} не бачить, що ви тут читаєте, відтворюєте чи набираєте.',
+  'What is chosen here goes before Settings.':
+    'Вибране тут важить більше за налаштування.',
   'Ghost mode is on in Settings.': 'У налаштуваннях режим привида ввімкнено.',
   'Ghost mode is off in Settings.': 'У налаштуваннях режим привида вимкнено.',
-  'Ghost mode with {name}': 'Режим привида: {name}',
-  'Ghost mode with them': 'Режим привида з цією людиною',
-  '“Ghost mode here” in a chat goes before this, and this before Settings.':
-    '«Режим привида тут» у чаті важить більше за це, а це — більше за налаштування.',
 
   // loginFields
   Country: 'Країна',
@@ -768,6 +779,7 @@ export const words: Words = {
     'Доступно в програмах для комп’ютера й Android',
   'The {network} login arrives with its client.':
     'Вхід у {network} з’явиться разом із його клієнтом.',
+  Experimental: 'Експериментально',
   'Experimental: not yet tested with a real account':
     'Експериментально: ще не перевірено зі справжнім обліковим записом',
   'Other networks': 'Інші мережі',
@@ -1042,7 +1054,6 @@ export const words: Words = {
   Archive: 'До архіву',
   Unmute: 'Увімкнути звук',
   Mute: 'Вимкнути звук',
-  'Notifications…': 'Сповіщення…',
   'Mark as read': 'Позначити прочитаним',
   'Mark as unread': 'Позначити непрочитаним',
   Unsnooze: 'Не відкладати',
@@ -1230,6 +1241,9 @@ export const words: Words = {
   'Goes {at}, if the app is running then':
     'Буде надіслано {at}, якщо програма тоді працюватиме',
   'Reminder set for {at}': 'Нагадування встановлено: {at}',
+  '{title} is muted until {at}': '«{title}» без звуку; звук повернеться {at}',
+  'Mute until': 'Вимкнути звук до',
+  '{title} is silent until then.': 'До того часу «{title}» мовчить.',
   '{title} is snoozed until a new message':
     '«{title}» відкладено до нового повідомлення',
   '{title} is snoozed until {at}, or a new message':
@@ -1286,13 +1300,12 @@ export const words: Words = {
   'Shows new messages, but not those of muted and snoozed chats or of the chat you are reading.':
     'Показує нові повідомлення, крім тих, що в чатах без звуку, у відкладених чатах і в чаті, який ви читаєте.',
   'Keep running when closed': 'Працювати після закриття',
+  'This computer': 'Цей комп’ютер',
   'Closing the window hides it; the tray icon opens it again, or quits.':
     'Закриття вікна лише ховає його; значок у лотку відкриває його знову або завершує програму.',
   'This desktop shows no tray icons, so closing the window quits.':
     'Ця стільниця не показує значків у лотку, тож закриття вікна завершує програму.',
   'Open at login': 'Відкривати під час входу',
-  'Starts crm-chat when you log in to this computer.':
-    'Запускає crm-chat, коли ви входите в систему на цьому комп’ютері.',
 
   // recordButton
   'Hold to record audio. Click to switch to video.':
@@ -1458,10 +1471,16 @@ export const words: Words = {
   Suggestions: 'Підказки',
   People: 'Люди',
   'Contacts ({length})': 'Контакти ({length})',
-  'None yet. Turn on the contacts of an account’s phone in Settings → Contacts, or import a .vcf file: they stay on this device.':
-    'Ще немає. Увімкніть контакти телефона облікового запису в розділі «Налаштування → Контакти» або імпортуйте файл .vcf: вони лишаються на цьому пристрої.',
-  'None yet. Import your phone’s contacts or a .vcf file: they stay on this device. Settings → Contacts says which networks may look for them.':
-    'Ще немає. Імпортуйте контакти телефона або файл .vcf: вони лишаються на цьому пристрої. У розділі «Налаштування → Контакти» видно, які мережі можуть їх шукати.',
+  'Turn on the contacts of an account’s phone in Settings → Contacts, or import a .vcf file: they stay on this device.':
+    'Увімкніть контакти телефона облікового запису в розділі «Налаштування → Контакти» або імпортуйте файл .vcf: вони лишаються на цьому пристрої.',
+  'Import your phone’s contacts or a .vcf file: they stay on this device. Settings → Contacts says which networks may look for them.':
+    'Імпортуйте контакти телефона або файл .vcf: вони лишаються на цьому пристрої. У розділі «Налаштування → Контакти» видно, які мережі можуть їх шукати.',
+  'Import a .vcf file: its contacts stay on this device. Settings → Contacts says which networks may look for them.':
+    'Імпортуйте файл .vcf: контакти лишаються на цьому пристрої. У розділі «Налаштування → Контакти» видно, які мережі можуть їх шукати.',
+  'Nobody yet. The people your networks know show here once you have a chat with them.':
+    'Ще нікого немає. Люди, яких знають ваші мережі, з’являться тут, щойно у вас буде чат із ними.',
+  'On your networks': 'У ваших мережах',
+  'Nobody by that name': 'Нікого з таким ім’ям',
   'Search contacts': 'Пошук контактів',
   '{value} more: search to find them': 'Ще {value}: скористайтеся пошуком',
   "Off. On, your contacts' numbers go to {name} to see who is on it.":
@@ -1508,11 +1527,6 @@ export const words: Words = {
     'Залишено. Воно у «Згадках і залишеному».',
 
   // asideView
-  'For 15 minutes': 'На 15 хвилин',
-  'For 1 hour': 'На 1 годину',
-  'For 3 hours': 'На 3 години',
-  'For 8 hours': 'На 8 годин',
-  'For 24 hours': 'На 24 години',
   'All messages': 'Усі повідомлення',
   'Only mentions of me': 'Лише згадки про мене',
   Nothing: 'Нічого',
@@ -1529,7 +1543,6 @@ export const words: Words = {
     'Немає. Виберіть «Залишити» в меню повідомлення.',
   'Tell me of': 'Сповіщати про',
   Muted: 'Без звуку',
-  'Until I turn it back on': 'Доки не ввімкну знову',
   Account: 'Обліковий запис',
   'Take off this list': 'Прибрати з цього списку',
   'Saving…': 'Збереження…',
@@ -2427,10 +2440,21 @@ export const words: Words = {
   '{emoji} reactions': 'Реакції {emoji}',
   'Who reacted': 'Хто відреагував',
   'Double tap reaction': 'Реакція на подвійне натискання',
-  'A double tap on a message adds it. Kept with the account.':
-    'Подвійне натискання на повідомлення додає її. Зберігається в обліковому записі.',
+  'A double tap on a message adds it. Kept with {account}.':
+    'Подвійне натискання на повідомлення додає її. Зберігається в обліковому записі {account}.',
   'A double tap on a message adds it. Kept on this device.':
     'Подвійне натискання на повідомлення додає її. Зберігається на цьому пристрої.',
+
+  // settingsView
+  'Privacy and lock': 'Приватність і блокування',
+  Appearance: 'Вигляд',
+  'Data and downloads': 'Дані й завантаження',
+  Shortcuts: 'Клавіші',
+  Transcription: 'Мовлення',
+  'Storage of {account}': 'Сховище: {account}',
+  'Search settings': 'Пошук налаштувань',
+  'Settings found': 'Знайдені налаштування',
+  'No setting has this name.': 'Налаштування з такою назвою немає.',
 
   // shortcuts
   'Search all chats': 'Шукати в усіх чатах',
@@ -2577,10 +2601,6 @@ export const words: Words = {
   'Auto-delete menu': 'Меню автовидалення',
   'Go to first message': 'Перейти до першого повідомлення',
   'Create poll': 'Створити опитування',
-  'Ghost mode is on everywhere': 'Режим привида ввімкнено всюди',
-  'Ghost mode: on here': 'Режим привида: увімкнено тут',
-  'Ghost mode here': 'Режим привида тут',
-  'With them': 'Із цією людиною',
   'Loading older messages…': 'Завантаження давніших повідомлень…',
   'Loading chats': 'Завантаження чатів',
 
@@ -2727,7 +2747,6 @@ export const words: Words = {
   'Manage members': 'Керувати учасниками',
   'Edit channel': 'Редагувати канал',
   'Edit group': 'Редагувати групу',
-  'Groups in common: {count}': 'Спільні групи: {count}',
   'About the business': 'Про компанію',
   'Opening hours': 'Години роботи',
   Email: 'Ел. пошта',
@@ -2938,13 +2957,11 @@ export const words: Words = {
     'Цей чат захищено наскрізним шифруванням. Попередніх повідомлень на цьому пристрої немає; нові з’являтимуться тут.',
   'No messages here yet': 'Тут ще немає повідомлень',
   'No messages yet': 'Повідомлень ще немає',
+  'New messages': 'Нові повідомлення',
   'Scroll to newest messages': 'До найновіших повідомлень',
   'Loading newer messages…': 'Завантаження новіших повідомлень…',
 
   // overlays
-  General: 'Загальні',
-  Shortcuts: 'Клавіші',
-  Transcription: 'Мовлення',
 
   // deleted
   'Deleted messages cleared': 'Видалені повідомлення очищено',
@@ -3103,7 +3120,7 @@ export const words: Words = {
   'View profile': 'Відкрити профіль',
   'The network does not say who this is.': 'Мережа не каже, хто це.',
   'The network does not say who {name} is, so there is no profile.':
-    'Мережа не каже, хто такий {name}, тож профілю немає.',
+    'Мережа не каже, хто це ({name}), тож профілю немає.',
   'The network tells no more about them.':
     'Більше мережа про цю людину не розповідає.',
 

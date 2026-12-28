@@ -16,6 +16,7 @@ import {
 } from './across'
 import type { ChatLine } from './chatFace'
 import { fileKey } from './chatFace'
+import { starIcon, timerIcon } from './icons'
 import { PlayLottie, isLottie } from './lottie'
 import type { Model } from './main'
 import { Message } from './message'
@@ -30,7 +31,6 @@ import { tabClass } from './overlays'
  * by name.
  */
 import { replyArgs } from './replying'
-import { emojiText } from './richText'
 import { SendOptions } from './sendOptions'
 import { SIDE_SCROLL } from './sideScroll'
 import {
@@ -744,11 +744,15 @@ export const stickerPanel = (model: Model, h: Html.H<Message>) => {
           .attrs({ role: 'tablist', 'aria-label': t('Sticker packs') })
           .children(
             tabButton('recent', t('Recent stickers'), model, h)
-              .class(`${tabClass(stickers.tab === 'recent')} shrink-0`)
-              .children(...emojiText('🕓', h)),
+              .class(
+                `${tabClass(stickers.tab === 'recent')} shrink-0 [&_svg]:size-5`,
+              )
+              .children(timerIcon(h)),
             tabButton('saved', t('Saved stickers'), model, h)
-              .class(`${tabClass(stickers.tab === 'saved')} shrink-0`)
-              .children('★'),
+              .class(
+                `${tabClass(stickers.tab === 'saved')} shrink-0 [&_svg]:size-5`,
+              )
+              .children(starIcon(h)),
             ...stickers.packs.map(pack =>
               packTab(model, pack.id, model.selectedAccountId, pack, h),
             ),

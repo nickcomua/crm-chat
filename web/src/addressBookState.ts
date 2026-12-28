@@ -12,6 +12,7 @@ import { UiSchema } from 'effect/ui'
 
 import { StoredFace } from './chatFace'
 import { Network } from './networks'
+import { Contact } from './places'
 import { t, tCount } from './words'
 
 /** A contact as the app keeps it. */
@@ -162,6 +163,9 @@ export const AddressBookState = Schema.Struct({
   phone: PhoneBook,
   // A filter typed in the Contacts panel.
   query: Schema.String,
+  // Each account's own contact list, as its network last said it
+  // (knownPeople.ts).
+  known: Schema.Record(Schema.String, Schema.Array(Contact)),
 })
 export type AddressBookState = typeof AddressBookState.Type
 
@@ -174,6 +178,7 @@ export const initialAddressBook: AddressBookState = {
   notice: '',
   phone: 'Off',
   query: '',
+  known: {},
 }
 
 export const addressBookMessages = {
@@ -203,6 +208,9 @@ export const addressBookMessages = {
   // Someone on an account: their chat, made where there is none yet.
   ClickedMember: { member: Member },
   FoundMemberChat: { face: StoredFace },
+  // Whom an account's network knows, and one of them, who has no chat here.
+  LoadedKnown: { accountId: Schema.String, contacts: Schema.Array(Contact) },
+  ClickedKnown: { accountId: Schema.String, contact: Contact },
   ToggledOnePerPerson: {},
 }
 

@@ -1,3 +1,12 @@
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import { Command, type Component, type View } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+
+import { LoadBots } from './botCalls'
+import type { ChatLine } from './chatFace'
+import { CopyText, OpenLink } from './commands'
 /**
  * Bots in a chat (`bots`, crates/core `extras.rs`): the buttons under their
  * messages, their keyboard under the composer, their commands, and Start for
@@ -9,19 +18,10 @@
  * - The phone number goes only after a yes; a place through the location
  *   picker, where it is confirmed on the map.
  */
-import * as Effect from 'effect/Effect'
-import * as Option from 'effect/Option'
-import * as Schema from 'effect/Schema'
-import { Command, type Component, type View } from 'effect/ui'
-import type { Html } from 'effect/ui/html'
-
-import { LoadBots } from './botCalls'
-import type { ChatLine } from './chatFace'
-import { CopyText, OpenLink } from './commands'
+import { DIALOG, closeButton } from './dialogParts'
 import type { ChatKeyboard, ExtrasState, MessageButton } from './extrasSchema'
 import { type BotMenu, ButtonAnswer } from './extrasSchema'
 import type { Chat } from './generated/core'
-import { closeIcon } from './icons'
 import * as Join from './join'
 import type { Model } from './main'
 import { Message } from './message'
@@ -832,44 +832,32 @@ const question = (
   close: Message,
   h: Html.H<Message>,
 ) =>
-  h.div
-    .class(
-      'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4',
-    )
-    .children(
-      h.div
-        .class(
-          'tg-bot-question animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col gap-3 overflow-y-auto rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
-        )
-        .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': title })
-        .children(
-          h.div.class('flex items-center gap-2').children(
-            h.h2
-              .class('m-0 min-w-0 flex-1 text-[18px] font-semibold')
-              .children(title),
-            h.button
-              .class(
-                'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-              )
-              .attrs({ type: 'button', 'aria-label': t('Close question') })
-              .on('click', close)
-              .children(closeIcon(h)),
+  h.div.class(DIALOG.backdrop).children(
+    h.div
+      .class(`tg-bot-question ${DIALOG.ask} gap-3`)
+      .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': title })
+      .children(
+        h.div
+          .class(DIALOG.head)
+          .children(
+            h.h2.class(DIALOG.title).children(title),
+            closeButton(t('Close question'), close, h),
           ),
-          ...body,
-          h.div
-            .class('flex justify-end gap-1')
-            .children(
-              ...buttons.map(([label, message]) =>
-                h.button
-                  .key(label)
-                  .class(answerClass)
-                  .attrs({ type: 'button' })
-                  .on('click', message)
-                  .children(label),
-              ),
+        ...body,
+        h.div
+          .class(DIALOG.actions)
+          .children(
+            ...buttons.map(([label, message]) =>
+              h.button
+                .key(label)
+                .class(answerClass)
+                .attrs({ type: 'button' })
+                .on('click', message)
+                .children(label),
             ),
-        ),
-    )
+          ),
+      ),
+  )
 
 /** "Open this page?", "Send your phone number?", or what the bot said. */
 export const botDialogs = (model: Model, h: Html.H<Message>) => {

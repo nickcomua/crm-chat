@@ -39,9 +39,10 @@ measured on the web before.
 Android's required decoders.** Run on a Pixel 9 Pro XL (2026-12-27), 12 s of
 video each: MPEG-TS with H.264 (1 to 6 s), Xvid AVI (6 s) and H.264 AVI (6 s)
 convert, play with sound and seek; WMV is refused after 5 s. A Short and a
-reel play from their links, seek, and play again. The H.264 AVI kept
-only 153 of its 300 pictures: its B-frames had the wrong times
-(`ShownTimes.kt` puts them right; not run on a phone since).
+reel play from their links, seek, and play again. An AVI's
+B-frames had the wrong times, and the H.264 one kept only 153 of its 300
+pictures. With `ShownTimes.kt` it and an Xvid AVI with B-frames keep all 300
+and play evenly (same phone, 2026-12-28).
 
 These play everywhere, both ways (desktop, files: no → yes):
 `aac.aac`, `aac.m4a`, `aac.mka`, `anim.gif`, `av1.mp4`, `av1.webm`,

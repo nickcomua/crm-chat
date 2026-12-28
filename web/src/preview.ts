@@ -2,7 +2,7 @@ import * as Option from 'effect/Option'
 import * as Redacted from 'effect/Redacted'
 import { UiStruct } from 'effect/ui'
 
-import { type ChatLine, type Media, fileKey } from './chatFace'
+import { type ChatLine, type Media, type StoredFace, fileKey } from './chatFace'
 import { fixtureChats, fixtureFaces } from './fixture'
 import { Login } from './login'
 import { lookOf } from './look'
@@ -688,6 +688,64 @@ const previewModel = (screen: string): Model => {
       accounts: () => accounts,
       selectedAccountId: () => 'telegram',
       folder: () => (screen === 'networks' ? 'All' : 'n:whatsapp'),
+    })
+  }
+  // `?screen=unread-rows`: what is unread and counted, counted in part and
+  // not at all, marked by hand, and one server in two accounts.
+  if (screen === 'unread-rows') {
+    const row = (id: string, more: Partial<StoredFace>): StoredFace => ({
+      id,
+      time: '12:04',
+      preview: 'See you there',
+      by: 'Ann',
+      unread: 1,
+      unreadAtLeast: true,
+      receipt: 'none',
+      lines: [],
+      order: '1',
+      ...more,
+    })
+    const server = { forum: true, thread: 't2', threadName: 'general' }
+    const group = (id: string, title: string) => ({
+      id,
+      title,
+      kind: 'Group' as const,
+    })
+    return UiStruct.evolve(shell(base), {
+      accounts: () => [
+        {
+          id: 'one',
+          title: 'Ann',
+          handle: '@ann',
+          network: 'discord' as const,
+          chats: [
+            group('one:1', 'Club'),
+            group('one:2', 'Garden'),
+            group('one:3', 'Trip'),
+            group('one:4', 'Neighbours'),
+          ],
+        },
+        {
+          id: 'two',
+          title: 'Ann at work',
+          handle: '@ann.works',
+          network: 'discord' as const,
+          chats: [group('two:1', 'Club')],
+        },
+      ],
+      selectedAccountId: () => 'one',
+      maybeOpenChatId: () => Option.none(),
+      faces: () => [
+        row('one:1', { ...server, order: '5' }),
+        row('two:1', { ...server, muted: true, order: '4' }),
+        row('one:2', { ...server, unread: 35, mentions: 2, order: '3' }),
+        row('one:3', { unread: 4, unreadAtLeast: false, order: '2' }),
+        row('one:4', {
+          unread: 0,
+          unreadAtLeast: false,
+          markedUnread: true,
+        }),
+      ],
     })
   }
   // `?screen=add-account`: Add account's network list; `network-login` is

@@ -842,6 +842,11 @@ impl Stories for Accounts {
     fn undoes_reactions(&self) -> bool {
         false
     }
+
+    /// Its realtime says nothing of them: the tray shows them once asked.
+    fn tells_of_stories(&self) -> bool {
+        false
+    }
 }
 
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]

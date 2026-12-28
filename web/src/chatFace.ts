@@ -511,6 +511,8 @@ export const StoredFace = Schema.Struct({
   // the topic of its last message.
   forum: Schema.optional(Schema.Boolean),
   thread: Schema.optional(Schema.String),
+  // That topic's name, where its topics are not loaded.
+  threadName: Schema.optional(Schema.String),
   // The way its next message goes, and why nothing can be written in it
   // (carriage.ts).
   carriage: Schema.optional(Carriage),
@@ -521,6 +523,10 @@ export const StoredFace = Schema.Struct({
   sim: Schema.optional(SimCard),
   // What is written here now goes end-to-end encrypted (carriage.ts).
   encrypted: Schema.optional(Schema.Boolean),
+  // The other side is a bot, not a person.
+  bot: Schema.optional(Schema.Boolean),
+  // A mute here never ends by itself, though others of the network can.
+  muteForGood: Schema.optional(Schema.Boolean),
 })
 export type StoredFace = typeof StoredFace.Type
 
@@ -560,11 +566,14 @@ export type ChatFace = {
   readonly newer?: 'Idle' | 'Loading' | undefined
   readonly forum?: boolean | undefined
   readonly thread?: string | undefined
+  readonly threadName?: string | undefined
   readonly carriage?: Carriage | undefined
   readonly closed?: Closed | undefined
   readonly badge?: Badge | undefined
   readonly sim?: SimCard | undefined
   readonly encrypted?: boolean | undefined
+  readonly bot?: boolean | undefined
+  readonly muteForGood?: boolean | undefined
 }
 
 /** A message's text: the core's own words in the app's language, and what
@@ -871,6 +880,8 @@ export const LiveEvent = UiSchema.TaggedEnum({
   Trouble: { text: Schema.String, page: Schema.optional(Schema.String) },
   // The contacts of the phone the account is on changed.
   Contacts: {},
+  // Who has stories changed (stories.ts).
+  Stories: {},
   // "Go to the first message": `loaded` of the chat's messages are on this
   // device, of about `total` (0: Telegram did not say); `wait` seconds
   // Telegram asked to wait, 0 when not waiting.

@@ -131,6 +131,7 @@ export const placesMessages = <Line extends Schema.Top>(Line: Line) => ({
   ClickedMyLocation: {},
   MovedMap: { latitude: Schema.Number, longitude: Schema.Number },
   FailedMap: {},
+  RetriedMap: {},
   LocatedDevice: { purpose: Purpose, seconds: Schema.Number, point: LivePoint },
   FailedLocate: { error: Schema.String },
   UpdatedPlaceTitle: { value: Schema.String },
@@ -168,7 +169,12 @@ export const contactMessages = <Face extends Schema.Top>(Face: Face) => ({
   ClosedContactPicker: {},
   // A contact's card in the thread.
   ClickedMessageContact: { contact: Contact },
-  FoundContactChat: { contact: Contact, face: Schema.optional(Face) },
+  FoundContactChat: {
+    contact: Contact,
+    // Whose network was asked, where it is not the open account's.
+    accountId: Schema.optional(Schema.String),
+    face: Schema.optional(Face),
+  },
   ClickedCopyContact: { contact: Contact },
   ClickedSaveContact: { contact: Contact },
 })

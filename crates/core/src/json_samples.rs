@@ -244,6 +244,7 @@ fn sample_preview() -> crate::ChatPreview {
         can_delete_for_all: true,
         forum: true,
         thread: Some("t1".to_owned()),
+        thread_name: Some("Plans".to_owned()),
         scheduled: false,
         mentions: 0,
         carriage: Some(crate::Carriage::Sms),
@@ -258,6 +259,8 @@ fn sample_preview() -> crate::ChatPreview {
             rcs: Some(true),
         }),
         encrypted: false,
+        bot: true,
+        mute_for_good: true,
     }
 }
 
@@ -832,6 +835,7 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                     page: Some("https://discord.com/channels/@me".to_owned()),
                 },
                 crate::LiveEvent::Contacts,
+                crate::LiveEvent::Stories,
             ]),
         ),
         (

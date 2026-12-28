@@ -261,7 +261,7 @@ test('the settings change a shortcut by pressing new keys, and say of a clash', 
     const button = (name: string) => HtmlLocator.role('button', { name })
     s.given(signedIn)
       .fireDocument('keydown', { key: '/', ctrl: true })
-      .expect(HtmlLocator.role('tabpanel', { name: 'Shortcuts' }))
+      .expect(HtmlLocator.role('region', { name: 'Shortcuts' }))
       .toExist()
       .click(button('Change Ctrl+K: Search all chats'))
       .expect(row)

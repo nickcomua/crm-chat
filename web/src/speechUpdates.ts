@@ -487,7 +487,13 @@ export const speechUpdates = {
       ? setStatus($, key, status)
       : $,
   OpenedSpeechSettings: ($: Step): Step =>
-    openedTab($.evolve({ settingsOpen: true, settingsTab: 'Transcription' })),
+    openedTab(
+      $.evolve({
+        settingsOpen: true,
+        settingsTab: 'Transcription',
+        accountPanel: Option.none(),
+      }),
+    ),
   LoadedSpeechAllowance: (
     $: Step,
     { accountId, allowance }: Of<'LoadedSpeechAllowance'>,

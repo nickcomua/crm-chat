@@ -1,5 +1,5 @@
 Feature: The account manager
-  Settings' Accounts tab lists every account by its network. One user is one
+  Settings list every account by its network. One user is one
   account: logging in again renews it, and one added twice by an app from
   before that shows its chats once.
 

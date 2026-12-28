@@ -547,7 +547,42 @@ test('deleting asks first, then deletes for everyone or only here', () => {
       { accountId: 'a', chatId: 'a:1', messageIds: ['2097152'], revoke: false },
     ])
     expect(s.model.faces.find(item => item.id === 'a:1')?.lines).toHaveLength(1)
-    s.resolve(DeleteChosen, quiet)
+    s.resolve(StoreSettings, quiet).resolve(DeleteChosen, quiet)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the box for the others’ copy stays as it was left, for messages alone', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const ask = (allowed: { canForAll: boolean; canForSelf: boolean }) => {
+      s.send(Message.ClickedDelete({ chatId: 'a:1', messageIds: ['2097152'] }))
+      s.resolve(LoadDeletable, deletable(['2097152'], allowed))
+      return Option.getOrUndefined(s.model.deleting)?.forAll
+    }
+    const choice = { canForAll: true, canForSelf: true }
+    s.given(openAnn)
+    expect(ask(choice)).toBe(true)
+    // Not a choice yet: the dialog is closed again.
+    s.send(Message.ToggledDeleteForAll()).send(Message.ClosedDeleteDialog())
+    expect(ask(choice)).toBe(true)
+    s.send(Message.ToggledDeleteForAll()).send(Message.ConfirmedDelete())
+    s.resolve(StoreSettings, quiet).resolve(DeleteChosen, quiet)
+    expect(s.model.settings.deleteForAll).toBe(false)
+    expect(ask(choice)).toBe(false)
+    s.send(Message.ClosedDeleteDialog())
+    // Where a message goes for everyone or not at all, there is no choice,
+    // and none is remembered.
+    expect(ask({ canForAll: true, canForSelf: false })).toBe(true)
+    s.send(Message.ConfirmedDelete()).resolve(DeleteChosen, quiet)
+    expect(s.model.settings.deleteForAll).toBe(false)
+    expect(ask(choice)).toBe(false)
+    s.send(Message.ToggledDeleteForAll()).send(Message.ConfirmedDelete())
+    s.resolve(StoreSettings, quiet).resolve(DeleteChosen, quiet)
+    expect(ask(choice)).toBe(true)
+    s.send(Message.ClosedDeleteDialog())
+    // A whole chat asks anew each time.
+    s.send(Message.ClickedDeleteListed({ chatId: 'a:1' }))
+    expect(Option.getOrUndefined(s.model.deletingChat)?.revoke).toBe(false)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -2877,6 +2912,47 @@ test('a quoted message is looked for page by page where the history cannot open 
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('a message found opens in a chat not opened before, where the history cannot open at it', () => {
+  const instagram: Model = UiStruct.evolve(openAnn, {
+    accounts: [{ ...account, network: 'instagram' }],
+    maybeOpenChatId: Option.none(),
+    faces: faces =>
+      faces.map(item =>
+        item.id === 'a:1' ? { ...item, lines: [], history: undefined } : item,
+      ),
+  })
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(instagram)
+      .send(Message.ClickedFoundMessage({ chatId: 'a:1', messageId: 'first' }))
+      .resolve(
+        LoadAround,
+        Message.FailedAround({ id: 'a:1', messageId: 'first' }),
+      )
+    // Nothing else was asked for: its newest page is now.
+    expect(pendingArgs(s, 'LoadHistory')).toEqual([
+      { accountId: 'a', chatId: 'a:1' },
+    ])
+    s.resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'a:1',
+        complete: true,
+        lines: [line('first', 'The first word'), line('second', 'Another')],
+      }),
+    )
+    expect(Option.getOrUndefined(s.model.jump)).toMatchObject({
+      chatId: 'a:1',
+      messageId: 'first',
+    })
+    expect(Option.isNone(s.model.seeking)).toBe(true)
+    s.resolve(LoadPresence, Message.CompletedQuietly()).resolve(
+      MarkRead,
+      Message.CompletedQuietly(),
+    )
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('Saved Messages lists the chats it has messages from, each a filter', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
@@ -3375,6 +3451,7 @@ test('Log out is under Accounts, and a refused log out keeps the account', () =>
     s.given(signedIn)
       .click(HtmlLocator.role('button', { name: 'Menu' }))
       .click(HtmlLocator.role('button', { name: 'Accounts' }))
+      .click(HtmlLocator.role('button', { name: 'Settings of Me' }))
       .click(HtmlLocator.role('button', { name: 'Log out of Me' }))
       .expect(HtmlLocator.role('dialog', { name: 'Log out' }))
       .toHaveText(/Are you sure you want to log out of Me\?/)
@@ -3391,7 +3468,7 @@ test('Log out is under Accounts, and a refused log out keeps the account', () =>
       .toBeAbsent()
       .expect(notice('Could not log out: Telegram did not answer in time'))
       .toExist()
-      // Still there, under Accounts.
+      // Still there, on the account's page.
       .expect(HtmlLocator.role('button', { name: 'Log out of Me' }))
       .toExist()
   }).pipe(Effect.scoped, Effect.runSync)
@@ -3676,7 +3753,10 @@ test('Settings show how far the background download is', () => {
     const progress = HtmlLocator.role('status', {
       name: 'Background download',
     })
-    const open = UiStruct.evolve(signedIn, { settingsOpen: true })
+    const open = UiStruct.evolve(signedIn, {
+      settingsOpen: true,
+      settingsTab: 'Data',
+    })
     const on = (backfill: Model['backfill']) =>
       UiStruct.evolve(open, {
         settings: {

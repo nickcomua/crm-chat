@@ -11,13 +11,20 @@ import { monthName } from './dates'
 import type { Model } from './main'
 import { Message } from './message'
 import {
+  panelActions,
   panelButton,
   panelField,
-  panelHeading,
   panelHint,
   panelLoading,
-  panelSelect,
 } from './panelParts'
+import {
+  pickRow,
+  settingsBody,
+  settingsGroup,
+  settingsHint,
+  settingsPage,
+  swatch,
+} from './settingsParts'
 import { t, told } from './words'
 
 type H = Html.H<Message>
@@ -59,10 +66,7 @@ const save = (
   changed: boolean,
   message: Message,
   h: H,
-) =>
-  h.div
-    .class('flex justify-end')
-    .children(panelButton(t('Save'), message, panel.busy || !changed, h, label))
+) => panelButton(t('Save'), message, panel.busy || !changed, h, label)
 
 const names = (details: OwnDetails, panel: AccountPanel, h: H) => {
   const name = written(panel, 'name', details.name)
@@ -71,39 +75,44 @@ const names = (details: OwnDetails, panel: AccountPanel, h: H) => {
   const long =
     limit !== undefined &&
     ([...name.trim()].length > limit || [...last.trim()].length > limit)
-  return h.section
-    .key('names')
-    .class('flex flex-col gap-2')
-    .children(
-      field(panel, 'name', t('Name'), details.name, h),
-      details.can.includes('lastName')
-        ? field(panel, 'lastName', t('Last name'), details.lastName ?? '', h)
-        : null,
-      long
-        ? panelHint(t('A name has at most {limit} characters.', { limit }), h)
-        : null,
-      save(
-        panel,
-        t('Save the name'),
-        name.trim() !== '' &&
-          !long &&
-          (name.trim() !== details.name ||
-            last.trim() !== (details.lastName ?? '')),
-        change({ _tag: 'Name', name: name.trim(), lastName: last.trim() }),
-        h,
-      ),
-    )
+  const changed =
+    name.trim() !== details.name || last.trim() !== (details.lastName ?? '')
+  return settingsGroup(
+    { key: 'names' },
+    settingsBody(
+      'names',
+      [
+        field(panel, 'name', t('Name'), details.name, h),
+        details.can.includes('lastName')
+          ? field(panel, 'lastName', t('Last name'), details.lastName ?? '', h)
+          : null,
+        long
+          ? panelHint(t('A name has at most {limit} characters.', { limit }), h)
+          : null,
+        panelActions(
+          save(
+            panel,
+            t('Save the name'),
+            name.trim() !== '' && !long && changed,
+            change({ _tag: 'Name', name: name.trim(), lastName: last.trim() }),
+            h,
+          ),
+          h,
+        ),
+      ],
+      h,
+    ),
+    h,
+  )
 }
 
 const username = (details: OwnDetails, panel: AccountPanel, h: H) => {
   const saved = details.username ?? ''
   const value = written(panel, 'username', saved).trim().replace(/^@/, '')
-  return h.section
-    .key('username')
-    .class('flex flex-col gap-2')
-    .children(
-      field(panel, 'username', t('Username'), saved, h),
-      panelHint(
+  return settingsGroup(
+    {
+      key: 'username',
+      hint:
         details.link === undefined || details.link === ''
           ? t(
               'Whoever knows it finds this account without its number. Leave it empty to have none.',
@@ -112,39 +121,48 @@ const username = (details: OwnDetails, panel: AccountPanel, h: H) => {
               'Whoever knows it finds this account without its number, at {link}. Leave it empty to have none.',
               { link: details.link },
             ),
-        h,
-      ),
-      details.link === undefined || details.link === ''
-        ? null
-        : h.div
-            .class('flex justify-end')
-            .children(
-              panelButton(
-                t('Copy link'),
-                Message.ClickedCopyDetail({ text: details.link }),
-                panel.busy,
-                h,
-              ),
+    },
+    settingsBody(
+      'username',
+      [
+        field(panel, 'username', t('Username'), saved, h),
+        panelActions(
+          [
+            details.link === undefined || details.link === ''
+              ? null
+              : panelButton(
+                  t('Copy link'),
+                  Message.ClickedCopyDetail({ text: details.link }),
+                  panel.busy,
+                  h,
+                ),
+            save(
+              panel,
+              t('Save the username'),
+              value !== saved,
+              value === '' && saved !== ''
+                ? Message.AskedAccountCall({
+                    command: 'change_details',
+                    args: { change: { _tag: 'Username', username: '' } },
+                    questions: [
+                      t(
+                        'Give up the username {username}? Anyone may take it then.',
+                        { username: saved },
+                      ),
+                    ],
+                    act: t('Give it up'),
+                  })
+                : change({ _tag: 'Username', username: value }),
+              h,
             ),
-      save(
-        panel,
-        t('Save the username'),
-        value !== saved,
-        value === '' && saved !== ''
-          ? Message.AskedAccountCall({
-              command: 'change_details',
-              args: { change: { _tag: 'Username', username: '' } },
-              questions: [
-                t('Give up the username {username}? Anyone may take it then.', {
-                  username: saved,
-                }),
-              ],
-              act: t('Give it up'),
-            })
-          : change({ _tag: 'Username', username: value }),
-        h,
-      ),
-    )
+          ],
+          h,
+        ),
+      ],
+      h,
+    ),
+    h,
+  )
 }
 
 const birthday = (details: OwnDetails, panel: AccountPanel, h: H) => {
@@ -161,13 +179,20 @@ const birthday = (details: OwnDetails, panel: AccountPanel, h: H) => {
     day.trim() === `${saved?.day ?? ''}` &&
     month === `${saved?.month ?? 1}` &&
     year.trim() === `${saved?.year ?? ''}`
-  return h.section
-    .key('birthday')
-    .class('flex flex-col gap-2')
-    .children(
-      panelHeading(t('Birthday'), h),
-      field(panel, 'day', t('Day'), day, h, { type: 'number' }),
-      panelSelect(
+  return settingsGroup(
+    { key: 'birthday', title: t('Birthday') },
+    [
+      settingsBody(
+        'day',
+        h.div.class('grid grid-cols-2 items-end gap-3').children(
+          field(panel, 'day', t('Day'), day, h, { type: 'number' }),
+          field(panel, 'year', t('Year (may be left out)'), year, h, {
+            type: 'number',
+          }),
+        ),
+        h,
+      ),
+      pickRow(
         {
           label: t('Month'),
           value: month,
@@ -180,103 +205,103 @@ const birthday = (details: OwnDetails, panel: AccountPanel, h: H) => {
         value => Message.UpdatedAccountField({ field: 'month', value }),
         h,
       ),
-      field(panel, 'year', t('Year (may be left out)'), year, h, {
-        type: 'number',
-      }),
-      h.div.class('flex justify-end gap-1').children(
-        saved === undefined
-          ? null
-          : panelButton(
-              t('Remove'),
-              change({ _tag: 'Birthday', birthday: null }),
-              panel.busy,
-              h,
-              t('Remove the birthday'),
-            ),
-        panelButton(
-          t('Save'),
-          change({
-            _tag: 'Birthday',
-            birthday: {
-              day: Number(day),
-              month: Number(month),
-              ...(year.trim() === '' ? {} : { year: Number(year) }),
-            },
-          }),
-          panel.busy || !whole || same,
-          h,
-          t('Save the birthday'),
+      h.div
+        .key('save')
+        .class('px-4 py-1')
+        .children(
+          panelActions(
+            [
+              saved === undefined
+                ? null
+                : panelButton(
+                    t('Remove'),
+                    change({ _tag: 'Birthday', birthday: null }),
+                    panel.busy,
+                    h,
+                    t('Remove the birthday'),
+                  ),
+              save(
+                panel,
+                t('Save the birthday'),
+                whole && !same,
+                change({
+                  _tag: 'Birthday',
+                  birthday: {
+                    day: Number(day),
+                    month: Number(month),
+                    ...(year.trim() === '' ? {} : { year: Number(year) }),
+                  },
+                }),
+                h,
+              ),
+            ],
+            h,
+          ),
         ),
-      ),
-    )
+    ],
+    h,
+  )
 }
 
 const colour = (details: OwnDetails, panel: AccountPanel, model: Model, h: H) =>
-  h.section
-    .key('colour')
-    .class('flex flex-col gap-2')
-    .children(
-      panelHeading(t('Colour of the name'), h),
-      h.div
-        .class('flex flex-wrap gap-2')
-        .attrs({ role: 'radiogroup', 'aria-label': t('Colour of the name') })
-        .children(
-          (details.colours ?? []).map((known, at) => {
-            const shades = model.theme === 'Night' ? known.night : known.day
-            const on = known.id === details.colour
-            return h.button
-              .key(known.id)
-              .class(
-                `size-9 cursor-pointer rounded-full border-4 ${on ? 'border-tg-text' : 'border-transparent'}`,
-              )
-              .attrs({
-                type: 'button',
-                role: 'radio',
-                'aria-checked': on ? 'true' : 'false',
-                'aria-label': t('Colour {number}', { number: at + 1 }),
-                style: `background:${
-                  shades.length > 1
-                    ? `linear-gradient(135deg,${shades.join(',')})`
-                    : (shades[0] ?? 'gray')
-                }`,
-              })
-              .disabled(panel.busy || on || !details.can.includes('colour'))
-              .on('click', change({ _tag: 'Colour', colour: known.id }))
-          }),
-        ),
-    )
+  settingsGroup(
+    { key: 'colour', title: t('Colour of the name') },
+    h.div
+      .class('flex flex-wrap gap-1 px-3 py-2')
+      .attrs({ role: 'radiogroup', 'aria-label': t('Colour of the name') })
+      .children(
+        (details.colours ?? []).map((known, at) => {
+          const shades = model.theme === 'Night' ? known.night : known.day
+          const on = known.id === details.colour
+          return swatch(
+            {
+              key: known.id,
+              name: t('Colour {number}', { number: at + 1 }),
+              on,
+              paint:
+                shades.length > 1
+                  ? `linear-gradient(135deg,${shades.join(',')})`
+                  : (shades[0] ?? 'gray'),
+              disabled: panel.busy || on || !details.can.includes('colour'),
+              message: change({ _tag: 'Colour', colour: known.id }),
+            },
+            h,
+          )
+        }),
+      ),
+    h,
+  )
 
 export const detailsPage = (model: Model, panel: AccountPanel, h: H) => {
   const details = Option.getOrUndefined(panel.details)
   if (details === undefined) {
     return panel.busy ? panelLoading(h) : null
   }
-  return h.div
-    .key('details')
-    .class('flex flex-col gap-4')
-    .children(
+  return settingsPage(
+    'details',
+    [
       details.can.includes('name') ? names(details, panel, h) : null,
       details.can.includes('username') ? username(details, panel, h) : null,
       details.number === undefined || details.number === ''
         ? null
-        : h.div
-            .key('number')
-            .children(
-              panelHeading(t('Number'), h),
-              h.p.class('m-0 text-[15px]').children(details.number),
-              panelHint(
-                t(
-                  'It is changed in the network’s own app: a mistake there would lose the account.',
-                ),
-                h,
+        : settingsGroup(
+            {
+              title: t('Number'),
+              hint: t(
+                'It is changed in the network’s own app: a mistake there would lose the account.',
               ),
-            ),
+            },
+            settingsBody('number', details.number, h),
+            h,
+          ),
       details.can.includes('birthday') ? birthday(details, panel, h) : null,
       (details.colours ?? []).length > 0
         ? colour(details, panel, model, h)
         : null,
       details.note === undefined || details.note === ''
         ? null
-        : panelHint(told(details.note), h),
-    )
+        : settingsHint(told(details.note), h),
+    ],
+    h,
+  )
 }

@@ -2,10 +2,11 @@
 // scenarios/settings.feature, word for word the network half's
 // (integration/networks/src/steps/settings.rs), and of
 // scenarios/ui-only/account-settings.feature, which end logins and change
-// passwords and so run only here. A works in the panel "Settings of …"
-// (Settings → Accounts); B's side is the mock's.
+// passwords and so run only here. A works on A's account's page of Settings;
+// B's side is the mock's.
+import { closeSettings } from '../../settings-pages.mjs'
 import { DEFAULT, eventually } from '../world.mjs'
-import { accountsTab } from './ui-only.mjs'
+import { accountPage } from './ui-only.mjs'
 
 const B_ROW = { kind: 'direct' }
 
@@ -21,7 +22,7 @@ const NAMES = {
   Passkeys: 'Passkeys',
 }
 
-/** The open panel, whichever page it shows. */
+/** The account's page, or the one opened from it. */
 const panel = w => w.page.locator('.tg-account-settings')
 const button = (w, name) => panel(w).getByRole('button', { name, exact: true })
 const field = (w, name) => panel(w).getByLabel(name, { exact: true })
@@ -31,22 +32,16 @@ const settled = async w =>
   eventually(DEFAULT, async () => (await panel(w).getAttribute('aria-busy')) === 'false', 'the settings heard from the network')
 
 const closePanel = async w => {
-  if ((await panel(w).count()) > 0) {
-    await button(w, 'Close account settings').click()
-    await panel(w).waitFor({ state: 'detached', timeout: DEFAULT })
-  }
-  const settings = w.page.getByRole('dialog', { name: 'Settings', exact: true })
-  if ((await settings.count()) > 0) await settings.getByRole('button', { name: 'Close settings', exact: true }).click()
+  await closeSettings(w.page)
 }
 
 /** Opens a page of the panel afresh. */
 const openPage = async (w, page) => {
   await closePanel(w)
-  const settings = await accountsTab(w)
-  await settings.getByRole('button', { name: /^Settings of / }).first().click()
-  await panel(w).waitFor({ timeout: DEFAULT })
-  await button(w, NAMES[page]).click()
-  await w.page.getByRole('dialog', { name: NAMES[page], exact: true }).waitFor({ timeout: DEFAULT })
+  await accountPage(w)
+  // Its row may say how it is set, after the name.
+  await panel(w).getByRole('button', { name: new RegExp(`^${NAMES[page]}`, 'u') }).click()
+  await w.page.getByRole('region', { name: NAMES[page], exact: true }).waitFor({ timeout: DEFAULT })
   await settled(w)
 }
 
@@ -59,9 +54,11 @@ const fine = async w => {
   if (wrong !== '') throw new Error(`the settings say ${JSON.stringify(wrong)}`)
 }
 
+const asked = w => w.page.getByRole('alertdialog', { name: 'Are you sure?', exact: true })
+
 /** Says yes to every question; `times` at most. */
 const agree = async (w, times = 5) => {
-  const question = panel(w).getByRole('alertdialog')
+  const question = asked(w)
   for (let at = 0; at < times && (await question.count()) > 0; at += 1) {
     await question.getByRole('button').last().click()
   }
@@ -426,15 +423,12 @@ export const settingsUiSteps = [
   [/^the network refuses A's next (device|details|privacy|password|email|proxy|storage)$/u, async (w, a) => w.world('refuse', { what: a.text(0) })],
   [/^A logs out the device "([^"]*)", saying yes only once$/u, async (w, a) => {
     await endDevice(w, a.text(0), 1)
-    await panel(w).getByRole('alertdialog').getByRole('button', { name: 'Cancel', exact: true }).click()
+    await asked(w).getByRole('button', { name: 'Cancel', exact: true }).click()
   }],
   [/^A logs out the device "([^"]*)"$/u, async (w, a) => endDevice(w, a.text(0))],
-  // Online status, for a network with one switch for it. It is all the
-  // network's page has, which opens without a menu.
+  // Online status, for a network with one switch for it.
   [/^A turns online status off$/u, async w => {
-    await closePanel(w)
-    const settings = await accountsTab(w)
-    await settings.getByRole('button', { name: /^Settings of / }).first().click()
+    await openPage(w, 'Privacy')
     await onlineSwitch(w).waitFor({ timeout: DEFAULT })
     if (!(await isOn(w))) throw new Error('online status is off already')
     await onlineSwitch(w).click()

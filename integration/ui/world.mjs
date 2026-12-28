@@ -433,7 +433,12 @@ export class World {
       await this.page.getByRole('button', { name: 'Menu', exact: true }).click()
       await this.choose('Saved messages')
     } else {
+      const at = await this.rowIndex(chat)
       await this.clickRow(chat)
+      // A message that comes between the press and the release moves the row
+      // from under the pointer, and nothing is clicked. Only then again.
+      const opened = await eventually(3_000, async () => (await this.openTitle()) === title, 'opens').then(() => true, () => false)
+      if (!opened && (await this.openTitle()) === undefined && (await this.row(chat)) !== undefined && (await this.rowIndex(chat)) !== at) await this.clickRow(chat)
     }
     await eventually(DEFAULT, async () => (await this.openTitle()) === title, `${title} opens`)
     this.openChat = chat

@@ -103,7 +103,7 @@ export const stylePicker = (model: Model, h: H) => {
         h.label
           .key(id)
           .class(
-            `tg-style-card flex cursor-pointer flex-col gap-1.5 rounded-tg-card border-2 p-1.5 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-tg-primary ${
+            `tg-style-card row-span-3 grid cursor-pointer grid-rows-subgrid gap-y-1.5 rounded-tg-card border-2 p-1.5 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-tg-primary ${
               id === chosen
                 ? 'border-tg-primary'
                 : 'border-tg-border hover:bg-tg-hover'

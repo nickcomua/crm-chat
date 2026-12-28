@@ -1465,6 +1465,9 @@ pub struct Reel {
     pub reel_type: Option<String>,
     #[serde(default)]
     pub latest_reel_media: Option<i64>,
+    /// When the newest this account saw was posted, on any of its devices.
+    #[serde(default)]
+    pub seen: Option<i64>,
     pub user: IgUser,
     #[serde(default)]
     pub items: Vec<MediaItem>,

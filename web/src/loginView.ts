@@ -4,8 +4,10 @@ import type { Html } from 'effect/ui/html'
 import { Button } from 'effect/ui/kit'
 
 import { dialFor } from './countries'
+import { editIcon, keyIcon, phoneIcon, qrIcon } from './icons'
 import { Login, type LoginAnswer, asksAnswer } from './login'
 import { countryPicker, phoneRow, textField } from './loginFields'
+import { type LoginWay, loginWays } from './loginWays'
 import type { Model } from './main'
 import { Message } from './message'
 import {
@@ -15,7 +17,7 @@ import {
   otherNetworks,
 } from './networkLogin'
 import { networkName } from './networks'
-import { proxyButtons } from './proxy'
+import { proxyWays } from './proxy'
 import { english, t } from './words'
 
 const titleClass = 'text-center text-[1.6rem] font-semibold tracking-[-0.02em]'
@@ -24,10 +26,7 @@ const primaryClass =
   'w-full rounded-tg-button-lg bg-tg-primary px-4 py-[0.8rem] text-[15px] font-semibold case-tg-action tracking-tg-action text-tg-primary-text disabled:opacity-50'
 
 const linkClass =
-  'w-full rounded-tg-button-lg bg-tg-link-bg px-4 py-3 text-[14px] font-semibold case-tg-action tracking-tg-action text-tg-primary disabled:opacity-50'
-
-const textLinkClass =
-  'bg-transparent px-2 py-[0.35rem] text-[15px] font-medium case-tg-action tracking-tg-action text-tg-primary'
+  'min-h-11 w-full rounded-tg-button-lg bg-transparent px-4 py-2 text-[15px] font-medium case-tg-action tracking-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 
 const stepClass =
   'flex gap-3 [counter-increment:step] before:flex before:size-[1.4rem] before:shrink-0 before:items-center before:justify-center before:rounded-tg-badge before:bg-[color-mix(in_srgb,var(--tg-primary)_16%,transparent)] before:text-[12px] before:font-semibold before:text-tg-primary before:content-[counter(step)]'
@@ -78,39 +77,38 @@ const passkeyNote = (model: Model, h: Html.H<Message>) =>
         )
     : null
 
-const phoneLink = (disabled: boolean, h: Html.H<Message>) =>
-  action(
-    t('Log in by phone number'),
-    Message.ClickedPhoneForm(),
-    disabled,
-    linkClass,
-    h,
-  )
-
-const qrLink = (disabled: boolean, h: Html.H<Message>) =>
-  action(
-    t('Log in by QR code'),
-    Message.ClickedQrLogin(),
-    disabled,
-    linkClass,
-    h,
-  )
-
-const passkeyLink = (disabled: boolean, h: Html.H<Message>) =>
-  action(
-    t('Log in by passkey'),
-    Message.ClickedPasskey(),
-    disabled,
-    linkClass,
-    h,
-  )
-
-const textLink = (
-  label: string,
-  message: Message,
-  disabled: boolean,
-  h: Html.H<Message>,
-) => action(label, message, disabled, textLinkClass, h)
+/** The other ways in from where the login is, under its main button. */
+const otherWays = (model: Model, h: Html.H<Message>) => {
+  const phone: LoginWay = {
+    icon: phoneIcon(h),
+    title: t('Log in by phone number'),
+    message: Message.ClickedPhoneForm(),
+  }
+  const qr: LoginWay = {
+    icon: qrIcon(h),
+    title: t('Log in by QR code'),
+    message: Message.ClickedQrLogin(),
+  }
+  const passkey: LoginWay = {
+    icon: keyIcon(h),
+    title: t('Log in by passkey'),
+    message: Message.ClickedPasskey(),
+  }
+  const step = asksAnswer(model.login)
+    ? 'answer'
+    : model.login._tag === 'Editing'
+      ? model.authEntry
+      : model.login._tag
+  const ways: ReadonlyArray<LoginWay> =
+    step === 'answer'
+      ? [
+          typedNumber(model) === ''
+            ? phone
+            : { ...phone, icon: editIcon(h), title: t('Change number') },
+        ]
+      : [step === 'Phone' ? qr : phone, passkey]
+  return loginWays(step, ways, model.status === 'Busy', h)
+}
 
 const qrSteps = (h: Html.H<Message>) =>
   h.ol
@@ -148,9 +146,6 @@ const credentialsView = (model: Model, h: Html.H<Message>) =>
         primaryClass,
         h,
       ),
-      qrLink(model.status === 'Busy', h),
-      passkeyLink(model.status === 'Busy', h),
-      passkeyNote(model, h),
     )
 
 const qrEntry = (model: Model, h: Html.H<Message>) =>
@@ -169,9 +164,6 @@ const qrEntry = (model: Model, h: Html.H<Message>) =>
         primaryClass,
         h,
       ),
-      phoneLink(model.status === 'Busy', h),
-      passkeyLink(model.status === 'Busy', h),
-      passkeyNote(model, h),
     )
 
 /** The number typed, as it went to Telegram; '' where the login had none. */
@@ -263,13 +255,6 @@ const answerView = (model: Model, step: LoginAnswer, h: Html.H<Message>) => {
         primaryClass,
         h,
       ),
-      action(
-        number === '' ? t('Log in by phone number') : t('Change number'),
-        Message.ClickedPhoneForm(),
-        model.status === 'Busy',
-        linkClass,
-        h,
-      ),
     )
 }
 
@@ -281,6 +266,23 @@ const headingFor = (model: Model): string => {
     return t('Log in by QR Code')
   }
   return t('Sign in to Telegram')
+}
+
+/** Away from this login: the list of networks, and the network's proxies. */
+const elsewhere = (model: Model, h: Html.H<Message>) => {
+  const network =
+    model.login._tag === 'Network' ? model.login.network : 'telegram'
+  return loginWays(
+    'elsewhere',
+    [
+      ...(network !== 'telegram' || choosesNetwork(model)
+        ? [otherNetworks(h)]
+        : []),
+      ...proxyWays(model, network, h),
+    ],
+    false,
+    h,
+  )
 }
 
 /** What the login card is for: Telegram, Add account's list, or a network. */
@@ -335,47 +337,23 @@ export const loginScreen = (model: Model, h: Html.H<Message>) => {
             Qr: ({ image }) =>
               h.div
                 .key('qr')
-                .class('flex w-full flex-col items-center gap-4')
+                .class('flex w-full flex-col items-center gap-3')
                 .children(
                   h.img
-                    .class('w-64 rounded-tg-panel bg-[#f4f8fb] p-3')
+                    .class(
+                      'w-64 rounded-tg-panel bg-[#f4f8fb] p-3 [@media(max-height:820px)]:w-48',
+                    )
                     .attrs({ src: image, alt: t('Telegram login QR code') }),
                   h.h1.class(titleClass).children(t('Log in by QR Code')),
                   h.p
                     .class('text-tg-muted text-center text-[15px] leading-6')
                     .children(t('Scan with Telegram app on your phone')),
                   qrSteps(h),
-                  textLink(
-                    t('Log in by phone number'),
-                    Message.ClickedPhoneForm(),
-                    disabled,
-                    h,
-                  ),
-                  textLink(
-                    t('Log in by passkey'),
-                    Message.ClickedPasskey(),
-                    disabled,
-                    h,
-                  ),
-                  passkeyNote(model, h),
                 ),
           }),
-          telegram && choosesNetwork(model) ? otherNetworks(model, h) : null,
-          model.login._tag === 'Choosing'
-            ? null
-            : h.div
-                .key('proxies')
-                .children(
-                  proxyButtons(
-                    model,
-                    [
-                      model.login._tag === 'Network'
-                        ? model.login.network
-                        : 'telegram',
-                    ],
-                    h,
-                  ),
-                ),
+          telegram ? otherWays(model, h) : null,
+          telegram ? passkeyNote(model, h) : null,
+          model.login._tag === 'Choosing' ? null : elsewhere(model, h),
           loginCancels(model)
             ? action(
                 t('Cancel'),

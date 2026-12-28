@@ -98,7 +98,7 @@ const addStory = (h: Html.H<Message>) =>
         .children(plusIcon(h)),
       h.span
         .class('w-full truncate text-center text-[12px]')
-        .children(t('Add a story')),
+        .children(t('Story##under the plus')),
     )
 
 /**

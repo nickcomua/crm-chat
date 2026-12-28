@@ -26,6 +26,27 @@ Feature: Unread messages the network does not count to the end
     And the network counts what is unread in the chat with B no further than 0
     And B sends 2 numbered messages "new"
     Then the row of the chat with B says "Unread", without a number
+    And the unread mark of the chat with B is a dot
+
+  # Discord names a chat's newest message and not its words: until they are
+  # read, the row says what is known.
+  @needs:forums
+  Scenario: A server where something was written while the app was closed
+    Given A and B are in the forum "Test forum"
+    And B sends "read before" in the topic "Test topic" of the forum "Test forum"
+    And A opens the forum "Test forum"
+    And A opens the topic "Test topic"
+    Then A sees "read before" in the open thread
+    When A goes offline
+    And the network counts what is unread in the group "Test forum" no further than 0
+    And the network does not say what is written last in the group "Test forum"
+    And B sends "while closed" in the topic "Test topic" of the forum "Test forum"
+    And A starts the app
+    Then the last line of the group "Test forum" is "New messages"
+    And the row of the group "Test forum" says "Unread", without a number
+    And the unread mark of the group "Test forum" is a dot
+    When the network says what is written last in the group "Test forum"
+    Then the last line of the group "Test forum" is "Test topic · B: while closed"
 
   # Where the network says which message was read last and its ids are in
   # sending order. Elsewhere nobody knows where the unread ones begin, and

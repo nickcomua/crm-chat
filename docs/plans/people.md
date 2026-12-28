@@ -52,7 +52,8 @@ page says what is to come of it, and who does what.
 | `ownPhotos` | `OwnPhotos` | set, add, change and delete the account's own photos and a group's or channel's |
 | `ownBio` | `OwnBio` | see and change the account's own bio; the network's length limit comes with it |
 | `groupMembers` | `GroupMembers` | who is in a group, a page at a time, with its owner and admins where the network says |
-| `stories` | `Stories` | stories, replies, reactions |
+| `stories` | `Stories` | stories, replies, reactions; `story_authors` says how new the newest is, which one was seen on another device (`seen`) and when the last runs out (`until`), 0 where the network does not say or tells itself |
+| `storyNews` | `Stories::tells_of_stories` | the network tells as stories come and go (`LiveEvent::Stories`), so rings follow at once |
 | `postStories` | `OwnStories` | a story of one's own: who may see it, putting it up, who saw it, taking it down |
 | `undoStoryReaction` | `Stories::undoes_reactions` | taking a reaction to a story back (Telegram, WhatsApp) |
 | `posts` | `Posts` | posts on a profile |
@@ -61,8 +62,8 @@ page says what is to come of it, and who does what.
 rule about any network. Stories, posts and photos carry a `Message`, so the
 viewer, downloads and sharing are the ones messages have.
 
-The page's own photos (`web/src/ownPhotos.ts`): Settings → Accounts →
-"Photos" on an account's row, and a group's or channel's profile → "Change
+The page's own photos (`web/src/ownPhotos.ts`): Settings → the account →
+"Photos", and a group's or channel's profile → "Change
 photo". The dialog lists the photos, newest (current) first: Add photo,
 Set photo (an older one of the account's own; not a group's), Delete. A
 picked picture goes as a square JPEG, 640 pixels a side, made in the page,
@@ -75,7 +76,7 @@ a group or channel. Its lines, emoji and links are kept, and a long one shows
 its first lines until "Show more". A profile opened again shows what was last
 heard at once and asks the client, which keeps a network's answer for a while
 where the network is not cheap to ask. The account's own
-(`web/src/ownBio.ts`): Settings → Accounts → "Bio" on an account's row. A copy
+(`web/src/ownBio.ts`): Settings → the account → "Bio". A copy
 kept on this device shows at once (`own_bio`, `stored`), and the network's
 own takes its place when it comes (`own_bio_now`). Only saving waits for the
 network. It

@@ -41,7 +41,7 @@ import {
 
 export { fileKey }
 import { accountChooser, accountsWith, forAccount } from './accountManager'
-import { AccountChooser, SettingsTab } from './accountManagerSchema'
+import { AccountChooser } from './accountManagerSchema'
 import * as Accounts from './accountPanel'
 import { AccountPanel } from './accountPanelSchema'
 import { encryptedChat } from './accountTrouble'
@@ -113,6 +113,7 @@ import { historyFailed, withoutHistory } from './historyFailure'
 import { moonIcon, sunIcon } from './icons'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
+import { knownUpdates } from './knownPeople'
 import { KeptLanguage } from './languageSchema'
 import { languageSubscriptions, languageUpdates } from './languages'
 import * as Later from './later'
@@ -164,6 +165,7 @@ import {
   senderSearchFields,
 } from './messageInfo'
 import { MessageRow, movedRow } from './messageRows'
+import { mutedFor } from './muteMenu'
 import { canLogIn, choosesNetwork } from './networkLogin'
 import {
   Network,
@@ -231,6 +233,8 @@ import { SendOptions } from './sendOptions'
 import { SendPreviewState, batchesOf } from './sendPreview'
 import * as SendPreview from './sendPreviewView'
 import * as SenderSearch from './senderSearch'
+import { SettingsTab } from './settingsSchema'
+import * as SettingsView from './settingsView'
 import * as ShareIn from './shareIn'
 import { Shared } from './shareInSchema'
 import { chatShell, loadingShell } from './shellView'
@@ -331,6 +335,9 @@ export const Settings = Schema.Struct({
   ghostPeople: Schema.optional(Schema.Record(Schema.String, PersonGhost)),
   // Whom a network shows no online status, and whether this app asked.
   ghostHidden: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
+  // Whether the last message deleted went for the others too, where there
+  // was a choice: the next one's box is as it was left. Not for whole chats.
+  deleteForAll: Schema.optional(Schema.Boolean),
   // Hide the app from screen capture where the shell can.
   streamer: Schema.Boolean,
   // Download every chat's whole history in the background.
@@ -485,8 +492,10 @@ export const Model = Schema.Struct({
   ),
   headerTool: Schema.Literals(['Closed', 'Search']),
   autoDeleteOpen: Schema.Boolean,
-  // The chat menu's "Ghost mode with …", its three answers shown.
+  // The chat menu's "Ghost mode", its answers shown.
   ghostMenuOpen: Schema.Boolean,
+  // "Mute", in the chat's or a row's menu, with its choices shown.
+  muteMenuOpen: Schema.Boolean,
   // The open chat's Delete chat dialog: the chat, and whether "Also delete
   // for" is ticked.
   deletingChat: Schema.Option(
@@ -799,6 +808,8 @@ export const Model = Schema.Struct({
   settings: Settings,
   settingsOpen: Schema.Boolean,
   settingsTab: SettingsTab,
+  // What is looked for among the settings (settingsView.ts).
+  settingsQuery: Schema.String,
   // The shortcut in the settings that waits for its new keys.
   shortcutCapture: Schema.Option(ShortcutCapture),
   // The chat chosen last with the keyboard, whose row the list shows.
@@ -3568,6 +3579,8 @@ const applyLive = (
     }
     case 'Contacts':
       return AddressBook.readAccountBook($, accountId)
+    case 'Stories':
+      return Stories.storiesChanged($, accountId)
     case 'PersonNote':
       return AsidePanels.noteChanged($, accountId, event)
     case 'Trouble':
@@ -3798,6 +3811,7 @@ const closedMenus = {
   headerMenuOpen: false,
   autoDeleteOpen: false,
   ghostMenuOpen: false,
+  muteMenuOpen: false,
 } as const
 const phoneForLogin = (model: Model) => {
   const typed = Redacted.value(model.phone).trim()
@@ -4120,6 +4134,31 @@ export const jumpTo = (
       )
 }
 
+/**
+ * From a forum's topic list to all its messages, where one found is shown;
+ * the search goes on there.
+ */
+const amongMessages = (
+  $: Component.Step<Model, Message, never>,
+  forumId: string,
+): Component.Step<Model, Message, never> => {
+  const { chatSearch, headerTool, maybeOpenChatId } = $.model
+  if (!Option.contains(maybeOpenChatId, Topics.topicListId(forumId))) {
+    return $
+  }
+  const opened = openChatStep($, forumId, false).evolve({
+    chatSearch,
+    headerTool,
+  })
+  return headerTool === 'Search'
+    ? opened.run(
+        HtmlCommand.focus(Overlays.ChatSearchField, () =>
+          Message.CompletedQuietly(),
+        ),
+      )
+    : opened
+}
+
 /** How many older pages a message is looked for in. */
 const SEEK_PAGES = 20
 
@@ -4332,7 +4371,7 @@ const firstLogin = (
     : startLogin(next.evolve({ login: Login.Editing() }), true)
 }
 
-/** The settings, on one of their tabs. */
+/** The settings, on one of their pages or at their list. */
 const openSettings = (
   $: Component.Step<Model, Message, never>,
   settingsTab: SettingsTab,
@@ -4340,7 +4379,13 @@ const openSettings = (
   Reactions.askQuickReaction(
     Carriage.askCarrierTexts(
       Clone.askCloneWanted(
-        $.evolve({ ...closedMenus, settingsOpen: true, settingsTab }),
+        $.evolve({
+          ...closedMenus,
+          settingsOpen: true,
+          settingsTab,
+          settingsQuery: '',
+          accountPanel: Option.none(),
+        }),
       ),
     ),
   )
@@ -4398,6 +4443,7 @@ const changeChat = (
   const next = $.evolve({
     chatMenu: Option.none(),
     headerMenuOpen: false,
+    muteMenuOpen: false,
     aside: Option.none(),
     faces: faces =>
       faces.some(face => face.id === chatId)
@@ -4474,7 +4520,7 @@ const changeListed = (
     case 'Unread':
       // Nothing is told read from a chat in ghost mode.
       return isGhost($.model, chatId) && change === 'Read'
-        ? $.evolve({ chatMenu: Option.none() })
+        ? $.evolve({ chatMenu: Option.none(), headerMenuOpen: false })
         : changeChat(
             $.evolve({
               readHere: reads => {
@@ -4498,6 +4544,15 @@ const changeListed = (
           )
   }
 }
+
+/** Whether a message is deleted for the others too, until the person says:
+ *  as the last time there was a choice, and at first yes. */
+const forAllAtFirst = (
+  model: Pick<Model, 'settings'>,
+  canForAll: boolean,
+  canForSelf: boolean,
+): boolean =>
+  canForAll && (!canForSelf || (model.settings.deleteForAll ?? true))
 
 /** Sets a chat's auto-delete timer, in seconds, on its face. */
 const withAutoDelete =
@@ -4527,7 +4582,11 @@ const removeChat = (
     viewer: viewer =>
       Option.filter(viewer, current => current.chatId !== chatId),
   })
-  return Option.contains($.model.maybeOpenChatId, chatId)
+  // Also with its topics or one of them open.
+  return Option.exists(
+    $.model.maybeOpenChatId,
+    open => Topics.baseChatId(open) === chatId,
+  )
     ? next.evolve({
         draft: '',
         recording: Option.none(),
@@ -4585,6 +4644,7 @@ const loggedOut = (
     ),
     accountChooser: Option.none(),
     settingsOpen: open => open && remaining.length > 0,
+    accountPanel: Option.filter(panel => panel.accountId !== accountId),
   })
   if (model.selectedAccountId !== accountId && remaining.length > 0) {
     return next
@@ -4951,7 +5011,8 @@ export const update = AppDef.update({
   }),
   ...rosterUpdates,
   ...finderUpdates({
-    jumpTo,
+    jumpTo: (step, chatId, messageId) =>
+      jumpTo(amongMessages(step, chatId), chatId, messageId),
     openFace: (step, face) => openForwardTarget(step, face, undefined),
     send: (step, chatId, text) => sendText(step, chatId, text, undefined),
   }),
@@ -5049,6 +5110,7 @@ export const update = AppDef.update({
   ...Scheduling.scheduleUpdates,
   ...Later.laterUpdates,
   // Contacts and people joined across networks (addressBookView.ts).
+  ...knownUpdates,
   ...AddressBook.addressBookUpdates({
     openFace: openForwardTarget,
     readOpen: $ =>
@@ -5214,6 +5276,7 @@ export const update = AppDef.update({
       countryOpen: false,
       error: '',
       settingsOpen: false,
+      accountPanel: Option.none(),
       ...closedMenus,
     })
     // A login given up: the account it began goes.
@@ -5318,18 +5381,20 @@ export const update = AppDef.update({
       accountsWith($.model, 'savedMessages'),
       openSaved,
     ),
-  ClickedAccounts: $ => openSettings($, 'Accounts'),
+  ClickedAccounts: $ => openSettings($, 'Home'),
   ClickedSettingsTab: ($, { tab }) => {
     const next = Reactions.askQuickReaction(
       $.evolve({
         ...closedMenus,
         settingsOpen: true,
         settingsTab: tab,
+        accountPanel: Option.none(),
         shortcutCapture: Option.none(),
       }),
     )
     return tab === 'Transcription' ? Speech.openedTab(next) : next
   },
+  UpdatedSettingsQuery: ($, { value }) => $.evolve({ settingsQuery: value }),
   ClosedAccountChooser: $ => $.evolve({ accountChooser: Option.none() }),
   ChoseAccount: ($, { accountId }) => {
     const chooser = Option.getOrUndefined($.model.accountChooser)
@@ -5352,7 +5417,11 @@ export const update = AppDef.update({
     return account === undefined || model.status === 'Busy'
       ? $
       : chooseNetwork(
-          $.evolve({ login: Login.Choosing(), settingsOpen: false }),
+          $.evolve({
+            login: Login.Choosing(),
+            settingsOpen: false,
+            accountPanel: Option.none(),
+          }),
           { network: account.network, again: account.id },
         )
   },
@@ -5376,6 +5445,7 @@ export const update = AppDef.update({
       headerMenuOpen: open => !open,
       autoDeleteOpen: false,
       ghostMenuOpen: false,
+      muteMenuOpen: false,
       menuOpen: false,
     }),
   // The search's field takes the focus as it opens.
@@ -6245,14 +6315,29 @@ export const update = AppDef.update({
           ) || current,
       }),
   ClickedAutoDelete: $ =>
-    $.evolve({ autoDeleteOpen: open => !open, ghostMenuOpen: false }),
-  ClickedGhostWith: $ =>
-    $.evolve({ ghostMenuOpen: open => !open, autoDeleteOpen: false }),
-  ChoseGhostWith: ($, { chatId, choice }) =>
-    storeSettings($.evolve(closedMenus), {
-      ...$.model.settings,
-      ghostPeople: Ghost.chooseGhostWith($.model, chatId, choice),
+    $.evolve({
+      autoDeleteOpen: open => !open,
+      ghostMenuOpen: false,
+      muteMenuOpen: false,
     }),
+  ClickedGhostMenu: $ =>
+    $.evolve({
+      ghostMenuOpen: open => !open,
+      autoDeleteOpen: false,
+      muteMenuOpen: false,
+    }),
+  ChoseGhost: ($, { chatId, choice }) =>
+    storeSettings(
+      $.evolve(closedMenus),
+      Ghost.chooseGhost($.model, chatId, choice),
+    ),
+  ClickedMuteMenu: $ =>
+    $.evolve({
+      muteMenuOpen: open => !open,
+      autoDeleteOpen: false,
+      ghostMenuOpen: false,
+    }),
+  ChoseMuteFor: ($, { chatId, seconds }) => mutedFor($, chatId, seconds),
   FoundOnlineChange: ($, { accountId, chatId, hidden }) =>
     $.run(
       Ghost.HideOnline.make({
@@ -6320,6 +6405,7 @@ export const update = AppDef.update({
     $.evolve({
       deletingChat: Option.some({ chatId, revoke: false }),
       chatMenu: Option.none(),
+      headerMenuOpen: false,
     }),
   // It was shown done at once.
   FailedChangeChat: ($, { chatId, change, error }) => {
@@ -6877,12 +6963,19 @@ export const update = AppDef.update({
           })
         : $.evolve({ error: t(MESSAGE_NOT_FOUND) })
     }
-    return seekOn(
-      $.evolve({
-        seeking: Option.some({ chatId: id, messageId, pages: SEEK_PAGES }),
-      }),
-      id,
-    )
+    const sought = $.evolve({
+      seeking: Option.some({ chatId: id, messageId, pages: SEEK_PAGES }),
+    })
+    // A chat opened at the message has asked for nothing else, though it
+    // shows that it loads: its newest page is where the search begins.
+    return face === undefined || face.lines.length === 0
+      ? historyLoading(sought, id).run(
+          LoadHistory.make({
+            accountId: accountIdOf($.model, id),
+            chatId: id,
+          }),
+        )
+      : seekOn(sought, id)
   },
   ClickedRetryHistory: ($, { id }) => {
     const { model } = $
@@ -7137,6 +7230,7 @@ export const update = AppDef.update({
       (chat?.kind !== 'Saved' &&
         lines.length > 0 &&
         lines.every(line => line.mine || chat?.kind === 'Dialog'))
+    const canForSelf = menuActions?.canDeleteForSelf ?? true
     const asking =
       menuActions === undefined &&
       !model.fixturePreview &&
@@ -7147,9 +7241,9 @@ export const update = AppDef.update({
       deleting: Option.some({
         chatId,
         messageIds,
-        forAll: canForAll,
+        forAll: forAllAtFirst(model, canForAll, canForSelf),
         canForAll,
-        canForSelf: menuActions?.canDeleteForSelf ?? true,
+        canForSelf,
         goesWith: (menuActions?.goesWith ?? []).filter(
           id => !messageIds.includes(id),
         ),
@@ -7184,7 +7278,7 @@ export const update = AppDef.update({
                     canForAll,
                     canForSelf,
                     goesWith: goesWith.filter(id => !messageIds.includes(id)),
-                    forAll: canForAll,
+                    forAll: forAllAtFirst($.model, canForAll, canForSelf),
                   }),
                 }),
               },
@@ -7203,9 +7297,16 @@ export const update = AppDef.update({
     if (Option.isNone(model.deleting)) {
       return $
     }
-    const { chatId, forAll, goesWith } = model.deleting.value
+    const { chatId, forAll, goesWith, canForAll, canForSelf } =
+      model.deleting.value
     const messageIds = [...model.deleting.value.messageIds, ...goesWith]
-    const next = $.evolve({
+    const kept =
+      canForAll &&
+      canForSelf &&
+      forAll !== (model.settings.deleteForAll ?? true)
+        ? storeSettings($, { ...model.settings, deleteForAll: forAll })
+        : $
+    const next = kept.evolve({
       deleting: Option.none(),
       selection: Option.none(),
       faces: faces =>
@@ -7631,7 +7732,7 @@ export const update = AppDef.update({
       (trimmed === '' && sender === undefined) ||
       model.chatSearch.picking === true ||
       trimmed !== model.chatSearch.query.trim() ||
-      !Option.contains(model.maybeOpenChatId, chatId) ||
+      Topics.searchedChat(model) !== chatId ||
       model.fixturePreview ||
       model.selectedAccountId === '' ||
       // This network is asked once Enter is pressed. "from:" without words
@@ -7663,7 +7764,7 @@ export const update = AppDef.update({
     if (
       query !== model.chatSearch.query.trim() ||
       (sender ?? '') !== (model.chatSearch.sender?.id ?? '') ||
-      !Option.contains(model.maybeOpenChatId, chatId)
+      Topics.searchedChat(model) !== chatId
     ) {
       return $
     }
@@ -7677,7 +7778,9 @@ export const update = AppDef.update({
       }),
     })
     const first = lines[0]?.id
-    return first === undefined ? next : jumpTo(next, chatId, first)
+    return first === undefined
+      ? next
+      : jumpTo(amongMessages(next, chatId), chatId, first)
   },
   // Up and down through the open chat's results: older is up.
   SteppedChatResult: ($, { step }) => {
@@ -7863,20 +7966,16 @@ export const update = AppDef.update({
       }),
     })
   },
-  ClickedSettings: $ => openSettings($, 'General'),
+  ClickedSettings: $ => openSettings($, 'Home'),
   ClosedSettings: $ =>
-    $.evolve({ settingsOpen: false, shortcutCapture: Option.none() }),
+    $.evolve({
+      settingsOpen: false,
+      settingsQuery: '',
+      accountPanel: Option.none(),
+      shortcutCapture: Option.none(),
+    }),
   ToggledGhost: $ =>
     storeSettings($, { ...$.model.settings, ghost: !$.model.settings.ghost }),
-  ToggledGhostChat: ($, { chatId }) => {
-    const { ghostChats } = $.model.settings
-    return storeSettings($.evolve({ headerMenuOpen: false }), {
-      ...$.model.settings,
-      ghostChats: ghostChats.includes(chatId)
-        ? ghostChats.filter(id => id !== chatId)
-        : [...ghostChats, chatId],
-    })
-  },
   ChangedMobileData: ($, { mobile }) => $.evolve({ mobileData: mobile }),
   ChoseAutoLoad: ($, { what, when }) =>
     storeSettings($, choseAutoLoad($.model.settings, what, when)),
@@ -8203,6 +8302,7 @@ export const initialModel: Model = {
   headerTool: 'Closed',
   autoDeleteOpen: false,
   ghostMenuOpen: false,
+  muteMenuOpen: false,
   deletingChat: Option.none(),
   reportingSpam: Option.none(),
   loggingOut: Option.none(),
@@ -8317,7 +8417,8 @@ export const initialModel: Model = {
   seeking: Option.none(),
   settings: { ghost: false, ghostChats: [], streamer: false },
   settingsOpen: false,
-  settingsTab: 'General',
+  settingsTab: 'Home',
+  settingsQuery: '',
   accountChooser: Option.none(),
   firstLoad: Option.none(),
   backfill: {},
@@ -8481,10 +8582,6 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(proxyBack)) {
     return proxyBack
   }
-  const panelBack = Accounts.accountPanelBack(model)
-  if (Option.isSome(panelBack)) {
-    return panelBack
-  }
   // Over the profile it opens from.
   const roomsBack = Rooms.roomsBack(model)
   if (Option.isSome(roomsBack)) {
@@ -8571,8 +8668,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(model.accountChooser)) {
     return Option.some(Message.ClosedAccountChooser())
   }
-  if (model.settingsOpen) {
-    return Option.some(Message.ClosedSettings())
+  const leaving = SettingsView.settingsBack(model)
+  if (Option.isSome(leaving)) {
+    return leaving
   }
   // The popup's Cancel.
   if (Option.exists(model.firstLoad, load => load.shown)) {
@@ -8580,6 +8678,12 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   }
   if (model.autoDeleteOpen) {
     return Option.some(Message.ClickedAutoDelete())
+  }
+  if (model.ghostMenuOpen) {
+    return Option.some(Message.ClickedGhostMenu())
+  }
+  if (model.muteMenuOpen) {
+    return Option.some(Message.ClickedMuteMenu())
   }
   if (model.headerMenuOpen) {
     return Option.some(Message.ClickedHeaderMenu())
@@ -8708,7 +8812,8 @@ const appView = (h: Html.H<Message>, model: Model) =>
             Forward.forwardPicker(model, h),
             Forward.forwardTray(model, h),
             Overlays.packDialog(model, h),
-            Overlays.settingsDialog(model, h),
+            SettingsView.settingsDialog(model, h),
+            SettingsView.settingsQuestion(model, h),
             // Opened from the settings, so over them.
             Overlays.logOutDialog(model, h),
             accountChooser(model, h),
@@ -8724,7 +8829,6 @@ const appView = (h: Html.H<Message>, model: Model) =>
             finderDialog(model, h),
             Bots.botDialogs(model, h),
             Effects.effectOverlay(model, h),
-            Accounts.accountPanelDialog(model, h),
             ChatKeys.chatKeyDialog(model, h),
             Export.exportDialog(model, h),
             ShareIn.sharedDialog(model, h),
@@ -8877,7 +8981,7 @@ const SEARCH_PAUSE = '400 millis'
 const searchSubscriptions = (model: Model) => {
   const query = model.query.trim()
   const chatQuery = model.chatSearch.query.trim()
-  const chatId = Option.getOrElse(model.maybeOpenChatId, () => '')
+  const chatId = Topics.searchedChat(model)
   return [
     ...(query === '' || query === model.search.query || model.fixturePreview
       ? []
@@ -9082,13 +9186,15 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...searchSubscriptions(model),
     ...linkCardSubscriptions(model),
     ...SenderSearch.memberSearchSubscriptions(model),
+    ...Stories.storyEndSubscriptions(model),
     ...noticeSubscription(model),
     ...errorSubscription(model),
     // Files pasted or dropped into the open chat (filesIn.ts); a dialog over
     // it takes none.
     ...(Option.isSome(model.maybeOpenChatId) &&
     Option.isNone(model.sendPreview) &&
-    !model.settingsOpen
+    !model.settingsOpen &&
+    Option.isNone(model.accountPanel)
       ? [
           Subscription.make('files-in', 'open', () =>
             Stream.map(filesIn(document), files =>

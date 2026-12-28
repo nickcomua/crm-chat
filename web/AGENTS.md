@@ -10,7 +10,7 @@ This directory is the web shell. The page logs into Telegram over direct WSS and
 
 ### Faults of Effect's virtual list (effect 4.2.0, `src/ui/kit/VirtualList.ts`)
 
-The library is not patched. `src/threadWatch.ts` mends both in the open chat; another long list that scrolls would need the same. When the library is updated, try the steps with `WatchThread` taken off the thread's viewport in `src/threadView.ts`: if nothing stays blank, the watch can go.
+The library is not patched. `src/threadWatch.ts` mends both in the open chat; another long list that scrolls would need the same. When the library is updated, try the steps with `WatchThread` taken off the thread's viewport in `src/threadView.ts`: if nothing stays blank, the watch can go. A list that is only slow to draw looks the same to the watch, and is told by a pixel (up to three) while a part of the screen is drawn and read already; so the watch puts the row that was read back once the list has drawn.
 
 1. **A scroll to the place last reported is not reported.** `report()` sends nothing where the scroll is within half a pixel of the last place it sent. When a page lands above, the list moves the scroll and sends nothing either, so "the last place sent" is still the one from before the page. A scroll back to exactly that place leaves the rows of the old place drawn: the screen is blank, and no older page is asked for until the next scroll. To see it, in a chat with some 270 messages, freshly opened, in the page's console, with `t = document.querySelector('.tg-open-chat .tg-scroll')`:
    - `t.scrollTop = 100`, and wait for the older page: the list has 60 rows (`aria-setsize`) and `scrollTop` is about 1,300.

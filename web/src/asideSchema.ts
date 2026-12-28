@@ -177,8 +177,6 @@ export type Aside = typeof Aside.Type
 export const asideMessages = {
   OpenedNotices: { chatId: Schema.String },
   LoadedNoticeLevel: { chatId: Schema.String, level: NoticeLevel },
-  // For a time; for good is `ClickedMuteChat`.
-  ChoseMute: { seconds: Schema.Number },
   ChoseNoticeLevel: { level: NoticeLevel },
   OpenedFound: { accountId: Schema.String, tab: FoundTab },
   LoadedFound: {

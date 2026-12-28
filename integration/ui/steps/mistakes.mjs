@@ -31,6 +31,24 @@ export const mistakeSteps = [
       },
       'the header is whole',
     )],
+  [/^what went wrong covers no folder of the chat list$/u, async w =>
+    eventually(
+      DEFAULT,
+      async () => {
+        const at = await w.page.evaluate(() => {
+          const box = el => {
+            const { left, right, top, bottom } = el.getBoundingClientRect()
+            return { left, right, top, bottom }
+          }
+          const error = document.querySelector('.tg-error')
+          return { error: error === null ? undefined : box(error), folders: [...document.querySelectorAll('.tg-tab')].map(box) }
+        })
+        const { error, folders } = at
+        const over = error == null || folders.some(tab => tab.left < error.right && tab.right > error.left && tab.top < error.bottom && tab.bottom > error.top)
+        return (folders.length > 0 && !over) || { seen: at }
+      },
+      'the folders are free',
+    )],
   [/^A dismisses what went wrong$/u, async w => failure(w).getByRole('button', { name: 'Dismiss', exact: true }).click()],
   [/^the page says nothing went wrong$/u, async w => eventually(DEFAULT, async () => (await failure(w).count()) === 0, 'the page is quiet')],
   [/^A opens "([^"]*)" among those found$/u, async (w, a) => w.page.locator('.tg-found-message').filter({ hasText: a.text(0) }).first().click()],

@@ -13,12 +13,20 @@ import { dayOf } from './dates'
 import { Message } from './message'
 import {
   dangerButton,
+  panelActions,
   panelButton,
   panelField,
-  panelHeading,
-  panelHint,
   panelLoading,
 } from './panelParts'
+import {
+  TYPE,
+  actionRow,
+  emptyRow,
+  settingsBody,
+  settingsGroup,
+  settingsPage,
+  thingRow,
+} from './settingsParts'
 import { english, t } from './words'
 
 type H = Html.H<Message>
@@ -58,7 +66,32 @@ const field = (
   )
 
 const opens = (label: string, part: string, panel: AccountPanel, h: H) =>
-  panelButton(label, Message.OpenedAccountPart({ part }), panel.busy, h)
+  actionRow(
+    {
+      label,
+      message: Message.OpenedAccountPart({ part }),
+      disabled: panel.busy,
+      danger: part === 'off',
+    },
+    h,
+  )
+
+const partNames: Readonly<Record<string, string>> = {
+  set: english('Set a password'),
+  change: english('Change password'),
+  off: english('Turn off the password'),
+  recoveryEmail: english('Recovery e-mail'),
+  recover: english('Forgot password?'),
+  loginEmail: english('Login e-mail'),
+  confirmLogin: english('Login e-mail'),
+  confirmRecovery: english('Recovery e-mail'),
+}
+
+/** The name of the open form, for the page's head. */
+export const passwordPart = (panel: AccountPanel): string | undefined => {
+  const name = panel.page === 'Password' ? partNames[panel.part] : undefined
+  return name === undefined ? undefined : t(name)
+}
 
 const form = (
   key: string,
@@ -68,16 +101,33 @@ const form = (
   fields: ReadonlyArray<ReturnType<typeof panelField> | null>,
   act: ReturnType<typeof panelButton>,
 ) =>
-  h.div
-    .key(key)
-    .class('flex flex-col gap-3')
-    .children(
-      panelHint(hint, h),
-      ...fields,
-      h.div
-        .class('flex justify-end gap-1')
-        .children(opens(t('Cancel'), '', panel, h), act),
-    )
+  settingsPage(
+    key,
+    settingsGroup(
+      { hint },
+      settingsBody(
+        'form',
+        [
+          ...fields,
+          panelActions(
+            [
+              panelButton(
+                t('Cancel'),
+                Message.OpenedAccountPart({ part: '' }),
+                panel.busy,
+                h,
+              ),
+              act,
+            ],
+            h,
+          ),
+        ],
+        h,
+      ),
+      h,
+    ),
+    h,
+  )
 
 const isEmail = (value: string): boolean => /^\S+@\S+\.\S+$/.test(value.trim())
 
@@ -338,97 +388,119 @@ export const passwordPage = (panel: AccountPanel, h: H) => {
   if (part !== null) {
     return part
   }
-  return h.div
-    .key('password')
-    .class('flex flex-col items-start gap-2')
-    .children(
-      h.p
-        .class('tg-password-state m-0 text-[15px]')
-        .children(
-          state.on
-            ? state.hint === undefined || state.hint === ''
-              ? t('The password is on.')
-              : t('The password is on. Hint: {hint}', { hint: state.hint })
-            : t(
-                'There is no password: the login code alone opens the account.',
-              ),
-        ),
-      state.on
-        ? h.div
-            .key('on')
-            .class('flex flex-wrap gap-1')
-            .children(
-              opens(t('Change password'), 'change', panel, h),
-              opens(
-                state.recovery
-                  ? t('Change recovery e-mail')
-                  : t('Add recovery e-mail'),
-                'recoveryEmail',
-                panel,
-                h,
-              ),
-              state.recovery
-                ? panelButton(
-                    t('Forgot password?'),
-                    ask(
-                      'forgot_password',
-                      {},
-                      [t('Send a code to the recovery address?')],
-                      t('Send the code'),
+  return settingsPage(
+    'password',
+    [
+      settingsGroup(
+        {
+          key: 'password',
+          hint:
+            state.on && !state.recovery && state.unconfirmed === undefined
+              ? h.span
+                  .class(TYPE.danger)
+                  .children(
+                    t(
+                      'It has no recovery address: if you forget it, nobody can bring it back.',
                     ),
-                    panel.busy,
-                    h,
                   )
-                : null,
-              opens(t('Turn off'), 'off', panel, h),
-            )
-        : opens(t('Set a password'), 'set', panel, h),
-      state.on && !state.recovery && state.unconfirmed === undefined
-        ? h.p
-            .class('m-0 text-[13px] text-tg-danger')
-            .children(
-              t(
-                'It has no recovery address: if you forget it, nobody can bring it back.',
-              ),
-            )
-        : null,
+              : null,
+        },
+        [
+          settingsBody(
+            'state',
+            h.p.class('tg-password-state m-0').children(
+              state.on
+                ? state.hint === undefined || state.hint === ''
+                  ? t('The password is on.')
+                  : t('The password is on. Hint: {hint}', {
+                      hint: state.hint,
+                    })
+                : t(
+                    'There is no password: the login code alone opens the account.',
+                  ),
+            ),
+            h,
+          ),
+          ...(state.on
+            ? [
+                opens(t('Change password'), 'change', panel, h),
+                opens(
+                  state.recovery
+                    ? t('Change recovery e-mail')
+                    : t('Add recovery e-mail'),
+                  'recoveryEmail',
+                  panel,
+                  h,
+                ),
+                state.recovery
+                  ? actionRow(
+                      {
+                        label: t('Forgot password?'),
+                        message: ask(
+                          'forgot_password',
+                          {},
+                          [t('Send a code to the recovery address?')],
+                          t('Send the code'),
+                        ),
+                        disabled: panel.busy,
+                      },
+                      h,
+                    )
+                  : null,
+                opens(t('Turn off'), 'off', panel, h),
+              ]
+            : [opens(t('Set a password'), 'set', panel, h)]),
+        ],
+        h,
+      ),
       state.unconfirmed === undefined
         ? null
-        : h.div
-            .key('unconfirmed')
-            .class('flex flex-wrap items-center gap-1')
-            .children(
-              panelHint(
+        : settingsGroup(
+            { key: 'unconfirmed' },
+            [
+              settingsBody(
+                'waits',
                 t('The recovery address {to} waits for its code.', {
                   to: state.unconfirmed.to,
                 }),
                 h,
               ),
               opens(t('Enter the code'), 'confirmRecovery', panel, h),
-              panelButton(
-                t('Drop the address'),
-                ask('confirm_recovery_email', { code: null }, [], ''),
-                panel.busy,
+              actionRow(
+                {
+                  label: t('Drop the address'),
+                  message: ask(
+                    'confirm_recovery_email',
+                    { code: null },
+                    [],
+                    '',
+                  ),
+                  disabled: panel.busy,
+                },
                 h,
               ),
-            ),
+            ],
+            h,
+          ),
       state.canSetLoginEmail
-        ? h.div
-            .key('login')
-            .class('flex flex-col items-start gap-1')
-            .children(
-              panelHeading(t('Login e-mail'), h),
-              h.p
-                .class('m-0 text-[15px]')
-                .children(
-                  state.loginEmail === undefined || state.loginEmail === ''
-                    ? t('None')
-                    : state.loginEmail,
-                ),
+        ? settingsGroup(
+            { title: t('Login e-mail') },
+            [
+              settingsBody(
+                'email',
+                state.loginEmail === undefined || state.loginEmail === ''
+                  ? t('None')
+                  : state.loginEmail,
+                h,
+              ),
               opens(t('Change login e-mail'), 'loginEmail', panel, h),
-            )
+            ],
+            h,
+          )
         : null,
-    )
+    ],
+    h,
+  )
 }
 
 export const passkeysPage = (panel: AccountPanel, h: H) => {
@@ -436,68 +508,64 @@ export const passkeysPage = (panel: AccountPanel, h: H) => {
   if (passkeys === undefined) {
     return panel.busy ? panelLoading(h) : null
   }
-  return h.div
-    .key('passkeys')
-    .class('flex flex-col gap-2')
-    .children(
-      panelHint(
-        passkeys.length === 0
-          ? t(
-              'This account has no passkeys. They are added in the network’s own app.',
-            )
-          : t(
+  return settingsPage(
+    'passkeys',
+    settingsGroup(
+      passkeys.length === 0
+        ? {}
+        : {
+            list: t('Passkeys'),
+            hint: t(
               'Each opens the account without a code. New ones are added in the network’s own app.',
             ),
-        h,
-      ),
-      h.ul
-        .class('m-0 list-none p-0')
-        .attrs({ 'aria-label': t('Passkeys') })
-        .children(
-          passkeys.map(passkey =>
-            h.li
-              .key(passkey.id)
-              .class('flex items-center gap-2')
-              .children(
-                h.div
-                  .class('min-w-0 flex-1')
-                  .children(
-                    h.div
-                      .class('truncate text-[15px] font-medium')
-                      .children(passkey.name),
-                    panelHint(
-                      [
-                        passkey.added > 0
-                          ? t('Added {day}', { day: dayOf(passkey.added) })
-                          : '',
-                        passkey.used > 0
-                          ? t('last used {day}', { day: dayOf(passkey.used) })
-                          : t('never used'),
-                      ]
-                        .filter(Boolean)
-                        .join(', '),
-                      h,
+          },
+      passkeys.length === 0
+        ? emptyRow(
+            t(
+              'This account has no passkeys. They are added in the network’s own app.',
+            ),
+            h,
+          )
+        : passkeys.map(passkey =>
+            thingRow(
+              {
+                key: passkey.id,
+                title: passkey.name,
+                details: [
+                  [
+                    passkey.added > 0
+                      ? t('Added {day}', { day: dayOf(passkey.added) })
+                      : '',
+                    passkey.used > 0
+                      ? t('last used {day}', { day: dayOf(passkey.used) })
+                      : t('never used'),
+                  ]
+                    .filter(Boolean)
+                    .join(', '),
+                ],
+              },
+              dangerButton(
+                t('Remove'),
+                ask(
+                  'remove_passkey',
+                  { passkey: passkey.id },
+                  [
+                    t('Remove the passkey {name}?', { name: passkey.name }),
+                    t(
+                      'It will not open the account any more, and cannot be put back from here. Remove it?',
                     ),
-                  ),
-                dangerButton(
+                  ],
                   t('Remove'),
-                  ask(
-                    'remove_passkey',
-                    { passkey: passkey.id },
-                    [
-                      t('Remove the passkey {name}?', { name: passkey.name }),
-                      t(
-                        'It will not open the account any more, and cannot be put back from here. Remove it?',
-                      ),
-                    ],
-                    t('Remove'),
-                  ),
-                  panel.busy,
-                  h,
-                  t('Remove the passkey {name}', { name: passkey.name }),
                 ),
+                panel.busy,
+                h,
+                t('Remove the passkey {name}', { name: passkey.name }),
               ),
+              h,
+            ),
           ),
-        ),
-    )
+      h,
+    ),
+    h,
+  )
 }

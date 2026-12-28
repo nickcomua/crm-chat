@@ -1,6 +1,6 @@
 // The own-photo sentences of scenarios/profile-photos.feature, bound with
 // their UI-half meaning: A adds and deletes photos in the page's Photos
-// dialog (Settings → Accounts → "Photos of …" for A's own, a group
+// dialog (Settings → the account → "Photos of …" for A's own, a group
 // profile's "Change photo" for the group's), and B's side is the mock's
 // `photos`, the ids B sees. "The new photo" is the one B did not see before
 // A added it, as in the network half (integration/networks/src/steps/
@@ -9,7 +9,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { DEFAULT, eventually } from '../world.mjs'
-import { accountsTab } from './ui-only.mjs'
+import { accountPage } from './ui-only.mjs'
 
 const photosDialog = w => w.page.getByRole('dialog', { name: 'Photos', exact: true })
 const profileOf = w => w.page.getByRole('complementary', { name: 'Profile' })
@@ -26,7 +26,7 @@ const settled = async w =>
 /** The Photos dialog, of A's own (`chat` undefined) or of the group's. */
 const openPhotos = async (w, chat) => {
   if (chat === undefined) {
-    const settings = await accountsTab(w)
+    const settings = await accountPage(w)
     await settings.getByRole('button', { name: /^Photos of / }).first().click()
   } else {
     await w.open(chat)

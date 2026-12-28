@@ -14,10 +14,10 @@ import type { Html } from 'effect/ui/html'
 
 import type { Carriage, CarrierState, Closed } from './carriageSchema'
 import { type ChatLine, type StoredFace, faceFor } from './chatFace'
-import { phoneIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { accountIdOf, can } from './networks'
+import { TYPE, settingsGroup } from './settingsParts'
 import { switchRow } from './switchRow'
 import { accountCall, desktopFailure } from './telegram'
 import { t } from './words'
@@ -187,11 +187,11 @@ const noteLine = (note: string, h: Html.H<Message>) =>
   note === ''
     ? null
     : h.p
-        .class('m-0 px-3 pb-1 text-[13px] break-words text-tg-danger')
+        .class(`m-0 px-4 py-2 text-[13px] break-words ${TYPE.danger}`)
         .attr('role', 'alert')
         .children(note)
 
-/** The account's switch, in Settings' Accounts tab. */
+/** The account's switch, on its page of the settings. */
 export const carrierSwitch = (
   model: Model,
   account: Model['accounts'][number],
@@ -205,29 +205,34 @@ export const carrierSwitch = (
   const rcsOff = model.faces.some(
     face => face.closed === 'RcsOff' && face.id.startsWith(`${account.id}:`),
   )
-  return h.div
-    .key('carrier')
-    .children(
-      switchRow(
-        phoneIcon(h),
-        t('Allow SMS and MMS'),
-        on
+  return settingsGroup(
+    {
+      key: 'carrier',
+      hint: on
+        ? t(
+            'Your carrier may charge for each one. Turned off, no new one is sent from here; one that already waits for your phone still goes.',
+          )
+        : rcsOff
           ? t(
-              'Your carrier may charge for each one. Turned off, no new one is sent from here; one that already waits for your phone still goes.',
+              'Off, and RCS is off on your phone or not connected yet: this app sends nothing for now. Turn RCS on in Google Messages on the phone. Your carrier may charge for SMS and MMS.',
             )
-          : rcsOff
-            ? t(
-                'Off, and RCS is off on your phone or not connected yet: this app sends nothing for now. Turn RCS on in Google Messages on the phone. Your carrier may charge for SMS and MMS.',
-              )
-            : t(
-                'Off: this app sends by RCS only. Your carrier may charge for SMS and MMS. If your phone is set to resend failed RCS messages as text, turn that off there too.',
-              ),
+          : t(
+              'Off: this app sends by RCS only. Your carrier may charge for SMS and MMS. If your phone is set to resend failed RCS messages as text, turn that off there too.',
+            ),
+    },
+    [
+      switchRow(
+        null,
+        t('Allow SMS and MMS'),
+        '',
         on,
         Message.ClickedCarrierTexts({ accountId: account.id, on: !on }),
         h,
       ),
       noteLine(state?.note ?? '', h),
-    )
+    ],
+    h,
+  )
 }
 
 /**

@@ -12,7 +12,7 @@ import type { Html } from 'effect/ui/html'
 import { type AutoLoad, LoadsWhen } from './autoLoadSchema'
 import type { Model, Settings } from './main'
 import { Message } from './message'
-import { panelHint, panelSelect } from './panelParts'
+import { pickRow, settingsGroup } from './settingsParts'
 import { english, t } from './words'
 
 const usual: AutoLoad = { photos: 'always', gifs: 'always' }
@@ -79,7 +79,7 @@ const options: ReadonlyArray<readonly [LoadsWhen, string]> = [
 export const autoLoadSettings = (model: Model, h: Html.H<Message>) => {
   const chosen = model.settings.autoLoad ?? usual
   const row = (what: keyof AutoLoad, label: string) =>
-    panelSelect(
+    pickRow(
       {
         label,
         value: chosen[what],
@@ -92,12 +92,12 @@ export const autoLoadSettings = (model: Model, h: Html.H<Message>) => {
         }),
       h,
     )
-  return h.div
-    .key('auto-load')
-    .class('flex flex-col gap-2 px-3 py-2')
-    .children(
-      row('photos', t('Load photos by themselves')),
-      row('gifs', t('Load GIFs by themselves')),
-      panelHint(t('Everything else loads when you tap it.'), h),
-    )
+  return settingsGroup(
+    {
+      title: t('Loading by itself'),
+      hint: t('Everything else loads when you tap it.'),
+    },
+    [row('photos', t('Photos')), row('gifs', t('GIFs'))],
+    h,
+  )
 }

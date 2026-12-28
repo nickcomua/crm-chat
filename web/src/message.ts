@@ -62,6 +62,7 @@ import { rosterMessages } from './rosterSchema'
 import { scheduleMessages } from './scheduled'
 import { SendOptions } from './sendOptions'
 import { sendPreviewMessages } from './sendPreview'
+import { settingsMessages } from './settingsSchema'
 import { shareInMessages } from './shareInSchema'
 import { shortcutMessages } from './shortcuts'
 import { simMessages } from './simsSchema'
@@ -160,6 +161,7 @@ export const Message = UiSchema.TaggedEnum({
   // A new session for native notifications (cloneLogin.ts).
   ...cloneMessages,
   ...accountMessages,
+  ...settingsMessages,
   // Profile photos, stories and posts (storySchema.ts).
   ...storyMessages,
   // The account's own photos and a group's (ownPhotosSchema.ts).
@@ -624,6 +626,10 @@ export const Message = UiSchema.TaggedEnum({
   ClickedPinChat: { chatId: Schema.String, pinned: Schema.Boolean },
   ClickedArchiveChat: { chatId: Schema.String, archived: Schema.Boolean },
   ClickedMuteChat: { chatId: Schema.String, muted: Schema.Boolean },
+  // What "Mute" opens in a menu (muteMenu.ts).
+  ClickedMuteMenu: {},
+  ChoseMuteFor: { chatId: Schema.String, seconds: Schema.Number },
+  ClickedMuteUntil: { chatId: Schema.String },
   ClickedMarkRead: { chatId: Schema.String, read: Schema.Boolean },
   // Telegram's search: chats and messages, and within the open chat.
   // `entered`: Enter was pressed, so the networks that wait for it are asked.
@@ -721,12 +727,12 @@ export const Message = UiSchema.TaggedEnum({
   ClickedSettings: {},
   ClosedSettings: {},
   ToggledGhost: {},
-  ToggledGhostChat: { chatId: Schema.String },
-  // The switch of the person a chat is with (ghost.ts).
-  ClickedGhostWith: {},
-  ChoseGhostWith: {
+  // The chat menu's "Ghost mode", and what was chosen in it or in the
+  // profile (ghost.ts).
+  ClickedGhostMenu: {},
+  ChoseGhost: {
     chatId: Schema.String,
-    choice: Schema.Literals(['General', 'Always', 'Never']),
+    choice: Schema.Literals(['General', 'Always', 'Never', 'Chat']),
   },
   // Someone the online status is to be hidden from, or shown again to.
   FoundOnlineChange: {

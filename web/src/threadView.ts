@@ -903,7 +903,7 @@ const selectMark = (selected: boolean, h: Html.H<Message>) =>
     .children(selected ? checkIcon(h) : null)
 
 const failedActionClass =
-  'cursor-pointer border-0 bg-transparent font-semibold text-tg-primary'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-1 font-semibold text-tg-primary hover:bg-tg-hover pointer-coarse:min-h-11 pointer-coarse:min-w-11'
 
 /**
  * Under a message its network refused: why, and Retry or Delete. Telegram's
@@ -1162,7 +1162,7 @@ const rowView = (
     unreadFrom
       ? h.div
           .class(
-            'tg-unread-mark -mx-3 mt-1 mb-2 bg-tg-pill py-1 text-center text-[14px] font-medium text-tg-pill-text md:-mx-4',
+            'tg-unread-mark mt-1 mb-2 rounded-tg-pill bg-tg-pill py-1 text-center text-[14px] font-medium text-tg-pill-text',
           )
           .attrs({ role: 'separator', 'aria-label': t('Unread messages') })
           .children(t('Unread messages'))
@@ -1388,7 +1388,6 @@ export const threadView = (
         itemSize: 48,
         dataset: chat.id,
         initialCount: 30,
-        contentAlignment: 'end',
         // Newer messages are not loaded after a jump: no following the end.
         followEnd: !detached,
         // No `reserveStart`: space kept for an older page goes once there is
@@ -1436,8 +1435,10 @@ export const threadView = (
           .children(
             virtualList
               .list(
-                // Few messages are at the bottom from their first frame on:
-                // the list itself puts them there only once it is measured.
+                // Few messages are at the bottom from their first frame on.
+                // Not with the list's `contentAlignment`: until the rows are
+                // measured that puts them by a guess of their height, and the
+                // first message of a chat jumped by what the guess missed.
                 h.div.class(
                   'mx-auto mt-auto w-full max-w-(--tg-column) shrink-0',
                 ),
@@ -1480,7 +1481,10 @@ export const threadView = (
     // corner, to its first message and to its newest.
     detached || !model.threadAtEnd || unseen.length > 0
       ? h.div
-          .class('absolute right-4 bottom-3 z-10 flex flex-col gap-2')
+          // Beside the messages' column where there is room, else over it.
+          .class(
+            'tg-thread-buttons absolute right-[max(1rem,calc(50%-var(--tg-column)/2-4rem))] bottom-3 z-10 flex flex-col gap-2',
+          )
           .children(
             ...unseenButtons(model, chat.id, FLOAT_BUTTON, h),
             ...(detached || !model.threadAtEnd

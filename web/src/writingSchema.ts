@@ -42,6 +42,11 @@ export const Writing = Schema.Struct({
   now: Schema.Number,
   // Counts what changed the rule: each time it is asked for again.
   asked: Schema.Number,
+  // Where and when the account wrote last: a rule that comes after it may
+  // have been made before it.
+  wrote: Schema.optional(
+    Schema.Struct({ chatId: Schema.String, at: Schema.Number }),
+  ),
 })
 export type Writing = typeof Writing.Type
 

@@ -28,6 +28,7 @@ pub mod right {
     pub const VIEW_CHANNEL: u64 = 1 << 10;
     pub const SEND_MESSAGES: u64 = 1 << 11;
     pub const MANAGE_MESSAGES: u64 = 1 << 13;
+    pub const READ_MESSAGE_HISTORY: u64 = 1 << 16;
     pub const EMBED_LINKS: u64 = 1 << 14;
     pub const ATTACH_FILES: u64 = 1 << 15;
     pub const USE_EXTERNAL_EMOJIS: u64 = 1 << 18;
@@ -153,6 +154,8 @@ pub struct Server {
     pub roles: HashMap<String, Role>,
     /// This account's roles in it.
     pub mine: HashSet<String>,
+    /// Discord said which roles are this account's.
+    knows_me: bool,
     /// This account's name in it; empty: its usual one.
     pub nick: String,
     /// A moderator silenced this account until then (Unix seconds).
@@ -175,6 +178,7 @@ impl Server {
                 .unwrap_or_default(),
             roles: guild.roles.iter().filter_map(role).collect(),
             mine: HashSet::new(),
+            knows_me: false,
             nick: String::new(),
             silenced_until: None,
             emoji: emoji(&guild.emojis),
@@ -242,6 +246,7 @@ impl Server {
         };
         if let (true, Some(roles)) = (user == me, member["roles"].as_array()) {
             self.mine = roles.iter().map(text).collect();
+            self.knows_me = true;
             self.nick = text(&member["nick"]);
             let until = member["communication_disabled_until"].as_str();
             self.silenced_until = until.and_then(crate::proto::gateway::seconds_of);
@@ -285,6 +290,26 @@ impl Server {
             return 0;
         }
         rights
+    }
+
+    /// Whether this account has `right` there; yes where Discord did not say
+    /// enough to tell.
+    fn allows(&self, me: &str, channel: &str, right: u64) -> bool {
+        !self.knows_me
+            || self.roles.is_empty()
+            || !self.places.contains_key(channel)
+            || self.rights(me, channel) & right != 0
+    }
+
+    /// Whether this account sees the channel. Discord names all of a
+    /// server's, also those closed to the account.
+    pub fn sees(&self, me: &str, channel: &str) -> bool {
+        self.allows(me, channel, right::VIEW_CHANNEL)
+    }
+
+    /// Whether this account may read what was written there before.
+    pub fn may_look_back(&self, me: &str, channel: &str) -> bool {
+        self.sees(me, channel) && self.allows(me, channel, right::READ_MESSAGE_HISTORY)
     }
 
     /// Whether this account may write there: a thread asks for a right of

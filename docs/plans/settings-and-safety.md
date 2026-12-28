@@ -13,8 +13,8 @@ One trait per matter, each reported as a feature and `None` by default:
 the mock have all of them. The commands are answered in one place,
 `crates/network/src/commands.rs`, for the desktop, Android and the browser.
 
-The page: Settings → Accounts → "Settings of …" (`accountPanel.ts` and a file
-per page), "Proxy for …" beside it and on the login screen (`proxy.ts`),
+The page: Settings → the account's card (`accountPanel.ts` and a file
+per page), the proxy there and on the login screen (`proxy.ts`),
 "Encryption" and "Chat theme" in a private chat's profile (`chatKey.ts`,
 `look.ts`).
 
@@ -54,7 +54,7 @@ harness for real accounts has no code for these calls at all.
   `desktop/src/app_lock.rs`, Android's `AppLock.hidesWords` (asked by
   `Notices.kt` alone), and a cache the site's push worker reads. Not covered:
   what the phone shows of a song or a voice message being played.
-- **Look** (`look.ts`). Night by hand, as the device has it, or between two
+- **Look** (`look.ts`, its page `lookPage.ts`). Night by hand, as the device has it, or between two
   hours; text size; colour pairs; backgrounds, or an own picture. All colours
   and backgrounds were made for this app.
 - **Automatic download** (`autoLoad.ts`). Photos and GIFs: always, not on

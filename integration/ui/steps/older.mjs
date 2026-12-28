@@ -30,10 +30,22 @@ const load = async into => {
   const first = () => scroll.querySelector('[data-virtual-list-item][aria-posinset="1"]') !== null
   const held = rows()
   scroll.scrollTop = into
-  await frame()
-  await frame()
-  const middle = scroll.getBoundingClientRect().top + scroll.clientHeight / 2
-  const message = [...scroll.querySelectorAll('.tg-message[data-message-id]')].find(one => one.getBoundingClientRect().top > middle)
+  // The list draws the place it is scrolled to some frames later, more of them
+  // on a busy machine. Until then the rows of the old place are still there,
+  // far below the screen, and go as it draws: none of them is being read.
+  const view = scroll.getBoundingClientRect()
+  const inView = () =>
+    [...scroll.querySelectorAll('.tg-message[data-message-id]')].find(one => {
+      const { top } = one.getBoundingClientRect()
+      return top > view.top + scroll.clientHeight / 2 && top < view.bottom
+    })
+  const drawn = performance.now() + 15_000
+  let message
+  do {
+    await frame()
+    await frame()
+    message = inView()
+  } while (message === undefined && performance.now() < drawn)
   if (message === undefined) return { error: 'no message in view' }
   const id = message.dataset.messageId
   const place = () => scroll.querySelector(`.tg-message[data-message-id="${id}"]`)?.getBoundingClientRect().top

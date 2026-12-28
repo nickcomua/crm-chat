@@ -1,4 +1,3 @@
-/** The dialog, Commands and updates of `sendPreview.ts`. */
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
@@ -6,6 +5,8 @@ import { Command, type Component } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { sizeLabel } from './chatFace'
+/** The dialog, Commands and updates of `sendPreview.ts`. */
+import { DIALOG } from './dialogParts'
 import { closeIcon, fileIcon, musicIcon, pencilIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
@@ -431,58 +432,49 @@ export const sendPreviewDialog = (model: Model, h: Html.H<Message>) => {
   const isPicture = (item: SendItem) =>
     item.kind === 'picture' || item.kind === 'video'
   const pictures = items.filter(isPicture).length
-  return h.div
-    .class(
-      'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4',
-    )
-    .children(
-      h.div
-        .class(
-          'tg-send-preview animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
-        )
-        .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': heading })
-        .children(
-          h.h2.class('m-0 mb-3 text-[18px] font-semibold').children(heading),
-          h.div
-            .class(
-              `grid min-h-0 gap-1 overflow-y-auto ${pictures === 2 ? 'grid-cols-2' : 'grid-cols-3'}`,
-            )
-            .children(
-              ...items.map(item =>
-                isPicture(item)
-                  ? picture(item, items.length === 1, h)
-                  : row(item, h),
-              ),
+  return h.div.class(DIALOG.backdrop).children(
+    h.div
+      .class(`tg-send-preview ${DIALOG.form}`)
+      .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': heading })
+      .children(
+        h.h2.class(DIALOG.titleAlone).children(heading),
+        h.div
+          .class(
+            `grid min-h-0 gap-1 overflow-y-auto ${pictures === 2 ? 'grid-cols-2' : 'grid-cols-3'}`,
+          )
+          .children(
+            ...items.map(item =>
+              isPicture(item)
+                ? picture(item, items.length === 1, h)
+                : row(item, h),
             ),
-          h.textarea
-            .class(
-              'mt-3 max-h-[7rem] min-h-[2.75rem] w-full shrink-0 resize-none rounded-tg-field border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary',
-            )
-            .attrs({
-              rows: '1',
-              placeholder: t('Caption'),
-              'aria-label': t('Caption'),
-            })
-            .value(preview.caption)
-            .on('input', ({ value }) => Message.UpdatedSendCaption({ value })),
-          choices(preview.how, offeredIn(model, preview), h),
-          h.div
-            .class('mt-3 flex shrink-0 justify-end gap-1')
-            .children(
-              h.button
-                .class(textButton)
-                .attrs({ type: 'button' })
-                .on('click', Message.ClosedSendPreview())
-                .children(t('Cancel')),
-              h.button
-                .class(textButton)
-                .attrs({ type: 'button' })
-                .on('click', Message.ClickedSendFiles())
-                .children(t('Send')),
-            ),
-        ),
-    )
+          ),
+        h.textarea
+          .class(
+            'mt-3 max-h-[7rem] min-h-[2.75rem] w-full shrink-0 resize-none rounded-tg-field border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary',
+          )
+          .attrs({
+            rows: '1',
+            placeholder: t('Caption'),
+            'aria-label': t('Caption'),
+          })
+          .value(preview.caption)
+          .on('input', ({ value }) => Message.UpdatedSendCaption({ value })),
+        choices(preview.how, offeredIn(model, preview), h),
+        h.div
+          .class(DIALOG.actions)
+          .children(
+            h.button
+              .class(DIALOG.button)
+              .attrs({ type: 'button' })
+              .on('click', Message.ClosedSendPreview())
+              .children(t('Cancel')),
+            h.button
+              .class(DIALOG.button)
+              .attrs({ type: 'button' })
+              .on('click', Message.ClickedSendFiles())
+              .children(t('Send')),
+          ),
+      ),
+  )
 }
-
-const textButton =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'

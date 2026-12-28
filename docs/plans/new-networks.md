@@ -319,7 +319,7 @@ decided on 2026-12-22 to send it. If a phone still refuses (codes 32, 33 and
 
 **SMS and MMS: off until allowed (2026-12-22, the owner's decision).** The
 carrier may charge for them, so an account sends by RCS only until the person
-turns on "Allow SMS and MMS" (Settings → Accounts, or the button in such a
+turns on "Allow SMS and MMS" (Settings → the account, or the button in such a
 chat). The switch is kept with the account on this device and starts off,
 also after a new login. It is kept to in `crates/gmessages/src/client.rs`: what
 is sent needs a `WayOut`, which only `Phone::way_out` makes. While off:

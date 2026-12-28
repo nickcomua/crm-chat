@@ -14,6 +14,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import { attachFiles, chooseNetwork, chooseTelegram, giveCamera, holdAndLock } from '../../driver.mjs'
 import { mockChat, parseChat, parseKind, parseMsg, showChat, showMsg } from '../sentence.mjs'
+import { accountSettings, settingsOf, settingsPage } from '../../settings-pages.mjs'
 import { DEFAULT, NAMES_NO_ORIGIN, NETWORK_NAMES, QUIET, Skip, eventually, short, stays } from '../world.mjs'
 import { contactsShared, phoneOfB } from './contacts.mjs'
 import { threadPlace } from './older.mjs'
@@ -323,12 +324,12 @@ export const openSettings = async w => {
   await w.back()
   await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
   await w.entry('Settings').click()
-  return w.page.getByRole('dialog', { name: 'Settings', exact: true })
+  return open
 }
 
-const switchIn = async (w, label, on) => {
-  const settings = await openSettings(w)
-  const toggle = settings.getByRole('switch', { name: label }).or(settings.getByRole('checkbox', { name: label }))
+const switchIn = async (w, page, label, on) => {
+  const settings = await settingsPage(await openSettings(w), page)
+  const toggle = settings.getByRole('switch', { name: label })
   const checked = (await toggle.getAttribute('aria-checked')) === 'true' || (await toggle.evaluate(el => el.checked === true))
   if (checked !== on) await toggle.click()
   await w.page.getByRole('button', { name: 'Close settings' }).click()
@@ -347,20 +348,40 @@ const inMenuOf = async (w, chat, act) => {
   if (!same) await w.back()
 }
 
-/** The person's own switch, in the menu of the chat with them. */
-export const ghostWithB = (w, choice) =>
-  inMenuOf(w, { kind: 'direct' }, async () => {
-    await w.entry('Ghost mode with them').click()
+/** Chooses in "Ghost mode", in a chat's menu. */
+const ghostIn = (w, chat, choice) =>
+  inMenuOf(w, chat, async () => {
+    await w.entry('Ghost mode', w.page.getByRole('menu', { name: 'Chat menu', exact: true })).click()
     await w.page.getByRole('menuitemradio', { name: choice, exact: true }).click()
   })
 
-/** A chat's own switch, in its menu. */
-const ghostHere = (w, chat, on) =>
-  inMenuOf(w, chat, async () => {
-    const toggle = w.page.getByRole('menu', { name: 'Chat menu', exact: true }).getByRole('switch', { name: /^Ghost mode( here|: on here)$/ })
-    if (((await toggle.getAttribute('aria-checked')) === 'true') !== on) await toggle.click()
-    else await w.page.press('Escape')
-  })
+/** Ghost mode with B, in the menu of the chat with them. */
+export const ghostWithB = (w, on) => ghostIn(w, { kind: 'direct' }, `${on ? 'On' : 'Off'} with ${w.titleOf({ kind: 'direct' })}`)
+
+/** On in one chat alone, or there as everywhere. */
+const ghostHere = (w, chat, on) => ghostIn(w, chat, on ? 'Only in this chat' : 'As in Settings')
+
+/**
+ * "Mute" in an open menu, and `choice` behind it. A network that only turns a
+ * chat's notifications off and on has that one entry.
+ */
+export const muteIn = async (w, menu, choice) => {
+  await menu.waitFor({ timeout: DEFAULT })
+  const mute = w.entry('Mute', menu)
+  if ((await mute.count()) > 0 && (await mute.getAttribute('aria-haspopup')) === 'menu') {
+    await mute.click()
+    await w.entry(choice, menu).click()
+  } else {
+    await w.entry(choice === 'Until unmuted' ? 'Mute' : choice, menu).click()
+  }
+}
+
+/** The same in the menu of a chat's row. */
+export const muteBy = async (w, chat, choice) => {
+  await w.rowMenu(chat)
+  await muteIn(w, w.page.getByRole('menu', { name: 'Chat actions' }), choice)
+  await w.calm(0)
+}
 
 const rowAction = async (w, chat, name) => {
   await w.rowMenu(chat)
@@ -687,8 +708,8 @@ export const shared = [
     },
   ],
   ['A marks {chat} unread', async (w, a) => rowAction(w, a.chat(0), 'Mark as unread')],
-  ['A mutes {chat}', async (w, a) => rowAction(w, a.chat(0), 'Mute')],
-  ['A unmutes {chat}', async (w, a) => rowAction(w, a.chat(0), 'Unmute')],
+  ['A mutes {chat}', async (w, a) => muteBy(w, a.chat(0), 'Until unmuted')],
+  ['A unmutes {chat}', async (w, a) => muteBy(w, a.chat(0), 'Unmute')],
   [
     'A sets the draft {text} in {chat}',
     async (w, a) => {
@@ -900,14 +921,14 @@ export const shared = [
   ['A deletes the scheduled {text}', async (w, a) => scheduledAction(w, a.text(0), 'Delete')],
   ['A adds the sticker pack {text}', async (w, a) => stickerPack(w, a.text(0), true)],
   ['A removes the sticker pack {text}', async (w, a) => stickerPack(w, a.text(0), false)],
-  ['A turns ghost mode on', async w => switchIn(w, 'Ghost mode', true)],
-  ['A turns ghost mode off', async w => switchIn(w, 'Ghost mode', false)],
-  ['A always uses ghost mode with B', async w => ghostWithB(w, 'Always')],
-  ['A never uses ghost mode with B', async w => ghostWithB(w, 'Never')],
+  ['A turns ghost mode on', async w => switchIn(w, 'Privacy', 'Ghost mode', true)],
+  ['A turns ghost mode off', async w => switchIn(w, 'Privacy', 'Ghost mode', false)],
+  ['A always uses ghost mode with B', async w => ghostWithB(w, true)],
+  ['A never uses ghost mode with B', async w => ghostWithB(w, false)],
   ['A turns ghost mode on in {chat}', async (w, a) => ghostHere(w, a.chat(0), true)],
   ['A turns ghost mode off in {chat}', async (w, a) => ghostHere(w, a.chat(0), false)],
-  ['A turns the background download on', async w => switchIn(w, 'Download all chats in the background', true)],
-  ['A turns the background download off', async w => switchIn(w, 'Download all chats in the background', false)],
+  ['A turns the background download on', async w => switchIn(w, 'Data', 'Download all chats in the background', true)],
+  ['A turns the background download off', async w => switchIn(w, 'Data', 'Download all chats in the background', false)],
   ['A sets auto-delete in {chat} to 1 day', async (w, a) => autoDelete(w, a.chat(0), '1 day')],
   ['A turns auto-delete off in {chat}', async (w, a) => autoDelete(w, a.chat(0), 'Off')],
   ['A opens the link to the channel {text}', async (w, a) => openLink(w, a.text(0), 'public')],
@@ -1009,7 +1030,8 @@ export const shared = [
       await w.back()
       await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
       await w.entry('Accounts').click()
-      await w.page.getByRole('button', { name: /^Log out of / }).first().click()
+      const settings = await accountSettings(settingsOf(w.page))
+      await settings.getByRole('button', { name: /^Log out of / }).click()
       await w.page.getByRole('dialog', { name: 'Log out', exact: true }).getByRole('button', { name: 'Log out', exact: true }).click()
     },
   ],
@@ -1527,7 +1549,7 @@ export const shared = [
   [
     'the background download counts more downloaded chats',
     async (w, a) => {
-      const settings = await openSettings(w)
+      const settings = await settingsPage(await openSettings(w), 'Data')
       const line = settings.getByText(/Downloaded \d+ of \d+ chats|All \d+ chats downloaded/)
       const first = await line.textContent({ timeout: a.bound() })
       await eventually(a.bound(60_000), async () => (await line.textContent()) !== first || /All \d+ chats downloaded/.test(first), "Settings' line moves")
@@ -1536,7 +1558,7 @@ export const shared = [
   [
     'the background download makes no progress for {s} seconds',
     async (w, a) => {
-      const settings = await openSettings(w)
+      const settings = await settingsPage(await openSettings(w), 'Data')
       await stays(a.n(0) * 1000, async () => (await settings.getByText(/Downloaded \d+ of \d+ chats/).count()) === 0, "Settings' line is gone")
     },
   ],

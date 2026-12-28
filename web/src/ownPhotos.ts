@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import { Command, type Component } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+
+import { type ChatLine, fileKey } from './chatFace'
 /**
  * The account's own profile photos, and a group's or channel's where the
  * account may change them (`ownPhotos`, docs/plans/people.md): the calls,
@@ -9,14 +16,9 @@
  * and every network takes one. What a network refuses (no rights in the
  * group, one photo kept) it says, and the panel shows it.
  */
-import * as Effect from 'effect/Effect'
-import * as Option from 'effect/Option'
-import * as Schema from 'effect/Schema'
-import { Command, type Component } from 'effect/ui'
-import type { Html } from 'effect/ui/html'
-
-import { type ChatLine, fileKey } from './chatFace'
-import { closeIcon } from './icons'
+import { DIALOG, closeButton } from './dialogParts'
+import { EMPTY_ACTION, emptyState } from './emptyParts'
+import { photoIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { accountOfChat, can, canInChat } from './networks'
@@ -413,71 +415,69 @@ export const ownPhotosDialog = (model: Model, h: Html.H<Message>) => {
     panel.chatId === undefined
       ? t('Your photos')
       : t('Photos of {panel}', { panel: panel.title })
-  return h.div
-    .class(
-      'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4',
-    )
-    .children(
-      h.div
-        .class(
-          'tg-own-photos animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col gap-3 overflow-y-auto rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
-        )
-        .attrs({
-          role: 'dialog',
-          'aria-modal': 'true',
-          'aria-label': t('Photos'),
-          'aria-busy': busy ? 'true' : 'false',
-        })
-        .children(
-          h.div.class('flex items-center gap-2').children(
-            h.h2
-              .class('m-0 min-w-0 flex-1 truncate text-[18px] font-semibold')
-              .children(title),
-            h.button
-              .class(
-                'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-              )
-              .attrs({ type: 'button', 'aria-label': t('Close photos') })
-              .on('click', Message.ClosedOwnPhotos())
-              .children(closeIcon(h)),
+  const none = panel.status !== 'Loading' && panel.photos.length === 0
+  // A label around a hidden file input opens the shell's picker.
+  const adder = (look: string) =>
+    h.label
+      .key('add')
+      .class(`${look} ${busy ? 'pointer-events-none opacity-50' : ''}`)
+      .children(
+        t('Add photo'),
+        h.input
+          .class('sr-only')
+          .attrs({
+            type: 'file',
+            accept: 'image/*',
+            'aria-label': t('Add photo'),
+          })
+          .disabled(busy)
+          .on('change', ({ files }) => Message.ChoseOwnPhoto({ files })),
+      )
+  return h.div.class(DIALOG.backdrop).children(
+    h.div
+      .class(`tg-own-photos ${DIALOG.form} gap-3`)
+      .attrs({
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-label': t('Photos'),
+        'aria-busy': busy ? 'true' : 'false',
+      })
+      .children(
+        h.div
+          .class(DIALOG.head)
+          .children(
+            h.h2.class(DIALOG.title).children(title),
+            closeButton(t('Close photos'), Message.ClosedOwnPhotos(), h),
           ),
-          // A label around a hidden file input opens the shell's picker.
-          h.label
-            .class(
-              `${buttonClass} self-start text-tg-primary ${busy ? 'pointer-events-none opacity-50' : ''}`,
-            )
-            .children(
-              t('Add photo'),
-              h.input
-                .class('sr-only')
-                .attrs({
-                  type: 'file',
-                  accept: 'image/*',
-                  'aria-label': t('Add photo'),
-                })
-                .disabled(busy)
-                .on('change', ({ files }) => Message.ChoseOwnPhoto({ files })),
-            ),
-          panel.note === ''
-            ? null
-            : h.p
-                .class('m-0 text-[14px] text-tg-danger')
-                .attr('role', 'alert')
-                .children(panel.note),
-          panel.status === 'Loading'
-            ? h.p.class('m-0 text-[14px] text-tg-muted').children(t('Loading…'))
-            : panel.photos.length === 0
-              ? h.p
-                  .class('m-0 text-[14px] text-tg-muted')
-                  .children(t('No photo'))
-              : h.ul
-                  .class('m-0 grid list-none grid-cols-3 gap-3 p-0')
-                  .attr('aria-label', t('Photos'))
-                  .children(
-                    ...panel.photos.map((line, index) =>
-                      photoCell(model, panel, line, index, h),
-                    ),
+        // Not before it is known whether there are any: it would then move.
+        none || panel.status === 'Loading'
+          ? null
+          : adder(`${buttonClass} self-start text-tg-primary`),
+        panel.note === ''
+          ? null
+          : h.p
+              .class('m-0 text-[14px] text-tg-danger')
+              .attr('role', 'alert')
+              .children(panel.note),
+        panel.status === 'Loading'
+          ? h.p.class('m-0 text-[14px] text-tg-muted').children(t('Loading…'))
+          : panel.photos.length === 0
+            ? emptyState(
+                {
+                  icon: photoIcon(h),
+                  title: t('No photo'),
+                  action: adder(EMPTY_ACTION),
+                },
+                h,
+              )
+            : h.ul
+                .class('m-0 grid list-none grid-cols-3 gap-3 p-0')
+                .attr('aria-label', t('Photos'))
+                .children(
+                  ...panel.photos.map((line, index) =>
+                    photoCell(model, panel, line, index, h),
                   ),
-        ),
-    )
+                ),
+      ),
+  )
 }

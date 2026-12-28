@@ -3,22 +3,20 @@
 // scenarios/ui-only/speech.feature. The app's own recogniser is the pretended
 // one of test builds (crates/speech/src/posed.rs), which serves its own
 // models on this machine.
+import { settingsPage } from '../../settings-pages.mjs'
 import { DEFAULT, eventually } from '../world.mjs'
 import { bubbleOf } from './shared.mjs'
 
 const settings = w => w.page.getByRole('dialog', { name: 'Settings', exact: true })
-const tab = w => settings(w).getByRole('tab', { name: 'Transcription', exact: true })
 
-/** Settings' Transcription tab, open. */
+/** Settings' Transcription page, open. */
 const openTab = async w => {
   if ((await settings(w).count()) === 0) {
     await w.back()
     await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
     await w.entry('Settings').click()
   }
-  await tab(w).click()
-  await settings(w).getByRole('tabpanel', { name: 'Transcription' }).waitFor({ timeout: DEFAULT })
-  return settings(w)
+  return settingsPage(settings(w), 'Transcription')
 }
 
 const closeTab = async w => {
@@ -166,7 +164,7 @@ export const speechUi = [
     'A chooses languages from there',
     async w => {
       await w.page.getByRole('button', { name: 'Choose languages', exact: true }).click()
-      await settings(w).getByRole('tabpanel', { name: 'Transcription' }).waitFor({ timeout: DEFAULT })
+      await settings(w).getByRole('region', { name: 'Transcription', exact: true }).waitFor({ timeout: DEFAULT })
     },
   ],
   ['the languages offer {text} for download', async (w, a) => offered(w, a.text(0))],

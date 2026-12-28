@@ -153,6 +153,10 @@ pub struct Member {
     /// and says of more only that there are more.
     #[serde(default)]
     pub counts_to: Option<i32>,
+    /// This user's chat list says that there is a newest message, and not
+    /// what it is, as Discord's does.
+    #[serde(default)]
+    pub wordless: bool,
     pub draft: String,
     /// What the user is doing in the chat, as the others see it.
     pub activity: Option<Activity>,
@@ -1374,6 +1378,8 @@ impl State {
             (date << 32) + chat.last_seq.max(1)
         };
         let (unread, unread_at_least) = Self::told_unread(chat, who, self.unread(chat, who, None));
+        let date = last.map_or(0, |m| m.date);
+        let last = last.filter(|_| !member.wordless);
         ChatPreview {
             id: Self::chat_id(who, &chat.key, None),
             text: last.map(Self::line_of).unwrap_or_default(),
@@ -1386,7 +1392,7 @@ impl State {
                 }
                 _ => None,
             },
-            date: last.map_or(0, |m| m.date),
+            date,
             unread,
             unread_at_least,
             receipt: match last {
@@ -1409,6 +1415,9 @@ impl State {
             can_delete_for_all: chat.kind == ChatKind::Dialog || chat.owner == who.user,
             forum: chat.forum,
             thread: last.and_then(|m| m.thread.clone()),
+            thread_name: last
+                .and_then(|m| m.thread.as_deref()?.strip_prefix('t')?.parse().ok())
+                .and_then(|topic: i32| chat.topics.get(&topic).cloned()),
             scheduled: chat
                 .messages
                 .iter()
@@ -1431,7 +1440,16 @@ impl State {
             read_inbox: self.inbox_mark(chat, self.read_mark(chat, who)),
             reactions: self.unseen_reactions(chat, who),
             badge: chat.room.badge,
+            bot: self.says_bot(chat),
+            mute_for_good: self.mutes_for_good(chat),
         }
+    }
+
+    /// Whether the posed network says that the other side is a bot: the
+    /// others' clients are not told.
+    pub(crate) fn says_bot(&self, chat: &ChatData) -> bool {
+        use crm_chat_core::Network::{Discord, Telegram};
+        chat.bot.is_some() && matches!(self.pose, Telegram | Discord)
     }
 
     /// Whether the chat is in `user`'s list.

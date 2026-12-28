@@ -1,6 +1,7 @@
 // The UI half of scenarios/chat-view.feature: what the open chat offers over
 // its thread and in its field.
 import { parseMsg } from '../sentence.mjs'
+import { settingsPage } from '../../settings-pages.mjs'
 import { DEFAULT, eventually, stays } from '../world.mjs'
 import { bubbleNow, bubbleOf, messageAction, openSettings } from './shared.mjs'
 
@@ -58,7 +59,7 @@ const amongReactors = async (w, a) => {
 }
 
 const quickReaction = async (w, a) => {
-  await openSettings(w)
+  await settingsPage(await openSettings(w), 'Chats')
   const choice = w.page.getByRole('radio', { name: a.text(0), exact: true })
   await choice.waitFor({ timeout: DEFAULT })
   await choice.click()

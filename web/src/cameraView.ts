@@ -1,4 +1,3 @@
-/** The dialog, the webcam and the updates of `camera.ts`. */
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Queue from 'effect/Queue'
@@ -9,6 +8,8 @@ import type { Html } from 'effect/ui/html'
 
 import type { CameraState } from './camera'
 import { durationLabel } from './chatFace'
+import { DIALOG } from './dialogParts'
+/** The dialog, the webcam and the updates of `camera.ts`. */
 import { cameraIcon, switchCameraIcon, videoIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
@@ -438,33 +439,27 @@ export const cameraDialog = (model: Model, h: Html.H<Message>) => {
   ) {
     return null
   }
-  return h.div
-    .class(
-      'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4',
-    )
-    .children(
-      h.div
-        .class(
-          'tg-camera animate-menu-in w-full max-w-[34rem] overflow-hidden rounded-tg-panel bg-tg-panel text-tg-text shadow-tg-panel',
-        )
-        .attrs({
-          role: 'dialog',
-          'aria-modal': 'true',
-          'aria-label': t('Camera'),
-        })
-        .children(
-          model.androidApp ? phoneCamera(h) : webcam(camera, h),
-          h.div
-            .class('flex justify-end p-2')
-            .children(
-              h.button
-                .class(
-                  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover',
-                )
-                .attrs({ type: 'button' })
-                .on('click', Message.ClosedCamera())
-                .children(t('Cancel')),
-            ),
-        ),
-    )
+  return h.div.class(DIALOG.backdrop).children(
+    h.div
+      .class(
+        'tg-camera animate-menu-in w-full max-w-[34rem] overflow-hidden rounded-tg-panel bg-tg-panel text-tg-text shadow-tg-panel',
+      )
+      .attrs({
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-label': t('Camera'),
+      })
+      .children(
+        model.androidApp ? phoneCamera(h) : webcam(camera, h),
+        h.div
+          .class('flex justify-end p-2')
+          .children(
+            h.button
+              .class(DIALOG.button)
+              .attrs({ type: 'button' })
+              .on('click', Message.ClosedCamera())
+              .children(t('Cancel')),
+          ),
+      ),
+  )
 }

@@ -179,7 +179,7 @@ Given, where it waits for that state.
 | `A pins {chat}` / `A unpins {chat}` | `PinChats` | the chat's menu, Pin / Unpin |
 | `A archives {chat}` / `A unarchives {chat}` | `Archive` | the chat's menu, Archive / Unarchive |
 | `A marks {chat} unread` | `MarkUnread` | the chat's menu, Mark as unread |
-| `A mutes {chat}` / `A unmutes {chat}` | `Mute` | the chat's menu, Mute / Unmute |
+| `A mutes {chat}` / `A unmutes {chat}` | `Mute` | the row's menu, Mute / Unmute; where Mute opens a menu, Until unmuted / Unmute in it |
 | `A sets the draft {text} in {chat}` | `set_draft(A, chat, text)` (core) | type {text} in the field without sending, go back to the list |
 | `A starts typing in {chat}` / `A stops typing in {chat}` | `Typing` with `Activity::Typing` / `Activity::Cancel` | type into the field / clear it and wait |
 | `A starts recording a voice message in {chat}` | `Typing` with `Activity::RecordingVoice` | hold the record button |
@@ -217,8 +217,8 @@ Given, where it waits for that state.
 | `A deletes the scheduled {text}` | `Scheduling` delete | Scheduled messages, Delete |
 | `A adds the sticker pack {text}` / `A removes the sticker pack {text}` | `Stickers` add / remove | open the pack from a sticker, Add / Remove |
 | `A turns ghost mode on` / `off` | `set_ghost(A, true / false)`; on, up to 30 s until B no longer sees A online (A was online a moment before) | Settings, Ghost mode |
-| `A always uses ghost mode with B` / `A never uses ghost mode with B` | kept by the run as the app keeps it: the steps after ask for no read, played or typing mark (always) or for all of them (never); with ghost mode on, the network only stays hidden (`stay_hidden`). Where the network has `hideOnline`, B goes on its list or off it (`hide_online`), and off it again after the scenario | the menu of the chat with B, With them, Always / Never; a chat not open before is closed again, or it would read what B sends next |
-| `A turns ghost mode on in {chat}` / `off in {chat}` | kept by the run in the same way, for that chat: it goes before B's switch and Settings | the chat's menu, Ghost mode here |
+| `A always uses ghost mode with B` / `A never uses ghost mode with B` | kept by the run as the app keeps it: the steps after ask for no read, played or typing mark (always) or for all of them (never); with ghost mode on, the network only stays hidden (`stay_hidden`). Where the network has `hideOnline`, B goes on its list or off it (`hide_online`), and off it again after the scenario | the menu of the chat with B, Ghost mode, On with B / Off with B; a chat not open before is closed again, or it would read what B sends next |
+| `A turns ghost mode on in {chat}` / `off in {chat}` | kept by the run in the same way, for that chat: it goes before B's switch and Settings | the chat's menu, Ghost mode, Only in this chat / As in Settings |
 | `A turns the background download on` / `off` | `Backfill` for every chat, on / off | Settings, "Download all chats in the background" |
 | `A sets auto-delete in {chat} to 1 day` / `A turns auto-delete off in {chat}` | `AutoDelete` 86400 / 0 | the chat menu's Auto-delete, 1 day / Off |
 | `A opens the link to the channel {text}` / `... to the newest post of the channel {text}` / `A opens the invite link to the channel {text}` / `A opens a broken invite link` | `Joining` resolve | open the link from a message |
@@ -574,7 +574,7 @@ put up by hand; the mock seeds them (crates/mock-network's `stories.rs`).
 | `A sees B's profile photos` | at least one, each a photo with a file | the viewer shows "1 of N" and the photo large |
 | `A sees B's posts` | at least one, each with media or words | the grid has the photo, the album of 3, the video and the text; the album opens "1 of 3" in the viewer |
 | `B receives the link of B's newest post in {chat}` | B has a message from A with the link there | the mock's record: A's message there with B's post's link |
-| `A adds a profile photo` | notes the ids of A's photos B sees, then `OwnPhotos::add_own_photo` with the sample JPEG (`samples/profile.jpg`) | the same note (the mock's `photos`), then Settings → Accounts → "Photos of …" → Add photo with the sample |
+| `A adds a profile photo` | notes the ids of A's photos B sees, then `OwnPhotos::add_own_photo` with the sample JPEG (`samples/profile.jpg`) | the same note (the mock's `photos`), then Settings → the account → "Photos of …" → Add photo with the sample |
 | `A adds a photo to {chat}` | as above, of the group's photos, `add_chat_photo` | as above, the group's profile → Change photo → Add photo |
 | `A deletes A's new profile photo` / `A deletes the new photo of {chat}` | `delete_own_photo` / `delete_chat_photo` of the one the add answered with; it is gone from the answer | the dialog's "Delete current photo"; the dialog no longer has it |
 | `B sees A's new profile photo` / `B sees the new photo of {chat}` | B's `profile_photos` of A (`People::person_of_chat` of B's chat with A) / `chat_photos` has an id B did not see before the add | the mock's `photos` for B has one not there before |
@@ -591,7 +591,7 @@ to see A's bio.
 | Step | Network half | UI half |
 |---|---|---|
 | `B's bio is {text}` / `B's old bio is put back` | `OwnBio::set_own_bio` on B's account | the mock's `set_bio` as B |
-| `A changes A's bio to {text}` / `A removes A's bio` / `A's old bio is put back` | `OwnBio::set_own_bio` on A's; the answer is the new text | Settings → Accounts → "Bio of …", the field, Save; the panel closes |
+| `A changes A's bio to {text}` / `A removes A's bio` / `A's old bio is put back` | `OwnBio::set_own_bio` on A's; the answer is the new text | Settings → the account → "Bio of …", the field, Save; the panel closes |
 | `A tries a bio one character too long` / `A is told the bio is too long` | one more character than `BioText`'s limit is an error that says so | the panel reads "Too long by 1" and Save is off |
 | `A's bio is still {text}` | `OwnBio::own_bio` | the panel, opened again |
 | `B sees the bio {text} of A` / `B sees no bio of A` | B's `People::person_of_chat` of the chat with A | the mock's `person` as B |
@@ -631,7 +631,7 @@ account does them, and they are UI-only steps on the mock.
 
 | Step | Network half | UI half |
 |---|---|---|
-| `A's devices list this app, and it cannot be ended` | `Devices::devices`: the first is `current` and not `can_end` | Settings → Accounts → "Settings of …" → Devices: the first row says "This app" and has no Log out |
+| `A's devices list this app, and it cannot be ended` | `Devices::devices`: the first is `current` and not `can_end` | Settings → the account → Devices: the first row says "This app" and has no Log out |
 | `A adds {text} to A's name` / `A's old name is put back` | `OwnProfile::change_details`: the last name, or after the one name where there is no last one | "Name and username", the field, Save |
 | `B sees A by a name with {text}` / `… without {text}` | B's `People::person_of_chat` of the chat with A | the mock's `person` as B |
 | `A changes A's birthday to 29 February` / `A's birthday is 29 February` / `A's old birthday is put back` | `OwnProfile::change_details`, without a year / `own_details` | the same page's fields |
@@ -671,15 +671,15 @@ too.
 | `A takes {msg} off the mentions` | `MentionsInbox::drop_mention` | the row's "Take off this list" |
 | `A keeps the message {msg}` / `A keeps {msg} no longer` | `KeptMessages::keep_message` | the message menu's Keep / the row's "Take off this list" |
 | `{msg} is among what A kept` / `is not among what A kept` | `KeptMessages::kept_messages` | the panel's tab Kept |
-| `A wants to hear of {chat} only when mentioned` / `A wants to hear of everything in {chat}` | `Mute::set_notice_level` | the row menu's "Notifications…" |
+| `A wants to hear of {chat} only when mentioned` / `A wants to hear of everything in {chat}` | `Mute::set_notice_level` | the row's menu, Mute, Sounds |
 | `{chat} tells A only of mentions` / `{chat} tells A of everything` | `Mute::notice_level` | the same panel's choice |
-| `A mutes {chat} for an hour` | `Mute::mute_for`, 3600 seconds | the same panel's "For 1 hour" |
+| `A mutes {chat} for an hour` | `Mute::mute_for`, 3600 seconds | the row's menu, Mute, For an hour |
 | `A plans the event {text} at {text} in the group {text}` | `GroupEvents::make_event`, an hour from now, for an hour | the group's profile → Events → New event, tomorrow from 18:00 to 20:00 |
 | `the group {text} plans {text} at {text}` / `B finds {text} among the plans of the group {text}` | `GroupEvents::group_events` of A / of B | the profile's Events / the mock's plans |
 | `A comes to {text} in the group {text}` / `A does not come to {text} in the group {text}` | `GroupEvents::join_event` | the event's Interested |
 | `A is among those who come to {text} in the group {text}` / `A is not among those who come to {text} in the group {text}` | `mine` of the event, and that someone is counted | the same button's state, and the count |
-| `A is to be shown as {text} with the words {text}` / `A's own status is {text} with the words {text}` | `OnlineStatus::set_own_status` / `own_status`; the words are online, away, busy, hidden | Settings → Accounts → Status |
-| `A gives itself the note {text}` / `A's own note is {text}` | the same two, by their words only; "" takes it away | Settings → Accounts → Status |
+| `A is to be shown as {text} with the words {text}` / `A's own status is {text} with the words {text}` | `OnlineStatus::set_own_status` / `own_status`; the words are online, away, busy, hidden | Settings → the account → Status |
+| `A gives itself the note {text}` / `A's own note is {text}` | the same two, by their words only; "" takes it away | Settings → the account → Status |
 | `A notes {text} on B` / `A's note on B reads {text}` | `PersonNotes`; a note already there is never written over: the step fails | B's profile → Note |
 | `A goes by {text} in the group {text}` / `A's name in the group {text} is {text}` | `OwnNames`, in a server | the group's profile → Your name here |
 | `A starts the thread {text} in {chat} with {text}` / `the forum {text} has the thread {text}` | `Forums::start_thread`, its name marked for the run / `forum_topics` | the topic's menu → New thread / the topic's row opens |

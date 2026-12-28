@@ -2,7 +2,8 @@
  * Where the keyboard's keys go, for the whole page, as in Telegram Desktop:
  * a dialog takes the focus when it opens and gives it back when it closes,
  * and typing with no field focused writes in the open chat's message field.
- * A menu gives the focus back too, and Up and Down go through it.
+ * A menu gives the focus back too, and Up and Down go through it. In the
+ * settings, a page that takes another's place takes the focus with it.
  * Started once, with the page (start.ts), so no dialog needs its own.
  */
 
@@ -14,7 +15,10 @@ const FIELDS =
 /** What typing goes to: the chat's search while it is open, or the message. */
 const TYPED = '.tg-chat-search input, .tg-composer-field'
 
-const shows = (node: HTMLElement) => node.getClientRects().length > 0
+/** Whether it is on the page: not under a profile in the chat's place. */
+const shows = (node: HTMLElement) =>
+  node.getClientRects().length > 0 &&
+  getComputedStyle(node).visibility !== 'hidden'
 
 const stopsIn = (dialog: HTMLElement) =>
   [...dialog.querySelectorAll<HTMLElement>(STOPS)].filter(
@@ -24,7 +28,9 @@ const stopsIn = (dialog: HTMLElement) =>
 /** The dialog on top, if one is open. */
 const topDialog = (page: Document) =>
   [
-    ...page.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]'),
+    ...page.querySelectorAll<HTMLElement>(
+      '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]',
+    ),
   ].at(-1)
 
 const writes = (node: Element | null) =>
@@ -113,6 +119,30 @@ const giveBack = (page: Document, opener: Element | null | undefined) => {
   }
 }
 
+/**
+ * The settings' page changed (settingsView.ts) and what was pressed went with
+ * it: the focus goes to the row that leads to the page that was left, for who
+ * went back, or to the name of the new page, which is read out.
+ */
+const turnPage = (window: HTMLElement, left: string) => {
+  const { activeElement } = window.ownerDocument
+  if (
+    activeElement instanceof HTMLElement &&
+    activeElement !== window &&
+    window.contains(activeElement) &&
+    shows(activeElement)
+  ) {
+    return
+  }
+  const pane = window.querySelector<HTMLElement>('[data-settings-pane]')
+  const within = pane !== null && shows(pane) ? pane : window
+  const target =
+    [...within.querySelectorAll<HTMLElement>('[data-opens]')].find(
+      row => row.dataset['opens'] === left && shows(row),
+    ) ?? [...within.querySelectorAll<HTMLElement>('h2')].find(shows)
+  target?.focus({ preventScroll: target.matches('h2') })
+}
+
 /** A key that writes, or a paste. */
 const typed = (event: KeyboardEvent) =>
   (event.key.length === 1 &&
@@ -182,7 +212,18 @@ export const watchFocus = (page: Document): MutationObserver => {
   const before = new Map<HTMLElement, Element | null>()
   // The same for the open menu, while there is one.
   let menuOpener: Element | null | undefined
+  // The settings' page that shows, while they are open.
+  let settingsPage: string | undefined
   const observer = new MutationObserver(() => {
+    const settings = page.querySelector<HTMLElement>('[data-settings-page]')
+    const shown = settings?.dataset['settingsPage']
+    if (shown !== settingsPage) {
+      const left = settingsPage
+      settingsPage = shown
+      if (settings !== null && left !== undefined) {
+        turnPage(settings, left)
+      }
+    }
     // A login's field: the code after the number, and again once a wrong one
     // was refused (it is disabled while Telegram looks, which takes its focus).
     const field = page.querySelector<HTMLElement>(

@@ -1,6 +1,7 @@
 // The sentences of scenarios/ui-only/story-places.feature: stories without
 // the bar above the chat list (web/src/storyPlaces.ts).
 import { DEFAULT, eventually, stays } from '../world.mjs'
+import { settingsPage } from '../../settings-pages.mjs'
 import { openSettings } from './shared.mjs'
 
 const viewer = w => w.page.getByRole('dialog', { name: 'Stories', exact: true })
@@ -9,7 +10,7 @@ const ringIn = (w, within) => w.page.locator(within).locator('button.tg-story-ri
 const inList = w => ringIn(w, '.chat-row')
 
 const setBar = async (w, on) => {
-  const settings = await openSettings(w)
+  const settings = await settingsPage(await openSettings(w), 'Chats')
   const toggle = settings.getByRole('switch', { name: 'Stories above the chat list', exact: true })
   if (((await toggle.getAttribute('aria-checked')) === 'true') !== on) await toggle.click()
   await eventually(DEFAULT, async () => (await toggle.getAttribute('aria-checked')) === String(on), `the switch is ${on ? 'on' : 'off'}`)
@@ -26,6 +27,11 @@ const open = (w, name) =>
     },
     `${name}'s stories are open`,
   )
+
+const ringGoes = async (w, bound) => {
+  await w.back()
+  await eventually(bound, async () => (await w.row({ kind: 'direct' })) !== undefined && (await inList(w).count()) === 0, 'the ring goes')
+}
 
 export const storyPlaceSteps = [
   [/^no bar of stories is above the chat list$/u, async w => stays(DEFAULT, async () => (await bar(w).count()) === 0, 'there is no bar')],
@@ -44,6 +50,11 @@ export const storyPlaceSteps = [
       await eventually(DEFAULT, async () => ((await inList(w).count()) > 0 ? (await inList(w).getAttribute('data-seen')) === seen : { seen: 'no ring' }), `the ring is ${a.text(0)}`)
     },
   ],
+  [/^B's picture in the chat list has no ring$/u, async w => ringGoes(w, DEFAULT)],
+  [/^B's picture in the chat list has no ring once the story is over$/u, async w => ringGoes(w, 40_000)],
+  [/^B takes all B's stories down$/u, async w => w.peer('b', 'take_down_stories')],
+  [/^B puts up a story$/u, async w => w.peer('b', 'post_story', { kind: 'text', text: 'one more' })],
+  [/^B puts up a story for (\d+) seconds$/u, async (w, a) => w.peer('b', 'post_story', { kind: 'text', text: 'a short one', seconds: Number(a.text(0)) })],
   [/^A presses B's picture in the chat list$/u, async w => inList(w).click()],
   [
     /^A reaches B's picture in the chat list with the keyboard and presses Enter$/u,

@@ -390,6 +390,10 @@ impl Client {
             let Ok(enums::User::User(user)) = functions::get_user(user_id, client_id).await else {
                 continue;
             };
+            // A bot can be among them, and is nobody's contact.
+            if crate::rooms::is_bot(&user) {
+                continue;
+            }
             contacts.push(Contact {
                 name: format!("{} {}", user.first_name, user.last_name)
                     .trim()

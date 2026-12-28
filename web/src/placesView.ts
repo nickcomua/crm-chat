@@ -1,16 +1,3 @@
-/**
- * Locations and live locations in the page. A message's place is a card,
- * drawn without a map; a tap opens the map (`map.ts`), with "Open in maps
- * app". The attach menu's Location opens a map to pick a point on: the pin
- * stands still and the map moves under it. The device is asked where it is
- * only when "My location" or a time to share live for is tapped. A live
- * location is shared for the time chosen, with a bar over the chat and a
- * card in the thread that both stop it.
- *
- * While one is shared the page moves it (`placesSubscriptions`); in the
- * Android app its service does, also in the background
- * (LiveShareService.kt). Schemas and pure rules are in `places.ts`.
- */
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Queue from 'effect/Queue'
@@ -28,6 +15,20 @@ import type { Html } from 'effect/ui/html'
 
 import type { ChatLine, LiveEvent } from './chatFace'
 import { OpenLink } from './commands'
+import { DIALOG, closeButton } from './dialogParts'
+/**
+ * Locations and live locations in the page. A message's place is a card,
+ * drawn without a map; a tap opens the map (`map.ts`), with "Open in maps
+ * app". The attach menu's Location opens a map to pick a point on: the pin
+ * stands still and the map moves under it. The device is asked where it is
+ * only when "My location" or a time to share live for is tapped. A live
+ * location is shared for the time chosen, with a bar over the chat and a
+ * card in the thread that both stop it.
+ *
+ * While one is shared the page moves it (`placesSubscriptions`); in the
+ * Android app its service does, also in the background
+ * (LiveShareService.kt). Schemas and pure rules are in `places.ts`.
+ */
 import type { Chat } from './generated/core'
 import { type Model, isServerId, lineIn } from './main'
 import { ShowMap } from './map'
@@ -316,9 +317,10 @@ export const placesUpdates = ({ sentLine }: PlacesSteps) => ({
       point: Option.some({ latitude, longitude }),
     })),
   FailedMap: ($: Step): Step =>
-    evolvePicker($, picker => ({ ...picker, error: t(MAP_FAILED) })).evolve({
-      places: places => ({ ...places, mapFailed: true }),
-    }),
+    $.evolve({ places: places => ({ ...places, mapFailed: true }) }),
+  // Its element comes back, and with it another map.
+  RetriedMap: ($: Step): Step =>
+    $.evolve({ places: places => ({ ...places, mapFailed: false }) }),
   LocatedDevice: (
     $: Step,
     { purpose, seconds, point }: Of<'LocatedDevice'>,
@@ -760,7 +762,7 @@ const stopButton = (chatId: string, messageId: string, h: Html.H<Message>) =>
   h.button
     .key('stop')
     .class(
-      'cursor-pointer rounded-tg-button border-0 bg-transparent py-1.5 text-[14px] font-semibold text-tg-danger hover:bg-tg-hover',
+      'cursor-pointer rounded-tg-button border-0 bg-transparent py-1.5 text-[14px] font-semibold text-tg-danger group-[.bubble-out]/bubble:text-[color:var(--tg-bubble-out-text,var(--tg-bubble-text))] hover:bg-tg-hover pointer-coarse:min-h-11',
     )
     .attrs({ type: 'button' })
     .on('click', Message.ClickedStopLive({ chatId, messageId }))
@@ -856,27 +858,36 @@ export const sharingList = (model: Model, h: Html.H<Message>) => {
         )
 }
 
-const dialogBackdrop =
-  'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-3'
-const dialogClass =
-  'animate-menu-in flex max-h-[calc(100dvh-1.5rem)] w-full max-w-[30rem] flex-col overflow-hidden rounded-tg-panel bg-tg-panel text-tg-text shadow-tg-panel'
+/** Where the map would be: why it is not, and another try. */
+const noMap = (h: Html.H<Message>) =>
+  h.div
+    .key('no-map')
+    .class(
+      'flex size-full flex-col items-center justify-center gap-2 bg-tg-hover px-6 text-center',
+    )
+    .children(
+      h.p
+        .class('m-0 text-[15px] text-tg-text')
+        .attr('role', 'alert')
+        .children(t(MAP_FAILED)),
+      h.button
+        .class(DIALOG.button)
+        .attrs({ type: 'button' })
+        .on('click', Message.RetriedMap())
+        .children(t('Try again')),
+    )
+
 const mapClass = 'tg-map relative h-[min(24rem,50dvh)] w-full bg-[#e8e6e0]'
 const rowButton =
   'flex w-full cursor-pointer items-center gap-3 rounded-tg-item border-0 bg-transparent px-2 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
 
 const dialogHead = (title: string, close: Message, h: Html.H<Message>) =>
-  h.div.class('flex items-center gap-2 px-4 py-2.5').children(
-    h.h2
-      .class('m-0 min-w-0 flex-1 truncate text-[17px] font-semibold')
-      .children(...emojiText(title, h)),
-    h.button
-      .class(
-        'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent p-0 text-tg-muted hover:bg-tg-hover',
-      )
-      .attrs({ type: 'button', 'aria-label': t('Close') })
-      .on('click', close)
-      .children(icon(h, 'M6 6l12 12M18 6 6 18')),
-  )
+  h.div
+    .class(DIALOG.listHead)
+    .children(
+      h.h2.class(DIALOG.title).children(...emojiText(title, h)),
+      closeButton(t('Close'), close, h),
+    )
 
 /** The point's own label in a list row, with a round icon before it. */
 const rowLabel = (
@@ -914,9 +925,9 @@ export const locationPicker = (model: Model, h: Html.H<Message>) => {
   }
   const here = Option.getOrUndefined(picker.here)
   const point = Option.getOrUndefined(picker.point)
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.div
-      .class(dialogClass)
+      .class(DIALOG.map)
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
@@ -925,36 +936,40 @@ export const locationPicker = (model: Model, h: Html.H<Message>) => {
       .children(
         dialogHead(t('Send location'), Message.ClosedLocationPicker(), h),
         h.div.class(mapClass).children(
-          h.div
-            .key('map')
-            // Not `absolute`: MapLibre's own style makes it `relative`.
-            .class('size-full')
-            .onMount(
-              ShowMap({
-                latitude: here?.latitude ?? 25,
-                longitude: here?.longitude ?? 10,
-                zoom: here === undefined ? 1 : 15,
-                pick: true,
-                flights: picker.flights,
-              }).pipe(
-                Mount.map(event =>
-                  event.kind === 'failed'
-                    ? Message.FailedMap()
-                    : Message.MovedMap({
-                        latitude: event.latitude,
-                        longitude: event.longitude,
-                      }),
+          model.places.mapFailed
+            ? noMap(h)
+            : h.div
+                .key('map')
+                // Not `absolute`: MapLibre's own style makes it `relative`.
+                .class('size-full')
+                .onMount(
+                  ShowMap({
+                    latitude: here?.latitude ?? 25,
+                    longitude: here?.longitude ?? 10,
+                    zoom: here === undefined ? 1 : 15,
+                    pick: true,
+                    flights: picker.flights,
+                  }).pipe(
+                    Mount.map(event =>
+                      event.kind === 'failed'
+                        ? Message.FailedMap()
+                        : Message.MovedMap({
+                            latitude: event.latitude,
+                            longitude: event.longitude,
+                          }),
+                    ),
+                  ),
                 ),
-              ),
-            ),
           // Its tip on the map's middle.
-          h.span
-            .key('pin')
-            .class(
-              'pointer-events-none absolute top-1/2 left-1/2 flex -translate-x-1/2 -translate-y-full text-[#e53935] drop-shadow-[0_2px_2px_rgba(0,0,0,0.35)]',
-            )
-            .attr('aria-hidden', 'true')
-            .children(locationIcon(h, 'size-10 fill-white')),
+          model.places.mapFailed
+            ? null
+            : h.span
+                .key('pin')
+                .class(
+                  'pointer-events-none absolute top-1/2 left-1/2 flex -translate-x-1/2 -translate-y-full text-[#e53935] drop-shadow-[0_2px_2px_rgba(0,0,0,0.35)]',
+                )
+                .attr('aria-hidden', 'true')
+                .children(locationIcon(h, 'size-10 fill-white')),
           h.button
             .key('here')
             .class(
@@ -1071,9 +1086,9 @@ export const locationMap = (model: Model, h: Html.H<Message>) => {
   }
   const sent =
     model.fixturePreview || isServerId(messageId, networkOfChat(model, chatId))
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.div
-      .class(dialogClass)
+      .class(DIALOG.map)
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
@@ -1082,28 +1097,23 @@ export const locationMap = (model: Model, h: Html.H<Message>) => {
       .children(
         dialogHead(placeTitle(place), Message.ClosedLocationMap(), h),
         h.div.class(mapClass).children(
-          h.div
-            .key('map')
-            // Not `absolute`: MapLibre's own style makes it `relative`.
-            .class('size-full')
-            .onMount(
-              ShowMap({
-                latitude: place.latitude,
-                longitude: place.longitude,
-                zoom: 15,
-                pick: false,
-                flights: 0,
-              }).pipe(Mount.map(() => Message.FailedMap())),
-            ),
+          model.places.mapFailed
+            ? noMap(h)
+            : h.div
+                .key('map')
+                // Not `absolute`: MapLibre's own style makes it `relative`.
+                .class('size-full')
+                .onMount(
+                  ShowMap({
+                    latitude: place.latitude,
+                    longitude: place.longitude,
+                    zoom: 15,
+                    pick: false,
+                    flights: 0,
+                  }).pipe(Mount.map(() => Message.FailedMap())),
+                ),
         ),
         h.div.class('flex flex-col gap-1 overflow-y-auto p-2').children(
-          model.places.mapFailed
-            ? h.p
-                .key('error')
-                .class('m-0 px-2 py-1 text-[14px] text-tg-danger')
-                .attr('role', 'alert')
-                .children(t(MAP_FAILED))
-            : null,
           h.p
             .key('line')
             .class('m-0 px-2 py-1 text-[14px] text-tg-muted')

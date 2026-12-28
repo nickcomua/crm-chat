@@ -439,10 +439,10 @@ test("the desktop's settings show in the desktop app alone", () => {
           tray: false,
         }),
       }),
-      { settingsOpen: true, inApp: true },
+      { settingsOpen: true, settingsTab: 'Notifications', inApp: true },
     )
     s.given(desktop)
-      .expect(HtmlLocator.role('switch', { name: 'Keep running when closed' }))
+      .expect(HtmlLocator.role('region', { name: 'This computer' }))
       .toHaveText(/no tray icons, so closing the window quits/)
       .click(HtmlLocator.role('switch', { name: 'Open at login' }))
     expect(pendingArgs(s, 'SetDesktopSettings')).toEqual([

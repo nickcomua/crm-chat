@@ -1021,11 +1021,25 @@ mod tests {
     #[tokio::test]
     async fn a_bot_is_started_by_its_link_and_shows_a_keyboard() {
         let world = online("bot").await;
+        let direct = async || {
+            let rows = world.0.chat_previews(A).await.expect("rows");
+            rows.into_iter().find(|row| row.id == "a:b").expect("a row")
+        };
+        assert!(!direct().await.bot);
         world.b(
             "be_bot",
             json!({"menu": {"start": true, "about": "I help",
                 "commands": [{"command": "/help", "about": "What I do"}]}}),
         );
+        // Its row says so, and it is nobody's contact.
+        assert!(direct().await.bot);
+        let contacts = world.0.contacts().expect("contacts").contacts(A).await;
+        let names: Vec<String> = contacts
+            .expect("listed")
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        assert_eq!(names, ["C"]);
         let target = world.0.open_link(A, "https://t.me/test_bot?start=abc");
         let LinkTarget::Bot { chat, start } = target.await.expect("a target") else {
             panic!("not a bot");

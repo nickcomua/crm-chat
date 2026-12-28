@@ -2,7 +2,7 @@
 //! (`crm_chat_network::rooms`): who is in a chat, its name, links and
 //! history, the account's folders, and what a profile leads to.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use crm_chat_core::{
@@ -30,6 +30,8 @@ pub(crate) struct Told(Mutex<Kept>);
 struct Kept {
     /// By the chat's id, which for a person is the user's.
     badges: HashMap<i64, Badge>,
+    /// The users who are bots.
+    bots: HashSet<i64>,
     online: HashMap<(i32, i64), i32>,
     /// The group each client counts who is online in.
     counted: HashMap<i32, i64>,
@@ -58,6 +60,10 @@ fn badge_of(status: Option<&types::VerificationStatus>, premium: bool) -> Option
     }
 }
 
+pub(crate) fn is_bot(user: &types::User) -> bool {
+    matches!(user.r#type, enums::UserType::Bot(_))
+}
+
 impl Told {
     pub(crate) fn badge(&self, chat: &ChatType, chat_id: i64) -> Option<Badge> {
         let id = match chat {
@@ -66,6 +72,12 @@ impl Told {
             _ => chat_id,
         };
         self.0.lock().expect("told").badges.get(&id).copied()
+    }
+
+    /// Whether the chat is one with a bot.
+    pub(crate) fn bot(&self, chat: &ChatType) -> bool {
+        matches!(chat, ChatType::Private(private)
+            if self.0.lock().expect("told").bots.contains(&private.user_id))
     }
 
     pub(crate) fn online(&self, client_id: i32, chat_id: i64) -> i32 {
@@ -144,6 +156,9 @@ pub(crate) fn record(shared: &Shared, client_id: i32, update: &Update) {
                 user.id,
                 badge_of(user.verification_status.as_ref(), user.is_premium),
             );
+            if is_bot(user) {
+                told.0.lock().expect("told").bots.insert(user.id);
+            }
         }
         Update::Supergroup(update) => {
             let group = &update.supergroup;
@@ -1296,6 +1311,18 @@ mod tests {
         assert!(!has_headcount(&ChatType::Private(
             super::types::ChatTypePrivate { user_id: 1 }
         )));
+    }
+
+    #[test]
+    fn only_the_chat_with_a_bot_is_a_bots() {
+        let told = Told::default();
+        told.0.lock().expect("told").bots.insert(5);
+        let private = |user_id| ChatType::Private(types::ChatTypePrivate { user_id });
+        assert!(told.bot(&private(5)));
+        assert!(!told.bot(&private(6)));
+        assert!(!told.bot(&ChatType::BasicGroup(types::ChatTypeBasicGroup {
+            basic_group_id: 5
+        })));
     }
 
     #[test]

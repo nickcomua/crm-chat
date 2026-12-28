@@ -9,7 +9,6 @@ import { accountTroubles, chatOffline, emptyListText } from './accountTrouble'
 import { activityLabel } from './activity'
 import { oneRowEach, rowFace, sameRow } from './addressBookState'
 import { mergedPeople, networkSwitch } from './addressBookView'
-import { foundFrom } from './aside'
 import { attachButton } from './attachMenu'
 import {
   botKeyboard,
@@ -18,7 +17,6 @@ import {
   keyboardHint,
   startBar,
 } from './bots'
-import { buildLabel } from './build'
 import {
   carriageMark,
   carriageStatus,
@@ -38,49 +36,32 @@ import { canDeleteChat, deleteChatLabel } from './deleteChat'
 import { deletedMenuItem } from './deletedView'
 import { shownAccounts } from './duplicates'
 import { EmojiField } from './emojiField'
+import { emptyState } from './emptyParts'
 import { formattingBar } from './formatting'
 import { foundIn } from './foundText'
 import type { Chat } from './generated/core'
 import { type SwipeEvent, SwipeGestures } from './gestures'
-import { ghostWhy, ghostWith } from './ghost'
-import { ghostChoiceLabel, ghostMenuEntries, hasGhostPerson } from './ghostView'
+import { ghostItem } from './ghostView'
 import {
   archiveIcon,
   backIcon,
-  bellIcon,
-  bellOffIcon,
-  bookmarkIcon,
-  channelIcon,
+  chatIcon,
   checkIcon,
   checksIcon,
   editIcon,
   emojiIcon,
-  folderIcon,
-  ghostIcon,
   hamburgerIcon,
   lockIcon,
-  moonIcon,
   moreIcon,
-  musicIcon,
   networkIcon,
-  pencilIcon,
   pinIcon,
-  plusIcon,
-  quoteIcon,
-  refreshIcon,
   searchIcon,
   sendIcon,
-  settingsIcon,
   spamIcon,
-  starIcon,
-  storyIcon,
-  sunIcon,
   switchCameraIcon,
   timerIcon,
   trashIcon,
   upIcon,
-  userPlusIcon,
-  usersIcon,
   videoMessageIcon,
   voiceIcon,
 } from './icons'
@@ -88,8 +69,12 @@ import { joinBar, joinable, requestsButton, requestsList } from './join'
 import { dueRow, isSnoozed } from './later'
 import { linkCardBar } from './linkCard'
 import type { Model } from './main'
+import { mainMenu } from './mainMenu'
 import { avatar } from './mediaView'
+import { MENU, MENU_ITEM, SUBMENU, menuLabel } from './menuParts'
 import { Message } from './message'
+import { muteItem } from './muteMenu'
+import { namesakeAccount } from './namesakes'
 import {
   type Feature,
   type Network,
@@ -118,8 +103,6 @@ import {
   previewText,
   selectionHeader,
 } from './overlays'
-import { storyAccounts } from './ownStories'
-import { groupAccounts, peopleAccounts } from './people'
 import { networkSearch } from './peopleView'
 import { pinnedBar } from './pins'
 import { sharingBar, sharingList } from './placesView'
@@ -132,22 +115,14 @@ import { faceHere, isUnread, shownFace } from './readHere'
 import { RecordButton, type RecordGesture, recordHint } from './recordButton'
 import { remembered } from './remembered'
 import { emojiText } from './richText'
-import {
-  canBeChosen,
-  channelAccounts,
-  folderAccounts,
-  forumAccounts,
-  headcount,
-  replyAccounts,
-  unreadChats,
-} from './rooms'
+import { headcount } from './rooms'
 import { chosenBar, nameBadge } from './roomsView'
 import { scheduledIcon } from './schedule'
 import { SIDE_SCROLL } from './sideScroll'
 import { simBar } from './sims'
 import { canReportSpam, reportSpamLabel } from './spam'
 import { storyRow } from './storiesView'
-import { ownAuthors, ringedAvatar, storiesOfChat } from './storyPlaces'
+import { ringedAvatar, storiesOfChat } from './storyPlaces'
 import { offered, suggestionList, written } from './suggest'
 import { threadView } from './threadView'
 import {
@@ -159,7 +134,7 @@ import {
   threadStatus,
 } from './topics'
 import { rowPreview, topicListPane } from './topicsView'
-import { unreadLabel, unreadSaid } from './unreadBadge'
+import { unreadDot, unreadLabel, unreadSaid } from './unreadBadge'
 import { RecordVideo, VIDEO_NOTE_LIMIT_S } from './videoRecorder'
 import { type RecordEvent, RecordVoice } from './voiceRecorder'
 import { silent } from './webKitGtk'
@@ -321,14 +296,6 @@ const scrollClass =
 const iconButtonClass =
   'flex size-9 shrink-0 items-center justify-center rounded-tg-round text-tg-muted hover:bg-tg-hover'
 
-const menuClass =
-  'rounded-tg-menu bg-tg-menu text-tg-text shadow-tg-menu backdrop-blur-[12px]'
-
-const menuItemClass =
-  'mx-[0.3rem] flex w-[calc(100%-0.6rem)] items-center gap-[1.1rem] rounded-tg-item px-3 py-[0.45rem] text-left text-[14px] font-medium hover:bg-tg-hover disabled:opacity-50'
-
-const menuDividerClass = 'my-[0.3rem] border-t border-tg-border'
-
 const emptyPillClass =
   'rounded-tg-pill bg-tg-state px-[0.9rem] py-[0.45rem] text-[14px] text-tg-state-text'
 
@@ -343,11 +310,6 @@ const shellClass =
 // list's scroll area carries the bottom corners instead.
 const listClass =
   'tg-list min-h-0 bg-tg-panel text-tg-text md:rounded-tg-list md:shadow-tg-list'
-
-// Below `md` a submenu opens under its item, as wide as the menu, instead
-// of beside the menu, which a phone's width has no room for.
-const subMenuBelow =
-  'max-md:left-0 max-md:right-0 max-md:top-full max-md:ml-0 max-md:mr-0 max-md:mt-1 max-md:w-auto'
 
 // Text inputs are 16px on a touch screen, whatever its width: iOS zooms the
 // page into smaller ones when they take focus.
@@ -371,6 +333,23 @@ const skeletonClass =
 // for the `group/row` variants of what is inside.
 const chatRowBase =
   'chat-row group/row flex items-center gap-(--tg-row-gap) rounded-tg-row px-(--tg-row-x) py-(--tg-row-y) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-tg-primary pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none]'
+
+/** The list with no chats: what it says, with a sign once it is known. */
+const emptyList = (model: Model, h: Html.H<Message>) => {
+  const said = emptyListText(model, tabNetwork(activeFolder(model)))
+  return said === t('Loading chats…')
+    ? h.p
+        .class('px-4 py-6 text-sm text-tg-faint')
+        .attr('role', 'status')
+        .children(said)
+    : emptyState(
+        {
+          icon: model.archiveOpen ? archiveIcon(h) : chatIcon(h),
+          title: said,
+        },
+        h,
+      )
+}
 
 // A search result row: laid out as a chat row, but not one (no `chat-row`).
 const resultRowBase =
@@ -520,6 +499,9 @@ const receipt = (
 ) => {
   if (unread > 0) {
     const label = unreadLabel(unread, atLeast)
+    if (label === '') {
+      return unreadDot(unreadSaid(unread, atLeast), muted, h)
+    }
     // Muted chats count in grey, as Telegram does.
     return h.div
       .class(
@@ -569,31 +551,6 @@ const hasChatMenu = (model: Model, chat: Chat): boolean =>
   canCreatePoll(model, chat) ||
   canReportSpam(model, chat) ||
   canDeleteChat(model, chat)
-
-const menuLabel = (
-  icon: View.Input<Message>,
-  label: string,
-  h: Html.H<Message>,
-  danger = false,
-) => [
-  h.span
-    .class(
-      `flex w-5 shrink-0 justify-center ${danger ? 'text-tg-danger' : 'text-tg-muted'}`,
-    )
-    .children(icon),
-  h.span.children(label),
-]
-
-const menuButton = (
-  icon: View.Input<Message>,
-  label: string,
-  message: Message,
-  h: Html.H<Message>,
-) =>
-  h.button
-    .class(menuItemClass)
-    .on('click', message)
-    .children(...menuLabel(icon, label, h))
 
 // Live level bars while recording, newest on the right.
 const RECORDING_BARS = 40
@@ -907,10 +864,10 @@ const withBadge = (
     face,
     h.span
       .class(
-        'tg-network-badge absolute -right-0.5 -bottom-0.5 flex size-[1.35rem] items-center justify-center rounded-tg-badge bg-tg-text text-tg-panel ring-2 ring-tg-panel group-hover/row:ring-tg-hover group-[.chat-row-selected]/row:bg-tg-selected-text group-[.chat-row-selected]/row:text-tg-selected group-[.chat-row-selected]/row:ring-tg-selected',
+        'tg-network-badge absolute -right-(--tg-badge-out) -bottom-(--tg-badge-out) flex size-(--tg-badge-size) items-center justify-center rounded-tg-badge bg-tg-text text-tg-panel ring-2 ring-tg-panel group-hover/row:ring-tg-hover group-[.chat-row-selected]/row:bg-tg-selected-text group-[.chat-row-selected]/row:text-tg-selected group-[.chat-row-selected]/row:ring-tg-selected',
       )
       .attrs({ role: 'img', 'aria-label': networkName[network] })
-      .children(networkIcon(h, network, 'size-[0.8rem]')),
+      .children(networkIcon(h, network, 'size-[60%]')),
   )
 }
 
@@ -937,18 +894,41 @@ const chosenAttrs = (
     : {}),
 })
 
+/**
+ * What a row says where the words of its last message are not known. Not every
+ * network tells them after a start: a chat is called empty only where nothing
+ * hints at a message in it.
+ */
+export const wordless = (face: Omit<StoredFace, 'id'>): string => {
+  if (face.unread > 0 || (face.mentions ?? 0) > 0) {
+    return t('New messages')
+  }
+  const hinted =
+    face.markedUnread === true ||
+    face.unreadAtLeast === true ||
+    face.time !== '' ||
+    (face.date ?? 0) > 0 ||
+    face.lines.length > 0 ||
+    (face.readInbox ?? '') !== '' ||
+    (face.readOutbox ?? '') !== ''
+  return hinted ? '' : t('No messages yet')
+}
+
 const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
   // A joined person's row: every chat's unread added up (addressBookState.ts).
-  const face = Option.getOrElse(
-    rowFace(mergedPeople(model), chat.id, id => {
-      const one = facesById(model.faces).get(id)
-      return one === undefined ? undefined : faceHere(model.readHere, one)
-    }),
-    () => shownFace(model, chat.id),
-  )
+  const joined = rowFace(mergedPeople(model), chat.id, id => {
+    const one = facesById(model.faces).get(id)
+    return one === undefined ? undefined : faceHere(model.readHere, one)
+  })
+  const face = Option.getOrElse(joined, () => shownFace(model, chat.id))
+  const account = Option.isSome(joined)
+    ? undefined
+    : namesakeAccount(model.accounts, () => shownAccounts(model), chat.id)
   const preview =
     face.preview === ''
-      ? t(kindStatus[chat.kind])
+      ? chat.kind === 'Saved'
+        ? ''
+        : wordless(face)
       : shownText({ text: face.preview, label: face.label })
   // Like Telegram, an unsent draft replaces the preview, except in the open chat.
   const draft =
@@ -979,7 +959,7 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
       ringedAvatar(
         model,
         chat,
-        'size-(--tg-row-avatar) text-[1.25rem]',
+        'size-(--tg-row-avatar) text-[length:calc(var(--tg-row-avatar)*0.37)]',
         h,
         Option.isSome(model.rooms.chosen),
       ),
@@ -995,6 +975,13 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
           h.div
             .class(`${rowMetaClass} shrink-0 text-xs`)
             .children(
+              account === undefined
+                ? null
+                : h.span
+                    .class(
+                      'tg-row-account mr-1.5 inline-block max-w-[7rem] truncate align-bottom',
+                    )
+                    .children(...emojiText(account, h)),
               carriageMark(face.carriage) === ''
                 ? null
                 : h.span
@@ -1035,12 +1022,8 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
                 .children('@')
             : null,
           face.unread === 0 && face.markedUnread === true
-            ? // Marked unread by hand: Telegram's badge without a count.
-              h.span
-                .class(
-                  `size-5 shrink-0 rounded-tg-badge ${face.muted === true ? 'bg-tg-badge-muted' : 'bg-tg-primary'} group-[.chat-row-selected]/row:bg-tg-selected-badge`,
-                )
-                .attrs({ role: 'img', 'aria-label': t('Marked unread') })
+            ? // Marked unread by hand.
+              unreadDot(t('Marked unread'), face.muted === true, h)
             : ((unread > 0 ? undefined : unsent(face, h)) ??
                 receipt(
                   unread,
@@ -1259,9 +1242,10 @@ const searchResults = (
         chats.length === 0 &&
         search.messages.length === 0 &&
         listed.length === 0
-        ? h.p
-            .class('m-0 px-4 py-6 text-center text-sm text-tg-muted')
-            .children(t('Nothing found'))
+        ? emptyState(
+            { icon: searchIcon(h), title: t('Nothing found'), key: 'nothing' },
+            h,
+          )
         : null,
       current && search.status === 'Done' && searchNote(model) !== ''
         ? h.p
@@ -1319,7 +1303,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
   const opened = openChat(model)
   const isOpen = Option.isSome(opened)
   const chats = shownChats(model)
-  const found = foundFrom(model)
+  const beside = personPanel(model, h) ?? profilePanel(model, h)
 
   return h.section
     .class(shellClass)
@@ -1353,223 +1337,18 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
               `flex items-center gap-2 px-3 pb-1 pt-3${model.archiveOpen ? ' hidden' : ''}`,
             )
             .children(
-              h.div.class('relative').children(
-                h.button
-                  .class(
-                    'flex size-10 shrink-0 items-center justify-center rounded-tg-round text-tg-muted hover:bg-tg-hover',
-                  )
-                  .attr('aria-label', t('Menu'))
-                  .on('click', Message.ClickedMenu())
-                  .children(hamburgerIcon(h)),
-                model.menuOpen
-                  ? h.div
-                      .class(
-                        `${menuClass} absolute left-0 top-12 z-40 w-64 py-2`,
-                      )
-                      .attrs({ role: 'menu', 'aria-label': t('Menu') })
-                      .children(
-                        accountsWith(model, 'savedMessages').length > 0
-                          ? menuButton(
-                              bookmarkIcon(h),
-                              t('Saved messages'),
-                              Message.ClickedSavedMessages(),
-                              h,
-                            )
-                          : null,
-                        accountsWith(model, 'starMessages').length > 0
-                          ? menuButton(
-                              starIcon(h),
-                              t('Starred messages'),
-                              Message.ClickedStarred(),
-                              h,
-                            )
-                          : null,
-                        model.archiveOpen ||
-                          networksOf(model.accounts).some(network =>
-                            can(network, 'archive', model.reportedFeatures),
-                          )
-                          ? menuButton(
-                              archiveIcon(h),
-                              model.archiveOpen
-                                ? t('All chats')
-                                : t('Archived chats'),
-                              Message.ClickedArchive(),
-                              h,
-                            )
-                          : null,
-                        // The music library (libraryView.ts).
-                        menuButton(
-                          musicIcon(h),
-                          t('Music'),
-                          Message.ClickedLibrary(),
-                          h,
-                        ),
-                        found === undefined
-                          ? null
-                          : menuButton(
-                              bookmarkIcon(h),
-                              t('Mentions and kept messages'),
-                              Message.OpenedFound(found),
-                              h,
-                            ),
-                        menuButton(
-                          timerIcon(h),
-                          t('Reminders and snoozed'),
-                          Message.ClickedLaterList(),
-                          h,
-                        ),
-                        // Contacts and joined people (addressBookView.ts).
-                        menuButton(
-                          userPlusIcon(h),
-                          t('Contacts'),
-                          Message.ClickedContacts(),
-                          h,
-                        ),
-                        peopleAccounts(model).length > 0
-                          ? menuButton(
-                              pencilIcon(h),
-                              t('New chat'),
-                              Message.ClickedNewChat(),
-                              h,
-                            )
-                          : null,
-                        groupAccounts(model).length > 0
-                          ? menuButton(
-                              usersIcon(h),
-                              t('New group'),
-                              Message.ClickedNewGroup(),
-                              h,
-                            )
-                          : null,
-                        ...ownAuthors(model).map(author =>
-                          menuButton(
-                            storyIcon(h),
-                            ownAuthors(model).length === 1
-                              ? t('Your stories')
-                              : t('Your stories: {account}', {
-                                  account: author.person.name,
-                                }),
-                            Message.ClickedStoriesOf({
-                              accountId: author.accountId,
-                              user: author.person.user,
-                            }),
-                            h,
-                          ),
-                        ),
-                        storyAccounts(model).length > 0
-                          ? menuButton(
-                              plusIcon(h),
-                              t('Add a story'),
-                              Message.ClickedAddStory(),
-                              h,
-                            )
-                          : null,
-                        channelAccounts(model).length > 0
-                          ? menuButton(
-                              channelIcon(h),
-                              t('New channel'),
-                              Message.OpenedRoom({
-                                view: 'channel',
-                                chatId: '',
-                                accountId: channelAccounts(model)[0]?.id,
-                              }),
-                              h,
-                            )
-                          : null,
-                        forumAccounts(model).length > 0
-                          ? menuButton(
-                              usersIcon(h),
-                              t('New server'),
-                              Message.OpenedRoom({
-                                view: 'forum',
-                                chatId: '',
-                                accountId: forumAccounts(model)[0]?.id,
-                              }),
-                              h,
-                            )
-                          : null,
-                        replyAccounts(model).length > 0
-                          ? menuButton(
-                              quoteIcon(h),
-                              t('Quick replies'),
-                              Message.OpenedRoom({
-                                view: 'replies',
-                                chatId: '',
-                                accountId: replyAccounts(model)[0]?.id,
-                              }),
-                              h,
-                            )
-                          : null,
-                        folderAccounts(model).length > 0
-                          ? menuButton(
-                              folderIcon(h),
-                              t('Folders'),
-                              Message.OpenedRoom({
-                                view: 'folders',
-                                chatId: '',
-                                accountId: folderAccounts(model)[0]?.id,
-                              }),
-                              h,
-                            )
-                          : null,
-                        model.faces.some(face => canBeChosen(model, face.id))
-                          ? menuButton(
-                              checkIcon(h),
-                              t('Choose chats'),
-                              Message.ClickedChooseChats({}),
-                              h,
-                            )
-                          : null,
-                        unreadChats(model).length > 0
-                          ? menuButton(
-                              checksIcon(h),
-                              t('Mark all as read'),
-                              Message.ClickedReadAll(),
-                              h,
-                            )
-                          : null,
-                        menuButton(
-                          usersIcon(h),
-                          t('Accounts'),
-                          Message.ClickedAccounts(),
-                          h,
-                        ),
-                        menuButton(
-                          settingsIcon(h),
-                          t('Settings'),
-                          Message.ClickedSettings(),
-                          h,
-                        ),
-                        menuButton(
-                          model.theme === 'Night' ? sunIcon(h) : moonIcon(h),
-                          model.theme === 'Night'
-                            ? t('Day mode')
-                            : t('Night mode'),
-                          Message.ClickedTheme(),
-                          h,
-                        ),
-                        h.div.class(menuDividerClass),
-                        h.button
-                          .class(menuItemClass)
-                          .attr('aria-label', t('Refresh chats'))
-                          .disabled(
-                            model.status === 'Busy' ||
-                              model.accounts.length === 0,
-                          )
-                          .on('click', Message.ClickedRefresh())
-                          .children(
-                            ...menuLabel(refreshIcon(h), t('Refresh chats'), h),
-                          ),
-                        // Which build this is, as the menu's last line.
-                        h.div
-                          .class(
-                            'tg-build mt-1 border-t border-tg-border px-4 pt-2 pb-1 text-[12.5px] text-tg-muted select-text',
-                          )
-                          .attr('aria-label', t('Build'))
-                          .children(`crm-chat ${buildLabel()}`),
-                      )
-                  : null,
-              ),
+              h.div
+                .class('relative')
+                .children(
+                  h.button
+                    .class(
+                      'flex size-10 shrink-0 items-center justify-center rounded-tg-round text-tg-muted hover:bg-tg-hover',
+                    )
+                    .attr('aria-label', t('Menu'))
+                    .on('click', Message.ClickedMenu())
+                    .children(hamburgerIcon(h)),
+                  model.menuOpen ? mainMenu(model, h) : null,
+                ),
               h.label
                 .class('relative flex min-w-0 flex-1 items-center')
                 .children(
@@ -1607,7 +1386,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
           model.archiveOpen ? null : storyRow(model, h),
           h.div
             .class(
-              `flex gap-[0.4rem] overflow-x-auto px-3 pt-[0.15rem] pb-[0.55rem] ${SIDE_SCROLL}${model.archiveOpen ? ' hidden' : ''}`,
+              `flex gap-[0.4rem] overflow-x-auto pt-[0.15rem] pr-6 pb-[0.55rem] pl-3 [mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)] ${SIDE_SCROLL}${model.archiveOpen ? ' hidden' : ''}`,
             )
             .attrs({ role: 'tablist', 'aria-label': t('Chat folders') })
             .children(
@@ -1676,12 +1455,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                     ? h.div
                         .class(`${scrollClass} min-h-0 flex-1 overflow-y-auto`)
                         .children(searchResults(model, chats, h))
-                    : h.p
-                        .class('px-4 py-6 text-sm text-tg-faint')
-                        .attr('role', 'status')
-                        .children(
-                          emptyListText(model, tabNetwork(activeFolder(model))),
-                        ),
+                    : emptyList(model, h),
                 onNonEmpty: items =>
                   VirtualList(h, {
                     key: 'chat-list',
@@ -1796,7 +1570,9 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
         ),
       h.section
         .class(
-          `${paneHidden(isOpen)} relative min-w-0 flex-1 flex-col md:-my-(--tg-shell-pad)`,
+          // Kept as it is under a profile in its place (profileFrame.ts):
+          // unseen, and out of the keyboard's way.
+          `${paneHidden(isOpen)} ${beside === null ? '' : 'md:max-lg:invisible'} relative min-w-0 flex-1 flex-col md:-my-(--tg-shell-pad)`,
         )
         .attr('aria-label', t('Open chat'))
         .children(
@@ -2061,7 +1837,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                             model.headerMenuOpen
                               ? h.div
                                   .class(
-                                    `${menuClass} absolute right-2 top-12 z-40 w-max min-w-56 max-w-72 py-1.5`,
+                                    `${MENU} absolute right-2 top-12 z-40 w-max min-w-56 max-w-72`,
                                   )
                                   .attrs({
                                     role: 'menu',
@@ -2073,7 +1849,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                       : h.div.class('relative').children(
                                           h.button
                                             .class(
-                                              `${menuItemClass} justify-between`,
+                                              `${MENU_ITEM} justify-between`,
                                             )
                                             .attr(
                                               'aria-label',
@@ -2101,9 +1877,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                             ),
                                           model.autoDeleteOpen
                                             ? h.div
-                                                .class(
-                                                  `${menuClass} absolute right-full -top-1.5 z-40 mr-1 w-40 py-1.5 ${subMenuBelow}`,
-                                                )
+                                                .class(`${MENU} ${SUBMENU}`)
                                                 .attrs({
                                                   role: 'menu',
                                                   'aria-label':
@@ -2116,7 +1890,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                   ).map(seconds =>
                                                     h.button
                                                       .key(String(seconds))
-                                                      .class(menuItemClass)
+                                                      .class(MENU_ITEM)
                                                       .attrs({
                                                         role: 'menuitemradio',
                                                         'aria-checked':
@@ -2138,42 +1912,11 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                 )
                                             : null,
                                         ),
-                                    !canHere(model, 'mute')
-                                      ? null
-                                      : h.button
-                                          .class(menuItemClass)
-                                          .on('click', Message.ClickedMute())
-                                          .children(
-                                            ...menuLabel(
-                                              muted
-                                                ? bellIcon(h)
-                                                : bellOffIcon(h),
-                                              muted ? t('Unmute') : t('Mute'),
-                                              h,
-                                            ),
-                                          ),
-                                    canHere(model, 'noticeLevels') ||
-                                      canHere(model, 'muteFor')
-                                      ? h.button
-                                          .class(menuItemClass)
-                                          .on(
-                                            'click',
-                                            Message.OpenedNotices({
-                                              chatId: chat.id,
-                                            }),
-                                          )
-                                          .children(
-                                            ...menuLabel(
-                                              bellIcon(h),
-                                              t('Notifications…'),
-                                              h,
-                                            ),
-                                          )
-                                      : null,
+                                    muteItem(model, chat.id, true, h),
                                     canHere(model, 'startThreads') &&
                                       isTopic(chat.id)
                                       ? h.button
-                                          .class(menuItemClass)
+                                          .class(MENU_ITEM)
                                           .on(
                                             'click',
                                             Message.OpenedNewThread({
@@ -2192,7 +1935,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                     !canHere(model, 'firstMessage')
                                       ? null
                                       : h.button
-                                          .class(menuItemClass)
+                                          .class(MENU_ITEM)
                                           .on(
                                             'click',
                                             Message.ClickedFirstMessage(),
@@ -2208,18 +1951,14 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                     // network's client keeps it here
                                     // (deletedView.ts).
                                     canHere(model, 'kept')
-                                      ? deletedMenuItem(
-                                          chat.id,
-                                          menuItemClass,
-                                          h,
-                                        )
+                                      ? deletedMenuItem(chat.id, MENU_ITEM, h)
                                       : null,
                                     // Where the network takes one
                                     // (pollView.ts).
                                     canCreatePoll(model, chat)
                                       ? h.button
                                           .key('create-poll')
-                                          .class(menuItemClass)
+                                          .class(MENU_ITEM)
                                           .on(
                                             'click',
                                             Message.ClickedCreatePoll(),
@@ -2232,110 +1971,13 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                             ),
                                           )
                                       : null,
-                                    !canHere(model, 'ghost')
-                                      ? null
-                                      : h.button
-                                          .class(menuItemClass)
-                                          .attrs({
-                                            role: 'switch',
-                                            'aria-checked':
-                                              model.settings.ghostChats.includes(
-                                                chat.id,
-                                              )
-                                                ? 'true'
-                                                : 'false',
-                                          })
-                                          .disabled(
-                                            ghostWhy(model, chat.id) ===
-                                              'everywhere',
-                                          )
-                                          .on(
-                                            'click',
-                                            Message.ToggledGhostChat({
-                                              chatId: chat.id,
-                                            }),
-                                          )
-                                          .children(
-                                            ...menuLabel(
-                                              ghostIcon(h),
-                                              ghostWhy(model, chat.id) ===
-                                                'everywhere'
-                                                ? t(
-                                                    'Ghost mode is on everywhere',
-                                                  )
-                                                : model.settings.ghostChats.includes(
-                                                      chat.id,
-                                                    )
-                                                  ? t('Ghost mode: on here')
-                                                  : t('Ghost mode here'),
-                                              h,
-                                            ),
-                                          ),
-                                    !canHere(model, 'ghost') ||
-                                      !hasGhostPerson(chat)
-                                      ? null
-                                      : h.div.class('relative').children(
-                                          h.button
-                                            .class(
-                                              `${menuItemClass} justify-between`,
-                                            )
-                                            .attrs({
-                                              'aria-label': t(
-                                                'Ghost mode with them',
-                                              ),
-                                              'aria-haspopup': 'menu',
-                                              'aria-expanded':
-                                                model.ghostMenuOpen
-                                                  ? 'true'
-                                                  : 'false',
-                                            })
-                                            .on(
-                                              'click',
-                                              Message.ClickedGhostWith(),
-                                            )
-                                            .children(
-                                              ...menuLabel(
-                                                ghostIcon(h),
-                                                t('With them'),
-                                                h,
-                                              ),
-                                              h.span
-                                                .class(
-                                                  'ml-auto text-[13px] text-tg-faint',
-                                                )
-                                                .children(
-                                                  ghostChoiceLabel(
-                                                    ghostWith(model, chat.id),
-                                                  ),
-                                                ),
-                                            ),
-                                          model.ghostMenuOpen
-                                            ? h.div
-                                                .class(
-                                                  `${menuClass} absolute right-full -top-1.5 z-40 mr-1 w-40 py-1.5 ${subMenuBelow}`,
-                                                )
-                                                .attrs({
-                                                  role: 'menu',
-                                                  'aria-label': t(
-                                                    'Ghost mode with them',
-                                                  ),
-                                                })
-                                                .children(
-                                                  ghostMenuEntries(
-                                                    model,
-                                                    chat,
-                                                    menuItemClass,
-                                                    h,
-                                                  ),
-                                                )
-                                            : null,
-                                        ),
+                                    canHere(model, 'ghost')
+                                      ? ghostItem(model, chat, h)
+                                      : null,
                                     !canReportSpam(model, chat)
                                       ? null
                                       : h.button
-                                          .class(
-                                            `${menuItemClass} text-tg-danger`,
-                                          )
+                                          .class(`${MENU_ITEM} text-tg-danger`)
                                           .on(
                                             'click',
                                             Message.ClickedReportSpam({
@@ -2353,9 +1995,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                     !canDeleteChat(model, chat)
                                       ? null
                                       : h.button
-                                          .class(
-                                            `${menuItemClass} text-tg-danger`,
-                                          )
+                                          .class(`${MENU_ITEM} text-tg-danger`)
                                           .on(
                                             'click',
                                             Message.ClickedDeleteChat(),
@@ -2554,7 +2194,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
         ),
       // A profile, beside the open chat (over it on a phone): the chat's, or
       // whoever's name was pressed (who.ts).
-      personPanel(model, h) ?? profilePanel(model, h),
+      beside,
     )
 }
 

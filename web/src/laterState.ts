@@ -106,11 +106,11 @@ export const LaterState = Schema.Struct({
   sends: Schema.Array(LaterSend),
   // When the two above were read, in Unix seconds; 0 before.
   readAt: Schema.Number,
-  // Choosing a time: to be reminded, for a chat to come back, or for what
-  // is written to go.
+  // Choosing a time: to be reminded, for a chat to come back, for what is
+  // written to go, or for a chat to be heard again.
   picker: Schema.Option(
     Schema.Struct({
-      kind: Schema.Literals(['Remind', 'Snooze', 'Send']),
+      kind: Schema.Literals(['Remind', 'Snooze', 'Send', 'Mute']),
       chatId: Schema.String,
       messageId: Schema.optional(Schema.String),
       date: Schema.String,
