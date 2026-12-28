@@ -263,14 +263,21 @@ pub enum Change {
 }
 
 impl Change {
-    /// Whether it can wait for the phone to share the chat. Blocking cannot:
-    /// it would look done while the person still gets through.
+    /// Whether it can wait for the phone to share the chat. An answer to a
+    /// person always waits until it is written, see [`Worker::decided`].
     fn waits(self) -> bool {
         matches!(self, Self::Archived(_) | Self::Unread(_) | Self::Muted(_))
     }
 
+    /// An answer to whether somebody may write.
+    fn decides(self) -> bool {
+        matches!(self, Self::Accepted | Self::Blocked(_))
+    }
+
+    /// Letting in and blocking undo each other, so the newer counts alone.
     fn same_kind(self, other: Self) -> bool {
-        std::mem::discriminant(&self) == std::mem::discriminant(&other)
+        (self.decides() && other.decides())
+            || std::mem::discriminant(&self) == std::mem::discriminant(&other)
     }
 }
 
@@ -636,7 +643,7 @@ impl Worker {
         if named {
             self.people().await?;
         }
-        self.block_shared(&records).await?;
+        self.block_shared(&records, &new.waiting).await?;
         let ends: Vec<(&String, i64)> = new
             .chats
             .iter()
@@ -735,6 +742,24 @@ impl Worker {
         self.note(chat, change)
     }
 
+    /// Keeps an answer to a person here, and until it is in the shared list:
+    /// a list read before that does not take it back, and neither a lost
+    /// connection nor a restart loses it. `write_waiting` writes it.
+    pub(crate) fn decided(&self, chat: &str, change: Change) -> Result<()> {
+        let mut known = known(&self.hub);
+        known.forget_waiting(chat, change);
+        known.waiting.push((chat.to_owned(), change));
+        keep(&self.hub, &known)?;
+        self.note(chat, change)
+    }
+
+    /// No answer given here waits any more: another came after it.
+    pub(crate) fn undecided(&self, chat: &str) -> Result<()> {
+        let mut known = known(&self.hub);
+        known.forget_waiting(chat, Change::Accepted);
+        keep(&self.hub, &known)
+    }
+
     /// The live tests read the whole list again at each start: what a chat shows
     /// then is what Signal has, not what this device remembers of its writing.
     #[cfg(feature = "testing")]
@@ -744,15 +769,16 @@ impl Worker {
         keep(&self.hub, &known)
     }
 
-    /// Writes the changes that waited for their chat's record. One for a group
-    /// that was left, or a chat deleted here, is given up: its record may
-    /// never come, and would be of no use.
+    /// Writes the changes that waited. One for a group that was left, or a chat
+    /// deleted here, is given up: its record may never come, and would be of
+    /// no use. A group that was blocked stays so when it is left.
     pub(crate) async fn write_waiting(&self) -> Result<()> {
         let mut now = known(&self.hub);
         let all = now.waiting.len();
         let mut here = Vec::new();
         for (chat, change) in std::mem::take(&mut now.waiting) {
-            if self.hub.find_chat(&chat)?.is_some_and(|row| !row.left) {
+            let row = self.hub.find_chat(&chat)?;
+            if row.is_some_and(|row| !row.left || change.decides()) {
                 here.push((chat, change));
             }
         }
@@ -760,6 +786,7 @@ impl Worker {
         if now.waiting.len() < all {
             keep(&self.hub, &now)?;
         }
+        let mut done = Ok(());
         for (chat, change) in now.waiting.iter().filter(|(chat, _)| !now.lacks(chat)) {
             // Deleted during an earlier write: given up the next time.
             let Ok(thread) = self.thread(chat) else {
@@ -769,22 +796,28 @@ impl Worker {
                 let waiting = known(&self.hub).waiting;
                 waiting.iter().any(|(of, one)| of == chat && one == change)
             };
-            self.rewrite(chat, &|record| {
-                // Something newer may have been decided meanwhile.
-                if waits() {
-                    changed(record, &thread, *change)
-                } else {
-                    Ok(record.to_vec())
-                }
-            })
-            .await?;
+            let written = self
+                .rewrite(chat, &|record| {
+                    // Something newer may have been decided meanwhile.
+                    if waits() {
+                        changed(record, &thread, *change)
+                    } else {
+                        Ok(record.to_vec())
+                    }
+                })
+                .await;
+            if written.is_err() {
+                // The others are written all the same, and this one later.
+                done = done.and(written);
+                continue;
+            }
             if waits() {
                 let mut known = known(&self.hub);
                 known.forget_waiting(chat, *change);
                 keep(&self.hub, &known)?;
             }
         }
-        Ok(())
+        done
     }
 
     /// Changes one of the shared records, as `make` does with its bytes, and
@@ -903,10 +936,24 @@ impl Worker {
         self.hub.chat(chat, |row| shared.put(row, now))
     }
 
-    /// Whom presage drops messages from: those the devices share as blocked.
-    async fn block_shared(&self, records: &[(Vec<u8>, Vec<u8>)]) -> Result<()> {
+    /// Whom presage drops messages from: those the devices share as blocked,
+    /// but for what was answered here and is not written yet.
+    async fn block_shared(
+        &self,
+        records: &[(Vec<u8>, Vec<u8>)],
+        waiting: &[(String, Change)],
+    ) -> Result<()> {
         let failed = |error: crate::store::Error| Error::new(error.to_string());
-        let wanted = blocked(records);
+        let mut wanted = blocked(records);
+        for (chat, change) in waiting.iter().filter(|(_, change)| change.decides()) {
+            let Ok(thread) = self.thread(chat) else {
+                continue;
+            };
+            wanted.retain(|one| *one != thread);
+            if *change == Change::Blocked(true) {
+                wanted.push(thread);
+            }
+        }
         let mut store = self.store.clone();
         let now = store.blocked().await.map_err(failed)?;
         for thread in now.iter().filter(|thread| !wanted.contains(thread)) {
@@ -1188,7 +1235,74 @@ mod tests {
         assert_eq!(known.waiting.len(), 1, "of another kind");
         known.forget_waiting(&mine, Change::Muted(0));
         assert!(known.waiting.is_empty());
-        assert!(!Change::Blocked(true).waits() && !Known::default().lacks(&mine));
+        assert!(!Known::default().lacks(&mine));
+    }
+
+    #[tokio::test]
+    async fn an_answer_waits_until_the_shared_list_has_it() {
+        let dir = std::env::temp_dir().join(format!("crm-signal-decided-{}", std::process::id()));
+        let hub = Hub::for_test("signal", &dir, &ME.to_string()).expect("a hub");
+        let store = crate::store::SignalStore::in_memory();
+        let worker = Worker::new(&dir, store.clone(), hub.clone(), ME);
+        let ann = person(ANN);
+        let chat = chat_id(&ann);
+        worker.open_chat(&ann).expect("a row");
+        worker
+            .hub
+            .chat(&chat, |row| row.request = true)
+            .expect("asks");
+        // The list as the phone has it, without the answer.
+        let record = |blocked| {
+            let contact = ContactRecord {
+                aci: ANN.to_string(),
+                blocked,
+                ..Default::default()
+            };
+            vec![(vec![1; 16], bytes(Record::Contact(contact)))]
+        };
+        let read = |records: &[(Vec<u8>, Vec<u8>)]| {
+            let mut new = understood(ME, records);
+            new.version = Some(1);
+            new.keep_waiting(&known(&hub));
+            keep(&hub, &new).expect("kept");
+            new.chats[&chat].clone()
+        };
+        assert!(read(&record(false)).stranger());
+
+        worker.decided(&chat, Change::Accepted).expect("let in");
+        // Signal cannot be reached: nothing is lost by the attempt.
+        assert!(worker.write_waiting().await.is_err());
+        let waits = || known(&hub).waiting;
+        assert_eq!(waits(), [(chat.clone(), Change::Accepted)]);
+        // The app is started again, and reads the old list once more.
+        let worker = Worker::new(&dir, store.clone(), hub.clone(), ME);
+        assert!(read(&record(false)).accepted, "still let in");
+        assert!(!hub.find_chat(&chat).expect("read").expect("a row").request);
+
+        // Blocked instead: that alone waits, and the old list lets nobody by.
+        worker
+            .decided(&chat, Change::Blocked(true))
+            .expect("blocked");
+        assert_eq!(waits(), [(chat.clone(), Change::Blocked(true))]);
+        assert!(read(&record(false)).blocked);
+        let shut = async || {
+            let kept = known(&hub).waiting;
+            let shared = record(false);
+            worker.block_shared(&shared, &kept).await.expect("done");
+            store.is_blocked(&ann).await.expect("read")
+        };
+        assert!(shut().await);
+        // Left meanwhile: a block is written all the same.
+        hub.chat(&chat, |row| row.left = true).expect("left");
+        assert!(worker.write_waiting().await.is_err());
+        assert_eq!(waits().len(), 1);
+
+        // Answered on the phone after that: what it shares counts.
+        worker.undecided(&chat).expect("answered there");
+        assert!(waits().is_empty());
+        assert!(read(&record(false)).stranger());
+        assert!(!shut().await);
+        std::fs::remove_dir_all(&dir).expect("removed");
     }
 
     #[tokio::test]
