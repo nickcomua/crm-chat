@@ -22,6 +22,7 @@ stdenv.mkDerivation {
   # no DNS-over-HTTPS, no system DNS (docs/plans/tdlib-network.md).
   # And it says "offline" again after a message sent while offline, which
   # ghost mode needs (docs/plans/tdlib-online.md).
+  # And an own mute is not undone by an older answer (docs/plans/tdlib-mute.md).
   src = applyPatches {
     name = "tdlib-1.8.71-source";
     src = fetchFromGitHub {
@@ -33,6 +34,7 @@ stdenv.mkDerivation {
     patches = [
       ./tdlib-telegram-only-network.patch
       ./tdlib-offline-after-send.patch
+      ./tdlib-mute-not-undone.patch
     ];
   };
 
