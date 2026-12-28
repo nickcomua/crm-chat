@@ -157,6 +157,10 @@ pub fn join(hub: &Hub, number: &str, account: &str) -> Result<()> {
 impl Worker {
     /// Who has a number: from what this device knows, or else from Signal.
     pub(crate) async fn by_number(&self, number: E164) -> Result<Person> {
+        let own = self.own_ids().await?;
+        if own.number == number.to_string() {
+            return self.myself();
+        }
         if let Some(row) = known(&self.hub, number)? {
             return Ok(self.person_of(&row));
         }
@@ -191,6 +195,9 @@ impl Worker {
                 "Nobody can be found by this number. They may not be on Signal, or may not want to be found by it",
             )
         })?;
+        if [own.aci, own.pni].contains(&who.raw_uuid()) {
+            return self.myself();
+        }
         self.found_by(number, who)
     }
 

@@ -12,6 +12,7 @@ use url::Url;
 use crate::client::{say, Worker};
 use crate::convert::chat_id;
 use crate::groups::{open_socket, refused_lookup};
+use crate::own_username;
 
 /// What someone's username is kept under.
 pub fn username_key(user: &str) -> String {
@@ -42,6 +43,12 @@ impl Worker {
     /// Who has a username; `None` when nobody does. They are kept, without
     /// a chat in the list.
     pub(crate) async fn by_username(&self, asked: Asked) -> Result<Option<Person>> {
+        if let Asked::Username(name) = &asked {
+            let (own, _) = own_username::username(&self.hub);
+            if own.eq_ignore_ascii_case(name) {
+                return self.myself().map(Some);
+            }
+        }
         let name = match asked {
             Asked::Username(name) => name,
             Asked::Link(link) => {
@@ -60,7 +67,7 @@ impl Worker {
         };
         let who = Uuid::from(who);
         if who == self.me {
-            return Ok(None);
+            return self.myself().map(Some);
         }
         let thread = Thread::Contact(Aci::from(who).into());
         let id = chat_id(&thread);
@@ -81,6 +88,38 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::phone;
+    use crate::store::SignalStore;
+    use crm_chat_account_kit::Hub;
+    use crm_chat_core::Relation;
+
+    /// None of it asks Signal.
+    #[tokio::test]
+    async fn whoever_looks_for_themselves_is_told_so() {
+        let me = Uuid::from_u128(1);
+        let name = format!("crm-signal-myself-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let hub = Hub::for_test("signal", &dir, &me.to_string()).expect("a hub");
+        phone::note_username(&hub, "Ada.42", "https://signal.me/#eu/AAAA").expect("kept");
+        let worker = Worker::new(&dir, SignalStore::registered(me), hub, me);
+        let name = asked("@ada.42").expect("a username");
+        let by_name = worker.by_username(name).await.expect("found");
+        let number = "+15550100".parse().expect("a number");
+        let by_number = worker.by_number(number).await.expect("found");
+        for found in [by_name.expect("somebody"), by_number] {
+            assert_eq!((&*found.name, &*found.username), ("Note to Self", "Ada.42"));
+            assert_eq!((found.relation, found.actions), (Relation::Me, vec![]));
+            assert_eq!(found.chat_id, None, "not put in the list by a search");
+        }
+        // One that is in the list stays there.
+        let own = me.to_string();
+        worker
+            .hub
+            .chat(&own, |row| row.quiet = false)
+            .expect("shown");
+        assert_eq!(worker.myself().expect("me").chat_id, Some(own));
+        std::fs::remove_dir_all(&dir).expect("removed");
+    }
 
     #[test]
     fn a_username_is_told_from_a_name_and_a_number() {

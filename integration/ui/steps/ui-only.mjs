@@ -874,6 +874,15 @@ export const uiOnly = [
   [/^A looks for B's number in New chat$/u, async w => lookInNewChat(w, phoneOfB(w))],
   [/^A looks for "([^"]*)" in New chat$/u, async (w, a) => lookInNewChat(w, a.text(0))],
   [/^New chat is closed$/u, async w => w.page.getByRole('dialog', { name: 'New chat', exact: true }).waitFor({ state: 'detached', timeout: DEFAULT })],
+  [/^A alone is found, as A's own account$/u, async w => {
+    const found = w.page.getByRole('region', { name: 'People on the networks', exact: true })
+    await eventually(DEFAULT, async () => {
+      const people = found.locator('li.tg-person')
+      const count = await people.count()
+      const seen = count === 1 ? await people.locator('.tg-person-relation').innerText() : `${count} people`
+      return /\bYou\b/u.test(seen) || { seen }
+    }, 'the account itself is found')
+  }],
   [/^B is not among the people A found$/u, async w => {
     const found = w.page.getByRole('region', { name: 'People on the networks', exact: true })
     await found.waitFor({ timeout: DEFAULT })

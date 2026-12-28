@@ -64,6 +64,7 @@ use crate::groups::Groups;
 use crate::history;
 use crate::lines;
 use crate::numbers;
+use crate::own_username;
 use crate::people;
 use crate::phone::{self, Change};
 use crate::pins;
@@ -627,13 +628,9 @@ impl Client for SignalClient {
 
     async fn saved_chat(&self) -> Result<String> {
         self.on(|worker| async move {
-            let thread = Thread::Contact(Aci::from(worker.me).into());
-            let id = chat_id(&thread);
-            worker.hub.chat(&id, |chat| {
-                chat.quiet = false;
-                "Note to Self".clone_into(&mut chat.title);
-            })?;
-            Ok(id)
+            let own = worker.own_chat()?;
+            worker.hub.chat(&own.id, |chat| chat.quiet = false)?;
+            Ok(own.id)
         })
         .await
     }
@@ -1820,6 +1817,28 @@ impl Worker {
             }
             Err(_) => String::new(),
         }
+    }
+
+    /// The chat with oneself. It is not put in the list for that.
+    pub(crate) fn own_chat(&self) -> Result<Chat> {
+        let thread = Thread::Contact(Aci::from(self.me).into());
+        let id = chat_id(&thread);
+        let new = self.hub.find_chat(&id)?.is_none();
+        self.open_chat(&thread)?;
+        self.hub.chat(&id, |chat| {
+            chat.quiet |= new;
+            "Note to Self".clone_into(&mut chat.title);
+        })?;
+        let row = self.hub.find_chat(&id)?;
+        row.ok_or_else(|| Error::new("The chat did not open"))
+    }
+
+    /// The account itself, for whoever looks for it: a message to it goes
+    /// into the chat with oneself.
+    pub(crate) fn myself(&self) -> Result<Person> {
+        let mut person = self.person_of(&self.own_chat()?);
+        person.username = own_username::username(&self.hub).0;
+        Ok(person)
     }
 
     pub(crate) fn person_of(&self, row: &Chat) -> Person {

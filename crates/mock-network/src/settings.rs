@@ -57,7 +57,7 @@ pub struct AccountSettings {
     idle_days: u32,
     name: String,
     last_name: String,
-    username: String,
+    pub(crate) username: String,
     birthday: Option<Birthday>,
     colour: String,
     privacy: BTreeMap<PrivacyKey, PrivacyRule>,
