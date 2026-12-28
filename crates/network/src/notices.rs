@@ -120,6 +120,9 @@ pub async fn from_chats<N: Network + ?Sized>(network: &N, id: &str) -> Result<Ve
     let previews = network.chat_previews(id).await?;
     let mut groups = Vec::new();
     for chat in unread(&previews) {
+        if !network.notifies_of(id, &chat.id).await {
+            continue;
+        }
         let messages = network
             .messages(id, &chat.id, None)
             .await
@@ -154,6 +157,9 @@ pub async fn unread_since<N: Network + ?Sized>(
     let mut groups = Vec::new();
     let mut newest = 0;
     for chat in all.iter().filter(|chat| i64::from(chat.date) >= since) {
+        if !network.notifies_of(account, &chat.id).await {
+            continue;
+        }
         let messages = network
             .messages(account, &chat.id, None)
             .await

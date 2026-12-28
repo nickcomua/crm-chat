@@ -54,6 +54,11 @@ const desktop: Model = {
   },
 }
 
+const stories: Model = {
+  ...base,
+  reportedFeatures: [{ network: 'telegram', features: ['stories'] }],
+}
+
 const scene = (
   model: Model,
   run: (s: Effect.Success<ReturnType<typeof make>>) => void,
@@ -79,6 +84,7 @@ const places: ReadonlyArray<
   [base, 'Notifications', 'switch', 'Notifications'],
   [android, 'Notifications', 'switch', 'Native notifications'],
   [android, 'Notifications', 'switch', 'Stay connected to WhatsApp'],
+  [android, 'Notifications', 'switch', 'Stay connected to Messenger'],
   [desktop, 'Notifications', 'switch', 'Keep running when closed'],
   [desktop, 'Notifications', 'switch', 'Open at login'],
   [base, 'Appearance', 'combobox', 'Night mode'],
@@ -87,6 +93,7 @@ const places: ReadonlyArray<
   [base, 'Appearance', 'radiogroup', 'Colours'],
   [base, 'Appearance', 'radiogroup', 'Background'],
   [base, 'Chats', 'switch', 'One row per person'],
+  [stories, 'Chats', 'switch', 'Stories above the chat list'],
   [base, 'Data', 'combobox', 'Photos'],
   [base, 'Data', 'combobox', 'GIFs'],
   [base, 'Data', 'switch', 'Download all chats in the background'],

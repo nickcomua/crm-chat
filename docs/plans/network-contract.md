@@ -766,8 +766,9 @@ account C (`third()`), all acting on one world. The crate documentation
   a video, a text) and C one, each for a day; B has posts (a photo, an
   album of three, a video, a text). Nothing A calls tells an author it
   looked: a story's id handed to a message call fails loudly, and the
-  peers' `story_views` says who was told (never A). `post_story`,
-  `add_post` and `add_photo` make more on the peer's side.
+  peers' `story_views` says who was told (never A). `post_story`
+  (`seconds` for one that runs out soon), `add_post` and `add_photo` make
+  more on the peer's side, and `take_down_stories` ends the peer's.
 
 ### The control port
 
@@ -982,6 +983,16 @@ stopped halfway leaves an app behind, and the next run in that folder gets no
 session. Look for such apps with `busctl --user list | grep crmchat`; the
 folder is `XDG_DATA_HOME` in the process's environment. End your own, or use
 another `CRM_CHAT_UI_WORK`.
+
+It came back on 2026-12-27 within one run (load average 50 to 60), seen as it
+happened: each worker used one folder for all its scenarios, and gave an app
+20 s to end. The driver looks for the app's process as it ends it, and one such
+look took 7 to 20 s then (`processTree`, integration/driver.mjs), so the worker
+often left before the app was told or killed, and later scenarios in that folder
+got no session. A look takes well under a second now.
+Now every scenario has a folder of its own, a worker kills what is left of its
+scenario, a run that is stopped kills what it started, and the driver says at
+once that the app ended as it started.
 
 No port is opened, and the page needs no test flag for it. What this tests is
 the page in that browser's engine, size and input. What it does not test is

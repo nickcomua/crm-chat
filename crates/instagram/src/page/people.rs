@@ -2,6 +2,8 @@
 //! answers (`crate::people`) as the page's `Person`, `Story` and `Post`,
 //! their pictures and videos as this account's files.
 
+use std::collections::HashMap;
+
 use crm_chat_core as core;
 
 use super::{clamp, lock, picture_key, Accounts, ChatKind, File, Live};
@@ -10,6 +12,8 @@ use crate::people::Relate;
 
 /// Instagram's site, where a person's, story's or post's page is.
 const SITE: &str = "https://www.instagram.com";
+/// How long a story is up, in seconds.
+const STORY_LIFE: i64 = 24 * 60 * 60;
 /// How long a bio is good for without asking again.
 pub(super) const BIO_GOOD_FOR: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
@@ -489,6 +493,10 @@ impl Accounts {
                 person: live.person(&reel.user),
                 count: 0,
                 newest: clamp(reel.latest_reel_media.unwrap_or(0)),
+                until: reel
+                    .latest_reel_media
+                    .map_or(0, |posted| clamp(posted + STORY_LIFE)),
+                seen: clamp(reel.seen.unwrap_or(0)),
             })
             .collect())
     }
@@ -504,13 +512,26 @@ impl Accounts {
             ..IgUser::default()
         };
         let sender = live.sender_of(&author);
+        let given: HashMap<String, String> = lock(&live.overview)
+            .story_reactions
+            .iter()
+            .map(|(story, given)| (story.clone(), given.emoji.clone()))
+            .collect();
         let mut stories: Vec<core::Story> = items
             .iter()
             .filter_map(|item| {
-                let message = live
+                let mut message = live
                     .media_messages(&format!("story:{}", item.pk), item, &sender)
                     .into_iter()
                     .next()?;
+                if let Some(emoji) = given.get(&item.pk) {
+                    message.reactions = vec![core::Reaction {
+                        emoji: emoji.clone(),
+                        count: 1,
+                        chosen: true,
+                        ..core::Reaction::default()
+                    }];
+                }
                 Some(core::Story {
                     message,
                     until: clamp(item.expiring_at.unwrap_or(0)),
@@ -550,6 +571,10 @@ impl Accounts {
             .reply_to_story(user, story, text, emoji)
             .await
             .map_err(super::shown)?;
+        if let Some(emoji) = emoji {
+            lock(&live.overview).note_story_reaction(story, emoji, super::now());
+            live.save(true);
+        }
         let me = live.me();
         let name = lock(&live.overview).name_of(&me);
         Ok(core::Message {

@@ -316,6 +316,8 @@ export const thingRow = (
     readonly details?: ReadonlyArray<View.Input<Message>>
     readonly class?: string
     readonly name?: string
+    /** The title as a button of its own: a person's leads to them. */
+    readonly titled?: View.Input<Message>
   },
   actions: Views,
   h: H,
@@ -328,7 +330,7 @@ export const thingRow = (
       h.div
         .class('min-w-0 flex-1')
         .children(
-          h.div.class(`truncate ${TYPE.row}`).children(row.title),
+          h.div.class(`truncate ${TYPE.row}`).children(row.titled ?? row.title),
           ...(row.details ?? []).map(detail =>
             detail === null || detail === ''
               ? null

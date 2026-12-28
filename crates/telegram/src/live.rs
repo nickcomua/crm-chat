@@ -130,6 +130,21 @@ pub(crate) fn rights_changed(shared: &Shared, client_id: i32, chat_id: i64) {
         .send_modify(|tick| *tick = tick.wrapping_add(1));
 }
 
+/// Queues that who has stories changed: once, however many did meanwhile.
+pub(crate) fn stories_changed(shared: &Shared, client_id: i32) {
+    {
+        let mut queues = shared.live.lock().expect("live");
+        let queue = queues.entry(client_id).or_default();
+        queue
+            .events
+            .retain(|event| !matches!(event, LiveEvent::Stories));
+        queue.push(LiveEvent::Stories);
+    }
+    shared
+        .live_tick
+        .send_modify(|tick| *tick = tick.wrapping_add(1));
+}
+
 /// Queues how far a history download is (`HistoryProgress`, `Backfill`).
 /// Only the newest of each reaches the page, however many came meanwhile.
 pub(crate) fn report(shared: &Shared, client_id: i32, event: LiveEvent) {
@@ -613,6 +628,11 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
     if event.is_none() && dirty.is_none() && extras.is_none() {
         return;
     }
+    let news = dirty.is_some()
+        || [&event, &also]
+            .into_iter()
+            .flatten()
+            .any(crm_chat_network::news::is_news);
     {
         let mut queues = shared.live.lock().expect("live");
         let queue = queues.entry(client_id).or_default();
@@ -627,6 +647,9 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
         if let Some(chat_id) = dirty {
             queue.dirty.insert(chat_id);
         }
+    }
+    if news {
+        shared.news.raise();
     }
     shared
         .live_tick

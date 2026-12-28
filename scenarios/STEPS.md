@@ -559,6 +559,10 @@ put up by hand; the mock seeds them (crates/mock-network's `stories.rs`).
 | `B has posts` | `Posts::posts` of B's has one; else B's story goes up, which is kept on the profile | the mock seeds B's (a photo, an album of 3, a video, a text) |
 | `A watches B's stories` | `Stories::stories` of B's, and each one's file through `file` | the row's "Stories of B", Next story through each, Close stories |
 | `A replies {text} to B's story` | `Stories::reply_to_story` on B's first story that takes one | the viewer's "Reply to story" box, Send reply, "Reply sent" |
+| `A reacts to B's story` | `Stories::react_to_story` on the story of B's this run put up, else B's newest one A may react to: a heart where the network takes one, else its first emoji. One left from before is taken back first | the viewer's heart, or the first reaction there is, on B's first story; it is lit once the network answered |
+| `A takes the reaction to B's story back` | the same with "" | the lit reaction again; none is lit |
+| `B's story shows A's reaction` / `B's story shows no reaction of A's` | the emoji given is chosen / none is chosen among the reactions of the story's message, asked anew | the reaction is lit / none is, in the viewer opened anew |
+| `B sees A's reaction to B's story` / `B does not see A's reaction to B's story` | B's account, through its test hooks: Telegram's list of who saw the story, WhatsApp's reactions on the status; without hooks, the emoji in A's message in B's chat | the mock's `story_views` has A's emoji / none of A's on the story |
 | `A opens the profile photos of {chat}` | `ProfilePhotos::profile_photos` of the person (`People::person_of_chat`, else the stories row by name), `chat_photos` of a group; each one's file | the profile's photo, which opens the media viewer |
 | `A opens B's posts` | `Posts::posts` of B's, the first one's files | the profile's Posts tab |
 | `A sends B's newest post to {chat}` | sends the newest post's link as a text there; a B with no public name, whose posts have no link, is given one first | the first post's "Send to chat" in the viewer, then the forward picker's row |
@@ -938,6 +942,7 @@ From the vocabulary:
 | `speechToText` | turn a voice or round video message into text on the network's own servers | `SpeechToText` |
 | `stories` | the stories of the people the account sees, watched unseen; reply and react | `Stories` |
 | `postStories` | A's own stories: put one up for chosen people, who saw it, take it down | `OwnStories` |
+| `undoStoryReaction` | take a reaction to someone's story back | `Stories::undoes_reactions` |
 | `posts` | the posts on someone's profile | `Posts` |
 | `savedMessages` | A's own notes (Saved Messages, "Message yourself") | `SavedMessages` |
 | `savedTopics` | A's own notes grouped by the chat they came from | `SavedTopics` |

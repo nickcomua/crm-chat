@@ -299,8 +299,9 @@ mod android {
         format!("{network} is not a network of this app")
     }
 
-    /// A push for `account` of `network`: `{"groups": [...]}` with every
-    /// chat that should show a notification now, or `{"error": ...}`.
+    /// A push for `account` of `network`: what came since `since` (Unix
+    /// seconds, 0 when nobody knows), as `unread` answers it, or
+    /// `{"error": ...}` (`crate::notifier::woke`).
     #[no_mangle]
     pub extern "system" fn Java_app_crmchat_android_TelegramPush_wake<'local>(
         mut env: JNIEnv<'local>,
@@ -308,49 +309,78 @@ mod android {
         data_dir: JString<'local>,
         network: JString<'local>,
         account: JString<'local>,
+        since: jlong,
     ) -> jstring {
         let data_dir = text(&mut env, &data_dir);
         let network = text(&mut env, &network);
         let account = text(&mut env, &account);
-        if let Some(on) = on_trait(&data_dir, &network) {
-            let outcome = tauri::async_runtime::block_on(crate::notifier::woke(
-                on.as_ref(),
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |time| i64::try_from(time.as_secs()).unwrap_or(0));
+        let outcome = match on_trait(&data_dir, &network) {
+            Some(network) => text_of(tauri::async_runtime::block_on(crate::notifier::woke(
+                network.as_ref(),
                 &account,
+                since,
+                now,
                 CATCH_UP,
-            ));
-            let out = groups(text_of(outcome));
-            return answer(&mut env, out);
-        }
-        let out = groups(Err(unknown(&network)));
+            ))),
+            None => Err(unknown(&network)),
+        };
+        let out = since_json(outcome);
         answer(&mut env, out)
     }
 
+    /// What `wake` and `unread` answer: `{"groups": [...], "newest": n,
+    /// "unread": [...]}`, in the app's language, or `{"error": ...}`.
+    fn since_json(outcome: Result<crm_chat_network::notices::UnreadSince, String>) -> String {
+        match outcome {
+            Ok(mut unread) => {
+                crate::language::told(&mut unread.groups);
+                json!(unread).to_string()
+            }
+            Err(error) => json!({ "error": error }).to_string(),
+        }
+    }
+
     /// Waits up to `wait_seconds` for something to happen in an account of
-    /// `network` since `seen`, an earlier answer, and says what to pass
-    /// next (`StayConnected.kt`, for a network that sends no pushes).
+    /// any network since `seen`, an earlier answer (`crate::notifier::heard`,
+    /// as JSON; "{}" answers at once), and says what to pass next.
     #[no_mangle]
-    pub extern "system" fn Java_app_crmchat_android_TelegramPush_news<'local>(
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_heard<'local>(
         mut env: JNIEnv<'local>,
         _class: JClass<'local>,
         data_dir: JString<'local>,
-        network: JString<'local>,
-        seen: jlong,
+        seen: JString<'local>,
         wait_seconds: jint,
-    ) -> jlong {
+    ) -> jstring {
         let data_dir = text(&mut env, &data_dir);
-        let network = text(&mut env, &network);
+        let seen = serde_json::from_str(&text(&mut env, &seen)).unwrap_or_default();
         let wait = std::time::Duration::from_secs(u64::try_from(wait_seconds).unwrap_or(0));
-        let since = u64::try_from(seen).unwrap_or(0);
-        let now = on_trait(&data_dir, &network)
-            .and_then(|network| tauri::async_runtime::block_on(network.news(since, wait)));
-        match now {
-            Some(now) => jlong::try_from(now).unwrap_or(jlong::MAX),
-            None => {
-                // Nothing to hear of: not a loop without a pause.
-                std::thread::sleep(wait);
-                seen
-            }
-        }
+        speaks(&data_dir);
+        // Telegram is not in the registry: heard once this process has it open.
+        let telegram = crate::telegram_open().map(|client| {
+            let telegram = crm_chat_telegram::network::Telegram::new(client, 0, "");
+            std::sync::Arc::new(telegram) as std::sync::Arc<dyn crm_chat_network::Network>
+        });
+        let networks = crate::dispatch::registry_at(std::path::Path::new(&data_dir))
+            .all()
+            .chain(&telegram);
+        let now = tauri::async_runtime::block_on(crate::notifier::heard(networks, &seen, wait));
+        answer(&mut env, json!(now).to_string())
+    }
+
+    /// Whether Telegram's client still holds notifications back, as it does
+    /// for half a minute while the account is online in another app: an app
+    /// that ends now would lose them.
+    #[no_mangle]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_holds<'local>(
+        _env: JNIEnv<'local>,
+        _class: JClass<'local>,
+    ) -> jboolean {
+        crate::telegram_open()
+            .is_some_and(|client| client.holds_notices())
+            .into()
     }
 
     /// `account`'s unread chats: `{"groups": [...], "newest": n, "unread":
@@ -381,13 +411,7 @@ mod android {
             )),
             None => Err(unknown(&network)),
         };
-        let out = match outcome {
-            Ok(mut unread) => {
-                crate::language::told(&mut unread.groups);
-                json!(unread).to_string()
-            }
-            Err(error) => json!({ "error": error }).to_string(),
-        };
+        let out = since_json(outcome);
         answer(&mut env, out)
     }
 

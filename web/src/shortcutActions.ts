@@ -12,6 +12,7 @@ import { type Html, HtmlCommand, HtmlSubscription } from 'effect/ui/html'
 import { closedChat } from './carriage'
 import type { ChatLine } from './chatFace'
 import { faceFor } from './chatFace'
+import { canDeleteChat } from './deleteChat'
 import { formats as canFormat } from './formatting'
 import type { FormatKind } from './formattingSchema'
 import {
@@ -28,7 +29,6 @@ import { isUnread, shownFace } from './readHere'
 import {
   ListSearchField,
   activeFolder,
-  canDeleteChat,
   folderTabs,
   openChat,
   shownChats,

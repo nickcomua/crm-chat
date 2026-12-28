@@ -247,6 +247,13 @@
   --tg-ring-seen: var(--tg-border);
   --tg-ring-paint: none;
   --tg-ring-ground: transparent;
+  /* The two on the chosen row, whose colour may be the ring's own. */
+  --tg-ring-chosen: var(--tg-selected-text);
+  --tg-ring-chosen-seen: color-mix(
+    in srgb,
+    var(--tg-selected-text) 45%,
+    transparent
+  );
 
   /* A bubble's tail (`none` takes it off), and what own bubbles are painted
      with over their colour. */

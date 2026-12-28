@@ -14,7 +14,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { inflateSync } from 'node:zlib'
 
 import { attachFiles, holdAndLock } from '../../driver.mjs'
-import { CLIPS, CLIP_SECONDS, clip, colourAt } from '../clips.mjs'
+import { CLIPS, CLIP_SECONDS, FILES, clip, colourAt, sentAsFile } from '../clips.mjs'
+import { LINK_NAMES, putLink } from '../links.mjs'
 import { parseKind, parseMsg, showMsg } from '../sentence.mjs'
 import { accountSettings, closeSettings as closeWindow, settingsList, settingsPage } from '../../settings-pages.mjs'
 import { DEFAULT, NETWORK_NAMES, Skip, eventually, stays } from '../world.mjs'
@@ -609,6 +610,49 @@ export const uiOnly = [
   [/^A opens A's own notes$/u, async w => w.open({ kind: 'notes' })],
   [/^A opens the channel "([^"]*)"$/u, async (w, a) => w.open({ kind: 'channel', name: a.text(0) })],
   [/^A opens the group "([^"]*)"$/u, async (w, a) => w.open({ kind: 'group', name: a.text(0) })],
+  [/^A chooses "([^"]*)" in the menu of the topic list$/u, async (w, a) => {
+    await w.page.locator('.tg-topic-list').getByRole('button', { name: 'Chat menu', exact: true }).click()
+    await w.entry(a.text(0), w.page.getByRole('menu', { name: 'Chat menu', exact: true })).click()
+  }],
+  [/^A searches the topic list for "([^"]*)"$/u, async (w, a) => {
+    const list = w.page.locator('.tg-topic-list')
+    const field = list.getByRole('searchbox', { name: 'Search messages', exact: true })
+    if ((await field.count()) === 0) await list.getByRole('button', { name: 'Search', exact: true }).click()
+    await field.fill(a.text(0))
+    // Some networks search only once Enter is pressed.
+    await w.page.press('Enter')
+  }],
+  [/^the topic list still shows, with nothing found$/u, async w =>
+    eventually(DEFAULT, async () => {
+      const said = (await w.page.locator('.tg-topic-list [role=search] [role=status]').allTextContents()).join('')
+      const topics = await w.page.locator('.tg-topic-list .tg-topic').count()
+      return (/^No results/u.test(said) && topics > 0) || { seen: { said, topics } }
+    }, 'nothing is found')],
+  [/^under B's name in the chat list is "([^"]*)"$/u, async (w, a) => {
+    await w.back()
+    const wanted = a.text(0)
+    await eventually(DEFAULT, async () => {
+      const row = await w.row(B_ROW)
+      return row?.line === wanted || { seen: row }
+    }, `the row says ${wanted}`)
+  }],
+  [/^A scrolls up the thread$/u, async w =>
+    eventually(DEFAULT, async () => {
+      await w.page.evaluate(() => document.querySelector('.tg-open-chat .tg-scroll')?.scrollTo(0, 0))
+      return (await w.page.locator('.tg-thread-buttons').count()) > 0
+    }, 'the buttons that scroll show')],
+  [/^the buttons that scroll stand beside the messages, or at the edge where there is no room$/u, async w =>
+    eventually(DEFAULT, async () => {
+      const at = await w.page.evaluate(() => {
+        const box = selector => document.querySelector(`.tg-open-chat ${selector}`)?.getBoundingClientRect()
+        const [buttons, list, thread] = [box('.tg-thread-buttons'), box('.tg-scroll [role=list]'), box('.tg-scroll')]
+        return [buttons?.left, buttons?.right, list?.right, thread?.right].map(value => Math.round(value ?? -1))
+      })
+      const [left, right, column, edge] = at
+      const beside = Math.abs(left - column - 16) <= 8
+      const atEdge = edge - column < 88 && Math.abs(edge - right - 16) <= 8
+      return (left > 0 && (beside || atEdge)) || { seen: at }
+    }, 'the buttons are near the messages')],
   [/^A opens the forum "([^"]*)"$/u, async (w, a) => w.clickRow({ kind: 'group', name: a.text(0) })],
   [/^A opens the topic "([^"]*)"$/u, async (w, a) => w.page.locator('.tg-topic-list').getByText(a.text(0), { exact: true }).first().click()],
   [/^the topic list shows$/u, async w => w.page.locator('.tg-topic-list').waitFor({ timeout: DEFAULT })],
@@ -1171,6 +1215,17 @@ export const uiOnly = [
       return last?.shows ? true : { seen: last }
     }, 'the GIF shows')],
   [/^A taps Send$/u, async w => w.page.getByRole('button', { name: /^Send/ }).first().click()],
+  [/^A taps Send while the page is busy for half a second$/u, async w => {
+    // The press waits for the page, which hears of it late, and of its end at once.
+    await w.page.evaluate(() => {
+      const busy = () => {
+        const until = performance.now() + 500
+        while (performance.now() < until);
+      }
+      addEventListener('pointerdown', busy, { capture: true, once: true })
+    })
+    await w.page.getByRole('button', { name: /^Send/ }).first().click()
+  }],
 
   // Emoji.
   [/^A picks "([^"]*)" from the panel's Flags section$/u, async (w, a) => {
@@ -1413,6 +1468,30 @@ export const uiOnly = [
     const chosen = await w.page.evaluate(() =>
       [...document.querySelectorAll('[role=radiogroup][aria-label="Video quality"] [role=radio]')].map(size => size.getAttribute('aria-checked')))
     if (chosen.join() !== 'false,true') throw new Error(`the smaller of two qualities is not the chosen one: ${chosen.join()}`)
+  }],
+  [new RegExp(`^B sends the link of (${LINK_NAMES.join('|')})$`, 'u'), async (w, a) => w.peer('b', 'send', { chat: 'direct', text: await putLink(w.mockRoot, a.text(0)) })],
+  [new RegExp(`^B sends (${FILES.join('|')}) as a plain file$`, 'u'), async (w, a) => w.peer('b', 'send_media', { chat: 'direct', ...(await sentAsFile(a.text(0))) })],
+  [/^B sends a plain file "([^"]*)" of no known type, which is text$/u, async (w, a) => w.peer('b', 'send_media', { chat: 'direct', kind: 'document', name: a.text(0), mime: 'application/octet-stream', data: Buffer.from('Only words.\n').toString('base64') })],
+  [/^A presses that file's button once$/u, async w => {
+    const button = w.page.locator('.tg-open-chat .tg-message').last().getByRole('button', { name: /^(Play|Open) / }).first()
+    await button.waitFor({ timeout: DEFAULT })
+    await button.click()
+  }],
+  [/^A presses the link's play button once$/u, async w => {
+    const button = w.page.locator('.tg-open-chat .tg-message').last().locator('.tg-link-media-button')
+    await button.waitFor({ timeout: DEFAULT })
+    await button.click()
+  }],
+  [/^the player bar plays the song, its time moving on$/u, async w => {
+    // The bar's clock, in seconds: it passes one mark and then another.
+    const clock = async () => /(\d+):(\d\d)/u.exec((await w.page.getByRole('region', { name: 'Player' }).textContent()) ?? '')
+    let first
+    await eventually(60_000, async () => {
+      const seen = (await w.page.getByRole('region', { name: 'Player' }).count()) === 0 ? null : await clock()
+      const at = seen === null ? 0 : Number(seen[1]) * 60 + Number(seen[2])
+      if (at > 0 && at < CLIP_SECONDS) first ??= at
+      return first !== undefined && at > first && at < CLIP_SECONDS ? true : { seen: { at, first } }
+    }, 'the song moves on')
   }],
   [/^the clip plays in the viewer, its picture moving on$/u, async w => clipPlays(w, 0, 60_000)],
   [/^the viewer's controls have room and leave the video's middle free$/u, async w => {
@@ -1686,7 +1765,11 @@ export const uiOnly = [
   }],
   [/^A's last round video message plays in its circle$/u, async w => {
     const round = w.page.locator('.tg-open-chat .tg-message .tg-media-round').last()
-    await round.waitFor({ timeout: 30_000 })
+    await round.waitFor({ timeout: 30_000 }).catch(async error => {
+      // Still recording (Send was not heard), or the page says why not.
+      const bar = await w.page.getByRole('status', { name: /^Recording/ }).allTextContents()
+      throw new Error(`${error.message}; ${bar.length > 0 ? `it still records: ${bar.join(' ')}` : `the page shows: ${(await w.pageText()).replaceAll(/\s+/gu, ' ').slice(-400)}`}`)
+    })
     // It plays by itself, silent, or from a tap.
     if ((await round.getAttribute('data-playing')) !== 'true') await round.click()
     await eventually(DEFAULT, async () => Number(await round.getAttribute('data-time')) > 0.3, 'the sent round video plays')

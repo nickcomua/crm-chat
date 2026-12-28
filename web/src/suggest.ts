@@ -319,10 +319,15 @@ export const written = (event: FieldEvent): Message => {
     case 'input':
       return Message.UpdatedDraft({
         value: event.text,
+        ...(event.nonce === undefined ? {} : { nonce: event.nonce }),
+        ...(event.taken === undefined ? {} : { taken: event.taken }),
         ...(event.caret === undefined ? {} : { caret: event.caret }),
       })
     case 'send':
-      return Message.SubmittedDraft({ value: event.text })
+      return Message.SubmittedDraft({
+        value: event.text,
+        ...(event.taken === undefined ? {} : { taken: event.taken }),
+      })
     case 'caret':
       return Message.MovedCaret({ start: event.start, end: event.end })
     case 'suggestion':

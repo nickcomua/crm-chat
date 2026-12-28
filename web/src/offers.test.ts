@@ -18,6 +18,7 @@ import { LoadGroupMembers } from './people'
 import { profileTabs } from './profileView'
 import { RecordButton } from './recordButton'
 import { WatchThread } from './threadWatch'
+import { LeavePlace } from './whoPlace'
 
 const bob = { id: 'user:9', name: 'Bob' }
 const team = { id: 'a:2', title: 'Team', kind: 'Group' } as const
@@ -112,7 +113,9 @@ test('a profile lists media, files and links only where the client does', () => 
   expect(profileTabs(openOn('telegram'), saved)[0]).toBe('chats')
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
-    s.given(openOn('discord')).send(Message.ClickedChatInfo({ chatId: 'a:2' }))
+    s.given(openOn('discord'))
+      .send(Message.ClickedChatInfo({ chatId: 'a:2' }))
+      .resolve(LeavePlace, Message.CompletedQuietly())
     // Nothing is asked for that could only fail: only who is in it.
     expect(s.pending.map(item => item.command.name)).toEqual([
       'LoadGroupMembers',

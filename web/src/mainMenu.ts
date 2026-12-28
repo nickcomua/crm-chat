@@ -18,6 +18,7 @@ import {
   refreshIcon,
   settingsIcon,
   starIcon,
+  storyIcon,
   sunIcon,
   timerIcon,
   userIcon,
@@ -36,6 +37,7 @@ import {
   forumAccounts,
   unreadChats,
 } from './rooms'
+import { ownAuthors } from './storyPlaces'
 import { t } from './words'
 
 type H = Html.H<Message>
@@ -133,6 +135,16 @@ const beginnings = (model: Model, h: H): ReadonlyArray<Entry> => {
           }),
           h,
         ),
+    ...ownAuthors(model).map(({ accountId, person }) =>
+      entry(
+        storyIcon(h),
+        ownAuthors(model).length === 1
+          ? t('Your stories')
+          : t('Your stories: {account}', { account: person.name }),
+        Message.ClickedStoriesOf({ accountId, user: person.user }),
+        h,
+      ),
+    ),
     storyAccounts(model).length > 0
       ? entry(plusIcon(h), t('Add a story'), Message.ClickedAddStory(), h)
       : null,

@@ -156,6 +156,8 @@ export const Reply = Schema.Struct({
   // Set when the replied message is in another chat.
   chatId: Schema.optional(Schema.String),
   sender: Schema.String,
+  // That author's `Sender.id`, where the network says.
+  senderId: Schema.optional(Schema.String),
   text: Schema.String,
   label: Schema.optional(Schema.Boolean),
   // The text is the part answered, not the whole message's.
@@ -187,7 +189,14 @@ export type ForwardInfo = typeof ForwardInfo.Type
 export const ServiceEvent = Schema.Struct({
   _tag: Schema.String,
   messageId: Schema.optional(Schema.String),
-  who: Schema.optional(Schema.Array(Schema.Struct({ name: Schema.String }))),
+  who: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        id: Schema.optional(Schema.String),
+      }),
+    ),
+  ),
 })
 export type ServiceEvent = typeof ServiceEvent.Type
 
@@ -862,6 +871,8 @@ export const LiveEvent = UiSchema.TaggedEnum({
   Trouble: { text: Schema.String, page: Schema.optional(Schema.String) },
   // The contacts of the phone the account is on changed.
   Contacts: {},
+  // Who has stories changed (stories.ts).
+  Stories: {},
   // "Go to the first message": `loaded` of the chat's messages are on this
   // device, of about `total` (0: Telegram did not say); `wait` seconds
   // Telegram asked to wait, 0 when not waiting.

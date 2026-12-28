@@ -7,6 +7,7 @@ import { connectionLine } from './accountTrouble'
 import {
   type BackfillStatus,
   type ChatLine,
+  type Sender,
   type StoredFace,
   faceFor,
   facesById,
@@ -20,6 +21,7 @@ import {
  * Also the bars the open chat adds: replying or editing above the composer,
  * the search bar under the header, and the header in selection mode.
  */
+import { canDeleteChat, deleteChatLabel } from './deleteChat'
 import { DIALOG, closeButton } from './dialogParts'
 import { isExtra } from './duplicates'
 import { emojiSections } from './emoji'
@@ -44,6 +46,7 @@ import {
   infoIcon,
   moonIcon,
   musicIcon,
+  personIcon,
   pinIcon,
   quoteIcon,
   readIcon,
@@ -84,6 +87,7 @@ import {
   selectedNetwork,
   takesStickers,
 } from './networks'
+import { silentLoop } from './onScreenVideo'
 import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
 import { QUICK_REACTIONS } from './reactions'
 import { isUnread, shownFace } from './readHere'
@@ -100,12 +104,13 @@ import {
 import { SIDE_SCROLL } from './sideScroll'
 import { stickerPanel } from './stickerShelf'
 import type { StickerItem } from './telegram'
-import { isTopic } from './topics'
-import { looping, silent } from './webKitGtk'
+import { baseChatId, isTopic } from './topics'
+import { undoable } from './undo'
+import type { Who } from './whoSchema'
 import { t, tCount } from './words'
 import { closedChat, closedToReactions } from './writing'
 
-const menuClass = `animate-menu-in ${MENU}`
+export const menuClass = `animate-menu-in ${MENU}`
 
 const backdropClass =
   'fixed inset-0 z-90 cursor-default border-0 bg-transparent'
@@ -147,6 +152,32 @@ const reactionsShown = (
  * Copy, Translate, Save, Forward, Select and Delete, as Telegram allows
  * them for the message.
  */
+/**
+ * Who a message is about besides what a tap on it does: its author, whose
+ * message it answers (a tap on the quote goes there) and whose it was before
+ * it was forwarded (a tap goes to the original).
+ */
+const profilesOf = (
+  chatId: string,
+  line: ChatLine,
+  sender: Sender | undefined,
+): ReadonlyArray<Who> => {
+  const seen = new Set<string>(['', 'me'])
+  return [
+    line.mine ? undefined : sender,
+    { id: line.reply?.senderId ?? '', name: line.reply?.sender ?? '' },
+    { id: line.forward?.source ?? '', name: line.forward?.from ?? '' },
+  ].flatMap(who => {
+    if (who === undefined || seen.has(who.id) || who.name === 'You') {
+      return []
+    }
+    seen.add(who.id)
+    return who.name === ''
+      ? []
+      : [{ id: who.id, name: who.name, accountId: chatId.split(':')[0] ?? '' }]
+  })
+}
+
 export const messageMenu = (model: Model, h: Html.H<Message>) => {
   if (Option.isNone(model.messageMenu)) {
     return null
@@ -325,6 +356,14 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
                 Message.ClickedCopyText({ chatId, messageId }),
                 h,
               ),
+          ...profilesOf(chatId, line, sender).map(who =>
+            item(
+              personIcon(h),
+              t('Profile of {name}', { name: who.name }),
+              Message.OpenedWho({ who }),
+              h,
+            ),
+          ),
           canTranslate
             ? item(
                 translateIcon(h),
@@ -663,8 +702,8 @@ export const deleteChatDialog = (model: Model, h: Html.H<Message>) => {
   }
   const { chatId, revoke } = model.deletingChat.value
   const chat = model.accounts
-    .find(account => account.id === model.selectedAccountId)
-    ?.chats.find(known => known.id === chatId)
+    .flatMap(account => account.chats)
+    .find(known => known.id === chatId)
   const kind = chat?.kind ?? 'Dialog'
   const title = chat?.title ?? ''
   const heading =
@@ -839,19 +878,27 @@ const pinnedMoves = (
   ]
 }
 
-/** A chat row's menu: pin, archive, mute, mark read, snooze, remind me. */
-export const chatMenu = (model: Model, h: Html.H<Message>) => {
-  if (Option.isNone(model.chatMenu)) {
-    return null
-  }
-  const { chatId, x, y } = model.chatMenu.value
+/**
+ * What a chat's menu has: pin, archive, mute, mark read, snooze, remind me.
+ * `inList`: also what is about its place there, and what its header does by
+ * itself.
+ */
+export const chatMenuItems = (
+  model: Model,
+  chatId: string,
+  inList: boolean,
+  h: Html.H<Message>,
+) => {
   const face = shownFace(model, chatId)
   const pinned = face.pinned === true
   const archived = face.archived === true
   const muted = face.muted === true
   const unread = isUnread(face)
+  const chat = model.accounts
+    .flatMap(account => account.chats)
+    .find(known => known.id === chatId)
   // What the chat's network has (networks.ts).
-  const items = [
+  return [
     canInChat(model, chatId, 'pinChats')
       ? item(
           pinned ? unpinIcon(h) : pinIcon(h),
@@ -862,7 +909,7 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
       : null,
     // One up or down among the pinned chats; on a screen with a mouse they
     // are dragged too (rooms.ts).
-    ...(pinned && canInChat(model, chatId, 'orderPins')
+    ...(inList && pinned && canInChat(model, chatId, 'orderPins')
       ? pinnedMoves(model, chatId).map(([label, by]) =>
           item(
             by < 0 ? upIcon(h) : downIcon(h),
@@ -877,6 +924,17 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
           archiveIcon(h),
           archived ? t('Unarchive') : t('Archive'),
           Message.ClickedArchiveChat({ chatId, archived: !archived }),
+          h,
+        )
+      : null,
+    // The row opens the chat; this is what its picture and name lead to.
+    inList && baseChatId(chatId) === chatId
+      ? item(
+          personIcon(h),
+          t('View profile'),
+          Message.OpenedWho({
+            who: { id: '', chatId, name: face.title ?? '' },
+          }),
           h,
         )
       : null,
@@ -910,7 +968,7 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
       ? item(bellIcon(h), t('Unsnooze'), Message.ClickedUnsnooze({ chatId }), h)
       : item(moonIcon(h), t('Snooze'), Message.ClickedSnooze({ chatId }), h),
     item(timerIcon(h), t('Remind me'), Message.ClickedRemind({ chatId }), h),
-    canBeChosen(model, chatId)
+    inList && canBeChosen(model, chatId)
       ? item(
           checkIcon(h),
           t('Choose'),
@@ -918,7 +976,24 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
           h,
         )
       : null,
+    chat === undefined || !canDeleteChat(model, chat)
+      ? null
+      : item(
+          trashIcon(h),
+          deleteChatLabel(chat.kind),
+          Message.ClickedDeleteListed({ chatId }),
+          h,
+          true,
+        ),
   ]
+}
+
+/** The menu of a chat's row, where it was asked for. */
+export const chatMenu = (model: Model, h: Html.H<Message>) => {
+  if (Option.isNone(model.chatMenu)) {
+    return null
+  }
+  const { chatId, x, y } = model.chatMenu.value
   return h.div.children(
     h.button
       .class(backdropClass)
@@ -930,7 +1005,7 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
       h.div
         .class(`${menuClass} ${MENU_FITS}`)
         .attrs({ role: 'menu', 'aria-label': t('Chat actions') })
-        .children(...items),
+        .children(...chatMenuItems(model, chatId, true, h)),
       h,
     ),
   )
@@ -973,13 +1048,7 @@ export const stickerImage = (
       )
   }
   return sticker.mime === 'video/webm'
-    ? h.video
-        // By its file, never another in the same element (mediaView.ts).
-        .key(`video:${url}`)
-        .class('block size-full object-contain')
-        .attrs({ src: url, autoplay: '', ...looping(), playsinline: '' })
-        .prop('muted', silent().muted)
-        .prop('volume', silent().volume)
+    ? silentLoop(`video:${url}`, url, h).class('block size-full object-contain')
     : h.img
         .class('block size-full object-contain')
         .attrs({ src: url, alt: sticker.emoji, draggable: 'false' })
@@ -1388,16 +1457,74 @@ export const firstLoadDialog = (model: Model, h: Html.H<Message>) =>
   )
 
 /** A short note at the top of the page; a tap dismisses it. */
-export const noticeToast = (model: Model, h: Html.H<Message>) =>
-  model.notice === ''
-    ? null
-    : h.button
-        .class(
-          'animate-menu-in fixed bottom-24 left-1/2 z-110 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 cursor-pointer rounded-tg-menu border-0 bg-[rgba(0,0,0,0.78)] px-4 py-2 text-[14px] text-white',
-        )
+export const noticeToast = (model: Model, h: Html.H<Message>) => {
+  if (model.notice === '') {
+    return null
+  }
+  const look =
+    'animate-menu-in fixed bottom-24 left-1/2 z-110 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-tg-menu border-0 bg-[rgba(0,0,0,0.78)] text-[14px] text-white'
+  return undoable(model) === undefined
+    ? h.button
+        .key('notice')
+        .class(`${look} cursor-pointer px-4 py-2`)
         .attrs({ type: 'button', role: 'status' })
         .on('click', Message.DismissedNotice())
         .children(model.notice)
+    : h.div
+        .key('undo')
+        .class(`${look} flex items-center gap-1 py-1 pr-1 pl-4`)
+        .attr('role', 'status')
+        .children(
+          h.span.children(model.notice),
+          h.button
+            .class(
+              'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-1.5 text-[14px] font-semibold text-[#8ec5ff] hover:bg-white/10',
+            )
+            .attrs({ type: 'button' })
+            .on('click', Message.ClickedUndo())
+            .children(t('Undo')),
+        )
+}
+
+/**
+ * What went wrong, over everything, under the header so that it hides no
+ * name; on a phone's chat list, whose folders are there, at the bottom. It
+ * goes by itself, or with its cross. On a login page it stays.
+ */
+export const errorBanner = (
+  model: Model,
+  h: Html.H<Message>,
+  stays: boolean,
+) =>
+  model.error === ''
+    ? null
+    : h.div
+        .class(
+          `tg-error fixed left-1/2 z-110 flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-tg-menu bg-[#3a2428] py-1.5 text-sm text-[#ffb4b4] ${
+            stays
+              ? 'top-3 px-4'
+              : `top-[4.75rem] pr-1.5 pl-4${
+                  Option.isNone(model.maybeOpenChatId)
+                    ? ' max-md:top-auto max-md:bottom-4'
+                    : ''
+                }`
+          }`,
+        )
+        .children(
+          h.p
+            .attr('role', 'alert')
+            .class('m-0 py-0.5 [overflow-wrap:anywhere]')
+            .children(model.error),
+          stays
+            ? null
+            : h.button
+                .class(
+                  'flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-[#ffb4b4] hover:bg-white/10 [&_svg]:size-4',
+                )
+                .attrs({ type: 'button', 'aria-label': t('Dismiss') })
+                .on('click', Message.DismissedError())
+                .children(closeIcon(h)),
+        )
 
 /** The connection to Telegram while it is not ready, as its apps show it. */
 export const connectionStatus = (model: Model, h: Html.H<Message>) => {

@@ -5,6 +5,7 @@ import type { Html } from 'effect/ui/html'
 import { accountName } from './accountManager'
 import {
   type Badge,
+  type Sender,
   type Shop,
   clockTime,
   dayLabel,
@@ -16,6 +17,7 @@ import {
  * topic's changes, the rows that lead there from a chat's profile, the bar
  * of the chats chosen in the list, and the badge after a name.
  */
+import { canDeleteChat, deleteChatLabel } from './deleteChat'
 import { DIALOG, closeButton } from './dialogParts'
 import { emptyState } from './emptyParts'
 import {
@@ -37,6 +39,7 @@ import {
   editIcon,
   folderIcon,
   linkIcon,
+  logOutIcon,
   pinIcon,
   readIcon,
   shieldIcon,
@@ -87,6 +90,7 @@ import type {
 import { actionRow, navRow } from './settingsParts'
 import { lever } from './switchRow'
 import { opensTopics } from './topics'
+import { whoButton, whoIn } from './whoButton'
 import { english, t, tCount, told, toldDeed } from './words'
 
 type H = Html.H<Message>
@@ -121,6 +125,59 @@ export const button = (
 export const field = (panel: RoomPanel, name: string) =>
   panel.fields[name] ?? ''
 
+/** The panel's field that says which asking button was pressed. */
+const ASKED = 'asked'
+
+/**
+ * A button for what cannot simply be taken back: it asks in its own place.
+ * Cancel stands where the button stood and keeps its focus, so that a double
+ * press does nothing.
+ */
+const askingButton = (
+  panel: RoomPanel,
+  label: string,
+  question: string,
+  message: Message,
+  h: H,
+  // Where the panel has several with one label: whose it is.
+  of = '',
+) => {
+  const own = `${label} ${of}`
+  const asks = field(panel, ASKED) === own
+  const press = (value: string) =>
+    Message.EditedRoomField({ name: ASKED, value })
+  const off = panel.status !== 'Loaded'
+  const one = (
+    key: string,
+    words: string,
+    pressed: Message,
+    style: string,
+    disabled: boolean,
+  ) =>
+    h.button
+      .key(key)
+      .class(style)
+      .attrs({ type: 'button' })
+      .disabled(disabled)
+      .on('click', pressed)
+      .children(words)
+  return h.div
+    .key(label)
+    .class('flex flex-wrap items-center gap-1')
+    .children(
+      asks
+        ? h.p
+            .key('question')
+            .class('m-0 w-full px-2 text-[14px]')
+            .attr('role', 'alert')
+            .children(question)
+        : null,
+      asks
+        ? one('first', t('Cancel'), press(''), textButton, false)
+        : one('first', label, press(own), danger, off),
+      asks ? one('sure', label, message, danger, off) : null,
+    )
+}
 /** A form's text field, named by its label. */
 export const text = (
   panel: RoomPanel,
@@ -313,6 +370,14 @@ const FILTERS: ReadonlyArray<readonly [MemberFilter, string]> = [
   ['Banned', english('Banned##people')],
 ]
 
+/** A row's name and picture, which open the profile. */
+const someone = (accountId: string, user: Sender, h: H, mini?: string) =>
+  whoButton(
+    { accountId, ...user, ...(mini === undefined ? {} : { mini }) },
+    `${rowClass} min-w-0 flex-1 hover:bg-tg-hover`,
+    h,
+  )
+
 /** A member: a tap opens them; an admin's Edit changes what they are. */
 const memberRow = (model: Model, panel: RoomPanel, member: Member, h: H) => {
   const { accountId, chatId } = panel
@@ -332,29 +397,16 @@ const memberRow = (model: Model, panel: RoomPanel, member: Member, h: H) => {
     .class('flex items-center')
     .attrs({ 'aria-label': member.user.name })
     .children(
-      h.button
-        .class(
-          `${rowClass} min-w-0 flex-1 ${own ? 'cursor-default' : 'cursor-pointer hover:bg-tg-hover'}`,
-        )
-        .attrs({
-          type: 'button',
-          'aria-label': t('Open {user}', { user: member.user.name }),
-        })
-        .disabled(own)
-        .on(
-          'click',
-          Message.ClickedPersonMessage({ accountId, user: member.user.id }),
-        )
-        .children(
-          face(member.user.name, member.mini, 'Dialog', h),
-          named(
-            own
-              ? t('{user} (you)', { user: member.user.name })
-              : member.user.name,
-            words.join(' · '),
-            h,
-          ),
+      someone(accountId, member.user, h, member.mini).children(
+        face(member.user.name, member.mini, 'Dialog', h),
+        named(
+          own
+            ? t('{user} (you)', { user: member.user.name })
+            : member.user.name,
+          words.join(' · '),
+          h,
         ),
+      ),
       changes
         ? h.button
             .class(textButton)
@@ -467,9 +519,8 @@ const memberView = (
     then: 'Back' as const,
   }
   return [
-    h.div
+    someone(panel.accountId, member.user, h, member.mini)
       .key('who')
-      .class('flex items-center gap-3')
       .children(
         face(member.user.name, member.mini, 'Dialog', h),
         named(member.user.name, t(roleWords[member.role._tag]), h),
@@ -507,12 +558,12 @@ const memberView = (
       .class(DIALOG.actions)
       .children(
         may(model, chatId, 'Ban') && member.role._tag !== 'Banned'
-          ? button(
+          ? askingButton(
+              panel,
               channel ? t('Remove from channel') : t('Remove from group'),
+              t('Remove {name}?', { name: member.user.name }),
               Message.PressedRoom(removed),
               h,
-              danger,
-              panel.status !== 'Loaded',
             )
           : h.span,
         roles.length === 1 ? null : submit(panel, t('Save'), h),
@@ -685,8 +736,10 @@ const linksView = (
                     ),
                 link.ended
                   ? null
-                  : button(
+                  : askingButton(
+                      panel,
                       many ? t('End##link') : t('Make another'),
+                      t('Nobody can join by this link any more. Go on?'),
                       Message.PressedRoom({
                         calls: [
                           {
@@ -697,8 +750,7 @@ const linksView = (
                         then: 'Again',
                       }),
                       h,
-                      danger,
-                      panel.status !== 'Loaded',
+                      link.link,
                     ),
               ),
             ),
@@ -801,11 +853,13 @@ const asksView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
           .class(`${rowClass} flex-wrap`)
           .attrs({ 'aria-label': user.name })
           .children(
-            face(user.name, undefined, 'Dialog', h),
-            named(
-              user.name,
-              (about ?? '') === '' ? day(date) : (about ?? ''),
-              h,
+            someone(panel.accountId, user, h).children(
+              face(user.name, undefined, 'Dialog', h),
+              named(
+                user.name,
+                (about ?? '') === '' ? day(date) : (about ?? ''),
+                h,
+              ),
             ),
             button(t('Let in'), answer(true), h, textButton, busy),
             button(t('Turn down'), answer(false), h, danger, busy),
@@ -828,9 +882,13 @@ const logView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
           .key(action.id)
           .class('px-2 py-1.5 text-[15px] wrap-anywhere')
           .children(
-            h.span
-              .class('font-medium')
-              .children(...emojiText(action.who.name, h)),
+            ...whoIn(
+              action.who.name,
+              [action.who],
+              h,
+              undefined,
+              panel.accountId,
+            ),
             ' ',
             ...emojiText(toldDeed(action.text), h),
             h.span
@@ -1067,8 +1125,10 @@ const replyView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
     .children(
       panel.reply === undefined
         ? null
-        : button(
+        : askingButton(
+            panel,
             t('Delete quick reply'),
+            t('Delete this quick reply?'),
             Message.PressedRoom({
               calls: [
                 {
@@ -1079,8 +1139,6 @@ const replyView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
               then: 'Back',
             }),
             h,
-            danger,
-            panel.status !== 'Loaded',
           ),
       submit(panel, t('Save'), h),
     ),
@@ -1132,12 +1190,12 @@ const folderView = (
       .children(
         folder === undefined
           ? null
-          : button(
+          : askingButton(
+              panel,
               t('Delete folder'),
+              t('Delete this folder? Its chats stay.'),
               press('delete_folder', 'Back'),
               h,
-              danger,
-              busy,
             ),
         folder === undefined ||
           !foldersCan(model, panel.accountId, 'shareFolders')
@@ -1489,7 +1547,25 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
           ? actionRow({ icon, label, message, danger: true }, h)
           : navRow({ icon, title: label, message }, h)
       })
-  return { rows: shown(false), losses: shown(true) }
+  // As in the menus: a group is left where it is looked at.
+  const leaves = chat.kind !== 'Saved' && canDeleteChat(model, chat)
+  return {
+    rows: shown(false),
+    losses: [
+      ...shown(true),
+      leaves
+        ? actionRow(
+            {
+              icon: chat.kind === 'Dialog' ? trashIcon(h) : logOutIcon(h),
+              label: deleteChatLabel(chat.kind),
+              message: Message.ClickedDeleteListed({ chatId }),
+              danger: true,
+            },
+            h,
+          )
+        : null,
+    ],
+  }
 }
 
 /** "Monday: all day", as the core writes it. */

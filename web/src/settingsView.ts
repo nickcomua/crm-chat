@@ -9,7 +9,7 @@ import * as Option from 'effect/Option'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { accountCards, accountPage } from './accountManager'
+import { accountCards, accountPage, accountsWith } from './accountManager'
 import {
   accountPageKey,
   accountPageTitle,
@@ -69,6 +69,7 @@ import {
 import type { SettingsTab } from './settingsSchema'
 import { shortcutsSettings } from './shortcutsView'
 import { speechSettings } from './speechView'
+import { storyBarSetting } from './storyPlaces'
 import { switchRow } from './switchRow'
 import { english, t } from './words'
 
@@ -207,7 +208,26 @@ const notificationsPage = (model: Model, h: H) =>
               t('Stay connected to WhatsApp'),
               '',
               model.settings.stayConnected !== false,
-              Message.ToggledStayConnected(),
+              Message.ToggledStayConnected({ network: 'whatsapp' }),
+              h,
+            ),
+            h,
+          )
+        : null,
+      model.androidApp
+        ? settingsGroup(
+            {
+              key: 'connected-messenger',
+              hint: t(
+                'Messenger sends this app no notifications for encrypted chats, and most of its chats are. While this is off and the app is closed, you hear of a message there only when you open the app. On, the app stays connected by itself while it is closed and shows new messages. What that costs in battery is not measured yet.',
+              ),
+            },
+            switchRow(
+              null,
+              t('Stay connected to Messenger'),
+              '',
+              model.settings.stayMessenger === true,
+              Message.ToggledStayConnected({ network: 'messenger' }),
               h,
             ),
             h,
@@ -242,7 +262,11 @@ const notificationsPage = (model: Model, h: H) =>
 const chatsPage = (model: Model, h: H) =>
   settingsPage(
     'app-chats',
-    [quickReactionSetting(model, h), onePerPersonSetting(model, h)],
+    [
+      quickReactionSetting(model, h),
+      onePerPersonSetting(model, h),
+      storyBarSetting(model, h),
+    ],
     h,
   )
 
@@ -407,7 +431,11 @@ const ownSettings = (model: Model): ReadonlyArray<Found> => {
   const on: Readonly<Record<PageTab, ReadonlyArray<string>>> = {
     Privacy: [t('Ghost mode'), t('Streamer mode'), t('App lock')],
     Notifications: model.androidApp
-      ? [t('Native notifications'), t('Stay connected to WhatsApp')]
+      ? [
+          t('Native notifications'),
+          t('Stay connected to WhatsApp'),
+          t('Stay connected to Messenger'),
+        ]
       : model.inApp
         ? [t('Keep running when closed'), t('Open at login')]
         : [],
@@ -418,7 +446,13 @@ const ownSettings = (model: Model): ReadonlyArray<Found> => {
       t('Colours'),
       t('Background'),
     ],
-    Chats: [t('Double tap reaction'), t('One row per person')],
+    Chats: [
+      t('Double tap reaction'),
+      t('One row per person'),
+      ...(accountsWith(model, 'stories').length === 0
+        ? []
+        : [t('Stories above the chat list')]),
+    ],
     Data: [
       t('Loading by itself'),
       t('Photos'),

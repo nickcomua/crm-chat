@@ -12,7 +12,7 @@ use crm_chat_core::{
     ReadMark, Receipt, Relation, Sending,
 };
 use crm_chat_network::pace::Pacer;
-use crm_chat_network::{sound, Asked, Error, Ghosts, Result};
+use crm_chat_network::{news::News, sound, Asked, Error, Ghosts, Result};
 use tokio::sync::{watch, Notify};
 
 use crate::files::{private_dir, safe_name};
@@ -47,6 +47,8 @@ struct Inner {
     /// The connection, for who waits for it ([`Hub::connection`]).
     connection: watch::Sender<Connection>,
     ghosts: Mutex<Arc<Ghosts>>,
+    /// Counts what happened in any account ([`Hub::tells`]).
+    news: OnceLock<Arc<News>>,
     /// The network is taken away (`Network::lose_network`, for tests).
     cut: watch::Sender<bool>,
 }
@@ -91,6 +93,7 @@ impl Hub {
             hidden: watch::Sender::new(hidden),
             connection: watch::Sender::new(Connection::Connecting),
             ghosts: Mutex::default(),
+            news: OnceLock::new(),
             cut: watch::Sender::new(false),
         })))
     }
@@ -141,6 +144,9 @@ impl Hub {
     }
 
     fn emit(&self, state: &mut State, event: LiveEvent) {
+        if let Some(news) = self.0.news.get() {
+            news.told([&event]);
+        }
         if state.events.len() >= QUEUE {
             state.events.pop_front();
         }
@@ -201,6 +207,11 @@ impl Hub {
             .map_or(Ok(()), |hidden| self.hide(hidden))
     }
 
+    /// What happens here counts in `news` from now on.
+    pub(crate) fn tells(&self, news: &Arc<News>) {
+        let _ = self.0.news.set(Arc::clone(news));
+    }
+
     fn ghosts(&self) -> Arc<Ghosts> {
         let ghosts = self.0.ghosts.lock().unwrap_or_else(|e| e.into_inner());
         Arc::clone(&ghosts)
@@ -252,6 +263,11 @@ impl Hub {
     /// The phone's contacts are others now ([`crate::Features::phone_book`]).
     pub fn contacts_changed(&self) {
         self.emit(&mut self.state(), LiveEvent::Contacts);
+    }
+
+    /// Who has stories changed ([`crm_chat_network::Stories`]).
+    pub fn stories_changed(&self) {
+        self.emit(&mut self.state(), LiveEvent::Stories);
     }
 
     /// The account's note on a person is another one now
@@ -1122,6 +1138,11 @@ impl Hub {
                 "You".to_owned()
             } else {
                 state.store.name(sender)?.unwrap_or_default()
+            },
+            sender_id: if sender.is_empty() {
+                String::new()
+            } else {
+                format!("user:{sender}")
             },
             text,
             label: original.as_ref().is_some_and(Message::is_label),

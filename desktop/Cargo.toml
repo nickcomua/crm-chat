@@ -54,6 +54,8 @@ serde_json = "1"
 # The expiry of a kept cookie, for a login window (MIT or Apache-2.0).
 time = { version = "0.3", default-features = false }
 sha2 = "0.10"
+# Several networks waited for at once (src/notifier.rs), and D-Bus streams.
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 tokio = { version = "1", features = ["fs", "io-util", "net", "sync", "time"] }
 
 # The folder dialog of the music library (src/songs.rs), tauri's own GTK; and
@@ -69,7 +71,6 @@ javascriptcore-rs = "1.1"
 soup3 = "0.5"
 # The tray icon and the notifications, over the session's D-Bus. ksni says
 # when no tray would show the icon, and needs no C library.
-futures-util = { version = "0.3", default-features = false }
 # The secret in the address big videos play from (src/media_server.rs).
 getrandom = "0.3"
 ksni = "0.3"

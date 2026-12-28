@@ -3,7 +3,7 @@
 // scenarios/ui-only/run-forums.feature. A works in the panels of
 // web/src/forumView.ts; B's side is the mock's (crates/mock-network/src/rooms.rs).
 import { DEFAULT, eventually } from '../world.mjs'
-import { fill, leave, menu, openPanel, openProfile, press, profile, saved, settled, topicNamed } from './rooms.mjs'
+import { fill, leave, menu, openPanel, openProfile, press, pressSure, profile, saved, settled, topicNamed } from './rooms.mjs'
 
 const group = name => ({ kind: 'group', name })
 const room = (w, forum) => w.world('room', { chat: { group: forum } })
@@ -118,7 +118,7 @@ export const runForumSteps = [
     async (w, a) => {
       const dialog = await openPanel(w, group(a.text(0)), 'Invite links')
       const row = dialog.getByRole('list', { name: 'Invite links', exact: true }).getByRole('listitem').filter({ hasText: w.notes.link.replace(/^https:\/\//u, '') })
-      await press(row, 'End')
+      await pressSure(row, 'End')
       await eventually(DEFAULT, () => linkEnds(w, a.text(0)), 'the link has ended')
       await leave(w)
     },

@@ -13,6 +13,7 @@ import { autoLoadMessages } from './autoLoadSchema'
 import { backupMessages } from './backupSchema'
 import { cameraMessages } from './camera'
 import { carriageMessages } from './carriageSchema'
+import { ChatChange } from './chatChange'
 import {
   ChatLine,
   CustomEmoji,
@@ -43,13 +44,14 @@ import { LoginMethod } from './login'
 import { lookMessages } from './lookSchema'
 import { mediaEditorMessages } from './mediaEditor'
 import { messageInfoMessages } from './messageInfo'
-import { Network, ReportedFeatures } from './networks'
+import { Network, ReportedFeatures, StaysConnected } from './networks'
 import { outgoingKey } from './outgoingSchema'
 import { ownBioMessages } from './ownBioSchema'
 import { ownPhotoMessages } from './ownPhotosSchema'
 import { peopleMessages } from './people'
 import { pinMessages } from './pinsSchema'
 import { contactMessages, placesMessages } from './places'
+import { playFilesMessages } from './playFilesState'
 import { pollMessages } from './poll'
 import { proxyMessages } from './proxySchema'
 import { reactionMessages } from './reactionsSchema'
@@ -82,6 +84,7 @@ import { topicMessages } from './topicSchema'
 import { Shown, unseenMessages } from './unseenSchema'
 import { UnsentText } from './unsentSchema'
 import { videoSizeMessages } from './videoSizesSchema'
+import { whoMessages } from './whoSchema'
 import { writingMessages } from './writingSchema'
 
 export const Secret = Schema.Redacted(Schema.String)
@@ -135,6 +138,8 @@ export const Message = UiSchema.TaggedEnum({
   ...addressBookMessages,
   // Links' play and download buttons (linkMedia.ts).
   ...linkMediaMessages,
+  // Files sent as plain files that play (playFiles.ts).
+  ...playFilesMessages,
   // Voice messages as text (speech.ts).
   ...speechMessages,
   // Details, "Messages from" and Deleted messages (messageInfo.ts).
@@ -148,6 +153,7 @@ export const Message = UiSchema.TaggedEnum({
   ...activityMessages,
   ...joinMessages,
   ...peopleMessages,
+  ...whoMessages,
   // Sending messages on to any network, and the app's stickers (across.ts).
   ...acrossMessages,
   // Restoring Messenger's encrypted chats from their backup (backup.ts).
@@ -231,9 +237,19 @@ export const Message = UiSchema.TaggedEnum({
   ClickedFolder: { folder: Schema.String },
   UpdatedAnswer: { value: Secret },
   UpdatedQuery: { value: Schema.String },
-  UpdatedDraft: { value: Schema.String, caret: Schema.optional(Caret) },
+  // The composer's text, with its number among those the field reported.
+  UpdatedDraft: {
+    value: Schema.String,
+    nonce: Schema.optional(Schema.Number),
+    // How many times its text had been taken by then (takenDraft.ts).
+    taken: Schema.optional(Schema.Number),
+    caret: Schema.optional(Caret),
+  },
   // Enter in the composer, with its text as it is then.
-  SubmittedDraft: { value: Schema.String },
+  SubmittedDraft: {
+    value: Schema.String,
+    taken: Schema.optional(Schema.Number),
+  },
   ClickedPhoneLogin: {},
   ClickedQrLogin: {},
   SubmittedAnswer: {},
@@ -312,6 +328,14 @@ export const Message = UiSchema.TaggedEnum({
   ClosedDeleteChatDialog: {},
   DeletedChat: { accountId: Schema.String, chatId: Schema.String },
   FailedDeleteChat: { error: Schema.String },
+  // The same from a row's menu, for a chat that need not be open.
+  ClickedDeleteListed: { chatId: Schema.String },
+  // The network refused a change of a chat's row: it is taken back.
+  FailedChangeChat: {
+    chatId: Schema.String,
+    change: ChatChange,
+    error: Schema.String,
+  },
   // The menu's Log out, for the account shown: the dialog and the result.
   ClickedLogOut: { accountId: Schema.String },
   ConfirmedLogOut: {},
@@ -720,7 +744,7 @@ export const Message = UiSchema.TaggedEnum({
   ToggledStreamer: {},
   ToggledBackgroundDownload: {},
   ToggledNativePush: {},
-  ToggledStayConnected: {},
+  ToggledStayConnected: { network: StaysConnected },
   // Notifications in the browser (Web Push, docs/plans/web-push.md).
   ToggledNotifications: {},
   EnabledNotifications: {},
@@ -733,6 +757,8 @@ export const Message = UiSchema.TaggedEnum({
   // The device's network changed (Wi-Fi to mobile data, say).
   ChangedNetwork: {},
   DismissedNotice: {},
+  ClickedUndo: {},
+  DismissedError: {},
   // The line of an account that is not connected (accountTrouble.ts).
   ClickedActionPage: { accountId: Schema.String },
   ClickedTryAgain: { accountId: Schema.String },

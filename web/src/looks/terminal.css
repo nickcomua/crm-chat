@@ -155,7 +155,8 @@
     height: 3rem;
   }
 
-  .tg-header .tg-avatar {
+  .tg-header .tg-avatar,
+  .tg-header .tg-story-ring {
     display: none;
   }
 

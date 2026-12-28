@@ -12,6 +12,8 @@ export type AudioState = {
   readonly duration: number
   readonly playing: boolean
   readonly ended: boolean
+  /** The file does not play. */
+  readonly failed: boolean
 }
 
 /**
@@ -53,6 +55,17 @@ export const PlayAudio = Mount.makeStream(
               }
             })
           }
+          player.addEventListener('error', () => {
+            if (player === audio && !changing.waits()) {
+              Queue.offerUnsafe(queue, {
+                time: 0,
+                duration: 0,
+                playing: false,
+                ended: false,
+                failed: true,
+              })
+            }
+          })
           // It is not in the page, where `watchOpenings` would see it.
           player.addEventListener('play', () => keepMoving(player))
           return player
@@ -67,6 +80,7 @@ export const PlayAudio = Mount.makeStream(
             duration: Number.isFinite(audio.duration) ? audio.duration : 0,
             playing: !audio.paused && !audio.ended,
             ended: audio.ended,
+            failed: false,
           })
         }
         let audio = made()

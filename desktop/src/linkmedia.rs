@@ -135,6 +135,71 @@ pub(crate) async fn instagram(
     target.keep(kept)
 }
 
+/// A network's `link_media` in a test build: the mock keeps the media
+/// (`LinkDownloads`), and [`resolved`] asks no site.
+#[cfg(feature = "mock-network")]
+pub(crate) async fn pretended(
+    app: &tauri::AppHandle,
+    network: &dyn crm_chat_network::Network,
+    args: PretendedLink,
+) -> Result<Message, String> {
+    let words = |error: crm_chat_network::Error| error.to_string();
+    let target = network
+        .link_downloads()
+        .ok_or("This network has no link media.")?
+        .link_target(&args.id, &args.chat_id, &args.message_id)
+        .await
+        .map_err(words)?;
+    if let Some(message) = target.kept(&args.url).await.map_err(words)? {
+        return Ok(message);
+    }
+    let kept = fetch(
+        app,
+        args.url,
+        &target.staging(),
+        |index| target.file(index).map_err(words),
+        |done, total, complete| target.progress(args.progress_id, done, total, complete),
+    )
+    .await?;
+    target.keep(kept).await.map_err(words)
+}
+
+/// What the page sends with `link_media`.
+#[cfg(feature = "mock-network")]
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PretendedLink {
+    id: String,
+    chat_id: String,
+    message_id: String,
+    url: String,
+    progress_id: i32,
+}
+
+/// What a link leads to, as its site says it.
+#[cfg(not(feature = "mock-network"))]
+async fn resolved(
+    downloader: &linkmedia::Client,
+    url: &str,
+) -> Result<linkmedia::LinkMedia, String> {
+    downloader.resolve(url).await.map_err(public)
+}
+
+/// In a test build the scenario says it instead of the site
+/// (`integration/ui/links.mjs`): `links.json` in the mock's folder, by the
+/// link, with the files on this machine. They are downloaded and put
+/// together as a site's are.
+#[cfg(feature = "mock-network")]
+async fn resolved(_: &linkmedia::Client, url: &str) -> Result<linkmedia::LinkMedia, String> {
+    let known = std::env::var("CRM_CHAT_MOCK_ROOT")
+        .ok()
+        .and_then(|root| std::fs::read(Path::new(&root).join("links.json")).ok())
+        .and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
+        .and_then(|links| links.get(url).cloned())
+        .ok_or("This is a test build: it asks no real site for a link's media.")?;
+    serde_json::from_value(known).map_err(|error| error.to_string())
+}
+
 /// Downloads a link's media: each file through `staging` to the id and
 /// place `file` gives it, reporting bytes done, the total and the end.
 async fn fetch(
@@ -146,7 +211,7 @@ async fn fetch(
 ) -> Result<LinkMedia, String> {
     let site = linkmedia::recognize(&url).ok_or("This link has no media to download.")?;
     let downloader = downloader(app)?;
-    let mut resolved = downloader.resolve(&url).await.map_err(public)?;
+    let mut resolved = resolved(&downloader, &url).await?;
     let total: u64 = resolved.items.iter().filter_map(|item| item.size).sum();
     let mut media = Vec::with_capacity(resolved.items.len());
     let mut done_before = 0u64;

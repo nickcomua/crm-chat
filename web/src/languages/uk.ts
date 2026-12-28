@@ -1086,6 +1086,9 @@ export const words: Words = {
   'Stay connected to WhatsApp': 'Лишатися на зв’язку з WhatsApp',
   'WhatsApp sends this app no pushes, so the app stays connected by itself while it is closed and shows new messages. What that costs in battery is not measured yet. Off, it looks about every 15 minutes.':
     'WhatsApp не надсилає цій програмі push-сповіщень, тож вона сама лишається на зв’язку, коли закрита, і показує нові повідомлення. Скільки це забирає заряду, ще не виміряно. Якщо вимкнути, вона перевірятиме приблизно кожні 15 хвилин.',
+  'Stay connected to Messenger': 'Лишатися на зв’язку з Messenger',
+  'Messenger sends this app no notifications for encrypted chats, and most of its chats are. While this is off and the app is closed, you hear of a message there only when you open the app. On, the app stays connected by itself while it is closed and shows new messages. What that costs in battery is not measured yet.':
+    'Messenger не надсилає цій програмі сповіщень про зашифровані чати, а таких у ньому більшість. Поки це вимкнено й програму закрито, про повідомлення в них ви дізнаєтеся, лише коли відкриєте програму. Якщо ввімкнути, вона сама лишатиметься на зв’язку, коли закрита, і показуватиме нові повідомлення. Скільки це забирає заряду, ще не виміряно.',
   Notifications: 'Сповіщення',
   'Shows new messages while this site is closed. The browser asks for permission first.':
     'Показує нові повідомлення, поки цей сайт закрито. Спершу браузер попросить дозволу.',
@@ -1933,6 +1936,27 @@ export const words: Words = {
   Turn: 'Повернути',
   Mirror: 'Віддзеркалити',
   Undo: 'Скасувати дію',
+  Dismiss: 'Прибрати',
+  'Not sent': 'Не надіслано',
+  'Nobody can join by this link any more. Go on?':
+    'За цим посиланням більше ніхто не зможе приєднатися. Продовжити?',
+  'Delete this quick reply?': 'Видалити цю швидку відповідь?',
+  'Delete this folder? Its chats stay.':
+    'Видалити цю папку? Її чати залишаться.',
+  'Chat archived': 'Чат перенесено до архіву',
+  '{count} chats archived': {
+    one: '{count} чат перенесено до архіву',
+    few: '{count} чати перенесено до архіву',
+    many: '{count} чатів перенесено до архіву',
+    other: '{count} чату перенесено до архіву',
+  },
+  'Chat taken out of the Archive': 'Чат повернуто з архіву',
+  '{count} chats taken out of the Archive': {
+    one: '{count} чат повернуто з архіву',
+    few: '{count} чати повернуто з архіву',
+    many: '{count} чатів повернуто з архіву',
+    other: '{count} чату повернуто з архіву',
+  },
   'This video cannot be trimmed here.': 'Це відео не можна обрізати тут.',
   'Start##of a video': 'Початок',
   End: 'Кінець',
@@ -2227,6 +2251,8 @@ export const words: Words = {
 
   // stories
   'Reply sent': 'Відповідь надіслано',
+  'The reaction was not sent': 'Реакцію не надіслано',
+  'The reaction was not sent: {error}': 'Реакцію не надіслано: {error}',
 
   // storiesView
   'Your stories': 'Ваші історії',
@@ -2629,7 +2655,6 @@ export const words: Words = {
   Admins: 'Адміністратори',
   'Restricted##people': 'Обмежені',
   'Banned##people': 'Заблоковані',
-  'Open {user}': 'Відкрити: {user}',
   '{user} (you)': '{user} (ви)',
   'Change {user}': 'Змінити: {user}',
   Change: 'Змінити',
@@ -2910,7 +2935,6 @@ export const words: Words = {
   'Custom emoji': 'Власний емодзі',
   '{what} (not shown in this app yet)':
     '{what} (ця програма ще не показує такого)',
-  'Not sent': 'Не надіслано',
   'Not sent: {reason}.': 'Не надіслано: {reason}.',
   'Retry sending': 'Надіслати ще раз',
   'Delete unsent message': 'Видалити ненадіслане повідомлення',
@@ -2926,6 +2950,7 @@ export const words: Words = {
     'Цей чат захищено наскрізним шифруванням. Попередніх повідомлень на цьому пристрої немає; нові з’являтимуться тут.',
   'No messages here yet': 'Тут ще немає повідомлень',
   'No messages yet': 'Повідомлень ще немає',
+  'New messages': 'Нові повідомлення',
   'Scroll to newest messages': 'До найновіших повідомлень',
   'Loading newer messages…': 'Завантаження новіших повідомлень…',
 
@@ -3073,4 +3098,30 @@ export const words: Words = {
 
   // mediaFacts
   'The file did not open.': 'Файл не відкрився.',
+
+  // files that play
+  'Open {file}': 'Відкрити {file}',
+  'Open in another app': 'Відкрити в іншому застосунку',
+  'No app on this device opens this file.':
+    'На цьому пристрої жоден застосунок не відкриває цей файл.',
+  'Getting it ready to play… {percent}%': 'Готуємо до відтворення… {percent}%',
+  'Only the sound plays here.': 'Тут відтворюється лише звук.',
+  "This file doesn't play here.": 'Цей файл тут не відтворюється.',
+
+  // who, whoView
+  'Profile of {name}': 'Профіль: {name}',
+  'View profile': 'Відкрити профіль',
+  'The network does not say who this is.': 'Мережа не каже, хто це.',
+  'The network does not say who {name} is, so there is no profile.':
+    'Мережа не каже, хто це ({name}), тож профілю немає.',
+  'The network tells no more about them.':
+    'Більше мережа про цю людину не розповідає.',
+
+  // stories, storyPlaces
+  'These stories are over.': 'Ці історії вже закінчилися.',
+  'Stories above the chat list': 'Історії над списком чатів',
+  'A bar with everyone who has stories. Off, a ring round someone’s picture shows they have some, and their profile has them.':
+    'Рядок з усіма, хто має історії. Якщо вимкнено, історії видно з кільця навколо фото, і вони є в профілі людини.',
+  'Your stories: {account}': 'Ваші історії: {account}',
+  'Story, {time}': 'Історія, {time}',
 }

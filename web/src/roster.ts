@@ -16,10 +16,10 @@ import { eyeIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { accountIdOf } from './networks'
-import { OpenPersonChat } from './people'
 import { emojiText } from './richText'
 import { PersonAt, type Roster, RosterOf } from './rosterSchema'
 import { accountCall, desktopFailure } from './telegram'
+import { whoButton } from './whoButton'
 import { t, told } from './words'
 
 type Step = Component.Step<Model, Message, never>
@@ -138,17 +138,6 @@ export const rosterUpdates = {
           roster.next,
         )
   },
-  ClickedRosterPerson: ($: Step, { who }: Of<'ClickedRosterPerson'>): Step => {
-    const roster = Option.getOrUndefined($.model.roster)
-    return roster === undefined || $.model.fixturePreview
-      ? $
-      : $.evolve({ roster: Option.none() }).run(
-          OpenPersonChat.make({
-            accountId: accountIdOf($.model, roster.of.chatId),
-            user: who.id,
-          }),
-        )
-  },
   ClosedRoster: ($: Step): Step => $.evolve({ roster: Option.none() }),
 }
 
@@ -184,22 +173,20 @@ export const rosterDialog = (model: Model, h: Html.H<Message>) => {
           .children(
             ...people.map(({ who, at }, index) =>
               h.li.key(`${who.id}/${index}`).children(
-                h.button
-                  .class(
-                    'flex w-full cursor-pointer items-baseline justify-between gap-3 rounded-tg-item border-0 bg-transparent px-2 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover disabled:cursor-default',
-                  )
-                  .attrs({ type: 'button' })
-                  // Some networks give only the name.
-                  .disabled(who.id === '')
-                  .on('click', Message.ClickedRosterPerson({ who }))
-                  .children(
-                    h.span
-                      .class('min-w-0 truncate')
-                      .children(...emojiText(who.name || t('Someone'), h)),
-                    h.span
-                      .class('shrink-0 text-[13px] text-tg-muted')
-                      .children(when(at)),
-                  ),
+                // Where a network gives only the name, the tap says so.
+                whoButton(
+                  { ...who, accountId: accountIdOf(model, of.chatId) },
+                  'flex w-full items-baseline justify-between gap-3 rounded-tg-item border-0 bg-transparent px-2 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover',
+                  h,
+                  true,
+                ).children(
+                  h.span
+                    .class('min-w-0 truncate')
+                    .children(...emojiText(who.name || t('Someone'), h)),
+                  h.span
+                    .class('shrink-0 text-[13px] text-tg-muted')
+                    .children(when(at)),
+                ),
               ),
             ),
           ),

@@ -24,6 +24,8 @@ object Words {
     "Mark read" to "Позначити прочитаним",
     "Could not send your reply" to "Не вдалося надіслати відповідь",
     "Connected to WhatsApp" to "З’єднано з WhatsApp",
+    "Connected to Messenger" to "З’єднано з Messenger",
+    "Connected to WhatsApp and Messenger" to "З’єднано з WhatsApp і Messenger",
     "To show new messages at once" to "Щоб одразу показувати нові повідомлення",
     "Sharing your live location" to "Транслюється ваша геопозиція",
     "Until its time ends, or you stop it" to "Доки не мине час або ви не зупините",

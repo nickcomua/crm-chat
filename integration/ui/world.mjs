@@ -49,9 +49,6 @@ export const eventually = async (bound, probe, what) => {
   }
 }
 
-/** Commands that ask again and again, so one is always running (join.ts). */
-const POLLS = new Set(['LoadRequests'])
-
 /** A negative check: true within `bound`, then for the quiet period. */
 export const stays = async (bound, probe, what) => {
   await eventually(bound, probe, what)
@@ -525,7 +522,7 @@ export class World {
     this.inspected ??= await this.page.inspected()
     if (!this.inspected) return delay(ms)
     const deadline = Date.now() + 3_000
-    while ((await this.page.pending()).some(name => !POLLS.has(name)) && Date.now() < deadline) await delay(50)
+    while ((await this.page.pending()).length > 0 && Date.now() < deadline) await delay(50)
     await this.page.evaluate(
       () =>
         new Promise(resolve => {
@@ -563,6 +560,9 @@ export class World {
       }
       await this.calm(300)
     }
+    // The list as it is without a search, which outlives a message found.
+    const search = this.page.getByRole('searchbox', { name: 'Search chats' })
+    if ((await search.count()) > 0 && (await search.inputValue()) !== '') await search.fill('')
     this.openChat = undefined
   }
 

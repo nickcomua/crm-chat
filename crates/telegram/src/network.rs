@@ -419,6 +419,14 @@ impl Network for Telegram {
             .collect())
     }
 
+    async fn news(&self, seen: u64, wait: std::time::Duration) -> Option<u64> {
+        Some(self.client.news(seen, wait).await)
+    }
+
+    fn has_news(&self) -> bool {
+        true
+    }
+
     fn pushes(&self) -> bool {
         true
     }

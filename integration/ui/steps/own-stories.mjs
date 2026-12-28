@@ -29,20 +29,25 @@ const putUp = async (w, text, file) => {
   await dialog.waitFor({ state: 'detached', timeout: DEFAULT })
 }
 
-/** Opens A's own stories on the one with these words. */
+/** Opens A's own stories, from the main menu, on the one with these words. */
 const openOwn = async (w, text, tries = 4) => {
-  const circle = w.page.getByRole('button', { name: 'Your stories', exact: true })
   const viewer = viewerOf(w)
   await w.back()
-  await eventually(DEFAULT, async () => (await circle.count()) > 0, "A's stories are in the row")
-  await circle.click()
+  await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
+  // It comes once the network has the story.
+  const entry = w.entry('Your stories')
+  await entry.waitFor({ timeout: DEFAULT })
+  await entry.click()
   await eventually(
     DEFAULT,
     async () => {
+      // Which one it is first: words read before it came are not its own,
+      // and Next on the last one closes them all.
+      const story = (await viewer.getAttribute('data-story')) ?? ''
       const shown = (await viewer.textContent()) ?? ''
       if (shown.includes(text)) return true
       const next = viewer.getByRole('button', { name: 'Next story', exact: true })
-      if (shown.includes('Your stories') && (await viewer.getAttribute('data-story')) !== '') await next.click()
+      if (shown.includes('Your stories') && story !== '') await next.click()
       return { seen: shown }
     },
     `A's story ${text} shows`,
@@ -88,7 +93,8 @@ export const ownStories = [
       await viewer.getByRole('button', { name: 'Delete story', exact: true }).click()
       await eventually(
         DEFAULT,
-        async () => (await viewer.count()) === 0 || !((await viewer.textContent()) ?? '').includes(a.text(0)),
+        // All at once: it may close between a count and a look at its text.
+        async () => !(await viewer.allTextContents()).join('').includes(a.text(0)),
         'the story is gone from the page',
       )
       await shut(w)
@@ -106,6 +112,33 @@ export const ownStories = [
 ]
 
 export const ownStoriesUi = [
+  [
+    "B gives A's story {text} the reaction {text}",
+    async (w, a) => {
+      const story = await seenBy(w, 'b', a.text(0))
+      if (story === undefined) throw new Error('B has no such story')
+      await w.peer('b', 'see_story', { id: story.id, reaction: a.text(1) })
+    },
+  ],
+  [
+    "A reads that B gave A's story {text} the reaction {text}",
+    async (w, a) => {
+      const viewer = await openOwn(w, a.text(0))
+      const line = viewer.locator('.tg-story-viewers')
+      await eventually(
+        a.bound(),
+        async () => {
+          // An emoji is a picture there, with the emoji as its words.
+          const said = await line.evaluate(node =>
+            [...node.childNodes].map(one => one.alt ?? one.textContent).join(''),
+          )
+          return said === `Seen by 1: B ${a.text(1)}` || { seen: said }
+        },
+        'the story says what B gave it',
+      )
+      await shut(w)
+    },
+  ],
   [
     "B looks at A's story {text}",
     async (w, a) => {

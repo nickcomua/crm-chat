@@ -23,6 +23,7 @@ import { accountIdOf, canInChat } from './networks'
 import { emojiText } from './richText'
 import { openGallery } from './stories'
 import { accountCall, desktopFailure } from './telegram'
+import { whoIn } from './whoButton'
 import { english, t, told } from './words'
 
 /** The facts and titles that are the core's words, not somebody's. */
@@ -446,7 +447,7 @@ const checklistView = (
                   ? null
                   : h.span
                       .class('block text-[13px] opacity-70')
-                      .children(...emojiText(task.by.name, h)),
+                      .children(...whoIn(task.by.name, [task.by], h)),
               ),
           ),
       ),

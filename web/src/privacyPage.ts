@@ -32,6 +32,7 @@ import {
 } from './settingsParts'
 import { opensPage } from './settingsSchema'
 import { switchRow } from './switchRow'
+import { NAME, whoButton } from './whoButton'
 import { english, t, told } from './words'
 
 type H = Html.H<Message>
@@ -118,7 +119,7 @@ const exceptions = (
       ? emptyRow(t('No one is named.'), h)
       : people.map(person =>
           thingRow(
-            { key: person.user, title: person.name },
+            named(panel.accountId, person, h),
             panelButton(
               t('Remove'),
               set(setting, { [which]: without(people, person.user) }),
@@ -132,6 +133,17 @@ const exceptions = (
     h,
   )
 }
+
+/** Someone named in a list here: a tap opens their profile. */
+const named = (accountId: string, person: Named, h: H) => ({
+  key: person.user,
+  title: person.name,
+  titled: whoButton(
+    { accountId, id: person.user, name: person.name },
+    `${NAME} min-h-8 max-w-full truncate pointer-coarse:min-h-11`,
+    h,
+  ).children(person.name),
+})
 
 /** Finding someone to name in a setting. */
 const finder = (setting: PrivacySetting, panel: AccountPanel, h: H) => {
@@ -184,7 +196,7 @@ const finder = (setting: PrivacySetting, panel: AccountPanel, h: H) => {
             .children(
               panel.found.map(person =>
                 thingRow(
-                  { key: person.user, title: person.name },
+                  named(panel.accountId, person, h),
                   [
                     setting.namesAlways
                       ? panelButton(
@@ -363,7 +375,7 @@ export const blockedPage = (panel: AccountPanel, h: H) => {
           ? emptyRow(t('No one is blocked.'), h)
           : page.blocked.map(person =>
               thingRow(
-                { key: person.user, title: person.name },
+                named(panel.accountId, person, h),
                 panelButton(
                   t('Unblock'),
                   Message.AskedAccountCall({

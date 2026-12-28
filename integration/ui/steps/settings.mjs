@@ -120,7 +120,7 @@ const bioFor = async (w, audience) => {
 
 /** Takes everyone out of a list of the open setting. */
 const nameNobody = async (w, list) => {
-  const people = panel(w).getByRole('list', { name: list, exact: true }).getByRole('button')
+  const people = panel(w).getByRole('list', { name: list, exact: true }).getByRole('button', { name: 'Remove', exact: true })
   while ((await people.count()) > 0) {
     await people.first().click()
     await fine(w)

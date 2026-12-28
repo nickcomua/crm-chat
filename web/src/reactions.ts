@@ -25,13 +25,20 @@ import {
 } from './main'
 import { loaded } from './mediaView'
 import { Message } from './message'
-import { can, canInChat, networkOfChat, selectedNetwork } from './networks'
+import {
+  accountIdOf,
+  can,
+  canInChat,
+  networkOfChat,
+  selectedNetwork,
+} from './networks'
 import { ReactorPage } from './reactionsSchema'
 import { emojiText } from './richText'
 import { settingsGroup } from './settingsParts'
 import { SIDE_SCROLL } from './sideScroll'
 import { accountCall, desktopFailure } from './telegram'
 import { reactionEmoji } from './threadView'
+import { WHO_ROW, whoButton } from './whoButton'
 import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
@@ -442,10 +449,20 @@ export const reactorsDialog = (model: Model, h: Html.H<Message>) => {
             .children(
               ...people.map((person, index) => {
                 const photo = loaded(model, person.photo)
-                return h.li
-                  .key(`${index} ${person.id}`)
-                  .class('flex items-center gap-3 px-4 py-1.5')
-                  .children(
+                return h.li.key(`${index} ${person.id}`).children(
+                  whoButton(
+                    {
+                      accountId: accountIdOf(model, chatId),
+                      id: person.id,
+                      name: person.name,
+                      ...(person.photo === undefined
+                        ? {}
+                        : { photo: person.photo }),
+                    },
+                    `${WHO_ROW} px-4 py-1.5`,
+                    h,
+                    true,
+                  ).children(
                     h.span
                       .class(
                         'flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-tg-avatar bg-tg-primary text-[15px] font-medium text-tg-primary-text',
@@ -474,7 +491,8 @@ export const reactorsDialog = (model: Model, h: Html.H<Message>) => {
                     h.span
                       .class('flex shrink-0 text-[18px] leading-none')
                       .children(...reactionEmoji(model, person, h)),
-                  )
+                  ),
+                )
               }),
               status === 'Loaded' && people.length > 0
                 ? null

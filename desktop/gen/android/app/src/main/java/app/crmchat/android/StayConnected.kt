@@ -24,21 +24,23 @@ import java.util.concurrent.Executors
 import org.json.JSONObject
 
 /**
- * Keeps WhatsApp connected while the app is closed, because WhatsApp sends
- * this app no pushes (docs/plans/android-native-push.md, "WhatsApp in the
- * background"): a foreground service, so Android leaves the process alive,
- * whose thread waits for something to happen (`TelegramPush.news`) and
- * shows what is unread since the app was last on screen.
+ * Keeps the networks in [STAYS] connected while the app is closed: WhatsApp
+ * sends this app no pushes, and Messenger none for its encrypted chats
+ * (docs/plans/android-native-push.md, "WhatsApp in the background" and
+ * "Messenger in the background"). A foreground service, so Android leaves the
+ * process alive; what comes then [LiveNotices] shows.
  *
  * Android may still cut the network off while the phone sleeps (Doze),
  * unless the person lets the app run without battery limits, which
  * [askOnce] asks. An alarm every [LOOK_EVERY_MS] looks all the same, and
- * starts the service again if Android ended it; with the setting off, the
- * alarm is all there is.
+ * starts the service again if Android ended it; with WhatsApp's setting off,
+ * the alarm is all there is for it.
  */
 class StayConnected : Service() {
-  @Volatile private var ended = false
   private var network: ConnectivityManager.NetworkCallback? = null
+
+  /** The accounts the service was last started for. */
+  private var stay = emptySet<String>()
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -47,20 +49,25 @@ class StayConnected : Service() {
       stopSelf()
       return START_NOT_STICKY
     }
-    if (!isOn(this) || accounts(this).isEmpty()) {
+    if (staying(this).isEmpty()) {
       stopSelf()
       return START_NOT_STICKY
     }
     if (network == null) {
       watchNetwork()
-      Thread(::stay, "crm-chat-stay").start()
-      Log.i(Pushes.LOG_TAG, "crm-chat: WhatsApp stays connected")
+      LiveNotices.start(this)
+    }
+    // Those switched on since are opened too.
+    val now = staying(this)
+    if (now != stay) {
+      stay = now
+      worker.execute { look(applicationContext, now) }
+      Log.i(Pushes.LOG_TAG, "crm-chat: ${networks(now).joinToString()} stays connected")
     }
     return START_STICKY
   }
 
   override fun onDestroy() {
-    ended = true
     network?.let { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(it) }
     network = null
     super.onDestroy()
@@ -76,7 +83,7 @@ class StayConnected : Service() {
     )
     val notification = NotificationCompat.Builder(this, Notices.STAY_CHANNEL)
       .setSmallIcon(R.drawable.ic_notification)
-      .setContentTitle(Words.say(this, "Connected to WhatsApp"))
+      .setContentTitle(Words.say(this, title(networks(staying(this)))))
       .setContentText(Words.say(this, "To show new messages at once"))
       .setContentIntent(open)
       .setPriority(NotificationCompat.PRIORITY_MIN)
@@ -107,7 +114,8 @@ class StayConnected : Service() {
       override fun onAvailable(network: Network) {
         // The first is the one the accounts connected over.
         if (last != null && last != network) {
-          worker.execute { reconnect(this@StayConnected) }
+          val app = applicationContext
+          worker.execute { reconnect(app, staying(app)) }
         }
         last = network
       }
@@ -120,69 +128,70 @@ class StayConnected : Service() {
     network = callback
   }
 
-  private fun stay() {
-    val data = applicationInfo.dataDir
-    var seen = TelegramPush.news(data, WHATSAPP, 0, 0)
-    look(this, catchUp = true)
-    while (!ended) {
-      val now = TelegramPush.news(data, WHATSAPP, seen, WAIT_SECONDS)
-      if (ended || now == seen) {
-        continue
-      }
-      // A message is several events: take them together, and stay awake
-      // until its notification is up.
-      awake(this) {
-        Thread.sleep(SETTLE_MS)
-        seen = TelegramPush.news(data, WHATSAPP, 0, 0)
-        look(this, catchUp = false)
-      }
-    }
-  }
-
   companion object {
     private const val WHATSAPP = "whatsapp"
-    private const val PREFERENCES = "stay"
-    private const val ON = "on"
-    private const val SHOW_SINCE = "show-since"
 
-    /** A message may come after a newer one: this much older still shows. */
-    private const val LATE_S = 120L
+    /** The networks that can stay connected, and whether they do unless told. */
+    private val STAYS = mapOf(WHATSAPP to true, "messenger" to false)
+    private const val PREFERENCES = "stay"
+
+    /** WhatsApp's switch; the others' are `on-<network>`. */
+    private const val ON = "on"
     private const val ASKED = "asked-battery"
     private const val NOTIFICATION = 3
-    private const val WAIT_SECONDS = 60
-    private const val SETTLE_MS = 300L
-    private const val AWAKE_MS = 20_000L
     private const val LOOK_EVERY_MS = 15 * 60 * 1000L
 
     private val worker = Executors.newSingleThreadExecutor()
 
-    /** The app is on screen: the page shows the messages itself. */
-    @Volatile private var shown = false
-
     private fun preferences(context: Context) =
       context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
 
-    /** The page's setting (on unless turned off). */
-    private fun isOn(context: Context) = preferences(context).getBoolean(ON, true)
+    private fun key(network: String) = if (network == WHATSAPP) ON else "$ON-$network"
 
-    /** The WhatsApp accounts on the phone, as registrations. */
-    private fun accounts(context: Context): List<String> =
-      Pushes.accounts(context).filter { Pushes.instance(it).network == WHATSAPP }
+    /** The page's setting for `network`. */
+    private fun isOn(context: Context, network: String) =
+      preferences(context).getBoolean(key(network), STAYS[network] == true)
 
-    fun set(context: Context, on: Boolean) {
-      if (isOn(context) != on) {
-        preferences(context).edit().putBoolean(ON, on).apply()
+    private fun networks(accounts: Set<String>): Set<String> =
+      accounts.map { Pushes.instance(it).network }.toSet()
+
+    /** The accounts that stay connected, as registrations. */
+    private fun staying(context: Context): Set<String> =
+      Pushes.accounts(context).filter {
+        val network = Pushes.instance(it).network
+        network in STAYS && isOn(context, network)
+      }.toSet()
+
+    /**
+     * The accounts the alarm looks at: those that stay connected, and
+     * WhatsApp's in any case, which nothing else wakes.
+     */
+    private fun lookedAt(context: Context): Set<String> =
+      staying(context) + Pushes.accounts(context).filter { Pushes.instance(it).network == WHATSAPP }
+
+    /** The service's notification says which networks it is for. */
+    private fun title(networks: Set<String>): String = when {
+      networks.size > 1 -> "Connected to WhatsApp and Messenger"
+      WHATSAPP in networks -> "Connected to WhatsApp"
+      networks.isNotEmpty() -> "Connected to Messenger"
+      else -> "Connected in the background"
+    }
+
+    fun set(context: Context, network: String, on: Boolean) {
+      if (network !in STAYS) {
+        return
+      }
+      if (isOn(context, network) != on) {
+        preferences(context).edit().putBoolean(key(network), on).apply()
       }
       sync(context)
     }
 
-    private fun seconds() = System.currentTimeMillis() / 1000
-
     /** The app came on screen or left it. */
     fun shown(context: Context, now: Boolean) {
-      shown = now
+      LiveNotices.onScreen = now
       if (!now) {
-        preferences(context).edit().putLong(SHOW_SINCE, seconds()).apply()
+        Notified.left(context)
       }
       sync(context)
     }
@@ -190,10 +199,9 @@ class StayConnected : Service() {
     /** Starts the service or ends it, and sets the next look. */
     fun sync(context: Context) {
       val app = context.applicationContext
-      val any = accounts(app).isNotEmpty()
-      alarm(app, any)
+      alarm(app, lookedAt(app).isNotEmpty())
       val intent = Intent(app, StayConnected::class.java)
-      if (!any || !isOn(app)) {
+      if (staying(app).isEmpty()) {
         app.stopService(intent)
         return
       }
@@ -206,43 +214,10 @@ class StayConnected : Service() {
       }
     }
 
-    /**
-     * Shows each account's chats that are unread since the app left the
-     * screen, and takes down those read meanwhile. `catchUp` connects first.
-     * One at a time: the alarm may look while the service does.
-     */
-    @Synchronized
-    private fun look(context: Context, catchUp: Boolean) {
-      val since = preferences(context).getLong(SHOW_SINCE, 0)
-      if (since == 0L) {
-        // Never on screen since this came with an update: from now on.
-        preferences(context).edit().putLong(SHOW_SINCE, seconds()).apply()
-        return
-      }
-      var newest = 0L
-      for (name in accounts(context)) {
-        val account = Pushes.instance(name).account
-        val answer = TelegramPush.unread(context.applicationInfo.dataDir, WHATSAPP, account, since, catchUp)
-        val json = try {
-          JSONObject(answer)
-        } catch (error: Exception) {
-          JSONObject()
-        }
-        val unread = json.optJSONArray("unread")
-        if (unread == null) {
-          // An error says nothing about what is read: leave what is up.
-          Notices.show(context, answer, WHATSAPP)
-          continue
-        }
-        val keep = (0 until unread.length()).map { unread.optInt(it) }.toSet()
-        // On screen the page shows them; only what was read comes down.
-        val fresh = if (shown) "{\"groups\":[]}" else answer
-        Notices.show(context, fresh, WHATSAPP, complete = name, keep = keep, again = false)
-        newest = maxOf(newest, json.optLong("newest"))
-      }
-      // So that a new process does not sound again for what was shown.
-      if (!shown && newest - LATE_S > since) {
-        preferences(context).edit().putLong(SHOW_SINCE, newest - LATE_S).apply()
+    /** Connects the accounts if they are not, and shows what came. */
+    private fun look(context: Context, accounts: Set<String>) {
+      for (name in accounts) {
+        LiveNotices.look(context, name, catchUp = true)
       }
     }
 
@@ -252,12 +227,13 @@ class StayConnected : Service() {
       sync(app)
       worker.execute {
         try {
-          if (accounts(app).isNotEmpty() && !shown) {
+          val accounts = lookedAt(app)
+          if (accounts.isNotEmpty() && !LiveNotices.onScreen) {
             // Doze had the network off: the connection only looks alive.
             if (!unlimited(app) && isIdle(app)) {
-              reconnect(app)
+              reconnect(app, accounts)
             }
-            look(app, catchUp = true)
+            look(app, accounts)
           }
         } finally {
           done()
@@ -265,9 +241,10 @@ class StayConnected : Service() {
       }
     }
 
-    private fun reconnect(context: Context) {
-      for (name in accounts(context)) {
-        TelegramPush.networkBack(context.applicationInfo.dataDir, WHATSAPP, Pushes.instance(name).account)
+    private fun reconnect(context: Context, accounts: Set<String>) {
+      for (name in accounts) {
+        val (network, account) = Pushes.instance(name)
+        TelegramPush.networkBack(context.applicationInfo.dataDir, network, account)
       }
     }
 
@@ -301,27 +278,15 @@ class StayConnected : Service() {
       Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
         power(context)?.isIgnoringBatteryOptimizations(context.packageName) == true
 
-    private fun awake(context: Context, work: () -> Unit) {
-      val lock = power(context)?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "crm-chat:whatsapp")
-      lock?.acquire(AWAKE_MS)
-      try {
-        work()
-      } finally {
-        if (lock?.isHeld == true) {
-          lock.release()
-        }
-      }
-    }
-
     /**
      * Android's own question whether the app may run without battery limits,
-     * once, when there is a WhatsApp account to stay connected for. Not a
+     * once, when there is an account to stay connected for. Not a
      * store app, so the store's rule against asking does not apply.
      */
     @SuppressLint("BatteryLife")
     fun askOnce(context: Context) {
-      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || !isOn(context) || unlimited(context) ||
-        preferences(context).getBoolean(ASKED, false) || accounts(context).isEmpty()
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || unlimited(context) ||
+        preferences(context).getBoolean(ASKED, false) || staying(context).isEmpty()
       ) {
         return
       }

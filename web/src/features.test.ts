@@ -87,6 +87,7 @@ import { RecordVideo } from './videoRecorder'
 import { LoadVideoSizes, StreamFile } from './videoSizes'
 import { ViewerVideo } from './viewerVideo'
 import { ZoomPhoto } from './viewerZoom'
+import { LeavePlace, ReturnToPlace } from './whoPlace'
 
 const quiet = Message.CompletedQuietly()
 
@@ -2544,8 +2545,9 @@ test('messages this account sent show a spinner, a check, then two', () => {
       .toHaveCount(1)
       .expect(HtmlLocator.role('img', { name: 'Sent' }))
       .toHaveCount(1)
+      // In its bubble and in the chat's row.
       .expect(HtmlLocator.role('img', { name: 'Sending' }))
-      .toHaveCount(1)
+      .toHaveCount(2)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -2741,6 +2743,7 @@ test("a chat's avatar opens its profile, with its shared media by tab", () => {
           info: { username: 'ann', phone: '123', bio: 'Hello', members: 0 },
         }),
       )
+      .resolve(LeavePlace, quiet)
       // Telegram knows people: the profile asks who the chat is with.
       .resolve(LoadPersonOfChat, Message.CompletedQuietly())
       .expect(HtmlLocator.role('complementary', { name: 'Profile' }))
@@ -2760,6 +2763,7 @@ test("a chat's avatar opens its profile, with its shared media by tab", () => {
       .fireCustomEvent(BACK_EVENT)
       .expect(HtmlLocator.role('complementary', { name: 'Profile' }))
       .toBeAbsent()
+      .resolve(ReturnToPlace, quiet)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -2873,6 +2877,47 @@ test('a quoted message is looked for page by page where the history cannot open 
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('a message found opens in a chat not opened before, where the history cannot open at it', () => {
+  const instagram: Model = UiStruct.evolve(openAnn, {
+    accounts: [{ ...account, network: 'instagram' }],
+    maybeOpenChatId: Option.none(),
+    faces: faces =>
+      faces.map(item =>
+        item.id === 'a:1' ? { ...item, lines: [], history: undefined } : item,
+      ),
+  })
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(instagram)
+      .send(Message.ClickedFoundMessage({ chatId: 'a:1', messageId: 'first' }))
+      .resolve(
+        LoadAround,
+        Message.FailedAround({ id: 'a:1', messageId: 'first' }),
+      )
+    // Nothing else was asked for: its newest page is now.
+    expect(pendingArgs(s, 'LoadHistory')).toEqual([
+      { accountId: 'a', chatId: 'a:1' },
+    ])
+    s.resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'a:1',
+        complete: true,
+        lines: [line('first', 'The first word'), line('second', 'Another')],
+      }),
+    )
+    expect(Option.getOrUndefined(s.model.jump)).toMatchObject({
+      chatId: 'a:1',
+      messageId: 'first',
+    })
+    expect(Option.isNone(s.model.seeking)).toBe(true)
+    s.resolve(LoadPresence, Message.CompletedQuietly()).resolve(
+      MarkRead,
+      Message.CompletedQuietly(),
+    )
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('Saved Messages lists the chats it has messages from, each a filter', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
@@ -2909,6 +2954,7 @@ test('Saved Messages lists the chats it has messages from, each a filter', () =>
       }),
     )
       .resolve(LoadSharedCounts, quiet)
+      .resolve(LeavePlace, quiet)
       .send(Message.ClickedSavedTopic({ topic: '77' }))
     // The messages saved from Ann, and every tab, counted for her.
     expect(pendingArgs(s, 'LoadSharedMedia')).toEqual([

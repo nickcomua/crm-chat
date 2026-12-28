@@ -44,6 +44,7 @@ import {
 } from './placesCalls'
 import { emojiText } from './richText'
 import { desktopFailure, lineFrom } from './telegram'
+import { whoButton } from './whoButton'
 import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
@@ -361,16 +362,19 @@ export const contactsView = (
             'aria-label': t('Contact: {name}', { name }),
           })
           .children(
-            h.div
-              .class('flex items-center gap-2.5')
-              .children(
-                face(contact, h),
-                nameAndNumbers(
-                  contact,
-                  'text-tg-muted group-[.bubble-out]/bubble:text-tg-bubble-meta',
-                  h,
-                ),
+            whoButton(
+              { id: contact.user ?? '', name },
+              'flex w-full items-center gap-2.5 border-0 bg-transparent p-0 text-left text-inherit',
+              h,
+              true,
+            ).children(
+              face(contact, h),
+              nameAndNumbers(
+                contact,
+                'text-tg-muted group-[.bubble-out]/bubble:text-tg-bubble-meta',
+                h,
               ),
+            ),
             h.div
               .class('mt-1 flex gap-1')
               .children(

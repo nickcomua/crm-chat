@@ -81,6 +81,9 @@ dependencies {
     // Push notifications through a UnifiedPush distributor such as Sunup
     // (PushReceiver.kt): registration, and decrypting Web Push.
     implementation("org.unifiedpush.android:connector:3.3.6")
+    // Makes a sound or video the WebView has no player for into one it plays,
+    // with the phone's own decoders (MediaConvert.kt). Apache-2.0.
+    implementation("androidx.media3:media3-transformer:1.8.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")

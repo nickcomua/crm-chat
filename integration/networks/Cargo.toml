@@ -39,5 +39,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 tokio = { version = "1", features = ["fs", "macros", "rt-multi-thread", "sync", "time"] }
 
 [dev-dependencies]
+async-trait = "0.1"
+# The network half on made-up accounts (`tests/on_mock.rs`).
+crm-chat-mock-network = { path = "../../crates/mock-network" }
 # Forwarding between two live networks (`examples/across.rs`).
 crm-chat-share = { path = "../../crates/share" }

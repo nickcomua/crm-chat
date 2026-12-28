@@ -502,6 +502,9 @@ impl State {
             sender: quoted
                 .map(|m| self.sender(viewer.me, m.sender))
                 .unwrap_or_default(),
+            sender_id: quoted
+                .map(|m| format!("user:{}", m.sender))
+                .unwrap_or_default(),
             text: quoted.map_or_else(|| "Earlier message".into(), short_text),
             label: quoted.is_none_or(|m| m.text.is_none()),
             quoted: false,

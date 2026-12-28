@@ -245,6 +245,7 @@ impl State {
                 let reads = &chat.users.get(user)?.reads;
                 let at = reads.iter().find(|(upto, _)| *upto >= id)?.1;
                 Some(PersonAt {
+                    reaction: String::new(),
                     who: sender(user),
                     at,
                 })
@@ -437,6 +438,7 @@ impl MockNetwork {
                 .iter()
                 .filter(|(_, chosen)| chosen.contains(&option))
                 .map(|(user, _)| PersonAt {
+                    reaction: String::new(),
                     who: sender(user),
                     at: poll.voted_at.get(user).copied().unwrap_or_default(),
                 })

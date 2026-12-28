@@ -242,6 +242,15 @@ impl<P: Protocol> Network for Accounts<P> {
         Accounts::set_push_address(self, id, address).await
     }
 
+    async fn news(&self, seen: u64, wait: std::time::Duration) -> Option<u64> {
+        let _ = tokio::time::timeout(wait, self.news.past(seen)).await;
+        Some(self.news.count())
+    }
+
+    fn has_news(&self) -> bool {
+        true
+    }
+
     fn pushes(&self) -> bool {
         self.protocol.features().push_key.is_some()
     }

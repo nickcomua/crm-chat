@@ -21,6 +21,9 @@ const settings = (androidApp: boolean): Model =>
   })
 
 const stay = HtmlLocator.role('switch', { name: 'Stay connected to WhatsApp' })
+const messenger = HtmlLocator.role('switch', {
+  name: 'Stay connected to Messenger',
+})
 
 const makeScene = () => HtmlScene.make(App, {})
 const scene = (
@@ -37,13 +40,19 @@ test('the Android app stays connected to WhatsApp unless turned off', () => {
     s.expect(stay)
       .toBeChecked()
       .click(stay)
-      .expectExact(StoreSettings, SetStayConnected.make({ on: false }))
+      .expectExact(
+        StoreSettings,
+        SetStayConnected.make({ network: 'whatsapp', on: false }),
+      )
       .resolve(SetStayConnected, Message.CompletedQuietly())
       .resolve(StoreSettings, Message.CompletedQuietly())
       .expect(stay)
       .toHaveAttribute('aria-checked', 'false')
       .click(stay)
-      .expectExact(StoreSettings, SetStayConnected.make({ on: true }))
+      .expectExact(
+        StoreSettings,
+        SetStayConnected.make({ network: 'whatsapp', on: true }),
+      )
       .resolve(SetStayConnected, Message.CompletedQuietly())
       .resolve(StoreSettings, Message.CompletedQuietly())
       .expect(stay)
@@ -51,6 +60,26 @@ test('the Android app stays connected to WhatsApp unless turned off', () => {
   })
 })
 
+test('it stays connected to Messenger only once turned on', () => {
+  scene(settings(true), s => {
+    s.expect(messenger)
+      .toHaveAttribute('aria-checked', 'false')
+      .click(messenger)
+      .expectExact(
+        StoreSettings,
+        SetStayConnected.make({ network: 'messenger', on: true }),
+      )
+      .resolve(SetStayConnected, Message.CompletedQuietly())
+      .resolve(StoreSettings, Message.CompletedQuietly())
+      .expect(messenger)
+      .toBeChecked()
+      .expect(stay)
+      .toBeChecked()
+  })
+})
+
 test('elsewhere there is no such switch', () => {
-  scene(settings(false), s => s.expect(stay).toBeAbsent())
+  scene(settings(false), s =>
+    s.expect(stay).toBeAbsent().expect(messenger).toBeAbsent(),
+  )
 })

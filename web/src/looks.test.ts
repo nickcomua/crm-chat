@@ -119,7 +119,15 @@ const pairs = (
     ...[...paint.matchAll(/#[0-9a-f]{6}/gu)].map(([stop]) => stop),
   ]
   return [
-    ...['panel', 'card', 'menu', 'hover', 'ground'].flatMap(paper =>
+    ...[
+      'panel',
+      'card',
+      'menu',
+      'hover',
+      'ground',
+      // A style's own, where it has them.
+      ...['raised', 'raised-hover'].filter(name => `--tg-${name}` in tokens),
+    ].flatMap(paper =>
       ['text', 'muted', 'faint', 'primary', 'danger'].map(letters =>
         pair(letters, paper),
       ),

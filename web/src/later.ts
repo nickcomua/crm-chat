@@ -54,6 +54,7 @@ import {
 } from './sendOptions'
 import { settingsGroup } from './settingsParts'
 import { switchRow } from './switchRow'
+import { takeDraft } from './takenDraft'
 import { desktopFailure } from './telegram'
 import { baseChatId } from './topics'
 import { t, tCount } from './words'
@@ -287,7 +288,11 @@ const openPicker = (
   messageId?: string,
 ): Step =>
   evolveLater(
-    $.evolve({ chatMenu: Option.none(), messageMenu: Option.none() }),
+    $.evolve({
+      chatMenu: Option.none(),
+      headerMenuOpen: false,
+      messageMenu: Option.none(),
+    }),
     () => ({
       picker: Option.some({
         kind,
@@ -320,8 +325,7 @@ const putOff = ($: Step, when: number | undefined): Step => {
       ? $
       : closed
           .evolve({
-            draft: '',
-            draftTaken: taken => taken + 1,
+            ...takeDraft(model),
             faces: faces =>
               faces.map(face =>
                 face.id === chatId && face.draft !== undefined
@@ -506,7 +510,7 @@ export const laterUpdates = {
   ClickedDropSend: ($: Step, { id }: Of<'ClickedDropSend'>): Step =>
     change($, { _tag: 'DropSend', id }),
   ClickedUnsnooze: ($: Step, { chatId }: Of<'ClickedUnsnooze'>): Step =>
-    change($.evolve({ chatMenu: Option.none() }), {
+    change($.evolve({ chatMenu: Option.none(), headerMenuOpen: false }), {
       _tag: 'Unsnooze',
       chatId,
     }),

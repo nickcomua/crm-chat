@@ -42,6 +42,7 @@ import { NO_SIZE, STILL_SIDE, type Still, factsOf } from './mediaFacts'
 import { MessageDetails } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
 import { Contact, Location } from './places'
+import { HEAD_BYTES } from './playable'
 import { Poll } from './poll'
 import { howFields } from './sendHow'
 import { Schedule, type SendOptions, sendOptionsArg } from './sendOptions'
@@ -1588,6 +1589,44 @@ export const savableUrl = async (url: string): Promise<string> => {
     : fileBytesUrl(file.account, file.fileId, file.mime)
 }
 
+/** Whether the network gives a piece of a file now. */
+export const givesPieces = (id: string, fileId: number): Promise<boolean> =>
+  filePiece(id, fileId, 0, 1).then(
+    () => true,
+    () => false,
+  )
+
+/**
+ * A file's first bytes: a piece of it where the network gives one, else of
+ * the client's copy, downloaded first.
+ */
+export const fileHead = async (
+  id: string,
+  fileId: number,
+  mime: string,
+): Promise<Uint8Array> => {
+  try {
+    return new Uint8Array((await filePiece(id, fileId, 0, HEAD_BYTES)).bytes)
+  } catch {
+    // Below: from the whole file.
+  }
+  const tauri = tauriInvoke()
+  if (tauri !== undefined) {
+    const head = await tauri('file_head', { id, fileId })
+    if (typeof head !== 'string') {
+      throw failed()
+    }
+    return Uint8Array.from(atob(head), char => char.charCodeAt(0))
+  }
+  const url = await fileBytesUrl(id, fileId, mime)
+  try {
+    const blob = await (await fetch(url)).blob()
+    return new Uint8Array(await blob.slice(0, HEAD_BYTES).arrayBuffer())
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
 /** An address the page can show or play a file from. */
 export const fileUrl = async (
   id: string,
@@ -1682,6 +1721,130 @@ const androidBridge = ():
         document.addEventListener(SAVED_EVENT, answered)
         Reflect.apply(saveLater, bridge, [path, name, mime, ticket])
       }),
+  }
+}
+
+// The Android app's word of a file it makes playable (MediaConvert.kt).
+const MADE_EVENT = 'crm:made'
+let makeTickets = 0
+
+const madeBridge = () => {
+  const bridge: unknown = Reflect.get(globalThis, 'CrmAndroid')
+  const call = (name: string): unknown =>
+    isRecord(bridge) ? Reflect.get(bridge, name) : undefined
+  const make = call('makePlayable')
+  const stop = call('stopMaking')
+  return typeof make === 'function' && typeof stop === 'function'
+    ? {
+        make: (path: string, ticket: string) =>
+          Reflect.apply(make, bridge, [path, ticket]),
+        stop: () => Reflect.apply(stop, bridge, []),
+      }
+    : undefined
+}
+
+/** Whether the app can make a file its web view has no player for into one
+ *  it plays: on Android, with the phone's own decoders. The Linux app's web
+ *  view plays them as they are. */
+export const makesPlayable = (): boolean => madeBridge() !== undefined
+
+/** Resolves to where the file made of one can be played from; '' if the app
+ *  could not. One at a time: another ends the one before. */
+export const makePlayable = async (
+  id: string,
+  fileId: number,
+  report: (percent: number) => void,
+): Promise<string> => {
+  const bridge = madeBridge()
+  const path = await accountCall(id, 'file_path', { fileId })
+  if (bridge === undefined || typeof path !== 'string') {
+    return ''
+  }
+  return new Promise<string>(resolve => {
+    makeTickets += 1
+    const ticket = String(makeTickets)
+    const told = (event: Event) => {
+      const detail: unknown =
+        event instanceof CustomEvent ? event.detail : undefined
+      if (!isRecord(detail) || detail['ticket'] !== ticket) {
+        return
+      }
+      const name = detail['name']
+      if (typeof name !== 'string') {
+        report(Number(detail['percent']))
+        return
+      }
+      document.removeEventListener(MADE_EVENT, told)
+      resolve(name === '' ? '' : `http://tdfile.localhost/made/${name}`)
+    }
+    document.addEventListener(MADE_EVENT, told)
+    bridge.make(path, ticket)
+  })
+}
+
+export const stopMaking = (): void => {
+  madeBridge()?.stop()
+}
+
+// The Android app's word of a file it handed to another app.
+const OPENED_EVENT = 'crm:opened'
+let openTickets = 0
+
+const openLater = ():
+  | ((...args: ReadonlyArray<string>) => void)
+  | undefined => {
+  const bridge: unknown = Reflect.get(globalThis, 'CrmAndroid')
+  const open: unknown = isRecord(bridge)
+    ? Reflect.get(bridge, 'openLater')
+    : undefined
+  return typeof open === 'function'
+    ? (...args) => {
+        Reflect.apply(open, bridge, args)
+      }
+    : undefined
+}
+
+/** Whether a file can be handed to another app: not from a browser's page. */
+export const opensElsewhere = (): boolean =>
+  openLater() !== undefined ||
+  (tauriInvoke() !== undefined && androidBridge() === undefined)
+
+/** Opens a sound or video in the device's own app for it. Fails without one. */
+export const openElsewhere = async (
+  id: string,
+  fileId: number,
+  name: string,
+  mime: string,
+): Promise<void> => {
+  const open = openLater()
+  if (open === undefined) {
+    const tauri = tauriInvoke()
+    if (tauri === undefined) {
+      throw failed()
+    }
+    await tauri('open_file', { id, fileId })
+    return
+  }
+  const path = await accountCall(id, 'file_path', { fileId })
+  if (typeof path !== 'string') {
+    throw failed()
+  }
+  const opened = await new Promise<boolean>(resolve => {
+    openTickets += 1
+    const ticket = String(openTickets)
+    const told = (event: Event) => {
+      const detail: unknown =
+        event instanceof CustomEvent ? event.detail : undefined
+      if (isRecord(detail) && detail['ticket'] === ticket) {
+        document.removeEventListener(OPENED_EVENT, told)
+        resolve(detail['opened'] === true)
+      }
+    }
+    document.addEventListener(OPENED_EVENT, told)
+    open(path, name, mime, ticket)
+  })
+  if (!opened) {
+    throw failed()
   }
 }
 
@@ -2073,6 +2236,8 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
         : []
     case 'Contacts':
       return [LiveEvent.Contacts()]
+    case 'Stories':
+      return [LiveEvent.Stories()]
     case 'PersonNote':
       return typeof value['user'] === 'string' &&
         typeof value['text'] === 'string'

@@ -2,7 +2,6 @@ import * as Option from 'effect/Option'
 import type { Html } from 'effect/ui/html'
 
 import { accountName } from './accountManager'
-import { markFor, tintFor } from './chatFace'
 /**
  * What people.ts shows: "Search on networks" and the people it found, the
  * people asking with the message requests, a private chat's person in its
@@ -28,6 +27,7 @@ import {
 import { headButton } from './profileParts'
 import { emojiText } from './richText'
 import { pickRow } from './settingsParts'
+import { whoButton, whoFace } from './whoButton'
 import { t } from './words'
 
 const smallButton =
@@ -38,6 +38,24 @@ const accountLabel = (model: Model, accountId: string): string => {
   const account = model.accounts.find(known => known.id === accountId)
   return account === undefined ? '' : accountName(model, account)
 }
+
+/** What can be done about someone, a button each. */
+export const personButtons = (
+  model: Model,
+  accountId: string,
+  person: Person,
+  h: Html.H<Message>,
+  look = smallButton,
+) =>
+  (person.actions ?? []).map(action =>
+    h.button
+      .key(action)
+      .class(look)
+      .attrs({ type: 'button' })
+      .disabled(isBusy(model, accountId, person.user))
+      .on('click', pressed(accountId, person, action))
+      .children(t(actionLabel[action])),
+  )
 
 /**
  * A person's row: their letter, name, username and what the account is to
@@ -65,23 +83,33 @@ export const personCard = (
     )
     .attrs({ 'aria-label': person.name })
     .children(
-      h.div
-        .class(
-          `flex size-11 shrink-0 items-center justify-center rounded-tg-avatar text-[17px] font-medium text-white ${tintFor('Dialog')}`,
-        )
-        .children(markFor(person.name)),
-      h.div
-        .class('min-w-0 flex-1')
-        .children(
-          h.div
-            .class('truncate text-[15px] font-medium')
-            .children(...emojiText(person.name, h)),
-          details.length === 0
-            ? null
-            : h.div
-                .class('tg-person-relation truncate text-[13px] text-tg-muted')
-                .children(details.join(' · ')),
-        ),
+      whoButton(
+        {
+          accountId,
+          id: person.user,
+          name: person.name,
+          ...(person.photo === undefined ? {} : { photo: person.photo }),
+          ...(person.mini === undefined ? {} : { mini: person.mini }),
+        },
+        'flex min-w-0 flex-1 items-center gap-3 border-0 bg-transparent p-0 text-left text-tg-text',
+        h,
+      ).children(
+        whoFace(model, accountId, person, 'size-11 text-[17px]', h),
+        h.span
+          .class('min-w-0 flex-1')
+          .children(
+            h.span
+              .class('block truncate text-[15px] font-medium')
+              .children(...emojiText(person.name, h)),
+            details.length === 0
+              ? null
+              : h.span
+                  .class(
+                    'tg-person-relation block truncate text-[13px] text-tg-muted',
+                  )
+                  .children(details.join(' · ')),
+          ),
+      ),
       h.div.class('flex flex-wrap gap-1').children(
         message
           ? h.button
@@ -94,15 +122,7 @@ export const personCard = (
               )
               .children(t('Message##write'))
           : null,
-        ...(person.actions ?? []).map(action =>
-          h.button
-            .key(action)
-            .class(smallButton)
-            .attrs({ type: 'button' })
-            .disabled(busy)
-            .on('click', pressed(accountId, person, action))
-            .children(t(actionLabel[action])),
-        ),
+        ...personButtons(model, accountId, person, h),
       ),
     )
 }
@@ -248,17 +268,7 @@ export const profilePerson = (
   return h.div
     .key('person')
     .class('tg-profile-person flex flex-wrap justify-center gap-2 pt-3')
-    .children(
-      ...(person.actions ?? []).map(action =>
-        h.button
-          .key(action)
-          .class(headButton)
-          .attrs({ type: 'button' })
-          .disabled(isBusy(model, accountId, person.user))
-          .on('click', pressed(accountId, person, action))
-          .children(t(actionLabel[action])),
-      ),
-    )
+    .children(...personButtons(model, accountId, person, h, headButton))
 }
 
 /** What a person's button does: at once, or once the person is sure. */

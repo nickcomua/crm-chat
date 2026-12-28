@@ -587,6 +587,25 @@ async fn media_server(
     }
 }
 
+/// A file's first bytes, base64: what it is when its type and name do not
+/// say (`web/src/playable.ts`). Of the client's copy, downloaded first.
+#[tauri::command]
+async fn file_head(app: tauri::AppHandle, id: String, file_id: i32) -> Result<String, String> {
+    on_heap(async move {
+        let wanted = files::Wanted {
+            account: id,
+            file_id,
+            mime: String::new(),
+        };
+        let path = file_on_disk(&app, &wanted).await?;
+        tauri::async_runtime::spawn_blocking(move || files::head(std::path::Path::new(&path)))
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    })
+    .await
+}
+
 /// The network an account is on, if it brings files a piece at a time.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 async fn streaming_network(
@@ -655,6 +674,20 @@ async fn file_response(
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
     let asked = request.uri().path();
+    // What the Android app made of a file its web view cannot play.
+    #[cfg(target_os = "android")]
+    if let Some(name) = files::made(asked) {
+        let Ok(cache) = app.path().app_cache_dir() else {
+            return files::status(tauri::http::StatusCode::NOT_FOUND);
+        };
+        let path = cache.join(files::MADE_FOLDER).join(name);
+        let range = range.unwrap_or_else(|| "bytes=0-".to_owned());
+        return tauri::async_runtime::spawn_blocking(move || {
+            files::response(&path, Some(&range), "video/mp4")
+        })
+        .await
+        .unwrap_or_else(|_| files::status(tauri::http::StatusCode::INTERNAL_SERVER_ERROR));
+    }
     let streamed = files::streamed(asked);
     // Without a range the whole file is wanted (to save it, not to play it).
     #[cfg(target_os = "android")]
@@ -954,19 +987,41 @@ async fn open_link(url: String) -> Result<(), String> {
     {
         return Err("not a web, mail or phone link".into());
     }
+    open_outside(&url).map_err(|_| "could not open the link".to_owned())
+}
+
+/// Hands a link or a file to the desktop's own app for it.
+fn open_outside(what: &str) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     let opener = "open";
     #[cfg(not(target_os = "macos"))]
     let opener = "xdg-open";
-    let mut child = std::process::Command::new(opener)
-        .arg(&url)
-        .spawn()
-        .map_err(|_| "could not open the link".to_owned())?;
+    let mut child = std::process::Command::new(opener).arg(what).spawn()?;
     // Reaped when it exits, so it leaves no zombie behind.
     std::thread::spawn(move || {
         let _ = child.wait();
     });
     Ok(())
+}
+
+/// Opens a sound or video the page has no player for in the desktop's own
+/// app for it, the client's copy itself. Nothing but those: the page cannot
+/// run a file. (The Android app does it through its bridge.)
+#[tauri::command]
+async fn open_file(app: tauri::AppHandle, id: String, file_id: i32) -> Result<(), String> {
+    on_heap(async move {
+        let wanted = files::Wanted {
+            account: id,
+            file_id,
+            mime: String::new(),
+        };
+        let path = file_on_disk(&app, &wanted).await?;
+        if !files::is_media(std::path::Path::new(&path)) {
+            return Err("not a sound or video".into());
+        }
+        open_outside(&path).map_err(|_| "could not open the file".to_owned())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1664,6 +1719,8 @@ pub fn run() {
             telegram_file_path,
             telegram_save_file,
             media_server,
+            file_head,
+            open_file,
             media_stream,
             telegram_send_album,
             telegram_edit_message,

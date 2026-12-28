@@ -1352,6 +1352,7 @@ mod tests {
                     text: "the question".into(),
                     chat_id: String::new(),
                     sender: "Ann".into(),
+                    sender_id: String::new(),
                     label: false,
                     quoted: false,
                 }),

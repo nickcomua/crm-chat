@@ -680,3 +680,14 @@ export const mentionIcon = <Message>(h: Html.H<Message>) =>
     h,
     'M15.8 12a3.8 3.8 0 1 1-7.6 0 3.8 3.8 0 0 1 7.6 0zM15.8 8.2v5a2.6 2.6 0 0 0 5.2 0V12a9 9 0 1 0-3.6 7.2',
   )
+
+/** One person: a profile. */
+export const personIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4.5 20a7.5 7.5 0 0 1 15 0')
+
+/** Stories: a picture with a ring round it. */
+export const storyIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M12 16.2a4.2 4.2 0 1 0 0-8.4 4.2 4.2 0 0 0 0 8.4M12 3a9 9 0 0 1 8.6 6.4M20.9 13.2a9 9 0 0 1-6.2 7.4M11 21A9 9 0 0 1 9 3.5',
+  )

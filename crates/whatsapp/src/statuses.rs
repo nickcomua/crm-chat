@@ -23,10 +23,10 @@ use whatsapp_rust::waproto::protobuf::MessageField;
 use whatsapp_rust::waproto::whatsapp as wa;
 use whatsapp_rust::{StatusPrivacySetting, StatusSendOptions};
 
-use crate::page::{base64_decode, namespaced, Accounts, Live};
+use crate::page::{base64_decode, Accounts, Live};
 use crate::people::{STATUS_CHAT, STATUS_LIFETIME};
 use crate::session::store_error;
-use crate::store::MessageRow;
+use crate::store::{Db, MessageRow};
 use crate::{ids, view, wa_error, Error, Moving, Receipt, Showing, WhatsApp};
 
 /// The one emoji WhatsApp puts on a status.
@@ -372,6 +372,31 @@ impl WhatsApp {
     }
 }
 
+/// Who saw a status of this account's, and who liked it: someone who tells
+/// nobody what they read may like one all the same.
+fn viewers(db: &Db<'_>, status: &str) -> rusqlite::Result<Vec<core::PersonAt>> {
+    let mut seen = db.readers(STATUS_CHAT, status)?;
+    let likes = db.reactions(STATUS_CHAT, status)?;
+    for (who, _) in &likes {
+        if who != view::ME && !seen.iter().any(|(id, _)| id == who) {
+            seen.push((who.clone(), 0));
+        }
+    }
+    seen.into_iter()
+        .map(|(id, at)| {
+            let like = likes.iter().find(|(who, _)| *who == id);
+            Ok(core::PersonAt {
+                reaction: like.map(|(_, emoji)| emoji.clone()).unwrap_or_default(),
+                who: core::Sender {
+                    name: view::person_name(db, &id)?,
+                    id,
+                },
+                at: i32::try_from(at).unwrap_or(i32::MAX),
+            })
+        })
+        .collect()
+}
+
 impl Live {
     /// A status as the page shows a story.
     pub(crate) fn story(&self, row: &MessageRow) -> Result<core::Story, String> {
@@ -458,7 +483,16 @@ impl Accounts {
     }
 
     pub async fn story_viewers(&self, id: &str, story: &str) -> Result<core::ReadBy, String> {
-        self.read_by(id, &namespaced(id, STATUS_CHAT), story).await
+        let live = self.live(id).await?;
+        let whatsapp = &live.whatsapp;
+        whatsapp
+            .message_row(STATUS_CHAT, story)
+            .map_err(|error| error.to_string())?;
+        let people = whatsapp.inner.store.read(|db| viewers(db, story));
+        Ok(core::ReadBy {
+            people: people.map_err(|error| error.to_string())?,
+            refusal: String::new(),
+        })
     }
 
     pub async fn like_story(
@@ -574,6 +608,49 @@ mod tests {
         let back = like("STATUS", ANN, false, 5);
         let reaction = back.reaction_message.as_option().unwrap();
         assert_eq!(reaction.text.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn a_like_shows_on_the_status_and_among_its_viewers() {
+        const BEN: &str = "15550002222@s.whatsapp.net";
+        Store::memory()
+            .write(|db| {
+                db.insert_message(&MessageRow {
+                    chat: STATUS_CHAT.into(),
+                    id: "ONE".into(),
+                    sender: String::new(),
+                    from_me: true,
+                    ts: 10,
+                    receipt: Receipt::Sent,
+                    edited_text: None,
+                    deleted: false,
+                    server_id: None,
+                    body: codec::message_to_vec(&written("Hello")),
+                })?;
+                db.read_by(STATUS_CHAT, &["ONE".to_owned()], ANN, 11)?;
+                // Ben liked it and tells nobody what they read.
+                db.set_reaction(STATUS_CHAT, "ONE", BEN, LIKE, 12)?;
+                let seen = viewers(db, "ONE")?;
+                let seen: Vec<(&str, &str)> = seen
+                    .iter()
+                    .map(|one| (one.who.id.as_str(), one.reaction.as_str()))
+                    .collect();
+                assert_eq!(seen, [(ANN, ""), (BEN, LIKE)]);
+                // This account's own like, kept with the status.
+                let own = |db: &Db<'_>| -> rusqlite::Result<Vec<String>> {
+                    let row = db.message(STATUS_CHAT, "ONE")?.unwrap();
+                    let shown = view::message(db, &row, ChatKind::Dialog)?;
+                    let chosen = shown.reactions.into_iter().filter(|r| r.chosen);
+                    Ok(chosen.map(|r| r.emoji).collect())
+                };
+                assert!(own(db)?.is_empty());
+                db.set_reaction(STATUS_CHAT, "ONE", view::ME, LIKE, 13)?;
+                assert_eq!(own(db)?, [LIKE]);
+                db.set_reaction(STATUS_CHAT, "ONE", view::ME, "", 14)?;
+                assert!(own(db)?.is_empty());
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]

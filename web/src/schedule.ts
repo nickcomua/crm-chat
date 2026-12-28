@@ -898,7 +898,7 @@ export const scheduledList = (model: Model, h: Html.H<Message>) => {
                                 )
                                 .children(t('Reschedule')),
                               h.button
-                                .class(`${rowButton} text-tg-danger`)
+                                .class(`${rowButton} text-tg-danger!`)
                                 .attrs({ type: 'button' })
                                 .on(
                                   'click',

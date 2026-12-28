@@ -139,6 +139,9 @@ pub struct Reply {
     pub message_id: String,
     /// The quoted message's author.
     pub sender: String,
+    /// The author's JID; "" where the quote does not say.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sender_id: String,
     /// The quoted text, or what the quoted message carries.
     pub text: String,
     /// It is what the message carries: the app's own words.
@@ -442,6 +445,8 @@ pub enum Update {
     Media {
         message: Box<Message>,
     },
+    /// Who has statuses up changed.
+    Statuses,
     /// The account's lists changed: all of them, in their order.
     Folders {
         folders: Vec<crm_chat_core::Folder>,
