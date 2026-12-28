@@ -4,12 +4,11 @@ import type { Html } from 'effect/ui/html'
 
 import { durationLabel, sizeLabel } from './chatFace'
 /** The music library's dialog (library.ts). */
-import { DIALOG } from './dialogParts'
+import { DIALOG, closeButton } from './dialogParts'
 import { shownAccounts } from './duplicates'
-import { emptyState } from './emptyParts'
+import { EMPTY_ACTION, emptyState } from './emptyParts'
 import {
   attachIcon,
-  closeIcon,
   downloadIcon,
   editIcon,
   fileIcon,
@@ -154,20 +153,24 @@ const filePicker = (
   chose: (files: ReadonlyArray<File>) => Message,
   h: H,
 ) =>
-  h.label.class(`${className} focus-within:bg-tg-hover`).children(
-    icon,
-    label,
-    h.input
-      .class('sr-only')
-      .attrs({
-        type: 'file',
-        multiple: '',
-        accept: 'audio/*',
-        'aria-label': label,
-        'data-songs': '',
-      })
-      .on('change', ({ files }) => chose(files)),
-  )
+  h.label
+    .class(
+      `${className} has-focus-visible:outline-2 has-focus-visible:outline-tg-primary`,
+    )
+    .children(
+      icon,
+      label,
+      h.input
+        .class('sr-only')
+        .attrs({
+          type: 'file',
+          multiple: '',
+          accept: 'audio/*',
+          'aria-label': label,
+          'data-songs': '',
+        })
+        .on('change', ({ files }) => chose(files)),
+    )
 
 const SORT_LABEL = {
   added: english('Newest'),
@@ -226,12 +229,26 @@ const playlistChips = (library: LibraryState, h: H) =>
         .children(plusIcon(h), t('Playlist')),
     )
 
-const addButtons = (model: Model, h: H) =>
-  h.div.class('flex shrink-0 flex-wrap gap-1.5 px-3 pb-2').children(
+const chips = {
+  row: 'flex shrink-0 flex-wrap gap-1.5 px-3 pb-2',
+  first: `${chip} bg-tg-hover text-tg-text`,
+} as const
+/** The same where there is no music yet: the first is what to press. */
+const middle = {
+  row: 'flex w-full max-w-[18rem] flex-wrap items-center justify-center gap-1.5',
+  first: `${EMPTY_ACTION} w-full`,
+} as const
+
+const addButtons = (
+  model: Model,
+  h: H,
+  look: { readonly row: string; readonly first: string },
+) =>
+  h.div.class(look.row).children(
     filePicker(
       t('Add from device'),
       fileIcon(h),
-      `${chip} bg-tg-hover text-tg-text`,
+      look.first,
       files => Message.ChoseSongFiles({ files }),
       h,
     ),
@@ -345,6 +362,13 @@ export const libraryDialog = (model: Model, h: H) => {
   }
   const picking = Option.isSome(library.sendTo)
   const songs = shownSongs(library)
+  // No music at all, not only none of what is looked for.
+  const nothing =
+    !picking &&
+    library.loaded &&
+    songs.length === 0 &&
+    library.query.trim() === '' &&
+    library.playlist === ''
   const title = picking ? t('Send music') : t('Music')
   return h.div
     .class(
@@ -357,22 +381,22 @@ export const libraryDialog = (model: Model, h: H) => {
         )
         .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': title })
         .children(
-          h.div.class('flex shrink-0 items-center gap-2 px-3 py-2').children(
-            h.button
-              .class(iconButton)
-              .attrs({ type: 'button', 'aria-label': t('Close music') })
-              .on('click', Message.ClosedLibrary())
-              .children(closeIcon(h)),
-            h.h2
-              .class('m-0 flex-1 truncate text-[18px] font-semibold')
-              .children(title),
-            library.adding > 0
-              ? h.span
-                  .class('px-2 text-[13px] text-tg-muted')
-                  .attr('role', 'status')
-                  .children(t('Adding…'))
-              : null,
-          ),
+          h.div
+            .class('flex shrink-0 items-center gap-2 px-3 py-2')
+            .children(
+              h.h2
+                .class(
+                  'm-0 min-w-0 flex-1 px-1 truncate text-[18px] font-semibold',
+                )
+                .children(title),
+              library.adding > 0
+                ? h.span
+                    .class('px-2 text-[13px] text-tg-muted')
+                    .attr('role', 'status')
+                    .children(t('Adding…'))
+                : null,
+              closeButton(t('Close music'), Message.ClosedLibrary(), h),
+            ),
           h.div.class('relative mx-3 mb-2 shrink-0').children(
             h.span
               .class(
@@ -405,9 +429,14 @@ export const libraryDialog = (model: Model, h: H) => {
                     h,
                   ),
                 )
-            : addButtons(model, h),
+            : // Not before it is known where they belong: a file chosen from
+              // a button that then moves would be lost.
+              nothing || !library.loaded
+              ? null
+              : addButtons(model, h, chips),
           playlistChips(library, h),
-          picking ? null : playControls(library, songs, h),
+          // Nothing plays, and nothing is sorted, where there is no music.
+          picking || nothing ? null : playControls(library, songs, h),
           songs.length === 0
             ? h.div
                 .class(
@@ -422,6 +451,7 @@ export const libraryDialog = (model: Model, h: H) => {
                               ? musicIcon(h)
                               : searchIcon(h),
                           title: emptyText(library),
+                          action: nothing ? addButtons(model, h, middle) : null,
                         },
                         h,
                       )

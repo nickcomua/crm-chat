@@ -1,6 +1,7 @@
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import { UiStruct } from 'effect/ui'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 import { describe, expect, test } from 'vitest'
 
@@ -414,4 +415,29 @@ test("the system's buttons drive the player", () => {
     expect(s.model.notice).toBe('Could not play: no such song')
     expect(s.model.audio).toEqual(Option.none())
   })
+})
+
+test('the button that adds songs waits for its place, and is there once', () => {
+  Effect.gen(function* () {
+    const add = HtmlLocator.label('Add from device')
+    const noChat = (model: Model): Model => ({
+      ...model,
+      maybeOpenChatId: Option.none(),
+    })
+    const opening = yield* HtmlScene.make(App, {})
+    opening
+      .given(noChat(withLibrary({ loaded: false })))
+      .expect(add)
+      .toBeAbsent()
+    const empty = yield* HtmlScene.make(App, {})
+    empty
+      .given(noChat(withLibrary({})))
+      .expect(add)
+      .toHaveCount(1)
+    const full = yield* HtmlScene.make(App, {})
+    full
+      .given(noChat(withLibrary({ songs: [song('1')] })))
+      .expect(add)
+      .toHaveCount(1)
+  }).pipe(Effect.scoped, Effect.runSync)
 })

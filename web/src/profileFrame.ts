@@ -8,7 +8,10 @@ import { SHAPE, TYPE } from './settingsParts'
 import { leadsBack } from './who'
 import { t } from './words'
 
-const PANEL = `tg-profile fixed inset-0 z-40 flex flex-col overflow-hidden md:left-auto md:w-[22.5rem] md:shadow-tg-panel lg:static lg:z-auto lg:my-4 lg:mr-4 lg:shrink-0 lg:rounded-tg-panel lg:shadow-tg-list ${SHAPE.ground}`
+// On a phone it is the screen; beside the list with no room for both it has
+// the chat's place (shellView.ts hides the chat meanwhile); else it is beside
+// the chat.
+const PANEL = `tg-profile fixed inset-0 z-40 flex flex-col overflow-hidden md:max-lg:left-[calc(24.375rem+var(--tg-shell-pad))] lg:static lg:w-[22.5rem] lg:z-auto lg:my-4 lg:mr-4 lg:shrink-0 lg:rounded-tg-panel lg:shadow-tg-list ${SHAPE.ground}`
 
 /** What is under the bar: cards on the ground, one under the other. */
 export const PROFILE_PAGE =
@@ -22,7 +25,15 @@ export const profileFrame = (model: Model, h: Html.H<Message>) => {
       .class(back ? `${SHAPE.round} ml-auto` : SHAPE.round)
       .attrs({ type: 'button', 'aria-label': t('Close profile') })
       .on('click', message)
-      .children(closeIcon(h))
+      // Where it is over the chat, or in its place, this is the way back.
+      .children(
+        back
+          ? closeIcon(h)
+          : [
+              h.span.class('flex lg:hidden').children(backIcon(h)),
+              h.span.class('hidden lg:flex').children(closeIcon(h)),
+            ],
+      )
   return {
     panel: h.aside.class(PANEL).attrs({
       role: 'complementary',

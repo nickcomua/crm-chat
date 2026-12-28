@@ -15,7 +15,7 @@ import type {
 import { faceFor } from './chatFace'
 import { dateField, dateTimeRow, timeField } from './dateTimeRow'
 import { DIALOG } from './dialogParts'
-import { emptyState } from './emptyParts'
+import { emptyButton, emptyState } from './emptyParts'
 /** The views of the panels in `aside.ts`, and the buttons that open them. */
 import {
   bookmarkIcon,
@@ -549,7 +549,8 @@ const newPlan = (panel: Panel<'NewPlan'>, h: H) => [
 ]
 
 const plans = (model: Model, panel: Panel<'Plans'>, h: H) => [
-  canInChat(model, panel.chatId, 'makeEvents')
+  canInChat(model, panel.chatId, 'makeEvents') &&
+  (panel.events.length > 0 || panel.status !== 'Loaded')
     ? h.button
         .key('new')
         .class(`${DIALOG.button} self-start`)
@@ -559,7 +560,20 @@ const plans = (model: Model, panel: Panel<'Plans'>, h: H) => [
     : null,
   panel.events.length === 0
     ? panel.status === 'Loaded'
-      ? emptyState({ icon: dayIcon(h), title: t('Nothing is planned') }, h)
+      ? emptyState(
+          {
+            icon: dayIcon(h),
+            title: t('Nothing is planned'),
+            action: canInChat(model, panel.chatId, 'makeEvents')
+              ? emptyButton(
+                  t('New event'),
+                  Message.OpenedNewPlan({ chatId: panel.chatId }),
+                  h,
+                )
+              : null,
+          },
+          h,
+        )
       : null
     : h.ul
         .key('events')
@@ -682,15 +696,17 @@ const community = (panel: Panel<'Community'>, h: H) => {
             : t(
                 'This group is in no community. Its admins can put it into one.',
               ),
+          action: mayMake
+            ? emptyButton(
+                t('New community with this group'),
+                Message.ChoseCommunityForm({ form: 'Community' }),
+                h,
+                panel.status !== 'Loaded',
+              )
+            : null,
         },
         h,
       ),
-      mayMake
-        ? action(
-            t('New community with this group'),
-            Message.ChoseCommunityForm({ form: 'Community' }),
-          )
-        : null,
       ...own.map(one =>
         h.button
           .key(one.id)
@@ -760,7 +776,18 @@ const posts = (panel: Panel<'Posts'>, h: H) => [
     .children(t('New post')),
   panel.topics.length === 0
     ? panel.status === 'Loaded' && panel.next === undefined
-      ? emptyState({ icon: editIcon(h), title: t('No posts yet') }, h)
+      ? emptyState(
+          {
+            icon: editIcon(h),
+            title: t('No posts yet'),
+            action: emptyButton(
+              t('New post'),
+              Message.OpenedNewThread({ chatId: panel.chatId, post: true }),
+              h,
+            ),
+          },
+          h,
+        )
       : null
     : h.ul
         .key('posts')

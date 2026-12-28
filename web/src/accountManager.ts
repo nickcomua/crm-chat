@@ -400,6 +400,16 @@ const known = (panel: AccountPanel): Partial<Record<PageName, string>> => ({
       Blocked: `${blocked.length}${next === undefined ? '' : '+'}`,
     }),
   }),
+  ...Option.match(panel.spam, {
+    onNone: () => ({}),
+    onSome: ({ length }) => ({ Spam: `${length}` }),
+  }),
+  ...Option.match(panel.details, {
+    onNone: () => ({}),
+    onSome: ({ username }) => ({
+      Details: (username ?? '') === '' ? '' : `@${username}`,
+    }),
+  }),
   ...Option.match(panel.newChatTimer, {
     onNone: () => ({}),
     onSome: seconds => ({ NewChats: timerLabel(seconds) }),
@@ -482,7 +492,22 @@ export const accountPage = (
     name: string,
     icon: View.Input<Message>,
     message: Message,
-  ) => (removes || !offered ? [] : [navRow({ icon, title, name, message }, h)])
+    value = '',
+  ) =>
+    removes || !offered
+      ? []
+      : [
+          navRow(
+            {
+              icon,
+              title,
+              value,
+              name: value === '' ? name : `${name}, ${value}`,
+              message,
+            },
+            h,
+          ),
+        ]
   const group = (
     key: string,
     title: string,
@@ -537,6 +562,7 @@ export const accountPage = (
           t('Folders of {named}', { named }),
           folderIcon(h),
           Message.OpenedRoom({ view: 'folders', chatId: '', accountId }),
+          `${model.folders[accountId]?.length || ''}`,
         ),
         ...own(
           replyAccounts(model).includes(account),

@@ -17,7 +17,7 @@ import { type ChatLine, fileKey } from './chatFace'
  * group, one photo kept) it says, and the panel shows it.
  */
 import { DIALOG, closeButton } from './dialogParts'
-import { emptyState } from './emptyParts'
+import { EMPTY_ACTION, emptyState } from './emptyParts'
 import { photoIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
@@ -415,6 +415,24 @@ export const ownPhotosDialog = (model: Model, h: Html.H<Message>) => {
     panel.chatId === undefined
       ? t('Your photos')
       : t('Photos of {panel}', { panel: panel.title })
+  const none = panel.status !== 'Loading' && panel.photos.length === 0
+  // A label around a hidden file input opens the shell's picker.
+  const adder = (look: string) =>
+    h.label
+      .key('add')
+      .class(`${look} ${busy ? 'pointer-events-none opacity-50' : ''}`)
+      .children(
+        t('Add photo'),
+        h.input
+          .class('sr-only')
+          .attrs({
+            type: 'file',
+            accept: 'image/*',
+            'aria-label': t('Add photo'),
+          })
+          .disabled(busy)
+          .on('change', ({ files }) => Message.ChoseOwnPhoto({ files })),
+      )
   return h.div.class(DIALOG.backdrop).children(
     h.div
       .class(`tg-own-photos ${DIALOG.form} gap-3`)
@@ -431,23 +449,10 @@ export const ownPhotosDialog = (model: Model, h: Html.H<Message>) => {
             h.h2.class(DIALOG.title).children(title),
             closeButton(t('Close photos'), Message.ClosedOwnPhotos(), h),
           ),
-        // A label around a hidden file input opens the shell's picker.
-        h.label
-          .class(
-            `${buttonClass} self-start text-tg-primary ${busy ? 'pointer-events-none opacity-50' : ''}`,
-          )
-          .children(
-            t('Add photo'),
-            h.input
-              .class('sr-only')
-              .attrs({
-                type: 'file',
-                accept: 'image/*',
-                'aria-label': t('Add photo'),
-              })
-              .disabled(busy)
-              .on('change', ({ files }) => Message.ChoseOwnPhoto({ files })),
-          ),
+        // Not before it is known whether there are any: it would then move.
+        none || panel.status === 'Loading'
+          ? null
+          : adder(`${buttonClass} self-start text-tg-primary`),
         panel.note === ''
           ? null
           : h.p
@@ -457,7 +462,14 @@ export const ownPhotosDialog = (model: Model, h: Html.H<Message>) => {
         panel.status === 'Loading'
           ? h.p.class('m-0 text-[14px] text-tg-muted').children(t('Loading…'))
           : panel.photos.length === 0
-            ? emptyState({ icon: photoIcon(h), title: t('No photo') }, h)
+            ? emptyState(
+                {
+                  icon: photoIcon(h),
+                  title: t('No photo'),
+                  action: adder(EMPTY_ACTION),
+                },
+                h,
+              )
             : h.ul
                 .class('m-0 grid list-none grid-cols-3 gap-3 p-0')
                 .attr('aria-label', t('Photos'))

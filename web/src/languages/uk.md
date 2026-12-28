@@ -772,14 +772,14 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | It goes for everyone, and cannot be brought back. The chat stays. | Історія зникне для всіх, і повернути її не можна. Сам чат залишиться. |
 | It cannot be brought back. The chat stays in the list. | Повернути історію не можна. Чат залишиться у списку. |
 | No folders yet | Папок ще немає |
+| New folder | Нова папка |
 | Change {folder} | Змінити: {folder} |
 | Up | Вище |
 | Down | Нижче |
-| New folder | Нова папка |
 | No quick replies yet. Keep words you send often, and put them into a message with “/”. | Швидких відповідей ще немає. Збережіть слова, які часто надсилаєте, і вставляйте їх у повідомлення через «/». |
+| New quick reply | Нова швидка відповідь |
 | Type “/” and the shortcut in an empty message. | Введіть «/» і скорочення в порожньому повідомленні. |
 | Change /{shortcut} | Змінити /{shortcut} |
-| New quick reply | Нова швидка відповідь |
 | Shortcut, one word | Скорочення, одне слово |
 | Text *(of a quick reply)* | Текст |
 | Delete quick reply | Видалити швидку відповідь |
@@ -802,7 +802,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Manage members | Керувати учасниками |
 | Edit channel | Редагувати канал |
 | Edit group | Редагувати групу |
-| Groups in common: {count} | Спільні групи: {count} |
 | About the business | Про компанію |
 | Opening hours | Години роботи |
 | Email | Ел. пошта |
@@ -979,6 +978,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Log in by phone number | Увійти за номером телефону |
 | Log in by QR code | Увійти за QR-кодом |
 | Log in by passkey | Увійти за ключем доступу |
+| Change number | Змінити номер |
 | Open Telegram on your phone | Відкрийте Telegram на телефоні |
 | Go to Settings → Devices → Add Device | Перейдіть у Налаштування → Пристрої → Під’єднати пристрій (Settings → Devices → Add Device) |
 | Point your phone at this screen to confirm login | Наведіть телефон на цей екран, щоб підтвердити вхід |
@@ -1000,7 +1000,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Enter the login code Telegram sent to {address}. | Введіть код для входу, який Telegram надіслав на {address}. |
 | Enter the login code Telegram sent to your app or phone. | Введіть код для входу, який Telegram надіслав у програму або на телефон. |
 | Continue | Продовжити |
-| Change number | Змінити номер |
 | Log in by QR Code | Увійти за QR-кодом |
 | Sign in to Telegram | Вхід у Telegram |
 | Telegram login | Вхід у Telegram |
@@ -1021,6 +1020,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Right-click the first request to {host} and choose Copy → Copy as cURL | Клацніть правою кнопкою перший запит до {host} і виберіть Copy → Copy as cURL |
 | Phone browsers do not show this. Copy it on a computer, or use Firefox with a cookie extension you trust and export the site’s cookies as JSON. | Браузери на телефоні цього не показують. Скопіюйте на комп’ютері або скористайтеся Firefox із розширенням для cookie, якому довіряєте, і експортуйте cookie сайту як JSON. |
 | Paste a session | Вставити сеанс |
+| Log in on {site}’s page instead | Натомість увійти на сторінці {site} |
 | Discord token | Токен Discord |
 | Cookies or copied request | Cookie або скопійований запит |
 | This gives full access to your account. Paste only your own. | Це дає повний доступ до вашого облікового запису. Вставляйте лише власний. |
@@ -1028,7 +1028,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | The site’s cookies as JSON or a Cookie header work too. Only what this app needs is kept. | Cookie сайту у форматі JSON або заголовок Cookie теж підійдуть. Зберігається лише те, що потрібне цій програмі. |
 | On a phone | На телефоні |
 | That browser and this app then share one session. Do not log out there: it ends here too. | Після цього браузер і ця програма користуватимуться одним сеансом. Не виходьте там: сеанс завершиться і тут. |
-| Log in on {site}’s page instead | Натомість увійти на сторінці {site} |
 
 ## Login: the other networks
 
@@ -1046,8 +1045,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Go to Settings → Linked devices → Link a device → Link with phone number instead | Перейдіть у Налаштування → Зв’язані пристрої → Зв’язати пристрій → Зв’язати за номером телефону (Settings → Linked devices → Link a device → Link with phone number instead) |
 | Type this code there | Введіть там цей код |
 | A code lasts about three minutes, then a new one comes by itself. | Код діє приблизно три хвилини, потім сам з’являється новий. |
-| Use a QR code instead | Натомість скористатися QR-кодом |
-| Link with a phone number instead | Натомість під’єднати за номером телефону |
 | Open Signal on your phone | Відкрийте Signal на телефоні |
 | Go to Settings → Linked devices → Link a new device | Перейдіть у Налаштування → Зв’язані пристрої → Зв’язати новий пристрій (Settings → Linked devices → Link a new device) |
 | Point your phone at this screen, and choose not to transfer messages | Наведіть телефон на цей екран і виберіть не переносити повідомлення |
@@ -1069,7 +1066,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Go to Settings → Scan QR Code | Перейдіть у Налаштування → Сканувати QR-код (Settings → Scan QR Code) |
 | Point your phone at this screen and confirm the login | Наведіть телефон на цей екран і підтвердьте вхід |
 | Discord’s own checks, such as a code from your authenticator app or a captcha, appear in that window. | Власні перевірки Discord, як-от код із програми автентифікації чи капча, з’являються в тому вікні. |
-| Log in with email or phone instead | Натомість увійти за поштою чи телефоном |
 | The login did not finish. | Вхід не завершено. |
 | Opening Google’s login page… | Відкривається сторінка входу Google… |
 | Log in to Google in the window that opened. | Увійдіть у Google у вікні, що відкрилося. |
@@ -1085,6 +1081,9 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Open Google Messages on your phone and tap this emoji. | Відкрийте Google Messages на телефоні й торкніться цього емодзі. |
 | If it is this same phone, remember the emoji, switch to Google Messages, tap it there, and come back here. You have five minutes. | Якщо це той самий телефон, запам’ятайте емодзі, перейдіть у Google Messages, торкніться його там і поверніться сюди. У вас є п’ять хвилин. |
 | Your phone will list this app as a tablet, so Messages for web can stay open beside it. Not yet tried with a real phone. | Телефон покаже цю програму як планшет, тож Messages для вебу може лишатися відкритим поряд. Зі справжнім телефоном це ще не перевірено. |
+| Use a QR code instead | Натомість скористатися QR-кодом |
+| Link with a phone number instead | Натомість під’єднати за номером телефону |
+| Log in with email or phone instead | Натомість увійти за поштою чи телефоном |
 | Log in as a website instead | Натомість увійти як вебсайт |
 | I also use Messages for web: log in as a tablet instead | Я також користуюся Messages для вебу: увійти як планшет |
 | Use your email or phone and password. Continuing with Google, Microsoft or Apple does not work here. | Скористайтеся поштою чи телефоном і паролем. Вхід через Google, Microsoft або Apple тут не працює. |
@@ -1407,8 +1406,8 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | No songs in this playlist yet | У цьому списку ще немає пісень |
 | No music yet. Add songs from this device, a link, or a message’s menu. | Музики ще немає. Додайте пісні з цього пристрою, за посиланням або через меню повідомлення. |
 | Send music | Надіслати музику |
-| Close music | Закрити музику |
 | Adding… | Додавання… |
+| Close music | Закрити музику |
 | Search music | Пошук музики |
 | Choose from device | Вибрати на пристрої |
 | Songs | Пісні |
@@ -1492,8 +1491,8 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Delete photo {number} | Видалити фото {number} |
 | Your photos | Ваші фото |
 | Photos of {panel} | Фото: {panel} |
-| Close photos | Закрити фото |
 | Add photo | Додати фото |
+| Close photos | Закрити фото |
 | No photo | Немає фото |
 
 ## Notices of what failed

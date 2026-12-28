@@ -14,6 +14,7 @@ import type { Html } from 'effect/ui/html'
  */
 import { DIALOG, closeButton } from './dialogParts'
 import { networkIcon } from './icons'
+import type { LoginWay } from './loginWays'
 import type { Model } from './main'
 import { Message } from './message'
 import { NETWORKS, Network, can, networkName } from './networks'
@@ -654,24 +655,19 @@ export const proxyDialog = (model: Model, h: H): View.Input<Message> => {
   )
 }
 
-/** A button per network that has proxies, on the login screen. */
-export const proxyButtons = (
+/** A login's way to its network's proxies, where it has them. */
+export const proxyWays = (
   model: Model,
-  networks: ReadonlyArray<Network>,
+  network: Network,
   h: H,
-) =>
+): ReadonlyArray<LoginWay> =>
   proxyNetworks(model)
-    .filter(network => networks.includes(network))
-    .map(network =>
-      h.button
-        .key(`proxy-${network}`)
-        .class(
-          'min-h-11 cursor-pointer rounded-tg-button-lg border-0 bg-transparent px-4 py-1 text-[15px] font-medium case-tg-action tracking-tg-action text-tg-primary hover:bg-tg-hover',
-        )
-        .attrs({ type: 'button' })
-        .on('click', Message.ClickedProxies({ network }))
-        .children(t('Proxy for {network}', { network: networkName[network] })),
-    )
+    .filter(known => known === network)
+    .map(known => ({
+      icon: networkIcon(h, known, 'size-5'),
+      title: t('Proxy for {network}', { network: networkName[known] }),
+      message: Message.ClickedProxies({ network: known }),
+    }))
 
 /** An account's way to its network's proxies, in the settings. */
 export const proxyRow = (model: Model, network: Network, h: H) =>

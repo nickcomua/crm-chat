@@ -19,7 +19,7 @@ import {
  */
 import { canDeleteChat, deleteChatLabel } from './deleteChat'
 import { DIALOG, closeButton } from './dialogParts'
-import { emptyState } from './emptyParts'
+import { emptyButton, emptyState } from './emptyParts'
 import {
   dropForumView,
   dropTopicView,
@@ -41,6 +41,7 @@ import {
   linkIcon,
   logOutIcon,
   pinIcon,
+  quoteIcon,
   readIcon,
   shieldIcon,
   timerIcon,
@@ -690,9 +691,22 @@ const linksView = (
   const change = changesLinks(model, chatId)
   return [
     panel.links.length === 0 && panel.status === 'Loaded'
-      ? emptyState({ icon: linkIcon(h), title: t('No links yet') }, h)
+      ? emptyState(
+          {
+            icon: linkIcon(h),
+            title: t('No links yet'),
+            action: many
+              ? emptyButton(
+                  t('New link'),
+                  Message.OpenedRoom({ view: 'link', chatId }),
+                  h,
+                )
+              : null,
+          },
+          h,
+        )
       : null,
-    many
+    many && !(panel.links.length === 0 && panel.status === 'Loaded')
       ? button(
           t('New link'),
           Message.OpenedRoom({ view: 'link', chatId }),
@@ -1012,7 +1026,18 @@ const foldersView = (
   return [
     accountPick(model, panel, folderAccounts(model), h),
     folders.length === 0
-      ? emptyState({ icon: folderIcon(h), title: t('No folders yet') }, h)
+      ? emptyState(
+          {
+            icon: folderIcon(h),
+            title: t('No folders yet'),
+            action: emptyButton(
+              t('New folder'),
+              Message.OpenedRoom({ view: 'folder', chatId: '' }),
+              h,
+            ),
+          },
+          h,
+        )
       : null,
     h.ul
       .key('list')
@@ -1051,16 +1076,21 @@ const foldersView = (
             ),
         ),
       ),
-    button(
-      t('New folder'),
-      Message.OpenedRoom({ view: 'folder', chatId: '' }),
-      h,
-      `${textButton} self-start`,
-    ),
+    folders.length === 0
+      ? null
+      : button(
+          t('New folder'),
+          Message.OpenedRoom({ view: 'folder', chatId: '' }),
+          h,
+          `${textButton} self-start`,
+        ),
   ]
 }
 
 // Quick replies.
+
+const noReplies = (panel: RoomPanel): boolean =>
+  panel.replies.length === 0 && panel.status === 'Loaded'
 
 const repliesView = (
   model: Model,
@@ -1068,16 +1098,25 @@ const repliesView = (
   h: H,
 ): ReadonlyArray<Child> => [
   accountPick(model, panel, replyAccounts(model), h),
-  h.p
-    .key('how')
-    .class(muted)
-    .children(
-      panel.replies.length === 0 && panel.status === 'Loaded'
-        ? t(
+  noReplies(panel)
+    ? emptyState(
+        {
+          icon: quoteIcon(h),
+          title: t(
             'No quick replies yet. Keep words you send often, and put them into a message with “/”.',
-          )
-        : t('Type “/” and the shortcut in an empty message.'),
-    ),
+          ),
+          action: emptyButton(
+            t('New quick reply'),
+            Message.OpenedRoom({ view: 'reply', chatId: '' }),
+            h,
+          ),
+        },
+        h,
+      )
+    : h.p
+        .key('how')
+        .class(muted)
+        .children(t('Type “/” and the shortcut in an empty message.')),
   h.ul
     .key('list')
     .class(listClass)
@@ -1108,12 +1147,14 @@ const repliesView = (
         ),
       ),
     ),
-  button(
-    t('New quick reply'),
-    Message.OpenedRoom({ view: 'reply', chatId: '' }),
-    h,
-    `${textButton} self-start`,
-  ),
+  noReplies(panel)
+    ? null
+    : button(
+        t('New quick reply'),
+        Message.OpenedRoom({ view: 'reply', chatId: '' }),
+        h,
+        `${textButton} self-start`,
+      ),
 ]
 
 const replyView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
@@ -1518,7 +1559,7 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
     ],
     [
       'common',
-      t('Groups in common: {count}', { count: info?.common ?? 0 }),
+      t(viewTitle.common),
       chat.kind === 'Dialog' && offers('related') && (info?.common ?? 0) > 0,
     ],
     [
@@ -1534,6 +1575,12 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
     ],
     ['dropForum', t(viewTitle.dropForum), run?.delete === true],
   ]
+  // What the app knows of a row already; nothing is asked for it.
+  const members = model.rooms.counts[chatId]?.members ?? info?.members ?? 0
+  const values: Partial<Record<RoomView, string>> = {
+    members: members === 0 ? '' : `${members}`,
+    common: `${info?.common ?? 0}`,
+  }
   const shown = (losing: boolean) =>
     rows
       .filter(
@@ -1545,7 +1592,10 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
         const message = Message.OpenedRoom({ view, chatId })
         return losing
           ? actionRow({ icon, label, message, danger: true }, h)
-          : navRow({ icon, title: label, message }, h)
+          : navRow(
+              { icon, title: label, value: values[view] ?? '', message },
+              h,
+            )
       })
   // As in the menus: a group is left where it is looked at.
   const leaves = chat.kind !== 'Saved' && canDeleteChat(model, chat)

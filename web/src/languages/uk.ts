@@ -2739,7 +2739,6 @@ export const words: Words = {
   'Manage members': 'Керувати учасниками',
   'Edit channel': 'Редагувати канал',
   'Edit group': 'Редагувати групу',
-  'Groups in common: {count}': 'Спільні групи: {count}',
   'About the business': 'Про компанію',
   'Opening hours': 'Години роботи',
   Email: 'Ел. пошта',

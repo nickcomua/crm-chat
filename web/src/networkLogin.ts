@@ -11,13 +11,22 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { emojiImage } from './emoji'
-import { networkIcon } from './icons'
+import {
+  chatIcon,
+  devicesIcon,
+  globeIcon,
+  networkIcon,
+  phoneIcon,
+  qrIcon,
+  userIcon,
+} from './icons'
 import type { Login } from './login'
 import { countryPicker, phoneRow } from './loginFields'
+import { type LoginWay, loginWays } from './loginWays'
 import type { Model } from './main'
 import { Message } from './message'
 import { NETWORKS, type Network, isExperimental, networkName } from './networks'
-import { isPasting, pasteLink, pasteLogin } from './pasteLogin'
+import { isPasting, ownPageWay, pasteLogin, pasteWays } from './pasteLogin'
 import { slackLogin } from './slackLogin'
 import { english, t } from './words'
 
@@ -189,22 +198,6 @@ const whatsappLogin: LoginView = (model, h) => {
               )
               .children(t('Try again'))
           : whatsappCode(code ?? '', h),
-    h.button
-      .class(linkClass)
-      .attrs({ type: 'button' })
-      .disabled(model.status === 'Busy')
-      .on(
-        'click',
-        Message.ClickedNetwork({
-          network: 'whatsapp',
-          method: byNumber ? 'Qr' : 'Phone',
-        }),
-      )
-      .children(
-        byNumber
-          ? t('Use a QR code instead')
-          : t('Link with a phone number instead'),
-      ),
   )
 }
 
@@ -265,10 +258,6 @@ const signalLogin: LoginView = (model, h) =>
 const primaryClass =
   'w-full rounded-tg-button-lg bg-tg-primary px-4 py-[0.8rem] text-[15px] font-semibold case-tg-action tracking-tg-action text-tg-primary-text disabled:opacity-50'
 
-// A button that reads as a link: Other networks, the other way in.
-const linkClass =
-  'bg-transparent px-2 py-[0.35rem] text-[15px] font-medium case-tg-action tracking-tg-action text-tg-primary disabled:opacity-50'
-
 /**
  * Messenger, Instagram and TikTok: the person logs in on the network's own
  * page, in a window the shell opens (desktop/src/messenger_login.rs,
@@ -320,9 +309,11 @@ const discordQr: LoginView = (model, h) => {
       : h.img
           .class('w-64 rounded-tg-panel bg-[#f4f8fb] p-3')
           .attrs({ src: image, alt: t('Discord login QR code') }),
-    h.p
-      .class(noteClass)
-      .children(t('Scan with Discord on your phone to log in here.')),
+    image === undefined && model.status !== 'Busy'
+      ? null
+      : h.p
+          .class(noteClass)
+          .children(t('Scan with Discord on your phone to log in here.')),
     h.ol
       .class(
         'm-0 flex w-full list-none flex-col gap-[0.55rem] p-0 text-[15px] leading-[1.35] text-tg-text [counter-reset:step]',
@@ -372,22 +363,6 @@ const discordLogin: LoginView = (model, h) => {
             }),
           )
           .children(t('Try again')),
-    h.button
-      .class(linkClass)
-      .attrs({ type: 'button' })
-      .disabled(model.status === 'Busy')
-      .on(
-        'click',
-        Message.ClickedNetwork({
-          network: 'discord',
-          method: inWindow ? 'Qr' : 'Window',
-        }),
-      )
-      .children(
-        inWindow
-          ? t('Use a QR code instead')
-          : t('Log in with email or phone instead'),
-      ),
   )
 }
 
@@ -445,6 +420,16 @@ const googleMessagesWindow = (
       ),
   )
 
+/**
+ * Whether Google Messages can still be told how to log in. The phone keeps
+ * one website connected at a time, and tablets beside it: the login as a
+ * tablet leaves Messages for web usable.
+ */
+const asksBeside = (
+  model: Model,
+  login: Login & { readonly _tag: 'Network' },
+): boolean => login.emoji === undefined || model.error !== ''
+
 /** Google Messages: the emoji to pick on the phone, large. */
 const googleMessagesEmoji = (emoji: string, h: Html.H<Message>) => {
   const image = emojiImage(emoji)
@@ -494,46 +479,6 @@ const googleMessagesEmoji = (emoji: string, h: Html.H<Message>) => {
 }
 
 /**
- * The phone keeps one website connected at a time, and tablets beside it:
- * the login as a tablet leaves Messages for web usable.
- */
-const besideWeb = (
-  model: Model,
-  login: Login & { readonly _tag: 'Network' },
-  h: Html.H<Message>,
-) => {
-  const beside = login.beside === true
-  return h.div.class('flex w-full flex-col items-center gap-2').children(
-    beside
-      ? h.p
-          .class(noteClass)
-          .children(
-            t(
-              'Your phone will list this app as a tablet, so Messages for web can stay open beside it. Not yet tried with a real phone.',
-            ),
-          )
-      : null,
-    h.button
-      .class(linkClass)
-      .attrs({ type: 'button' })
-      .disabled(model.status === 'Busy')
-      .on(
-        'click',
-        Message.ClickedNetwork({
-          network: login.network,
-          method: 'Window',
-          beside: !beside,
-        }),
-      )
-      .children(
-        beside
-          ? t('Log in as a website instead')
-          : t('I also use Messages for web: log in as a tablet instead'),
-      ),
-  )
-}
-
-/**
  * Google Messages: the person logs in to Google on its own page, in a
  * window, then picks on the phone the emoji shown here (crates/gmessages).
  */
@@ -563,8 +508,83 @@ const googleMessagesLogin: LoginView = (model, h) => {
           )
           .children(t('Try again'))
       : null,
-    login.emoji === undefined || failed ? besideWeb(model, login, h) : null,
+    asksBeside(model, login) && login.beside === true
+      ? h.p
+          .class(noteClass)
+          .children(
+            t(
+              'Your phone will list this app as a tablet, so Messages for web can stay open beside it. Not yet tried with a real phone.',
+            ),
+          )
+      : null,
   )
+}
+
+/** The other ways in that a network's own login has. */
+const waysOf = (model: Model, h: Html.H<Message>): ReadonlyArray<LoginWay> => {
+  const { login } = model
+  if (login._tag !== 'Network') {
+    return []
+  }
+  if (login.network === 'whatsapp') {
+    return [
+      login.method === 'Phone'
+        ? {
+            icon: qrIcon(h),
+            title: t('Use a QR code instead'),
+            message: Message.ClickedNetwork({
+              network: 'whatsapp',
+              method: 'Qr',
+            }),
+          }
+        : {
+            icon: phoneIcon(h),
+            title: t('Link with a phone number instead'),
+            message: Message.ClickedNetwork({
+              network: 'whatsapp',
+              method: 'Phone',
+            }),
+          },
+    ]
+  }
+  if (login.network === 'discord') {
+    return [
+      login.method === 'Window'
+        ? {
+            icon: qrIcon(h),
+            title: t('Use a QR code instead'),
+            message: Message.ClickedNetwork({
+              network: 'discord',
+              method: 'Qr',
+            }),
+          }
+        : {
+            icon: userIcon(h),
+            title: t('Log in with email or phone instead'),
+            message: Message.ClickedNetwork({
+              network: 'discord',
+              method: 'Window',
+            }),
+          },
+    ]
+  }
+  if (login.network === 'googlemessages' && asksBeside(model, login)) {
+    const beside = login.beside === true
+    return [
+      {
+        icon: beside ? globeIcon(h) : devicesIcon(h),
+        title: beside
+          ? t('Log in as a website instead')
+          : t('I also use Messages for web: log in as a tablet instead'),
+        message: Message.ClickedNetwork({
+          network: 'googlemessages',
+          method: 'Window',
+          beside: !beside,
+        }),
+      },
+    ]
+  }
+  return []
 }
 
 /** Each network's login, by its worker. */
@@ -632,13 +652,11 @@ export const choosesNetwork = (model: Model): boolean =>
   NETWORKS.some(network => network !== 'telegram' && canLogIn(model, network))
 
 /** Back to the networks' list, from a login. */
-export const otherNetworks = (model: Model, h: Html.H<Message>) =>
-  h.button
-    .class(linkClass)
-    .attrs({ type: 'button' })
-    .disabled(model.status === 'Busy')
-    .on('click', Message.ClickedAddAccount())
-    .children(t('Other networks'))
+export const otherNetworks = (h: Html.H<Message>): LoginWay => ({
+  icon: chatIcon(h),
+  title: t('Other networks'),
+  message: Message.ClickedAddAccount(),
+})
 
 /** Add account's list: every network, each with its mark. */
 export const networkChooser = (model: Model, h: Html.H<Message>) =>
@@ -713,7 +731,19 @@ export const networkLogin = (
           .class(noteClass)
           .attr('role', 'status')
           .children(note ?? ''),
-    note === undefined && !pastes ? pasteLink(model, network, h) : null,
-    otherNetworks(model, h),
+    note === undefined
+      ? loginWays(
+          pastes
+            ? 'Keys'
+            : model.login._tag === 'Network'
+              ? `${network} ${model.login.method ?? ''}`
+              : network,
+          pastes
+            ? [ownPageWay(network, h)]
+            : [...waysOf(model, h), ...pasteWays(network, h)],
+          model.status === 'Busy',
+          h,
+        )
+      : null,
   )
 }

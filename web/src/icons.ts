@@ -650,6 +650,13 @@ export const keyboardIcon = <Message>(h: Html.H<Message>) =>
     'M3.5 6.5h17v11h-17zM7 10h.01M10.3 10h.01M13.7 10h.01M17 10h.01M8 14h8',
   )
 
+/** A QR code: its three corners, and some of its dots. */
+export const qrIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2.5v2.5H14zM20 14v2.5M17.5 20H20M14 20h.01',
+  )
+
 export const globeIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(
     h,

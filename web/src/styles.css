@@ -223,6 +223,10 @@
   --tg-row-y: 0.5625rem;
   --tg-row-gap: 0.75rem;
   --tg-row-avatar: 3.375rem;
+  /* The network's mark on an avatar's corner: it leaves the letter free. A
+     square has its corner further out than a circle. */
+  --tg-badge-size: max(0.95rem, calc(var(--tg-row-avatar) * 0.4));
+  --tg-badge-out: 0.125rem;
   --tg-bubble-y: 0.375rem;
   --tg-bubble-start: 0.625rem;
   --tg-bubble-end: 0.5rem;
