@@ -192,6 +192,13 @@ pub trait Stories: MaybeSendSync {
 
     /// Gives a story an emoji; "" takes it back.
     async fn react_to_story(&self, id: &str, user: &str, story: &str, emoji: &str) -> Result<()>;
+
+    /// The network tells of a story as it goes up or is taken down
+    /// (`storyNews`), as
+    /// [`LiveEvent::Stories`](crm_chat_core::LiveEvent::Stories).
+    fn tells_of_stories(&self) -> bool {
+        true
+    }
 }
 
 /// Stories of one's own (`postStories`). The ones up are among

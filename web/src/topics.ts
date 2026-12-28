@@ -78,6 +78,13 @@ const suffixOf = (id: string): string | undefined => {
 /** A forum's topic list. */
 export const isTopicList = (id: string): boolean => suffixOf(id) === TOPIC_LIST
 
+/** The chat a search in the open one goes through: a topic list's forum. */
+export const searchedChat = (model: Pick<Model, 'maybeOpenChatId'>): string =>
+  Option.match(model.maybeOpenChatId, {
+    onNone: () => '',
+    onSome: id => (isTopicList(id) ? baseChatId(id) : id),
+  })
+
 /** A forum topic or a post's comments. */
 export const isThread = (id: string): boolean =>
   /^[tc]\d+$/.test(suffixOf(id) ?? '')

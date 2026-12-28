@@ -36,7 +36,9 @@ use crate::live::{self, Incoming};
 use crate::page::{local, namespaced, Accounts, FILES};
 use crate::session::{store_error, Inner};
 use crate::store::MessageRow;
-use crate::{ids, parse_chat, view, wa_error, ChatKind, Error, Message, Receipt, WhatsApp};
+use crate::{
+    ids, parse_chat, view, wa_error, ChatKind, Error, Message, Receipt, Update, WhatsApp,
+};
 
 /// Where status updates are kept: their own chat key, with no chat row, so
 /// no chat list shows them.
@@ -131,7 +133,9 @@ pub(crate) fn on_status(
             live::apply_content(db, STATUS_CHAT, ChatKind::Group, &incoming, message)?;
             Ok(())
         })
-        .map_err(store_error)
+        .map_err(store_error)?;
+    inner.emit(Update::Statuses);
+    Ok(())
 }
 
 /// What can be done about someone, and what they are to this account.
@@ -682,12 +686,14 @@ impl Accounts {
                 .whatsapp
                 .someone(&jid)
                 .map_err(|error| error.to_string())?;
+            let newest = rows.last().map_or(0, |row| row.ts);
+            let seconds = |at: i64| i32::try_from(at).unwrap_or(i32::MAX);
             authors.push(core::StoryAuthor {
                 person: person(id, &someone),
                 count: i32::try_from(rows.len()).unwrap_or(i32::MAX),
-                newest: rows
-                    .last()
-                    .map_or(0, |row| i32::try_from(row.ts).unwrap_or(i32::MAX)),
+                newest: seconds(newest),
+                until: seconds(newest + STATUS_LIFETIME),
+                seen: 0,
             });
         }
         Ok(authors)

@@ -114,7 +114,7 @@ import type { Who } from './whoSchema'
 import { english, t, tCount } from './words'
 import { closedChat, closedToReactions } from './writing'
 
-const menuClass =
+export const menuClass =
   'animate-menu-in rounded-tg-menu bg-tg-menu py-1.5 text-tg-text shadow-tg-menu backdrop-blur-[12px]'
 
 const menuItemClass =
@@ -910,12 +910,17 @@ const pinnedMoves = (
   ]
 }
 
-/** A chat row's menu: pin, archive, mute, mark read, snooze, remind me. */
-export const chatMenu = (model: Model, h: Html.H<Message>) => {
-  if (Option.isNone(model.chatMenu)) {
-    return null
-  }
-  const { chatId, x, y } = model.chatMenu.value
+/**
+ * What a chat's menu has: pin, archive, mute, mark read, snooze, remind me.
+ * `inList`: also what is about its place there, and what its header does by
+ * itself.
+ */
+export const chatMenuItems = (
+  model: Model,
+  chatId: string,
+  inList: boolean,
+  h: Html.H<Message>,
+) => {
   const face = shownFace(model, chatId)
   const pinned = face.pinned === true
   const archived = face.archived === true
@@ -925,7 +930,7 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
     .flatMap(account => account.chats)
     .find(known => known.id === chatId)
   // What the chat's network has (networks.ts).
-  const items = [
+  return [
     canInChat(model, chatId, 'pinChats')
       ? item(
           pinned ? unpinIcon(h) : pinIcon(h),
@@ -936,7 +941,7 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
       : null,
     // One up or down among the pinned chats; on a screen with a mouse they
     // are dragged too (rooms.ts).
-    ...(pinned && canInChat(model, chatId, 'orderPins')
+    ...(inList && pinned && canInChat(model, chatId, 'orderPins')
       ? pinnedMoves(model, chatId).map(([label, by]) =>
           item(
             by < 0 ? upIcon(h) : downIcon(h),
@@ -955,7 +960,7 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
         )
       : null,
     // The row opens the chat; this is what its picture and name lead to.
-    baseChatId(chatId) === chatId
+    inList && baseChatId(chatId) === chatId
       ? item(
           personIcon(h),
           t('View profile'),
@@ -995,7 +1000,7 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
       ? item(bellIcon(h), t('Unsnooze'), Message.ClickedUnsnooze({ chatId }), h)
       : item(moonIcon(h), t('Snooze'), Message.ClickedSnooze({ chatId }), h),
     item(timerIcon(h), t('Remind me'), Message.ClickedRemind({ chatId }), h),
-    canBeChosen(model, chatId)
+    inList && canBeChosen(model, chatId)
       ? item(
           checkIcon(h),
           t('Choose'),
@@ -1013,6 +1018,14 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
           true,
         ),
   ]
+}
+
+/** The menu of a chat's row, where it was asked for. */
+export const chatMenu = (model: Model, h: Html.H<Message>) => {
+  if (Option.isNone(model.chatMenu)) {
+    return null
+  }
+  const { chatId, x, y } = model.chatMenu.value
   return h.div.children(
     h.button
       .class(backdropClass)
@@ -1023,7 +1036,7 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
       .class(`${menuClass} fixed z-100 w-[13.5rem]`)
       .style(placed(x, y, '13.5rem', '28rem'))
       .attrs({ role: 'menu', 'aria-label': t('Chat actions') })
-      .children(...items),
+      .children(...chatMenuItems(model, chatId, true, h)),
   )
 }
 
@@ -1706,7 +1719,8 @@ export const noticeToast = (model: Model, h: Html.H<Message>) => {
 
 /**
  * What went wrong, over everything, under the header so that it hides no
- * name; it goes by itself, or with its cross. On a login page it stays.
+ * name; on a phone's chat list, whose folders are there, at the bottom. It
+ * goes by itself, or with its cross. On a login page it stays.
  */
 export const errorBanner = (
   model: Model,
@@ -1717,7 +1731,15 @@ export const errorBanner = (
     ? null
     : h.div
         .class(
-          `tg-error fixed left-1/2 z-110 flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-tg-menu bg-[#3a2428] py-1.5 text-sm text-[#ffb4b4] ${stays ? 'top-3 px-4' : 'top-[4.75rem] pr-1.5 pl-4'}`,
+          `tg-error fixed left-1/2 z-110 flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-tg-menu bg-[#3a2428] py-1.5 text-sm text-[#ffb4b4] ${
+            stays
+              ? 'top-3 px-4'
+              : `top-[4.75rem] pr-1.5 pl-4${
+                  Option.isNone(model.maybeOpenChatId)
+                    ? ' max-md:top-auto max-md:bottom-4'
+                    : ''
+                }`
+          }`,
         )
         .children(
           h.p

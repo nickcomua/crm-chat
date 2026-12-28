@@ -67,13 +67,34 @@ const LONGEST_WAIT: Duration = Duration::from_secs(30);
 
 /// Keeps what TDLib says of a chat's active stories (`updateChatActiveStories`).
 pub(crate) fn record(shared: &Shared, client_id: i32, stories: types::ChatActiveStories) {
-    let mut all = shared.stories.lock().expect("stories");
-    let chats = all.entry(client_id).or_default();
-    if stories.stories.is_empty() {
-        chats.remove(&stories.chat_id);
-    } else {
-        chats.insert(stories.chat_id, stories);
+    let chat_id = stories.chat_id;
+    let now = rings(&stories);
+    let before = {
+        let mut all = shared.stories.lock().expect("stories");
+        let chats = all.entry(client_id).or_default();
+        if stories.stories.is_empty() {
+            chats.remove(&chat_id)
+        } else {
+            chats.insert(chat_id, stories)
+        }
+    };
+    if before.as_ref().and_then(rings) != now {
+        crate::live::stories_changed(shared, client_id);
     }
+}
+
+/// What the page knows of someone's stories ([`StoryAuthor`]): how many there
+/// are, when the newest was posted, and the newest seen on any of the
+/// account's devices. `None` for whom it does not list.
+fn rings(list: &types::ChatActiveStories) -> Option<(i32, i32, i32)> {
+    let shown = || list.stories.iter().filter(|story| !story.is_live);
+    let newest = shown().map(|story| story.date).max()?;
+    let seen = shown()
+        .filter(|story| story.story_id <= list.max_read_story_id)
+        .map(|story| story.date)
+        .max();
+    let count = i32::try_from(shown().count()).unwrap_or(i32::MAX);
+    matches!(list.list, Some(enums::StoryList::Main)).then_some((count, newest, seen.unwrap_or(0)))
 }
 
 /// Who a person id of this crate names: a user (`user:<id>`) or a chat that
@@ -871,11 +892,7 @@ impl Client {
             .map(|chats| {
                 chats
                     .values()
-                    .filter(|list| {
-                        matches!(list.list, Some(enums::StoryList::Main))
-                            && list.chat_id != me
-                            && list.stories.iter().any(|story| !story.is_live)
-                    })
+                    .filter(|list| list.chat_id != me)
                     .cloned()
                     .collect()
             })
@@ -883,18 +900,19 @@ impl Client {
         lists.sort_by_key(|list| std::cmp::Reverse((list.order, list.chat_id)));
         let mut authors = Vec::with_capacity(lists.len());
         for list in lists {
+            let Some((count, newest, seen)) = rings(&list) else {
+                continue;
+            };
             let Ok(person) = self.poster(id, client_id, list.chat_id).await else {
                 continue;
             };
             authors.push(StoryAuthor {
                 person,
-                count: list.stories.iter().filter(|story| !story.is_live).count() as i32,
-                newest: list
-                    .stories
-                    .iter()
-                    .map(|story| story.date)
-                    .max()
-                    .unwrap_or(0),
+                count,
+                newest,
+                // Not in the list: TDLib tells once they are gone.
+                until: 0,
+                seen,
             });
         }
         Ok(authors)
@@ -1441,6 +1459,17 @@ mod tests {
             }],
             ..types::ChatActiveStories::default()
         };
+        assert_eq!(rings(&list), Some((1, 1, 0)));
+        let seen = types::ChatActiveStories {
+            max_read_story_id: 5,
+            ..list.clone()
+        };
+        assert_eq!(rings(&seen), Some((1, 1, 1)));
+        let hidden = types::ChatActiveStories {
+            list: Some(enums::StoryList::Archive),
+            ..list.clone()
+        };
+        assert_eq!(rings(&hidden), None);
         record(&shared, 3, list.clone());
         assert!(shared.stories.lock().unwrap()[&3].contains_key(&7));
         record(

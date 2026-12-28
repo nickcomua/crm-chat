@@ -10,6 +10,8 @@ use crate::people::Relate;
 
 /// Instagram's site, where a person's, story's or post's page is.
 const SITE: &str = "https://www.instagram.com";
+/// How long a story is up, in seconds.
+const STORY_LIFE: i64 = 24 * 60 * 60;
 /// How long a bio is good for without asking again.
 pub(super) const BIO_GOOD_FOR: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
@@ -489,6 +491,10 @@ impl Accounts {
                 person: live.person(&reel.user),
                 count: 0,
                 newest: clamp(reel.latest_reel_media.unwrap_or(0)),
+                until: reel
+                    .latest_reel_media
+                    .map_or(0, |posted| clamp(posted + STORY_LIFE)),
+                seen: clamp(reel.seen.unwrap_or(0)),
             })
             .collect())
     }

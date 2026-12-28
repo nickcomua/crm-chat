@@ -28,6 +28,11 @@ fn seconds(millis: i64) -> i32 {
     i32::try_from(millis / 1000).unwrap_or(i32::MAX)
 }
 
+/// When a story posted at `posted` goes.
+fn goes(posted: i32) -> i32 {
+    posted.saturating_add(i32::try_from(LIFE).unwrap_or(i32::MAX))
+}
+
 /// Which story an answer is to.
 fn context(time: u64, author: Uuid) -> data_message::StoryContext {
     data_message::StoryContext {
@@ -93,10 +98,13 @@ impl Worker {
                 title: self.hub.known_as(&who).unwrap_or_default(),
                 ..Chat::new(&who)
             });
+            let newest = seconds(i64::try_from(newest).unwrap_or(i64::MAX));
             Ok(StoryAuthor {
                 person: self.person_of(&row),
                 count,
-                newest: seconds(i64::try_from(newest).unwrap_or(i64::MAX)),
+                newest,
+                until: goes(newest),
+                seen: 0,
             })
         };
         found.into_iter().map(author).collect()
@@ -135,7 +143,7 @@ impl Worker {
             let answers = story.message.allows_replies();
             shown.push(core::Story {
                 message: self.hub.showing(&message)?,
-                until: seconds(at).saturating_add(i32::try_from(LIFE).unwrap_or(i32::MAX)),
+                until: goes(seconds(at)),
                 // What is said to a group's story is seen there, not in a chat.
                 can_reply: answers && story.message.group.is_none(),
                 can_react: answers,

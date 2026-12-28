@@ -33,6 +33,7 @@ import {
   lineFrom,
   messagesFrom,
 } from './telegram'
+import { searchedChat } from './topics'
 import { english, t, told } from './words'
 
 type Step = Component.Step<Model, Message, never>
@@ -300,7 +301,7 @@ export const finderUpdates = (steps: FinderSteps) => ({
         )
   },
   FoundDay: ($: Step, { chatId, messageId, error }: Of<'FoundDay'>): Step =>
-    !Option.contains($.model.maybeOpenChatId, chatId)
+    searchedChat($.model) !== chatId
       ? $
       : messageId === undefined
         ? $.evolve({ notice: error ?? t('There are no messages here') })

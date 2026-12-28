@@ -7,10 +7,11 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
+import { LiveEvent } from './chatFace'
 import { App, Message, type Model, initialModel } from './main'
-import { LoadStories } from './stories'
+import { LoadStories, ReloadStoryAuthors } from './stories'
 import { storiesOfChat } from './storyPlaces'
-import { initialStories } from './storySchema'
+import { initialStories, nextEnd, watched } from './storySchema'
 
 const bob = { user: '1', name: 'Bob' }
 const seeded: Model = UiStruct.evolve(initialModel, {
@@ -68,4 +69,56 @@ test('stories that are over take their ring away, and it is said', () => {
     expect(s.model.stories.authors).toEqual([])
     expect(s.model.notice).not.toBe('')
   }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the network tells of stories, and who has them is asked again', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const news = Message.ReceivedLive({
+      accountId: 'a',
+      events: [LiveEvent.Stories()],
+    })
+    s.given(seeded)
+      .send(news)
+      .resolve(
+        ReloadStoryAuthors,
+        Message.LoadedStoryAuthors({ accountId: 'a', authors: [] }),
+      )
+    expect(storiesOfChat(s.model, 'a:1')).toBeUndefined()
+    // One that was not asked yet is asked as it starts.
+    s.given({ ...seeded, stories: initialStories() }).send(news)
+    expect(
+      s.pending.some(({ command }) => command.name === 'ReloadStoryAuthors'),
+    ).toBe(false)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a ring goes as the last story is over', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const of = (user: string, until?: number) => ({
+      accountId: 'a',
+      person: { user, name: user },
+      count: 1,
+      newest: 100,
+      ...(until === undefined ? {} : { until }),
+    })
+    const authors = [of('1', 300), of('2', 200), of('3')]
+    expect(nextEnd(authors)).toBe(200)
+    expect(nextEnd([of('3'), of('4', 0)])).toBeUndefined()
+    s.given({ ...seeded, stories: { ...seeded.stories, authors } }).send(
+      Message.EndedStories({ now: 200 }),
+    )
+    expect(s.model.stories.authors.map(one => one.person.user)).toEqual([
+      '1',
+      '3',
+    ])
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('stories seen on another device are seen here', () => {
+  const author = { accountId: 'a', person: bob, count: 1, newest: 100 }
+  expect(watched(initialStories(), author)).toBe(false)
+  expect(watched(initialStories(), { ...author, seen: 90 })).toBe(false)
+  expect(watched(initialStories(), { ...author, seen: 100 })).toBe(true)
 })

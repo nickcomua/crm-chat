@@ -735,6 +735,7 @@ impl Live {
                 }
             }
             Update::ChatRemoved { .. } => Vec::new(),
+            Update::Statuses => vec![core::LiveEvent::Stories],
             Update::Folders { folders } => vec![core::LiveEvent::Folders { folders }],
             // A history chunk may touch any chat: every row again.
             Update::Progress {

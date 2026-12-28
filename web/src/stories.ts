@@ -11,8 +11,9 @@
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import * as Struct from 'effect/Struct'
-import { Command, type Component } from 'effect/ui'
+import { Command, type Component, Subscription } from 'effect/ui'
 
 import { accountsWith } from './accountManager'
 import { plainForward } from './across'
@@ -30,6 +31,7 @@ import {
   type StoryPlace,
   type StoryViewer,
   mergeAuthors,
+  nextEnd,
   seenKey,
 } from './storySchema'
 import { TdMessage, accountCall, desktopFailure, lineFrom } from './telegram'
@@ -68,6 +70,8 @@ const AuthorWire = Schema.Struct({
   person: StoryPerson,
   count: Schema.Number,
   newest: Schema.Number,
+  until: Schema.optional(Schema.Number),
+  seen: Schema.optional(Schema.Number),
 })
 
 /** Everyone the account sees stories of, the newest first. */
@@ -202,6 +206,28 @@ export const LoadStoryAuthors = Command.make(
   { args: { accountId: Schema.String } },
   ({ accountId }) =>
     Effect.tryPromise(() => storyAuthors(accountId)).pipe(
+      Effect.match({
+        onSuccess: authors =>
+          Message.LoadedStoryAuthors({ accountId, authors }),
+        onFailure: () => Message.FailedStoryAuthors({ accountId }),
+      }),
+    ),
+)
+
+// Stories that come one after another are asked for once.
+const NEWS_PAUSE = '1 second'
+
+/** Asks again who has stories, once the news of them pause. */
+export const ReloadStoryAuthors = Command.make(
+  'ReloadStoryAuthors',
+  {
+    args: { accountId: Schema.String },
+    mode: 'switch',
+    group: ['accountId'],
+  },
+  ({ accountId }) =>
+    Effect.sleep(NEWS_PAUSE).pipe(
+      Effect.andThen(Effect.tryPromise(() => storyAuthors(accountId))),
       Effect.match({
         onSuccess: authors =>
           Message.LoadedStoryAuthors({ accountId, authors }),
@@ -422,6 +448,40 @@ export const startStories = (step: Step): Step => {
       })).run(...fresh.map(accountId => LoadStoryAuthors.make({ accountId })))
 }
 
+/** Who has stories changed on an account: asked again, if it was asked. */
+export const storiesChanged = (step: Step, accountId: string): Step =>
+  step.model.stories.asked.includes(accountId)
+    ? step.run(ReloadStoryAuthors.make({ accountId }))
+    : step
+
+// A sleeping computer's timers stand still: the clock is looked at this
+// often.
+const LONGEST_WAIT = 60_000
+
+/** Waits for the next author's last story to be over. */
+export const storyEndSubscriptions = (model: Model) => {
+  const end = nextEnd(model.stories.authors)
+  return end === undefined || model.fixturePreview
+    ? []
+    : [
+        Subscription.make('story-end', end, until =>
+          Stream.fromEffect(
+            Effect.gen(function* () {
+              for (;;) {
+                const left = until * 1000 - Date.now()
+                if (left <= 0) {
+                  return Message.EndedStories({
+                    now: Math.floor(Date.now() / 1000),
+                  })
+                }
+                yield* Effect.sleep(Math.min(left, LONGEST_WAIT))
+              }
+            }),
+          ),
+        ),
+      ]
+}
+
 /** Loads the Posts tab of a chat's profile, or of a person's page. */
 export const loadPosts = (step: Step, chatId: string, user?: string): Step => {
   const { model } = step
@@ -600,8 +660,16 @@ export const storyUpdates = (steps: StorySteps) => ({
           : [{ fileId: author.person.photo, mime: 'image/jpeg' }],
       ),
     ),
-  // The row stays as it was; it is asked again at the next start.
+  // The row stays as it was; it is asked again at the next start, or when
+  // stories change.
   FailedStoryAuthors: ($: Step): Step => $,
+  EndedStories: ($: Step, { now }: Of<'EndedStories'>): Step =>
+    evolveStories($, stories => ({
+      ...stories,
+      authors: stories.authors.filter(
+        ({ until = 0 }) => until === 0 || until > now,
+      ),
+    })),
   ClickedStoryAuthor: (
     $: Step,
     { accountId, user }: Of<'ClickedStoryAuthor'>,

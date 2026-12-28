@@ -27,6 +27,11 @@ const open = (w, name) =>
     `${name}'s stories are open`,
   )
 
+const ringGoes = async (w, bound) => {
+  await w.back()
+  await eventually(bound, async () => (await w.row({ kind: 'direct' })) !== undefined && (await inList(w).count()) === 0, 'the ring goes')
+}
+
 export const storyPlaceSteps = [
   [/^no bar of stories is above the chat list$/u, async w => stays(DEFAULT, async () => (await bar(w).count()) === 0, 'there is no bar')],
   [
@@ -44,6 +49,11 @@ export const storyPlaceSteps = [
       await eventually(DEFAULT, async () => ((await inList(w).count()) > 0 ? (await inList(w).getAttribute('data-seen')) === seen : { seen: 'no ring' }), `the ring is ${a.text(0)}`)
     },
   ],
+  [/^B's picture in the chat list has no ring$/u, async w => ringGoes(w, DEFAULT)],
+  [/^B's picture in the chat list has no ring once the story is over$/u, async w => ringGoes(w, 40_000)],
+  [/^B takes all B's stories down$/u, async w => w.peer('b', 'take_down_stories')],
+  [/^B puts up a story$/u, async w => w.peer('b', 'post_story', { kind: 'text', text: 'one more' })],
+  [/^B puts up a story for (\d+) seconds$/u, async (w, a) => w.peer('b', 'post_story', { kind: 'text', text: 'a short one', seconds: Number(a.text(0)) })],
   [/^A presses B's picture in the chat list$/u, async w => inList(w).click()],
   [
     /^A reaches B's picture in the chat list with the keyboard and presses Enter$/u,

@@ -30,6 +30,11 @@ export const StoryAuthor = Schema.Struct({
   count: Schema.Number,
   // When the newest was posted (Unix seconds).
   newest: Schema.Number,
+  // When the last of them goes; without it the network tells once it is gone.
+  until: Schema.optional(Schema.Number),
+  // When the newest the account saw on another device was posted, where the
+  // network says.
+  seen: Schema.optional(Schema.Number),
 })
 export type StoryAuthor = typeof StoryAuthor.Type
 
@@ -213,10 +218,23 @@ export const initialStories = (
 export const seenKey = (accountId: string, user: string): string =>
   `${accountId}|${user}`
 
-/** Whether this device watched an author's stories up to the newest. */
+/**
+ * Whether an author's stories were watched up to the newest: here, or on
+ * another of the account's devices, where the network says so.
+ */
 export const watched = (stories: StoriesState, author: StoryAuthor): boolean =>
-  (stories.seen[seenKey(author.accountId, author.person.user)] ?? 0) >=
-  author.newest
+  Math.max(
+    stories.seen[seenKey(author.accountId, author.person.user)] ?? 0,
+    author.seen ?? 0,
+  ) >= author.newest
+
+/** When the next author's last story goes (Unix seconds), if it is known. */
+export const nextEnd = (
+  authors: ReadonlyArray<StoryAuthor>,
+): number | undefined => {
+  const ends = authors.flatMap(({ until = 0 }) => (until > 0 ? [until] : []))
+  return ends.length === 0 ? undefined : Math.min(...ends)
+}
 
 /**
  * One account's authors put among the others': its earlier ones out, one's
@@ -245,6 +263,8 @@ export const storyMessages = {
     authors: Schema.Array(StoryAuthor),
   },
   FailedStoryAuthors: { accountId: Schema.String },
+  // The last story of someone is over, at `now` (Unix seconds).
+  EndedStories: { now: Schema.Number },
   // A ring round someone's picture, or one's own in the menu: theirs alone.
   ClickedStoriesOf: { accountId: Schema.String, user: Schema.String },
   // The strip in a profile.

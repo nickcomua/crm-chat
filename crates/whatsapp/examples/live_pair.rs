@@ -64,6 +64,7 @@ fn chat_of(update: &Update) -> Option<&str> {
         | Update::ChatRemoved { chat_id } => Some(chat_id),
         Update::Chat { chat } => Some(&chat.id),
         Update::Login(_)
+        | Update::Statuses
         | Update::Connection(_)
         | Update::Notice { .. }
         | Update::Folders { .. }
@@ -178,6 +179,7 @@ fn describe(update: &Update) -> String {
             ..
         } => format!("{receipt:?}: {}", message_ids.join(", ")),
         Update::Chat { chat } => format!("chat row: {:?}, unread {}", chat.kind, chat.unread),
+        Update::Statuses => "who has status updates changed".into(),
         Update::ChatRemoved { .. } => "chat removed".into(),
         Update::Folders { folders } => format!("{} lists", folders.len()),
         Update::History {

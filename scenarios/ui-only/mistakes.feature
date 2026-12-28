@@ -19,6 +19,7 @@ Feature: What was done by mistake, or did not go
     Given the network refuses A's next archiving
     When A archives the chat with B
     Then the page says the network said no
+    And what went wrong covers no folder of the chat list
     And the chat with B is in the chat list again
     And the page offers no Undo
 

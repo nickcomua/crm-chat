@@ -5,6 +5,7 @@ import { Locator } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
 import { LoadBots } from './botCalls'
+import type { StoredFace } from './chatFace'
 import { EmojiField } from './emojiField'
 import { SwipeGestures } from './gestures'
 import {
@@ -18,6 +19,7 @@ import {
   initialModel,
 } from './main'
 import { RecordButton } from './recordButton'
+import { wordless } from './shellView'
 import { settleStartLoads } from './startLoads'
 import { AuthResult } from './telegram'
 import { WatchThread } from './threadWatch'
@@ -81,14 +83,36 @@ test('phone login requests 2FA then loads distinct chat types', () => {
       .expect(HtmlLocator.role('listitem'))
       .toHaveCount(3)
       .expect(HtmlLocator.role('region', { name: 'Chats' }))
-      .toHaveText(/personal chat/)
-      .expect(HtmlLocator.role('region', { name: 'Chats' }))
-      .toHaveText(/group/)
-      .expect(HtmlLocator.role('region', { name: 'Chats' }))
-      .toHaveText(/channel/)
+      .toHaveText(/(?:No messages yet.*){3}/s)
       .expect(HtmlLocator.role('region', { name: 'Open chat' }))
       .toHaveText(/Select a chat to start messaging/)
   }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a chat is called empty only where nothing hints at a message in it', () => {
+  const none: StoredFace = {
+    id: 'a:1',
+    time: '',
+    preview: '',
+    unread: 0,
+    receipt: 'none',
+    lines: [],
+  }
+  expect(wordless(none)).toBe('No messages yet')
+  expect(wordless({ ...none, date: 0, readInbox: '' })).toBe('No messages yet')
+  // Unread, and the network has not told its words since the start.
+  expect(wordless({ ...none, unread: 3 })).toBe('New messages')
+  expect(wordless({ ...none, unread: 3, time: '12:00' })).toBe('New messages')
+  for (const hint of [
+    { time: '12:00' },
+    { date: 1_798_000_000 },
+    { markedUnread: true },
+    { unreadAtLeast: true },
+    { readInbox: '1048576' },
+    { readOutbox: '1048576' },
+  ]) {
+    expect(wordless({ ...none, ...hint })).toBe('')
+  }
 })
 
 test('opening a chat loads its message history', () => {

@@ -2,11 +2,14 @@ import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { UiStruct } from 'effect/ui'
+import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
+import { LoadBots } from './botCalls'
 import { type ChatLine, LiveEvent, type StoredFace } from './chatFace'
+import { LoadAround, SearchInChat } from './commands'
 import { EmojiField } from './emojiField'
 import { SwipeGestures } from './gestures'
 import {
@@ -575,6 +578,80 @@ test('the topic list shows its topics; a channel post shows its comments bar', (
       // The forum's row says which topic its newest message is in.
       .expect(HtmlLocator.role('region', { name: 'Chats' }))
       .toHaveText(/Plans · soon/)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the header of the topic list has the menu of its row, and a search', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(topicsOpen)
+      .expectMount(SwipeGestures({ back: true, reply: false }))
+      .click(HtmlLocator.role('button', { name: 'Chat menu' }))
+      .expect(HtmlLocator.role('menu', { name: 'Chat menu' }))
+      .toHaveText(/Mute/)
+      // What only the list can show is left to it.
+      .expect(HtmlLocator.role('button', { name: 'Choose' }))
+      .toBeAbsent()
+      .click(HtmlLocator.role('button', { name: 'Search' }))
+      .resolve(HtmlCommand.Focus, { found: true })
+      .expect(HtmlLocator.role('menu', { name: 'Chat menu' }))
+      .toBeAbsent()
+      .expect(HtmlLocator.role('searchbox', { name: 'Search messages' }))
+      .toExist()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a forum is searched from its topics, and what is found opens among its messages', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given({ ...topicsOpen, headerTool: 'Search' })
+      .send(Message.UpdatedChatQuery({ value: 'soon' }))
+      .send(Message.ChatSearchPaused({ chatId: 'a:5', query: 'soon' }))
+    expect(pendingArgs(s, 'SearchInChat')).toEqual([
+      { accountId: 'a', chatId: 'a:5', query: 'soon' },
+    ])
+    s.resolve(
+      SearchInChat,
+      Message.FoundInChat({ chatId: 'a:5', query: 'soon', lines: [] }),
+    )
+    // Nothing found: the topics stay.
+    expect(openId(s.model)).toBe('a:5~topics')
+    s.send(
+      Message.FoundInChat({
+        chatId: 'a:5',
+        query: 'soon',
+        lines: [line('4194304', 'soon')],
+      }),
+    )
+    expect(openId(s.model)).toBe('a:5')
+    expect(s.model.headerTool).toBe('Search')
+    expect(s.model.chatSearch).toMatchObject({ query: 'soon', status: 'Done' })
+    expect(pendingArgs(s, 'LoadAround')).toMatchObject([
+      { chatId: 'a:5', messageId: '4194304' },
+    ])
+    s.resolve(HtmlCommand.Focus, { found: true })
+      .resolve(LoadBots, Message.CompletedQuietly())
+      .resolve(
+        LoadAround,
+        Message.LoadedAround({
+          id: 'a:5',
+          messageId: '4194304',
+          lines: [line('4194304', 'soon')],
+          oldestId: '4194304',
+          newest: true,
+        }),
+      )
+      .resolve(MarkRead, Message.CompletedQuietly())
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a forum that is deleted leaves the page with its topics open', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(topicsOpen).send(
+      Message.DeletedChat({ accountId: 'a', chatId: 'a:5' }),
+    )
+    expect(openId(s.model)).toBeUndefined()
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

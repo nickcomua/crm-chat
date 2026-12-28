@@ -1388,7 +1388,6 @@ export const threadView = (
         itemSize: 48,
         dataset: chat.id,
         initialCount: 30,
-        contentAlignment: 'end',
         // Newer messages are not loaded after a jump: no following the end.
         followEnd: !detached,
         // No `reserveStart`: space kept for an older page goes once there is
@@ -1436,8 +1435,10 @@ export const threadView = (
           .children(
             virtualList
               .list(
-                // Few messages are at the bottom from their first frame on:
-                // the list itself puts them there only once it is measured.
+                // Few messages are at the bottom from their first frame on.
+                // Not with the list's `contentAlignment`: until the rows are
+                // measured that puts them by a guess of their height, and the
+                // first message of a chat jumped by what the guess missed.
                 h.div.class(
                   'mx-auto mt-auto w-full max-w-(--tg-column) shrink-0',
                 ),
@@ -1480,7 +1481,10 @@ export const threadView = (
     // corner, to its first message and to its newest.
     detached || !model.threadAtEnd || unseen.length > 0
       ? h.div
-          .class('absolute right-4 bottom-3 z-10 flex flex-col gap-2')
+          // Beside the messages' column where there is room, else over it.
+          .class(
+            'tg-thread-buttons absolute right-[max(1rem,calc(50%-var(--tg-column)/2-4rem))] bottom-3 z-10 flex flex-col gap-2',
+          )
           .children(
             ...unseenButtons(model, chat.id, FLOAT_BUTTON, h),
             ...(detached || !model.threadAtEnd

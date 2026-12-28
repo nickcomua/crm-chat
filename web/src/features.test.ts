@@ -2877,6 +2877,47 @@ test('a quoted message is looked for page by page where the history cannot open 
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('a message found opens in a chat not opened before, where the history cannot open at it', () => {
+  const instagram: Model = UiStruct.evolve(openAnn, {
+    accounts: [{ ...account, network: 'instagram' }],
+    maybeOpenChatId: Option.none(),
+    faces: faces =>
+      faces.map(item =>
+        item.id === 'a:1' ? { ...item, lines: [], history: undefined } : item,
+      ),
+  })
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(instagram)
+      .send(Message.ClickedFoundMessage({ chatId: 'a:1', messageId: 'first' }))
+      .resolve(
+        LoadAround,
+        Message.FailedAround({ id: 'a:1', messageId: 'first' }),
+      )
+    // Nothing else was asked for: its newest page is now.
+    expect(pendingArgs(s, 'LoadHistory')).toEqual([
+      { accountId: 'a', chatId: 'a:1' },
+    ])
+    s.resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'a:1',
+        complete: true,
+        lines: [line('first', 'The first word'), line('second', 'Another')],
+      }),
+    )
+    expect(Option.getOrUndefined(s.model.jump)).toMatchObject({
+      chatId: 'a:1',
+      messageId: 'first',
+    })
+    expect(Option.isNone(s.model.seeking)).toBe(true)
+    s.resolve(LoadPresence, Message.CompletedQuietly()).resolve(
+      MarkRead,
+      Message.CompletedQuietly(),
+    )
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('Saved Messages lists the chats it has messages from, each a filter', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})

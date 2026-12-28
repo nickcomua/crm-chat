@@ -3568,6 +3568,8 @@ const applyLive = (
     }
     case 'Contacts':
       return AddressBook.readAccountBook($, accountId)
+    case 'Stories':
+      return Stories.storiesChanged($, accountId)
     case 'PersonNote':
       return AsidePanels.noteChanged($, accountId, event)
     case 'Trouble':
@@ -4120,6 +4122,31 @@ export const jumpTo = (
       )
 }
 
+/**
+ * From a forum's topic list to all its messages, where one found is shown;
+ * the search goes on there.
+ */
+const amongMessages = (
+  $: Component.Step<Model, Message, never>,
+  forumId: string,
+): Component.Step<Model, Message, never> => {
+  const { chatSearch, headerTool, maybeOpenChatId } = $.model
+  if (!Option.contains(maybeOpenChatId, Topics.topicListId(forumId))) {
+    return $
+  }
+  const opened = openChatStep($, forumId, false).evolve({
+    chatSearch,
+    headerTool,
+  })
+  return headerTool === 'Search'
+    ? opened.run(
+        HtmlCommand.focus(Overlays.ChatSearchField, () =>
+          Message.CompletedQuietly(),
+        ),
+      )
+    : opened
+}
+
 /** How many older pages a message is looked for in. */
 const SEEK_PAGES = 20
 
@@ -4474,7 +4501,7 @@ const changeListed = (
     case 'Unread':
       // Nothing is told read from a chat in ghost mode.
       return isGhost($.model, chatId) && change === 'Read'
-        ? $.evolve({ chatMenu: Option.none() })
+        ? $.evolve({ chatMenu: Option.none(), headerMenuOpen: false })
         : changeChat(
             $.evolve({
               readHere: reads => {
@@ -4527,7 +4554,11 @@ const removeChat = (
     viewer: viewer =>
       Option.filter(viewer, current => current.chatId !== chatId),
   })
-  return Option.contains($.model.maybeOpenChatId, chatId)
+  // Also with its topics or one of them open.
+  return Option.exists(
+    $.model.maybeOpenChatId,
+    open => Topics.baseChatId(open) === chatId,
+  )
     ? next.evolve({
         draft: '',
         recording: Option.none(),
@@ -4951,7 +4982,8 @@ export const update = AppDef.update({
   }),
   ...rosterUpdates,
   ...finderUpdates({
-    jumpTo,
+    jumpTo: (step, chatId, messageId) =>
+      jumpTo(amongMessages(step, chatId), chatId, messageId),
     openFace: (step, face) => openForwardTarget(step, face, undefined),
     send: (step, chatId, text) => sendText(step, chatId, text, undefined),
   }),
@@ -6320,6 +6352,7 @@ export const update = AppDef.update({
     $.evolve({
       deletingChat: Option.some({ chatId, revoke: false }),
       chatMenu: Option.none(),
+      headerMenuOpen: false,
     }),
   // It was shown done at once.
   FailedChangeChat: ($, { chatId, change, error }) => {
@@ -6877,12 +6910,19 @@ export const update = AppDef.update({
           })
         : $.evolve({ error: t(MESSAGE_NOT_FOUND) })
     }
-    return seekOn(
-      $.evolve({
-        seeking: Option.some({ chatId: id, messageId, pages: SEEK_PAGES }),
-      }),
-      id,
-    )
+    const sought = $.evolve({
+      seeking: Option.some({ chatId: id, messageId, pages: SEEK_PAGES }),
+    })
+    // A chat opened at the message has asked for nothing else, though it
+    // shows that it loads: its newest page is where the search begins.
+    return face === undefined || face.lines.length === 0
+      ? historyLoading(sought, id).run(
+          LoadHistory.make({
+            accountId: accountIdOf($.model, id),
+            chatId: id,
+          }),
+        )
+      : seekOn(sought, id)
   },
   ClickedRetryHistory: ($, { id }) => {
     const { model } = $
@@ -7631,7 +7671,7 @@ export const update = AppDef.update({
       (trimmed === '' && sender === undefined) ||
       model.chatSearch.picking === true ||
       trimmed !== model.chatSearch.query.trim() ||
-      !Option.contains(model.maybeOpenChatId, chatId) ||
+      Topics.searchedChat(model) !== chatId ||
       model.fixturePreview ||
       model.selectedAccountId === '' ||
       // This network is asked once Enter is pressed. "from:" without words
@@ -7663,7 +7703,7 @@ export const update = AppDef.update({
     if (
       query !== model.chatSearch.query.trim() ||
       (sender ?? '') !== (model.chatSearch.sender?.id ?? '') ||
-      !Option.contains(model.maybeOpenChatId, chatId)
+      Topics.searchedChat(model) !== chatId
     ) {
       return $
     }
@@ -7677,7 +7717,9 @@ export const update = AppDef.update({
       }),
     })
     const first = lines[0]?.id
-    return first === undefined ? next : jumpTo(next, chatId, first)
+    return first === undefined
+      ? next
+      : jumpTo(amongMessages(next, chatId), chatId, first)
   },
   // Up and down through the open chat's results: older is up.
   SteppedChatResult: ($, { step }) => {
@@ -8873,7 +8915,7 @@ const SEARCH_PAUSE = '400 millis'
 const searchSubscriptions = (model: Model) => {
   const query = model.query.trim()
   const chatQuery = model.chatSearch.query.trim()
-  const chatId = Option.getOrElse(model.maybeOpenChatId, () => '')
+  const chatId = Topics.searchedChat(model)
   return [
     ...(query === '' || query === model.search.query || model.fixturePreview
       ? []
@@ -9078,6 +9120,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...searchSubscriptions(model),
     ...linkCardSubscriptions(model),
     ...SenderSearch.memberSearchSubscriptions(model),
+    ...Stories.storyEndSubscriptions(model),
     ...noticeSubscription(model),
     ...errorSubscription(model),
     // Files pasted or dropped into the open chat (filesIn.ts); a dialog over
