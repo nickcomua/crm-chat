@@ -255,6 +255,14 @@ pub async fn mutes_an_hour(w: &mut World, a: Args) -> Result<()> {
     Ok(())
 }
 
+/// A mutes a chat for as long as a run can wait for.
+pub async fn mutes_for_seconds(w: &mut World, a: Args) -> Result<()> {
+    let chat = w.a_chat(&a.chat(0)?).await?;
+    let seconds = a.n(1)?.try_into()?;
+    mute(w)?.mute_for(&w.aid, &chat, seconds).await?;
+    Ok(())
+}
+
 fn events(network: &dyn Network) -> Result<&dyn GroupEvents> {
     network
         .events()
