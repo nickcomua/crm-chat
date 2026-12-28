@@ -14,6 +14,7 @@ import {
   mentionIcon,
   moonIcon,
   musicIcon,
+  pencilIcon,
   plusIcon,
   refreshIcon,
   settingsIcon,
@@ -30,7 +31,7 @@ import { MENU, MENU_ITEM, menuLabel, menuLine } from './menuParts'
 import { Message } from './message'
 import { can, networksOf } from './networks'
 import { storyAccounts } from './ownStories'
-import { groupAccounts } from './people'
+import { groupAccounts, peopleAccounts } from './people'
 import {
   canBeChosen,
   channelAccounts,
@@ -108,6 +109,10 @@ const beginnings = (model: Model, h: H): ReadonlyArray<Entry> => {
   const [channel] = channelAccounts(model)
   const [forum] = forumAccounts(model)
   return [
+    // Someone by name, username or number (peopleView.ts).
+    peopleAccounts(model).length > 0
+      ? entry(pencilIcon(h), t('New chat'), Message.ClickedNewChat(), h)
+      : null,
     groupAccounts(model).length > 0
       ? entry(usersIcon(h), t('New group'), Message.ClickedNewGroup(), h)
       : null,

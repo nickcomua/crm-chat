@@ -1918,6 +1918,9 @@ impl OwnProfile for Everything {
     fn more_details(&self) -> bool {
         true
     }
+    fn own_username(&self) -> bool {
+        true
+    }
     async fn own_details(&self, _: &str) -> Result<OwnDetails> {
         Err(no())
     }

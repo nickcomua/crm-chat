@@ -21,16 +21,27 @@ messages, edits, reactions, deletions, polls, timers and group messages all
 pass through it. Stories, read marks, typing, receipts and what the devices
 tell each other do not. Our own code never fills it.
 
-**Until it is mended** nothing is sent on Signal: `crates/signal/src/sending.rs`
-refuses it with a sentence, and so also changes to groups, which end in a
-message. Reading, read marks, mute, pins of chats and folders stay. The feature
-`library-mended` of `crm-chat-signal` takes the refusal away and is only for a
-build whose library is changed.
+**The mend** is one condition in the library: the key only for a PNI. It is in
+the owner's public fork, https://github.com/nickcomua/libsignal-service-rs,
+branch `sent-transcript-pni-key`, commit
+8214f3e6a6cfb1328132415a9ec7cbfa8b944231, which is the library's e4b545d and
+that change alone; one more is on top, below. The workspace's `Cargo.toml` puts it in the place of the
+library with a `[patch]`, so presage has it too and there is one copy. Nothing
+of its code is in this repository. Tested offline; that a phone now makes no
+wrong person is not proven.
 
-**The mend** is one condition: the key only for a PNI. It is made and tested in
-a clone on the build machine; nothing of it is in this repository or published.
+**No sending with another library.** `crates/signal/src/sending.rs` refuses to
+send, with a sentence, in a build without the feature `library-mended`.
+`agpl-signal` brings that feature, and `crates/signal/build.rs` stops a build
+that has it when `Cargo.lock` names any other libsignal-service than the
+fork's commit it knows, or two of them. Whoever moves presage or the library to another version
+moves the fork, the `[patch]` and that check with it. The `[patch]` goes when
+the authors have the change.
 
 ## The owner's choice
+
+The owner took the first on 2026-12-27, and the fork is public since then. The
+change has not been offered to the authors yet: no issue, no pull request.
 
 1. **A public fork** of libsignal-service under the owner's account, with
    `Cargo.toml` pointing to it (a `[patch]`), and the same change offered to the
@@ -50,3 +61,43 @@ AGPL code into it, which is not wanted.
 **Is it known?** On 2026-12-24 a search of the issues and pull requests of
 whisperfish/libsignal-service-rs and whisperfish/presage for the field's name,
 "duplicate contact PNI" and "sent transcript PNI" found no report of it.
+
+## Proving it on a phone
+
+Agreed on 2026-12-27; not run yet. A stranger found by phone number is reached
+by the number's id, which the fault never concerned: a text by number alone
+proves nothing. So, from a test account B to someone who agreed to it:
+
+1. A read-only look at B's shared list (counts and rule names only). Is the
+   person in it twice already, they cannot serve.
+2. One search by their number, one text. They answer as they would anybody.
+3. The app moves the number's chat to the account's. Does its id still begin
+   with `PNI:`, stop: the second text would prove nothing.
+4. A second look, one text into the account's chat, a third look. Never a
+   third text; a security check, a limit or a refusal ends it.
+
+The count of "an account's id as that of a number" is the same in the second
+and third look: the mend holds. Higher: the fault is there. Either counts only
+if the list's version rose in between with device 1, the phone, as its last
+writer. The number of people says nothing: the person themself is a new one.
+
+**What it does to the contacts**, read in Signal for Android's source (main,
+December 2026), not tried. The first text makes a row for the number's id on
+B's phone and saves its key, as the official app's own copies do. The answer
+carries a signed word that both ids are one person; the phone checks it with
+that key and makes one row of the two. Until then B may see somebody twice
+whose number is in B's address book, where the copy does not name the number.
+
+## The number in the copies, and the signed word
+
+The fork's second commit, 087eba485f6d98513bc5b2fb6fc9ad2c96409cf3, asks the
+key store two things (`SessionStoreExt`), which `crates/signal/src/store.rs`
+answers; a store that says nothing changes nothing, so presage is as it was.
+
+- **A recipient's number**, for the copy, as the official app has it.
+- **Whether somebody wrote to this account's number.** They do not know whose
+  account it is. What is sent to them, presage's own delivery receipts too,
+  then carries the signed word, until they received something with it. The
+  official app does the same; a linked device has the key.
+
+Tested offline, not tried on Signal.

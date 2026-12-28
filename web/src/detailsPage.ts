@@ -127,25 +127,35 @@ const username = (details: OwnDetails, panel: AccountPanel, h: H) => {
       [
         field(panel, 'username', t('Username'), saved, h),
         panelActions(
-          save(
-            panel,
-            t('Save the username'),
-            value !== saved,
-            value === '' && saved !== ''
-              ? Message.AskedAccountCall({
-                  command: 'change_details',
-                  args: { change: { _tag: 'Username', username: '' } },
-                  questions: [
-                    t(
-                      'Give up the username {username}? Anyone may take it then.',
-                      { username: saved },
-                    ),
-                  ],
-                  act: t('Give it up'),
-                })
-              : change({ _tag: 'Username', username: value }),
-            h,
-          ),
+          [
+            details.link === undefined || details.link === ''
+              ? null
+              : panelButton(
+                  t('Copy link'),
+                  Message.ClickedCopyDetail({ text: details.link }),
+                  panel.busy,
+                  h,
+                ),
+            save(
+              panel,
+              t('Save the username'),
+              value !== saved,
+              value === '' && saved !== ''
+                ? Message.AskedAccountCall({
+                    command: 'change_details',
+                    args: { change: { _tag: 'Username', username: '' } },
+                    questions: [
+                      t(
+                        'Give up the username {username}? Anyone may take it then.',
+                        { username: saved },
+                      ),
+                    ],
+                    act: t('Give it up'),
+                  })
+                : change({ _tag: 'Username', username: value }),
+              h,
+            ),
+          ],
           h,
         ),
       ],

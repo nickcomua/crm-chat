@@ -25,6 +25,10 @@ impl<P: Protocol> Devices for Accounts<P> {
 
 #[async_trait]
 impl<P: Protocol> OwnProfile for Accounts<P> {
+    fn own_username(&self) -> bool {
+        self.protocol.features().own_username
+    }
+
     async fn own_details(&self, id: &str) -> Result<OwnDetails> {
         self.live(id)?.client.own_details().await
     }

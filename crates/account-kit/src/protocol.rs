@@ -138,6 +138,8 @@ pub struct Features {
     pub devices: bool,
     /// The account's own name can be changed.
     pub own_details: bool,
+    /// So can its username.
+    pub own_username: bool,
     /// Whom the account blocked can be seen, and let go with
     /// [`Client::relate`].
     pub blocked_list: bool,
@@ -217,6 +219,7 @@ impl Features {
         own_bio: None,
         devices: false,
         own_details: false,
+        own_username: false,
         blocked_list: false,
         group_members: false,
         group_removal: false,

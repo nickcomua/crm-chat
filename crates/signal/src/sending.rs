@@ -1,6 +1,6 @@
 //! Whether this build may send at all.
 //!
-//! After each message libsignal-service (e4b545d, its newest) sends the
+//! After each message libsignal-service (e4b545d, unchanged) sends the
 //! account's other devices a copy, and gives in it the identity key of every
 //! recipient as `destination_pni_identity_key`. The protocol has that field
 //! only for recipients known by their number (a PNI). Signal for Android then
@@ -9,7 +9,9 @@
 //! member of a group. Nothing here can take the field out or the person away
 //! again, so without a mended library nothing is sent.
 //!
-//! The feature `library-mended` says that the library has been changed.
+//! The feature `library-mended` says that the library has been changed. It
+//! comes with `agpl-signal`, and `build.rs` lets no build have it with
+//! another library than the fork that has the change.
 
 use crm_chat_network::{Error, Result};
 use presage::libsignal_service::content::ContentBody;

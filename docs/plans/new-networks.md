@@ -55,7 +55,8 @@ and writing our own cryptography is out of the question. The libraries used
 are all **AGPL-3.0-only** (checked in their manifests and licence files):
 
 - `libsignal` (Signal Messenger), v0.108.2
-- `libsignal-service-rs` (Whisperfish), commit e4b545d5
+- `libsignal-service-rs` (Whisperfish), commit e4b545d5, from the owner's public
+  fork with two changes (`docs/research/signal-sent-copies.md`)
 - `presage` (Whisperfish), commit 81815abf
 
 This repository is public and has no licence. A program that contains these
@@ -123,6 +124,28 @@ names. There is no fake Signal server in the tests.
 **Not there.** Calls, stories, stickers from Signal's packs, message requests
 as something separate (they are ordinary chats), history from the phone,
 and deletes made by a group's administrator.
+
+**By phone number.** New chat, and the search's "Search on networks", take a
+number with its country code. One this device does not know is asked of
+Signal's contact discovery through the library (`crates/signal/src/numbers.rs`),
+one at a time and only at that tap: never the address book. Signal answers with
+the number's own id, so the chat is the number's until they answer; then it
+becomes the account's. Until then nothing that is written about accounts in the
+shared list (mute, archive, folders, block) is offered for it. How long Signal
+wants to be left alone is kept over a restart. Signal's own client for this
+needs `boring-sys`; the app has its BoringSSL as `btls-sys`, and two do not
+link, so `crates/signal/boring-sys` is the one under the other's name.
+
+**The account's own username.** Set, changed and given up under "Name and
+username", with its link to copy (`crates/signal/src/own_username.rs`), as
+Signal's app for computers does on a linked device. The server keeps only a
+hash and a locked copy for the link, so the username itself goes into the
+account's shared record. A phone whose record does not fit the server calls the
+username broken after a few looks. So a change is refused while the two differ
+or the phone shares no record. It is noted before it is asked for, and
+finished at the next look if an answer or the write was lost. Other capitals keep the
+digits and the link; another name gets a new link. Tested against a posed
+server only, never at Signal.
 
 **TLS.** Signal's servers have certificates of Signal's own authority. The
 library carries it and trusts nothing else, so the phone's certificate store

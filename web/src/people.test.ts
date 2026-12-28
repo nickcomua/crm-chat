@@ -92,6 +92,44 @@ test('nothing goes to a network until Search on networks is tapped', () => {
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('New chat asks the networks at Find only, once, and closes on the chat', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(signedIn).send(Message.ClickedNewChat())
+    // Nothing typed: nobody is asked.
+    s.send(Message.SubmittedNewChat())
+    s.send(Message.ChangedNewChat({ query: ' +1 555 010 0123 ' }))
+    expect(pendingArgs(s, 'FindPeople')).toEqual([])
+    s.send(Message.SubmittedNewChat())
+      .keepPending(FindPeople)
+      .send(Message.SubmittedNewChat())
+    expect(pendingArgs(s, 'FindPeople')).toEqual([
+      { accountId: 'a', query: '+1 555 010 0123' },
+    ])
+    s.resolve(
+      FindPeople,
+      Message.FoundPeople({
+        accountId: 'a',
+        query: '+1 555 010 0123',
+        people: [{ user: 'user:d', name: 'Dana Example', relation: 'none' }],
+      }),
+    ).send(Message.ClickedPersonMessage({ accountId: 'a', user: 'user:d' }))
+    // A chat that did not open leaves the dialog, to try again.
+    s.resolve(
+      OpenPersonChat,
+      Message.OpenedPersonChat({
+        accountId: 'a',
+        user: 'user:d',
+        error: 'not now',
+      }),
+    )
+    expect(Option.isSome(s.model.people.newChat)).toBe(true)
+    expect(backMessage(s.model)).toEqual(Option.some(Message.ClosedNewChat()))
+    s.send(Message.ClosedNewChat())
+    expect(Option.isNone(s.model.people.newChat)).toBe(true)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('blocking someone is asked first, and Back takes it back', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})

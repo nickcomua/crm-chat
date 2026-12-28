@@ -19,7 +19,8 @@ import { LINK_NAMES, putLink } from '../links.mjs'
 import { parseKind, parseMsg, showMsg } from '../sentence.mjs'
 import { accountSettings, closeSettings as closeWindow, settingsList, settingsPage } from '../../settings-pages.mjs'
 import { DEFAULT, NETWORK_NAMES, Skip, eventually, stays } from '../world.mjs'
-import { bubbleOf, chatLayout, muteIn, openProfileTab, sendKind, withCamera } from './shared.mjs'
+import { phoneOfB } from './contacts.mjs'
+import { bubbleOf, chatLayout, lookFor, muteIn, openProfileTab, sendKind, withCamera } from './shared.mjs'
 
 /** The music library's dialog. */
 const library = w => w.page.locator('.tg-library')
@@ -40,6 +41,19 @@ const skipOn = (shells, why) => w => {
 const q = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 const PAUSED = 'Confirm your account on the test network’s site.'
+
+/** What Signal's client says (crates/signal/src/numbers.rs). */
+const NOBODY_BY_NUMBER = 'Nobody can be found by this number. They may not be on Signal, or may not want to be found by it'
+
+/** New chat in the menu, and Find for a name or a number there. */
+const lookInNewChat = async (w, query) => {
+  await w.back()
+  await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
+  await w.entry('New chat').click()
+  const dialog = w.page.getByRole('dialog', { name: 'New chat', exact: true })
+  await dialog.getByRole('textbox', { name: 'Name, username or number', exact: true }).fill(query)
+  await dialog.getByRole('button', { name: 'Find', exact: true }).click()
+}
 
 const B_ROW = { kind: 'direct' }
 
@@ -903,6 +917,26 @@ export const uiOnly = [
   [/^the network refuses A's next message at once$/u, async w => w.world('refuse_send', { error: 'The network said no', atOnce: true })],
   [/^the network refuses A's next (edit|deletion|pin|reaction|bio)$/u, async (w, a) =>
     w.world('refuse', { what: { edit: 'edit', deletion: 'delete', pin: 'pin', reaction: 'react', bio: 'bio' }[a.text(0)], error: 'The network said no' })],
+  [/^nobody can be found by the next number A looks for$/u, async w => w.world('refuse', { what: 'people', error: NOBODY_BY_NUMBER })],
+  [/^A looks for "([^"]*)" on the network$/u, async (w, a) => lookFor(w, a.text(0))],
+  [/^A looks for B's number in New chat$/u, async w => lookInNewChat(w, phoneOfB(w))],
+  [/^A looks for "([^"]*)" in New chat$/u, async (w, a) => lookInNewChat(w, a.text(0))],
+  [/^New chat is closed$/u, async w => w.page.getByRole('dialog', { name: 'New chat', exact: true }).waitFor({ state: 'detached', timeout: DEFAULT })],
+  [/^A alone is found, as A's own account$/u, async w => {
+    const found = w.page.getByRole('region', { name: 'People on the networks', exact: true })
+    await eventually(DEFAULT, async () => {
+      const people = found.locator('li.tg-person')
+      const count = await people.count()
+      const seen = count === 1 ? await people.locator('.tg-person-relation').innerText() : `${count} people`
+      return /\bYou\b/u.test(seen) || { seen }
+    }, 'the account itself is found')
+  }],
+  [/^B is not among the people A found$/u, async w => {
+    const found = w.page.getByRole('region', { name: 'People on the networks', exact: true })
+    await found.waitFor({ timeout: DEFAULT })
+    if ((await found.locator('li.tg-person').count()) > 0) throw new Error('somebody was found')
+  }],
+  [/^the page says that nobody can be found by this number$/u, async w => eventually(DEFAULT, async () => (await w.pageText()).includes(NOBODY_BY_NUMBER), 'the page says why')],
   [/^the page says the network said no$/u, async w => eventually(DEFAULT, async () => (await w.pageText()).includes('The network said no'), 'the page says why')],
   [/^"([^"]*)" is marked failed$/u, async (w, a) => eventually(DEFAULT, async () => {
     const bubble = await bubbleWith(w, a.text(0))

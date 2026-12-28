@@ -27,11 +27,20 @@ Feature: Settings that can lock or log out an account
     Then the settings say the network said no
     And A's devices name "Lost Phone"
 
-  @needs:ownDetails @needs:moreDetails
+  @needs:ownUsername
+  Scenario: A changes A's username, copies its link and gives it up
+    When A changes A's username to "@river_side"
+    Then A's username is "river_side"
+    When A copies the link to A's username
+    Then the link copied leads to "river_side"
+    When A gives up A's username
+    Then A has no username, and no link to one
+
+  @needs:ownUsername
   Scenario: A username someone has is refused
     When A changes A's username to "b_mock"
     Then the settings say "Someone has this username already"
-    And A's username is still "a_mock"
+    And A's username is "a_mock"
 
   @needs:accountPassword
   Scenario: A sets, changes and turns off the password

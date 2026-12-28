@@ -16,7 +16,7 @@ import { attachFiles, chooseNetwork, chooseTelegram, giveCamera, holdAndLock } f
 import { mockChat, parseChat, parseKind, parseMsg, showChat, showMsg } from '../sentence.mjs'
 import { accountSettings, settingsOf, settingsPage } from '../../settings-pages.mjs'
 import { DEFAULT, NAMES_NO_ORIGIN, NETWORK_NAMES, QUIET, Skip, eventually, short, stays } from '../world.mjs'
-import { B_PHONE, contactsShared } from './contacts.mjs'
+import { contactsShared, phoneOfB } from './contacts.mjs'
 import { threadPlace } from './older.mjs'
 import { places } from './places.mjs'
 
@@ -982,7 +982,7 @@ export const shared = [
   ],
   // People: the page's "Search on networks" and each person's buttons.
   ['A looks for B on the network', async w => lookFor(w)],
-  ["A looks for B's number on the network", async w => lookFor(w, B_PHONE)],
+  ["A looks for B's number on the network", async w => lookFor(w, phoneOfB(w))],
   [
     'A writes {text} to B from the people found',
     async (w, a) => {
@@ -2687,7 +2687,8 @@ const closeRequests = async w => {
 }
 
 /** "Search on networks" for B: by name, or by what is given (a number). */
-const lookFor = async (w, query = w.titleOf({ kind: 'direct' })) => {
+/** Searches the networks for people. */
+export const lookFor = async (w, query = w.titleOf({ kind: 'direct' })) => {
   await closeRequests(w)
   await w.page.getByRole('searchbox', { name: 'Search chats' }).fill(query)
   await w.page.getByRole('button', { name: /^Search on networks for/ }).click()

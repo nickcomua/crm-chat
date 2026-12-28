@@ -17,6 +17,7 @@ use presage::store::{ContentsStore, Thread};
 
 use crate::client::Worker;
 use crate::convert::{chat_id, hex};
+use crate::numbers;
 use crate::phone::{keep, known, unhex};
 use crate::wire;
 
@@ -223,6 +224,19 @@ impl Worker {
         let threads = |chats: &[String]| -> Result<Vec<Thread>> {
             chats.iter().map(|chat| self.thread(chat)).collect()
         };
+        // One the phone put there stays.
+        let before = known(&self.hub).folders;
+        let before = before
+            .iter()
+            .find(|(_, one)| Some(&one.key) == key.as_ref());
+        for chat in rules.chats.iter().chain(&rules.without) {
+            let there = before.is_some_and(|(_, one)| {
+                one.rules.chats.contains(chat) || one.rules.without.contains(chat)
+            });
+            if !there {
+                numbers::only_known(chat)?;
+            }
+        }
         let (with, without) = (threads(&rules.chats)?, threads(&rules.without)?);
         let new = key.is_none();
         let key = key.unwrap_or_else(|| random_hex(32));
@@ -301,10 +315,9 @@ impl Worker {
     /// The groups this account and the other side of a private chat are
     /// both in, from what this device keeps of them.
     pub(crate) async fn common_groups(&self, chat: &str) -> Result<Vec<String>> {
-        let Thread::Contact(who) = self.thread(chat)? else {
+        let Thread::Contact(ServiceId::Aci(who)) = self.thread(chat)? else {
             return Ok(Vec::new());
         };
-        let who = Aci::from(who.raw_uuid());
         let me = Aci::from(self.me);
         let failed = |error: crate::store::Error| Error::new(error.to_string());
         let mut common = Vec::new();

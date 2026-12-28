@@ -21,6 +21,7 @@ use presage::store::{ContentsStore, Thread};
 
 use crate::client::{group_id, Worker};
 use crate::convert::{chat_id, Place};
+use crate::numbers;
 use crate::phone::Change;
 
 /// An answer another device of this account gave.
@@ -87,12 +88,12 @@ impl Worker {
         let blocked = change == Change::Blocked(true);
         let r#type = if blocked { Type::Block } else { Type::Accept };
         self.respond(&thread, r#type).await?;
-        if let Err(error) = self.share(chat, change).await {
-            // The phone has heard it, and shares it itself.
-            tracing::info!("an answer was not written to what is shared: {error}");
-            self.note(chat, change)?;
-        }
-        self.block(&thread, blocked).await
+        // Written by the one who writes what waits, as often as it takes: the
+        // phone has heard it too, but may share it much later or never.
+        self.decided(chat, change)?;
+        self.block(&thread, blocked).await?;
+        self.look_again();
+        Ok(())
     }
 
     /// presage drops what the blocked send.
@@ -103,6 +104,7 @@ impl Worker {
 
     /// Answers a request. The hub forgets the chat of one turned down.
     pub(crate) async fn answer(&self, chat: &str, accept: bool) -> Result<()> {
+        numbers::only_known(chat)?;
         let thread = self.thread(chat)?;
         if let Thread::Group(key) = thread {
             if !accept {
@@ -114,11 +116,13 @@ impl Worker {
         if accept {
             self.decide(chat, Change::Accepted).await
         } else {
-            self.respond(&thread, Type::Delete).await
+            self.respond(&thread, Type::Delete).await?;
+            self.undecided(chat)
         }
     }
 
     pub(crate) async fn relate(&self, chat: &str, action: PersonAction) -> Result<()> {
+        numbers::only_known(chat)?;
         match action {
             PersonAction::Block => self.decide(chat, Change::Blocked(true)).await,
             // As in Signal's apps, who is unblocked is let in again.
@@ -145,6 +149,8 @@ impl Worker {
         if self.hub.find_chat(&chat)?.is_none() {
             return Ok(());
         }
+        // Newer than what was answered here.
+        self.undecided(&chat)?;
         if let Some(change) = answered.change {
             self.note(&chat, change)?;
             self.block(&thread, change == Change::Blocked(true)).await?;

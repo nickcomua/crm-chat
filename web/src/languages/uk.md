@@ -138,7 +138,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | No one is named. | Нікого не вказано. |
 | Remove {person} | Прибрати: {person} |
 | Name someone | Додати виняток |
-| Name, username or number | Ім’я, ім’я користувача або номер |
 | Always *(allowed)* | Завжди |
 | Always allow {person} | Завжди дозволяти: {person} |
 | Never *(allowed)* | Ніколи |
@@ -1528,13 +1527,14 @@ says when something fails: that is in `fromRust.uk.json`, and in
 
 | English | Ukrainian |
 | --- | --- |
-| Search on networks for “{query}” | Шукати «{query}» у мережах |
 | Where to search | Де шукати |
 | All networks | Усі мережі |
 | People on the networks | Люди в мережах |
 | People on {account} | Люди через {account} |
 | The search failed | Пошук не вдався |
 | Nobody found | Нікого не знайдено |
+| Name, username or number | Ім’я, ім’я користувача або номер |
+| Search on networks for “{query}” | Шукати «{query}» у мережах |
 | Friend requests | Запити в друзі |
 | {name} will not be able to write to you on {network}. | {name} не зможе писати вам у {network}. |
 | You and {name} will no longer be connected on {network}. | Ви й {name} більше не будете пов’язані в {network}. |
@@ -2799,6 +2799,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Starred messages | Повідомлення із зіркою |
 | Archived chats | Архівовані чати |
 | Reminders and snoozed | Нагадування й відкладене |
+| New chat | Новий чат |
 | New channel | Новий канал |
 | New server | Новий сервер |
 | Your stories | Ваші історії |
@@ -3421,6 +3422,11 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | You may not change this group | Ви не можете змінювати цю групу |
 | Too many changes for now. Wait a while | Забагато змін. Зачекайте трохи |
 | Signal answers no more searches for now. Wait a while | Signal поки не відповідає на пошук. Зачекайте трохи |
+| Signal allows this once they have answered you | Signal дозволить це, коли ця людина вам відповість |
+| Signal did not answer in time. Try again | Signal не відповів вчасно. Спробуйте ще раз |
+| Signal could not search for this number. Try again | Signal не вдалося виконати пошук за цим номером. Спробуйте ще раз |
+| Nobody can be found by this number. They may not be on Signal, or may not want to be found by it | За цим номером нікого не знайдено. Можливо, цієї людини немає в Signal або вона не дозволяє шукати себе за номером |
+| Write the number with its country code, such as +380 | Напишіть номер із кодом країни, наприклад +380 |
 | The group was changed, but could not be read again. Try again | Групу змінено, але не вдалося прочитати її знову. Спробуйте ще раз |
 | Only a group's picture can be changed | Змінити можна лише зображення групи |
 | Signal's answer cannot be read | Не вдалося прочитати відповідь Signal |
@@ -3435,7 +3441,18 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | A poll on Signal has ten answers at most | Опитування в Signal має щонайбільше десять варіантів |
 | A poll's question and answers have 100 characters at most on Signal | У Signal запитання й варіанти опитування мають щонайбільше 100 символів |
 | Signal needs a first name | Для Signal потрібне ім’я |
-| Signal's username is changed on your phone | Ім’я користувача Signal змінюють на телефоні |
+| A Signal username ends in a dot and digits, like ada.42. Leave them out, and Signal picks some | Ім’я користувача Signal закінчується крапкою й цифрами, як-от ada.42. Не пишіть їх, і Signal вибере їх сам |
+| Someone has this username already | Це ім’я користувача вже зайняте |
+| The username is too long for Signal | Ім’я користувача задовге для Signal |
+| A Signal username has at least 3 characters before the dot | Ім’я користувача Signal має щонайменше 3 символи перед крапкою |
+| A Signal username has at most 32 characters before the dot | Ім’я користувача Signal має щонайбільше 32 символи перед крапкою |
+| A Signal username cannot start with a digit | Ім’я користувача Signal не може починатися з цифри |
+| A Signal username has only Latin letters, digits and underscores before the dot | В імені користувача Signal перед крапкою можуть бути лише латинські літери, цифри й підкреслення |
+| After the dot a Signal username has 01 to 99, or a longer number that starts with no 0 | Після крапки в імені користувача Signal стоїть число від 01 до 99 або довше, що не починається з 0 |
+| Signal changes no more usernames for now. Wait a while | Signal поки що більше не змінює імен користувача. Зачекайте трохи |
+| Signal's answer about the username cannot be read | Відповідь Signal про ім’я користувача не вдалося прочитати |
+| Signal has another username than your phone shares. Open Signal on your phone, then try again | У Signal інше ім’я користувача, ніж передає ваш телефон. Відкрийте Signal на телефоні й спробуйте ще раз |
+| Signal found no free digits for this name. Try again, or another name | Signal не знайшов вільних цифр для цього імені. Спробуйте ще раз або візьміть інше ім’я |
 | Signal has that on your phone only | У Signal це є лише на вашому телефоні |
 | That is nobody on Signal | У Signal такої людини немає |
 | They are in the group already | Ця людина вже в групі |

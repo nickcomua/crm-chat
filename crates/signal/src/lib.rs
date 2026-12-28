@@ -23,6 +23,8 @@
 //!   device.
 //! - `lines`: what happened in a chat, as grey lines.
 //! - `members`: into a group and out of it.
+//! - `numbers`: finding someone by their phone number.
+//! - `own_username`: the account's own username set, changed and given up.
 //! - `phone`: what the account's devices share of each chat.
 //! - `pins`: pinned messages.
 //! - `polls`: polls.
@@ -68,6 +70,10 @@ mod history;
 mod lines;
 #[cfg(feature = "agpl-signal")]
 mod members;
+#[cfg(feature = "agpl-signal")]
+mod numbers;
+#[cfg(feature = "agpl-signal")]
+mod own_username;
 #[cfg(feature = "agpl-signal")]
 mod people;
 #[cfg(feature = "agpl-signal")]

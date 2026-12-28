@@ -9,6 +9,7 @@
 use std::ops::RangeBounds;
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
@@ -26,7 +27,7 @@ use presage::libsignal_service::protocol::{
     IdentityKeyStore, KyberPreKeyId, KyberPreKeyRecord, KyberPreKeyStore, PreKeyId, PreKeyRecord,
     PreKeyStore, ProtocolAddress, ProtocolStore, PublicKey, SenderCertificate, SenderKeyRecord,
     SenderKeyStore, ServiceId, SessionRecord, SessionStore, SignalProtocolError, SignedPreKeyId,
-    SignedPreKeyRecord, SignedPreKeyStore,
+    SignedPreKeyRecord, SignedPreKeyStore, E164,
 };
 use presage::libsignal_service::push_service::DEFAULT_DEVICE_ID;
 use presage::libsignal_service::session_store::SessionStoreExt;
@@ -75,6 +76,8 @@ struct Table {
     /// People whose identity key changed since [`SignalStore::changed`] was
     /// last asked.
     changed: Mutex<Vec<String>>,
+    /// See [`SignalStore::opening`].
+    opening: AtomicBool,
 }
 
 impl Table {
@@ -90,6 +93,7 @@ impl Table {
         Ok(Arc::new(Self {
             db: Mutex::new(db),
             changed: Mutex::default(),
+            opening: AtomicBool::new(false),
         }))
     }
 
@@ -321,6 +325,44 @@ impl SignalStore {
     /// People whose safety number changed since this was last asked.
     pub fn changed(&self) -> Vec<String> {
         std::mem::take(&mut *self.0.changed.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// Whether something that came in is being opened, or was and has not been
+    /// handed on yet. Its key is used up by then: it cannot be opened again,
+    /// so what is cut off here is lost.
+    pub fn opening(&self) -> bool {
+        self.0.opening.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub fn open_something(&self) {
+        self.0.opening.store(true, Ordering::Relaxed);
+    }
+
+    /// What was being opened is handed on.
+    pub fn opened(&self) {
+        self.0.opening.store(false, Ordering::Relaxed);
+    }
+
+    /// Keeps whose number a number is: it goes with what is sent to them to
+    /// the account's other devices, as Signal's own apps do.
+    pub fn note_phone(&self, who: &ServiceId, phone: E164) -> Result<()> {
+        let who = who.service_id_string();
+        let space = self.keys("aci").space(PHONES);
+        self.0
+            .put(&space, who.as_bytes(), phone.to_string().as_bytes())
+    }
+
+    /// Somebody received what was sent to them at `times`. Where they had
+    /// written to this account's number before, that told them whose it is.
+    pub fn received(&self, who: &ServiceId, times: &[u64]) -> Result<()> {
+        let who = who.service_id_string();
+        let space = self.keys("pni").space(WROTE_TO_NUMBER);
+        let wrote: Option<u64> = self.0.get_json(&space, who.as_bytes())?;
+        if wrote.is_some_and(|wrote| times.iter().any(|time| *time > wrote)) {
+            self.0.remove(&space, who.as_bytes())?;
+        }
+        Ok(())
     }
 
     /// Whether a phone has scanned a code and this device is being linked: its
@@ -857,7 +899,11 @@ const SESSIONS: &str = "sessions";
 const IDENTITIES: &str = "identities";
 const SENDER_KEYS: &str = "sender-keys";
 const NUMBERS: &str = "numbers";
-const KEY_SPACES: [&str; 9] = [
+/// People's phone numbers (the account's), and when somebody wrote to this
+/// account's own number (the number's).
+const PHONES: &str = "phones";
+const WROTE_TO_NUMBER: &str = "wrote-to-number";
+const KEY_SPACES: [&str; 11] = [
     PRE_KEYS,
     SIGNED,
     KYBER,
@@ -867,6 +913,8 @@ const KEY_SPACES: [&str; 9] = [
     IDENTITIES,
     SENDER_KEYS,
     NUMBERS,
+    PHONES,
+    WROTE_TO_NUMBER,
 ];
 
 /// The keys of one of the account's two identities: the account (ACI) or its
@@ -979,8 +1027,12 @@ impl IdentityKeyStore for Keys {
         &self,
         _address: &ProtocolAddress,
         _identity: &IdentityKey,
-        _direction: Direction,
+        direction: Direction,
     ) -> Protocol<bool> {
+        // Asked for whatever is opened, before its key is used up.
+        if matches!(direction, Direction::Receiving) {
+            self.table.opening.store(true, Ordering::Relaxed);
+        }
         Ok(true)
     }
 
@@ -1217,7 +1269,17 @@ impl SessionStore for Keys {
         address: &ProtocolAddress,
         record: &SessionRecord,
     ) -> Protocol<()> {
-        self.put(SESSIONS, &address_key(address), &record.serialize()?)
+        self.put(SESSIONS, &address_key(address), &record.serialize()?)?;
+        // Only what comes in is under the number's keys: whoever wrote there
+        // knows the number, and not whose account it is.
+        if self.who == "pni" {
+            let now = Utc::now().timestamp_millis();
+            let space = self.space(WROTE_TO_NUMBER);
+            self.table
+                .put_json(&space, address.name().as_bytes(), &now)
+                .map_err(protocol)?;
+        }
+        Ok(())
     }
 }
 
@@ -1257,6 +1319,19 @@ impl SessionStoreExt for Keys {
         }
         Ok(devices.len())
     }
+
+    async fn phone_number(&self, recipient: &ServiceId) -> Protocol<Option<E164>> {
+        let phone = self.get(PHONES, recipient.service_id_string().as_bytes())?;
+        let phone = phone.and_then(|phone| String::from_utf8(phone).ok());
+        Ok(phone.and_then(|phone| phone.parse().ok()))
+    }
+
+    async fn needs_pni_signature(&self, recipient: &ServiceId) -> Protocol<bool> {
+        let space = format!("pni/{WROTE_TO_NUMBER}");
+        let who = recipient.service_id_string();
+        let wrote = self.table.get(&space, who.as_bytes()).map_err(protocol)?;
+        Ok(wrote.is_some())
+    }
 }
 
 #[async_trait(?Send)]
@@ -1267,6 +1342,8 @@ impl SenderKeyStore for Keys {
         distribution: Uuid,
         record: &SenderKeyRecord,
     ) -> Protocol<()> {
+        // A group's message is opened with this alone.
+        self.table.opening.store(true, Ordering::Relaxed);
         let key = [&address_key(sender)[..], b"/", distribution.as_bytes()].concat();
         self.put(SENDER_KEYS, &key, &record.serialize()?)
     }
@@ -1291,10 +1368,43 @@ mod tests {
 
     use presage::libsignal_service::protocol::{
         kem, message_decrypt, message_encrypt, process_prekey_bundle, CiphertextMessage, KeyPair,
-        PreKeyBundle, Timestamp,
+        Pni, PreKeyBundle, Timestamp,
     };
 
     use super::*;
+
+    #[tokio::test]
+    async fn a_number_goes_with_what_is_sent_to_who_has_it() {
+        let store = SignalStore::in_memory();
+        let keys = store.aci_protocol_store();
+        let number = ServiceId::from(Pni::from(Uuid::from_u128(1)));
+        let account = ServiceId::from(Aci::from(Uuid::from_u128(1)));
+        assert_eq!(keys.phone_number(&number).await.unwrap(), None);
+        let phone: E164 = "+15550100123".parse().unwrap();
+        store.note_phone(&number, phone).unwrap();
+        assert_eq!(keys.phone_number(&number).await.unwrap(), Some(phone));
+        assert_eq!(keys.phone_number(&account).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn who_wrote_to_the_number_is_told_whose_it_is_until_they_know() {
+        let store = SignalStore::in_memory();
+        let ann = ServiceId::from(Aci::from(Uuid::from_u128(1)));
+        let bob = ServiceId::from(Aci::from(Uuid::from_u128(2)));
+        let session = SessionRecord::new_fresh();
+        let at = |who: &ServiceId| who.to_protocol_address(*DEFAULT_DEVICE_ID);
+        let before = u64::try_from(Utc::now().timestamp_millis()).unwrap() - 1;
+        let (mut account, mut number) = (store.aci_protocol_store(), store.pni_protocol_store());
+        account.store_session(&at(&bob), &session).await.unwrap();
+        number.store_session(&at(&ann), &session).await.unwrap();
+        assert!(account.needs_pni_signature(&ann).await.unwrap());
+        assert!(!account.needs_pni_signature(&bob).await.unwrap());
+        // A receipt for something older says nothing.
+        store.received(&ann, &[before]).unwrap();
+        assert!(account.needs_pni_signature(&ann).await.unwrap());
+        store.received(&ann, &[before, before + 60_000]).unwrap();
+        assert!(!account.needs_pni_signature(&ann).await.unwrap());
+    }
 
     /// A store of its own, registered as `name`.
     struct Person {
@@ -1424,8 +1534,12 @@ mod tests {
             let text = format!("answer {turn}");
             let answer = bob.seal(&ann, &text).await;
             assert_eq!(ann.open(&bob, &answer).await.unwrap(), text);
+            bob.store.opened();
             let again = ann.seal(&bob, &text).await;
+            let _ = bob.seal(&ann, "sending opens nothing").await;
+            assert!(!bob.store.opening());
             assert_eq!(bob.open(&ann, &again).await.unwrap(), text);
+            assert!(bob.store.opening(), "until it is handed on");
             // The same message twice is refused.
             assert!(bob.open(&ann, &again).await.is_err());
         }

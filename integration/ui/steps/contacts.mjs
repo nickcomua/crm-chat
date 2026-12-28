@@ -12,6 +12,9 @@ import { settingsPage } from '../../settings-pages.mjs'
 import { DEFAULT, eventually, stays } from '../world.mjs'
 
 export const B_PHONE = '+1 555 0102'
+
+/** B's number, or the third account's where that one plays B. */
+export const phoneOfB = w => (w.b === 'c' ? '+1 555 0103' : B_PHONE)
 const B_ROW = { kind: 'direct' }
 
 const vcf = cards =>

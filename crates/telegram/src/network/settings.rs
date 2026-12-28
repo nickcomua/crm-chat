@@ -24,7 +24,7 @@ capability!(Devices {
 capability!(OwnProfile {
     fn own_details(&self, id: &str) -> OwnDetails;
     fn change_details(&self, id: &str, change: DetailChange) -> OwnDetails;
-} says { more_details });
+} says { more_details, own_username });
 
 capability!(Privacy {
     fn privacy(&self, id: &str) -> Vec<PrivacySetting>;

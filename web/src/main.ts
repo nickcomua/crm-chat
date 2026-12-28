@@ -8630,6 +8630,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(model.people.deletingRequest)) {
     return Option.some(Message.ClosedDeleteRequest())
   }
+  if (Option.isSome(model.people.newChat)) {
+    return Option.some(Message.ClosedNewChat())
+  }
   if (Option.isSome(model.people.newGroup)) {
     return Option.some(Message.ClosedNewGroup())
   }
@@ -8802,6 +8805,7 @@ const appView = (h: Html.H<Message>, model: Model) =>
             Overlays.deleteDialog(model, h),
             Overlays.deleteChatDialog(model, h),
             Spam.reportSpamDialog(model, h),
+            PeopleView.newChatDialog(model, h),
             PeopleView.newGroupDialog(model, h),
             PeopleView.personQuestion(model, h),
             PeopleView.deleteRequestDialog(model, h),

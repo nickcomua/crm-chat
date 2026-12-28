@@ -502,13 +502,14 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
             })?;
             json!({})
         }
-        // The same for A's next edit, deletion, pin, reaction, own bio or setting.
+        // The same for A's next edit, deletion, pin, reaction, own bio, setting
+        // or search for people.
         "refuse" => {
             let what: String = arg(&body, "what")?;
             if ![
                 "edit", "delete", "pin", "react", "bio", "speech", "device", "details", "privacy",
                 "password", "email", "proxy", "storage", "button", "task", "media", "search",
-                "report_spam", "archive",
+                "report_spam", "archive", "people",
             ]
             .contains(&what.as_str()) {
                 return Err(Error::new(format!("Cannot refuse {what:?}")));

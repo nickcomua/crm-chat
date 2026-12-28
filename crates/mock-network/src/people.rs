@@ -338,8 +338,22 @@ pub(crate) fn person(state: &State, who: Who, to: &str) -> Person {
     };
     if to == A && who.user != A {
         state.as_others_see(who.user, &mut person);
+    } else if to == A {
+        let username = &state.world.account_settings.username;
+        person.username.clone_from(username);
     }
     person
+}
+
+/// Whether a query is A's own username or number, whole: the networks find
+/// one's own account by these.
+fn asks_for_a(state: &State, query: &str) -> bool {
+    let query = query.trim();
+    let digits = |text: &str| -> String { text.chars().filter(char::is_ascii_digit).collect() };
+    let number = someone(A).map(|a| digits(a.phone)).unwrap_or_default();
+    let username = &state.world.account_settings.username;
+    (!username.is_empty() && query.trim_start_matches('@').eq_ignore_ascii_case(username))
+        || (query.starts_with('+') && digits(query) == number)
 }
 
 /// How well `someone` matches a query: lower is better.
@@ -416,8 +430,9 @@ impl People for MockNetwork {
     }
 
     async fn find_people(&self, id: &str, query: &str) -> Result<Vec<Person>> {
-        self.read(|state| {
+        self.write(|state| {
             Self::signed_in(state, id)?;
+            state.refuse("people")?;
             let mut found: Vec<(u8, &Someone)> = DIRECTORY
                 .iter()
                 .filter(|s| s.user != A)
@@ -426,9 +441,12 @@ impl People for MockNetwork {
                 .filter_map(|s| rank(s, query).map(|r| (r, s)))
                 .collect();
             found.sort_by_key(|(r, _)| *r);
-            Ok(found
+            let own = asks_for_a(state, query).then_some(A);
+            let others = found.into_iter().map(|(_, s)| s.user);
+            Ok(own
                 .into_iter()
-                .map(|(_, s)| person(state, Who::device(id), s.user))
+                .chain(others)
+                .map(|user| person(state, Who::device(id), user))
                 .collect())
         })
     }
@@ -602,6 +620,8 @@ mod tests {
     #[tokio::test]
     async fn found_asked_and_accepted_through_the_trait() {
         let network = online("asked").await;
+        let own = network.find_people(A, "@a_mock").await.expect("found");
+        assert_eq!((own.len(), own[0].relation), (1, Relation::Me));
         let found = network.find_people(A, "c").await.expect("found");
         assert_eq!(found[0].user, "user:c");
         assert_eq!(found[0].relation, Relation::None);
