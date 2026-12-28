@@ -6,7 +6,13 @@
 //! ```text
 //! new_person signal ACCOUNT_B NOTES down  CHAT_WITH_A
 //! new_person signal ACCOUNT_B NOTES meet  CHAT_WITH_A ACCOUNT_A CHAT_WITH_B NAME_FILE TEXT ANSWER
+//! new_person signal ACCOUNT_B NOTES let-in CHAT_WITH_A
+//! new_person signal ACCOUNT_B NOTES open   CHAT_WITH_A
 //! ```
+//!
+//! `let-in` lets A in where B's shared list lost that, and `open` only opens
+//! B once more: these two write what the devices share, so they refuse
+//! `CRM_SIGNAL_READ_ONLY`, and the others refuse to go without it.
 //!
 //! Each step is made once (`NOTES.*` is made right before), and nothing is
 //! tried again. Only the chat of the two is touched. No name, id, number or
@@ -216,6 +222,28 @@ async fn down(b: &Side, notes: &str) -> Result<()> {
     Ok(())
 }
 
+/// B lets A in through the app's own requests. Nothing is sent to A.
+async fn let_in(b: &Side, notes: &str) -> Result<()> {
+    tokio::time::sleep(SETTLED).await;
+    b.up().await?;
+    b.state("before").await?;
+    let requests = b.net.requests().context("no requests here")?;
+    note(notes, "let-in-again")?;
+    requests.answer_request(&b.id, &b.chat, true).await?;
+    println!("{} B let A in", clock());
+    tokio::time::sleep(TOLD).await;
+    b.up().await?;
+    b.state("after").await
+}
+
+/// Opens B as the app does, long enough to read and write its list.
+async fn opened(b: &Side) -> Result<()> {
+    b.state("opened").await?;
+    tokio::time::sleep(SETTLED + SETTLED).await;
+    b.up().await?;
+    b.state("settled").await
+}
+
 async fn meet(a: &Side, b: &Side, notes: &str, name: &str, texts: (&str, &str)) -> Result<()> {
     tokio::time::sleep(SETTLED).await;
     a.up().await?;
@@ -297,17 +325,29 @@ async fn meet(a: &Side, b: &Side, notes: &str, name: &str, texts: (&str, &str)) 
 #[tokio::main]
 async fn main() -> Result<()> {
     crm_chat_integration_networks::logs::start();
-    ensure!(
-        std::env::var_os("CRM_SIGNAL_READ_ONLY").is_some(),
-        "REFUSED: CRM_SIGNAL_READ_ONLY is not set"
-    );
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let writes = matches!(args.get(3), Some(&("let-in" | "open")));
+    ensure!(
+        std::env::var_os("CRM_SIGNAL_READ_ONLY").is_some() != writes,
+        "REFUSED: CRM_SIGNAL_READ_ONLY is for the steps that write nothing shared"
+    );
     match args[..] {
         ["signal", account_b, notes, "down", with_a] => {
             ensure!(!Path::new(&format!("{notes}.down")).exists(), "REFUSED: down already");
             let b = Side::open("B", account_b, with_a).await?;
             let done = down(&b, notes).await;
+            b.net.close().await;
+            done.map_err(|error| anyhow!("{}", hidden(&format!("{error:#}"), "")))
+        }
+        ["signal", account_b, notes, what @ ("let-in" | "open"), with_a] => {
+            let again = Path::new(&format!("{notes}.let-in-again")).exists();
+            ensure!(what == "open" || !again, "REFUSED: let in already");
+            let b = Side::open("B", account_b, with_a).await?;
+            let done = match what {
+                "open" => opened(&b).await,
+                _ => let_in(&b, notes).await,
+            };
             b.net.close().await;
             done.map_err(|error| anyhow!("{}", hidden(&format!("{error:#}"), "")))
         }
@@ -334,7 +374,7 @@ async fn main() -> Result<()> {
             a.net.close().await;
             done.map_err(|error| anyhow!("{}", hidden(&format!("{error:#}"), name)))
         }
-        _ => bail!("signal ACCOUNT_B NOTES down CHAT_WITH_A | meet CHAT_WITH_A ACCOUNT_A CHAT_WITH_B NAME_FILE TEXT ANSWER"),
+        _ => bail!("signal ACCOUNT_B NOTES down | let-in | open CHAT_WITH_A | meet CHAT_WITH_A ACCOUNT_A CHAT_WITH_B NAME_FILE TEXT ANSWER"),
     }
 }
 
