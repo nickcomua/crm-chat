@@ -52,10 +52,13 @@ export const openProfile = async (w, chat) => {
   await profile(w).waitFor({ timeout: DEFAULT })
 }
 
+/** A row's name, and the number it may show (how many members). */
+export const withValue = row => new RegExp(`^${row}\\s*\\d*$`, 'u')
+
 /** Opens a chat's profile and the panel its row `row` leads to. */
 export const openPanel = async (w, chat, row, name = row) => {
   await openProfile(w, chat)
-  await profile(w).locator('.tg-profile-rooms').getByRole('button', { name: row, exact: true }).click()
+  await profile(w).locator('.tg-profile-rooms').getByRole('button', { name: withValue(row) }).click()
   return settled(w, name)
 }
 

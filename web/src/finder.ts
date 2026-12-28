@@ -361,11 +361,11 @@ const day = (
 ) =>
   h.label
     .key(label)
-    .class('flex min-w-0 flex-1 items-center gap-2 text-[14px] text-tg-muted')
+    .class('flex min-w-0 flex-1 flex-col gap-1 text-[13px] text-tg-muted')
     .children(
       label,
       h.input
-        .class(`${field} flex-1`)
+        .class(`${field} w-full`)
         .attrs({ type: 'date', 'aria-label': name })
         .value(value)
         .on('change', event => change(event.value)),
@@ -442,7 +442,7 @@ export const finderDialog = (model: Model, h: Html.H<Message>) => {
       .children(
         h.div.class('flex items-center gap-2').children(
           h.input
-            .class(`${field} flex-1`)
+            .class(`${field} w-full`)
             .attrs({
               type: 'search',
               placeholder: t('Words or #hashtag'),

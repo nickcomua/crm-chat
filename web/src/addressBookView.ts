@@ -50,7 +50,7 @@ import * as Commands from './commands'
  * rules are in `addressBookState.ts`, the calls in `addressBookCalls.ts`.
  */
 import { DIALOG, closeButton } from './dialogParts'
-import { emptyState } from './emptyParts'
+import { EMPTY_ACTION, emptyState } from './emptyParts'
 import { isGhost } from './ghost'
 import { networkIcon, searchIcon, usersIcon } from './icons'
 import { type Model, type Settings, openMessage } from './main'
@@ -627,37 +627,51 @@ const contactRow = (
 
 /** A label around a hidden input: the shell's own file picker. */
 const vcfPicker = (h: H, look: string) =>
-  h.label.class(`${look} focus-within:bg-tg-hover`).children(
-    t('Import a .vcf file'),
-    h.input
-      .class('sr-only')
-      .attrs({
-        type: 'file',
-        multiple: '',
-        accept: '.vcf,text/vcard,text/x-vcard',
-        'aria-label': t('Import a .vcf file'),
-      })
-      .on('change', ({ files }) => Message.ChoseVcfFiles({ files })),
-  )
+  h.label
+    .class(
+      `${look} has-focus-visible:outline-2 has-focus-visible:outline-tg-primary`,
+    )
+    .children(
+      t('Import a .vcf file'),
+      h.input
+        .class('sr-only')
+        .attrs({
+          type: 'file',
+          multiple: '',
+          accept: '.vcf,text/vcard,text/x-vcard',
+          'aria-label': t('Import a .vcf file'),
+        })
+        .on('change', ({ files }) => Message.ChoseVcfFiles({ files })),
+    )
 
-const importRow = (model: Model, h: H) =>
-  h.div.class('-mx-2 flex flex-wrap items-center gap-1').children(
-    hasPhoneBook()
-      ? h.button
-          .class(rowButton)
-          .attrs({ type: 'button' })
-          .disabled(
-            model.addressBook.busy || model.addressBook.phone === 'Asking',
-          )
-          .on('click', Message.ClickedImportPhone())
-          .children(
-            model.addressBook.phone === 'On'
-              ? t('Read phone contacts again')
-              : t('Import phone contacts'),
-          )
-      : null,
-    vcfPicker(h, rowButton),
-  )
+/** The ways contacts come in; `look` where they are an empty list's own. */
+const importRow = (model: Model, h: H, look?: string) => {
+  const button = look ?? rowButton
+  return h.div
+    .class(
+      look === undefined
+        ? '-mx-2 flex flex-wrap items-center gap-1'
+        : 'flex flex-wrap items-center justify-center gap-2',
+    )
+    .children(
+      hasPhoneBook()
+        ? h.button
+            .class(button)
+            .attrs({ type: 'button' })
+            .disabled(
+              model.addressBook.busy || model.addressBook.phone === 'Asking',
+            )
+            .on('click', Message.ClickedImportPhone())
+            .children(
+              model.addressBook.phone === 'On'
+                ? t('Read phone contacts again')
+                : t('Import phone contacts'),
+            )
+        : null,
+      // One of them is what to press: the phone's own contacts, where it has them.
+      vcfPicker(h, hasPhoneBook() ? rowButton : button),
+    )
+}
 
 const statusLines = (model: Model, h: H) => [
   model.addressBook.error === ''
@@ -711,7 +725,7 @@ export const contactsPanel = (model: Model, h: H) => {
             h.h2.class(DIALOG.title).children(t('Contacts')),
             closeButton(t('Close'), Message.ClosedContacts(), h),
           ),
-        importRow(model, h),
+        book.contacts.length === 0 ? null : importRow(model, h),
         ...statusLines(model, h),
         h.div.class('min-h-0 overflow-y-auto').children(
           book.suggestions.length === 0
@@ -734,14 +748,21 @@ export const contactsPanel = (model: Model, h: H) => {
                   .attr('aria-label', t('People'))
                   .children(...book.people.map(p => personRow(model, p, h))),
               ),
-          h.h3
-            .key('contacts-heading')
-            .class(headingClass)
-            .children(
-              book.contacts.length === 0
-                ? t('Contacts')
-                : t('Contacts ({length})', { length: book.contacts.length }),
-            ),
+          // The window says it already, where there is nothing else in it.
+          book.contacts.length === 0 &&
+            book.people.length === 0 &&
+            book.suggestions.length === 0
+            ? null
+            : h.h3
+                .key('contacts-heading')
+                .class(headingClass)
+                .children(
+                  book.contacts.length === 0
+                    ? t('Contacts')
+                    : t('Contacts ({length})', {
+                        length: book.contacts.length,
+                      }),
+                ),
           book.contacts.length === 0
             ? emptyState(
                 {
@@ -754,6 +775,7 @@ export const contactsPanel = (model: Model, h: H) => {
                       : t(
                           'None yet. Import your phone’s contacts or a .vcf file: they stay on this device. Settings → Contacts says which networks may look for them.',
                         ),
+                  action: importRow(model, h, EMPTY_ACTION),
                 },
                 h,
               )

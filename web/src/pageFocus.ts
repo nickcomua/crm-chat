@@ -15,7 +15,10 @@ const FIELDS =
 /** What typing goes to: the chat's search while it is open, or the message. */
 const TYPED = '.tg-chat-search input, .tg-composer-field'
 
-const shows = (node: HTMLElement) => node.getClientRects().length > 0
+/** Whether it is on the page: not under a profile in the chat's place. */
+const shows = (node: HTMLElement) =>
+  node.getClientRects().length > 0 &&
+  getComputedStyle(node).visibility !== 'hidden'
 
 const stopsIn = (dialog: HTMLElement) =>
   [...dialog.querySelectorAll<HTMLElement>(STOPS)].filter(

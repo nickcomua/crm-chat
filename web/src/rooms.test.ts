@@ -580,3 +580,39 @@ test("what may be written in one topic is that topic's own, where rules are the 
     s.resolve(ChangeRoom, Message.FailedRoom({ error: '' }))
   }).pipe(Effect.scoped, Effect.runSync)
 })
+
+test('a profile’s row shows what is already known of it', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(
+      UiStruct.evolve(inProfile(asRole({ _tag: 'Owner' }), 'a:g'), {
+        rooms: rooms => ({
+          ...rooms,
+          counts: { 'a:g': { online: 2, members: 12 } },
+        }),
+      }),
+    )
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(EmojiField({ text: '' }))
+      .expectMount(RecordButton({}))
+      .expect(HtmlLocator.role('button', { name: /^Manage members\s*12$/u }))
+      .toExist()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('an empty list has the button that fills it, and has it once', () => {
+  Effect.gen(function* () {
+    const opened = yield* Story.make(App, {})
+    opened
+      .given({ ...seeded, folders: {} })
+      .send(Message.OpenedRoom({ view: 'folders', chatId: '', accountId: 'a' }))
+    const s = yield* HtmlScene.make(App, {})
+    s.given(opened.model)
+    const made = HtmlLocator.role('button', { name: 'New folder' })
+    s.expect(made)
+      .toHaveCount(1)
+      .click(made)
+      .expect(HtmlLocator.role('dialog', { name: 'Folder' }))
+      .toExist()
+  }).pipe(Effect.scoped, Effect.runSync)
+})

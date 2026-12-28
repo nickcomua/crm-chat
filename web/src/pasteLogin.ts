@@ -11,7 +11,9 @@ import * as Redacted from 'effect/Redacted'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { copyIcon, globeIcon, qrIcon } from './icons'
 import type { Login } from './login'
+import type { LoginWay } from './loginWays'
 import type { Model } from './main'
 import { Message } from './message'
 import type { Network } from './networks'
@@ -60,9 +62,6 @@ export const hasPaste = (login: NetworkLogin): boolean =>
 
 const noteClass = 'text-tg-muted text-center text-[15px] leading-6'
 
-const linkClass =
-  'bg-transparent px-2 py-[0.35rem] text-[15px] font-medium case-tg-action tracking-tg-action text-tg-primary disabled:opacity-50'
-
 const headingClass = 'text-[15px] font-semibold text-tg-text'
 
 /** Where to find it, on a computer and on a phone. */
@@ -99,19 +98,35 @@ const steps = (
 }
 
 /** The way to the paste, under a network's own login. */
-export const pasteLink = (
-  model: Model,
+export const pasteWays = (
   network: Network,
   h: Html.H<Message>,
-) =>
+): ReadonlyArray<LoginWay> =>
   canPaste(network)
-    ? h.button
-        .class(linkClass)
-        .attrs({ type: 'button' })
-        .disabled(model.status === 'Busy')
-        .on('click', Message.ClickedNetwork({ network, method: 'Keys' }))
-        .children(t('Paste a session'))
-    : null
+    ? [
+        {
+          icon: copyIcon(h),
+          title: t('Paste a session'),
+          message: Message.ClickedNetwork({ network, method: 'Keys' }),
+        },
+      ]
+    : []
+
+/** From the paste back to the network's own login. */
+export const ownPageWay = (network: Network, h: Html.H<Message>): LoginWay =>
+  network === 'discord'
+    ? {
+        icon: qrIcon(h),
+        title: t('Use a QR code instead'),
+        message: Message.ClickedNetwork({ network, method: 'Qr' }),
+      }
+    : {
+        icon: globeIcon(h),
+        title: t('Log in on {site}’s page instead', {
+          site: COOKIES[network]?.site ?? '',
+        }),
+        message: Message.ClickedNetwork({ network, method: 'Window' }),
+      }
 
 export const pasteLogin = (
   model: Model,
@@ -189,23 +204,5 @@ export const pasteLogin = (
         ),
       ),
     note === undefined ? null : h.p.class(noteClass).children(t(note)),
-    h.button
-      .class(`${linkClass} self-center`)
-      .attrs({ type: 'button' })
-      .disabled(busy)
-      .on(
-        'click',
-        Message.ClickedNetwork({
-          network,
-          method: network === 'discord' ? 'Qr' : 'Window',
-        }),
-      )
-      .children(
-        network === 'discord'
-          ? t('Use a QR code instead')
-          : t('Log in on {site}’s page instead', {
-              site: COOKIES[network]?.site ?? '',
-            }),
-      ),
   )
 }

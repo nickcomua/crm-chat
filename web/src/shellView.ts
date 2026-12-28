@@ -872,10 +872,10 @@ const withBadge = (
     face,
     h.span
       .class(
-        'tg-network-badge absolute -right-0.5 -bottom-0.5 flex size-[1.35rem] items-center justify-center rounded-tg-badge bg-tg-text text-tg-panel ring-2 ring-tg-panel group-hover/row:ring-tg-hover group-[.chat-row-selected]/row:bg-tg-selected-text group-[.chat-row-selected]/row:text-tg-selected group-[.chat-row-selected]/row:ring-tg-selected',
+        'tg-network-badge absolute -right-(--tg-badge-out) -bottom-(--tg-badge-out) flex size-(--tg-badge-size) items-center justify-center rounded-tg-badge bg-tg-text text-tg-panel ring-2 ring-tg-panel group-hover/row:ring-tg-hover group-[.chat-row-selected]/row:bg-tg-selected-text group-[.chat-row-selected]/row:text-tg-selected group-[.chat-row-selected]/row:ring-tg-selected',
       )
       .attrs({ role: 'img', 'aria-label': networkName[network] })
-      .children(networkIcon(h, network, 'size-[0.8rem]')),
+      .children(networkIcon(h, network, 'size-[60%]')),
   )
 }
 
@@ -967,7 +967,7 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
       ringedAvatar(
         model,
         chat,
-        'size-(--tg-row-avatar) text-[1.25rem]',
+        'size-(--tg-row-avatar) text-[length:calc(var(--tg-row-avatar)*0.37)]',
         h,
         Option.isSome(model.rooms.chosen),
       ),
@@ -1311,6 +1311,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
   const opened = openChat(model)
   const isOpen = Option.isSome(opened)
   const chats = shownChats(model)
+  const beside = personPanel(model, h) ?? profilePanel(model, h)
 
   return h.section
     .class(shellClass)
@@ -1577,7 +1578,9 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
         ),
       h.section
         .class(
-          `${paneHidden(isOpen)} relative min-w-0 flex-1 flex-col md:-my-(--tg-shell-pad)`,
+          // Kept as it is under a profile in its place (profileFrame.ts):
+          // unseen, and out of the keyboard's way.
+          `${paneHidden(isOpen)} ${beside === null ? '' : 'md:max-lg:invisible'} relative min-w-0 flex-1 flex-col md:-my-(--tg-shell-pad)`,
         )
         .attr('aria-label', t('Open chat'))
         .children(
@@ -2327,7 +2330,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
         ),
       // A profile, beside the open chat (over it on a phone): the chat's, or
       // whoever's name was pressed (who.ts).
-      personPanel(model, h) ?? profilePanel(model, h),
+      beside,
     )
 }
 
