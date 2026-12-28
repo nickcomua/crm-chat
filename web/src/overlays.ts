@@ -87,6 +87,7 @@ import {
   selectedNetwork,
   takesStickers,
 } from './networks'
+import { silentLoop } from './onScreenVideo'
 import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
 import { QUICK_REACTIONS, quickReactionSetting } from './reactions'
 import { isUnread, shownFace } from './readHere'
@@ -109,7 +110,6 @@ import { switchRow } from './switchRow'
 import type { StickerItem } from './telegram'
 import { baseChatId, isTopic } from './topics'
 import { undoable } from './undo'
-import { looping, silent } from './webKitGtk'
 import type { Who } from './whoSchema'
 import { english, t, tCount } from './words'
 import { closedChat, closedToReactions } from './writing'
@@ -1064,13 +1064,7 @@ export const stickerImage = (
       )
   }
   return sticker.mime === 'video/webm'
-    ? h.video
-        // By its file, never another in the same element (mediaView.ts).
-        .key(`video:${url}`)
-        .class('block size-full object-contain')
-        .attrs({ src: url, autoplay: '', ...looping(), playsinline: '' })
-        .prop('muted', silent().muted)
-        .prop('volume', silent().volume)
+    ? silentLoop(`video:${url}`, url, h).class('block size-full object-contain')
     : h.img
         .class('block size-full object-contain')
         .attrs({ src: url, alt: sticker.emoji, draggable: 'false' })

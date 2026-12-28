@@ -1,6 +1,7 @@
 package app.crmchat.android
 
 import android.content.Context
+import android.media.metrics.LogSessionId
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -10,8 +11,10 @@ import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.Clock
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultAssetLoaderFactory
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.ExportException
@@ -101,6 +104,7 @@ class MediaConvert(
     val transformer =
       Transformer.Builder(context)
         .apply { if (!copies) setEncoderFactory(anew()) }
+        .apply { if (isAvi(source)) setAssetLoaderFactory(inShownOrder()) }
         .setVideoMimeType(MimeTypes.VIDEO_H264)
         .setAudioMimeType(MimeTypes.AUDIO_AAC)
         .addListener(
@@ -166,6 +170,10 @@ class MediaConvert(
         VideoEncoderSettings.Builder().setiFrameIntervalSeconds(KEY_FRAME_EVERY_S).build()
       )
       .build()
+
+  /** An AVI does not say when its pictures are shown. */
+  private fun inShownOrder() =
+    DefaultAssetLoaderFactory(context, ShownTimesDecoders(context), Clock.DEFAULT, null as LogSessionId?)
 
   private fun isAvi(source: File): Boolean =
     try {
