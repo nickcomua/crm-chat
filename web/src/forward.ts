@@ -1,12 +1,3 @@
-/**
- * Sending messages on, to chats of any account on any network (across.ts).
- *
- * The picker lists every account's chats. A tap on one sends there at once,
- * as Telegram's does; its tick picks it instead, and with several picked the
- * button sends to all of them. Each chat is a run of its own: the tray says
- * how far each is, and what a chat would not take, and why. Messages sent on
- * to one chat of the same account open it, as Telegram does.
- */
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
@@ -21,13 +12,23 @@ import {
   forwardStage,
 } from './across'
 import { ChatLine, fileKey } from './chatFace'
+/**
+ * Sending messages on, to chats of any account on any network (across.ts).
+ *
+ * The picker lists every account's chats. A tap on one sends there at once,
+ * as Telegram's does; its tick picks it instead, and with several picked the
+ * button sends to all of them. Each chat is a run of its own: the tray says
+ * how far each is, and what a chat would not take, and why. Messages sent on
+ * to one chat of the same account open it, as Telegram does.
+ */
+import { DIALOG, closeButton } from './dialogParts'
 import type { Chat } from './generated/core'
 import { checkIcon, closeIcon, networkIcon } from './icons'
 import type { Model } from './main'
 import { avatar } from './mediaView'
 import { Message } from './message'
 import { accountOfChat, canInChat, networkName, showsBadges } from './networks'
-import { byOrder, dialogBackdrop, dialogClass, primaryButton } from './overlays'
+import { byOrder } from './overlays'
 import { emojiText } from './richText'
 import { desktopFailure, lineFrom, showable } from './telegram'
 import { t, tCount } from './words'
@@ -389,9 +390,9 @@ export const forwardPicker = (model: Model, h: Html.H<Message>) => {
     model.accounts.filter(known => known.network === account.network).length > 1
       ? `${networkName[account.network]} · ${account.title}`
       : networkName[account.network]
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.div
-      .class(`${dialogClass} flex max-h-[min(36rem,85dvh)] flex-col p-0`)
+      .class(DIALOG.list)
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
@@ -399,17 +400,10 @@ export const forwardPicker = (model: Model, h: Html.H<Message>) => {
       })
       .children(
         h.div
-          .class('flex items-center gap-2 border-b border-tg-border px-3 py-2')
+          .class(DIALOG.listHead)
           .children(
-            h.button
-              .class(
-                'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-              )
-              .attrs({ type: 'button', 'aria-label': t('Close') })
-              .on('click', Message.ClosedForward())
-              .children(closeIcon(h)),
-            h.div
-              .class('flex-1 text-[16px] font-semibold')
+            h.h2
+              .class(DIALOG.title)
               .children(
                 text !== undefined
                   ? t('Send to…')
@@ -421,6 +415,7 @@ export const forwardPicker = (model: Model, h: Html.H<Message>) => {
                       )
                     : t('Forward to…'),
               ),
+            closeButton(t('Close'), Message.ClosedForward(), h),
           ),
         h.input
           .class(
@@ -627,7 +622,7 @@ export const forwardTray = (model: Model, h: Html.H<Message>) => {
             ),
             run.state === 'Failed'
               ? h.button
-                  .class(`${primaryButton} shrink-0 py-1`)
+                  .class(`${DIALOG.button} shrink-0 py-1`)
                   .attrs({
                     type: 'button',
                     'aria-label': t('Try again: {chat}', { chat: run.title }),

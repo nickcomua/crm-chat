@@ -1,13 +1,15 @@
+import * as Option from 'effect/Option'
+import type { Html } from 'effect/ui/html'
+
+import { accountName } from './accountManager'
 /**
  * What people.ts shows: "Search on networks" and the people it found, the
  * people asking with the message requests, a private chat's person in its
  * profile, and the New group dialog. Every person's buttons come from
  * `Person.actions`, whatever the network.
  */
-import * as Option from 'effect/Option'
-import type { Html } from 'effect/ui/html'
-
-import { accountName } from './accountManager'
+import { DIALOG, closeButton } from './dialogParts'
+import { globeIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { networkName, networkOfChat } from './networks'
@@ -22,20 +24,12 @@ import {
   peopleAccounts,
   relationLabel,
 } from './people'
+import { headButton } from './profileParts'
 import { emojiText } from './richText'
+import { pickRow } from './settingsParts'
 import { whoButton, whoFace } from './whoButton'
 import { t } from './words'
 
-const dialogBackdrop =
-  'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
-const dialogClass =
-  'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel'
-const primaryButton =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
-// Whole, not `primaryButton` with a second colour: the stylesheet's order would
-// pick which of the two is seen.
-const dangerButton =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-danger hover:bg-tg-hover disabled:opacity-50'
 const smallButton =
   'cursor-pointer rounded-tg-pill border border-tg-border bg-transparent px-3 py-1 text-[13px] font-medium text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 const sectionTitle = 'px-4 pt-3 pb-1 text-[14px] font-semibold text-tg-muted'
@@ -51,11 +45,12 @@ export const personButtons = (
   accountId: string,
   person: Person,
   h: Html.H<Message>,
+  look = smallButton,
 ) =>
   (person.actions ?? []).map(action =>
     h.button
       .key(action)
-      .class(smallButton)
+      .class(look)
       .attrs({ type: 'button' })
       .disabled(isBusy(model, accountId, person.user))
       .on('click', pressed(accountId, person, action))
@@ -149,38 +144,37 @@ export const networkSearch = (model: Model, h: Html.H<Message>) => {
     .key('network-search')
     .class('tg-network-search')
     .children(
-      h.div.class('flex items-center gap-2 px-4 pt-2').children(
-        h.button
-          .class(
-            'tg-search-networks min-w-0 flex-1 cursor-pointer truncate rounded-tg-button border-0 bg-transparent px-0 py-2 text-left text-[15px] font-medium text-tg-primary hover:underline',
-          )
-          .attrs({ type: 'button' })
-          .on('click', Message.ClickedSearchNetworks())
-          .children(t('Search on networks for “{query}”', { query })),
-        accounts.length < 2
-          ? null
-          : h.select
-              .class(
-                'max-w-[10rem] rounded-tg-field border border-tg-border bg-tg-panel px-2 py-1 text-[13px] text-tg-text',
-              )
-              .attrs({ 'aria-label': t('Where to search') })
-              .on('change', ({ value }) =>
-                Message.ChangedPeopleWhere({ accountId: value }),
-              )
-              .children(
-                h.option
-                  .attrs({ value: '' })
-                  .prop('selected', people.where === '')
-                  .children(t('All networks')),
-                ...accounts.map(account =>
-                  h.option
-                    .key(account.id)
-                    .attrs({ value: account.id })
-                    .prop('selected', people.where === account.id)
-                    .children(accountName(model, account)),
+      h.button
+        .class(
+          'tg-search-networks mx-2 mt-2 flex min-h-11 w-[calc(100%-1rem)] cursor-pointer items-center gap-3 rounded-tg-row border-0 bg-transparent px-3 py-2 text-left text-[15px] font-medium text-tg-primary hover:bg-tg-hover',
+        )
+        .attrs({ type: 'button' })
+        .on('click', Message.ClickedSearchNetworks())
+        .children(
+          h.span
+            .class('flex size-6 shrink-0 items-center justify-center')
+            .attr('aria-hidden', 'true')
+            .children(globeIcon(h)),
+          h.span
+            .class('min-w-0 flex-1 wrap-anywhere')
+            .children(t('Search on networks for “{query}”', { query })),
+        ),
+      accounts.length < 2
+        ? null
+        : pickRow(
+            {
+              label: t('Where to search'),
+              value: people.where,
+              options: [
+                ['', t('All networks')],
+                ...accounts.map(
+                  account => [account.id, accountName(model, account)] as const,
                 ),
-              ),
-      ),
+              ],
+            },
+            accountId => Message.ChangedPeopleWhere({ accountId }),
+            h,
+          ),
       current
         ? h.div
             .attrs({
@@ -252,7 +246,15 @@ export const askingList = (model: Model, h: Html.H<Message>) =>
 export const askingCount = (model: Model): number =>
   model.people.asking.filter(entry => entry.person.relation === 'asks').length
 
-/** A private chat's person in its profile: what the account is, buttons. */
+/** What the account is to a private chat's person: friends, asked, … */
+export const profileRelation = (model: Model, chatId: string): string => {
+  const person = model.people.ofChat[chatId]
+  return person === undefined || (person.actions ?? []).length === 0
+    ? ''
+    : t(relationLabel[person.relation])
+}
+
+/** The buttons under a person's name in their profile. */
 export const profilePerson = (
   model: Model,
   chatId: string,
@@ -265,19 +267,8 @@ export const profilePerson = (
   }
   return h.div
     .key('person')
-    .class(
-      'tg-profile-person flex flex-col gap-2 border-t border-tg-border px-4 py-3',
-    )
-    .children(
-      relationLabel[person.relation] === ''
-        ? null
-        : h.div
-            .class('text-[14px] text-tg-muted')
-            .children(t(relationLabel[person.relation])),
-      h.div
-        .class('flex flex-wrap gap-2')
-        .children(...personButtons(model, accountId, person, h)),
-    )
+    .class('tg-profile-person flex flex-wrap justify-center gap-2 pt-3')
+    .children(...personButtons(model, accountId, person, h, headButton))
 }
 
 /** What a person's button does: at once, or once the person is sure. */
@@ -302,14 +293,12 @@ export const personQuestion = (model: Model, h: Html.H<Message>) =>
     onSome: ({ accountId, user, name, action }) => {
       const network = networkName[networkOfChat(model, `${accountId}:`)]
       const title = actionQuestion(action, name)
-      return h.div.class(dialogBackdrop).children(
+      return h.div.class(DIALOG.backdrop).children(
         h.div
-          .class(dialogClass)
+          .class(DIALOG.ask)
           .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': title })
           .children(
-            h.h2
-              .class('m-0 mb-2 text-[18px] font-semibold wrap-anywhere')
-              .children(title),
+            h.h2.class(DIALOG.titleAlone).children(title),
             h.p.class('m-0 mb-4 text-[15px] wrap-anywhere').children(
               action === 'block'
                 ? t('{name} will not be able to write to you on {network}.', {
@@ -322,15 +311,15 @@ export const personQuestion = (model: Model, h: Html.H<Message>) =>
                   ),
             ),
             h.div
-              .class('flex justify-end gap-2')
+              .class(DIALOG.actions)
               .children(
                 h.button
-                  .class(primaryButton)
+                  .class(DIALOG.button)
                   .attrs({ type: 'button' })
                   .on('click', Message.ClosedPersonQuestion())
                   .children(t('Cancel')),
                 h.button
-                  .class(dangerButton)
+                  .class(DIALOG.danger)
                   .attrs({ type: 'button' })
                   .on(
                     'click',
@@ -355,18 +344,16 @@ export const deleteRequestDialog = (model: Model, h: Html.H<Message>) => {
   }
   const name = face.title ?? t('this person')
   const network = networkName[networkOfChat(model, chatId)]
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.div
-      .class(dialogClass)
+      .class(DIALOG.ask)
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
         'aria-label': t('Delete the request?'),
       })
       .children(
-        h.h2
-          .class('m-0 mb-2 text-[18px] font-semibold')
-          .children(t('Delete the request?')),
+        h.h2.class(DIALOG.titleAlone).children(t('Delete the request?')),
         h.p
           .class('m-0 mb-4 text-[15px] wrap-anywhere')
           .children(
@@ -379,15 +366,15 @@ export const deleteRequestDialog = (model: Model, h: Html.H<Message>) => {
             ),
           ),
         h.div
-          .class('flex justify-end gap-2')
+          .class(DIALOG.actions)
           .children(
             h.button
-              .class(primaryButton)
+              .class(DIALOG.button)
               .attrs({ type: 'button' })
               .on('click', Message.ClosedDeleteRequest())
               .children(t('Cancel')),
             h.button
-              .class(dangerButton)
+              .class(DIALOG.danger)
               .attrs({ type: 'button' })
               .on('click', Message.ClickedDeleteRequest({ chatId }))
               .children(t('Delete')),
@@ -430,18 +417,21 @@ export const newGroupDialog = (model: Model, h: Html.H<Message>) =>
               ...emojiText(chat.title, h),
             ),
         )
-      return h.div.class(dialogBackdrop).children(
+      return h.div.class(DIALOG.backdrop).children(
         h.div
-          .class(dialogClass)
+          .class(DIALOG.form)
           .attrs({
             role: 'dialog',
             'aria-modal': 'true',
             'aria-label': t('New group'),
           })
           .children(
-            h.h2
-              .class('m-0 mb-3 text-[18px] font-semibold')
-              .children(t('New group')),
+            h.div
+              .class(DIALOG.head)
+              .children(
+                h.h2.class(DIALOG.title).children(t('New group')),
+                closeButton(t('Close'), Message.ClosedNewGroup(), h),
+              ),
             accounts.length < 2
               ? null
               : h.select
@@ -462,19 +452,23 @@ export const newGroupDialog = (model: Model, h: Html.H<Message>) =>
                         .children(accountName(model, known)),
                     ),
                   ),
-            h.input
-              .class(
-                'mb-3 rounded-tg-field border border-tg-border bg-transparent px-3 py-2 text-[15px] text-tg-text outline-none focus:border-tg-primary',
-              )
-              .attrs({
-                type: 'text',
-                placeholder: t('Group name'),
-                'aria-label': t('Group name'),
-              })
-              .value(group.title)
-              .disabled(group.busy)
-              .on('input', ({ value }) =>
-                Message.ChangedNewGroupTitle({ title: value }),
+            h.label
+              .class('mb-3 flex flex-col gap-1 text-[13px] text-tg-muted')
+              .children(
+                t('Group name'),
+                h.input
+                  .class(
+                    'w-full min-w-0 rounded-tg-field border border-tg-border bg-transparent px-3 py-2 text-[15px] text-tg-text outline-none focus:border-tg-primary',
+                  )
+                  .attrs({
+                    type: 'text',
+                    'aria-label': t('Group name'),
+                  })
+                  .value(group.title)
+                  .disabled(group.busy)
+                  .on('input', ({ value }) =>
+                    Message.ChangedNewGroupTitle({ title: value }),
+                  ),
               ),
             h.div
               .class('mb-1 text-[14px] font-semibold text-tg-muted')
@@ -509,15 +503,9 @@ export const newGroupDialog = (model: Model, h: Html.H<Message>) =>
                   .class('m-0 mt-2 text-[14px] text-tg-danger')
                   .attr('role', 'alert')
                   .children(group.error),
-            h.div.class('mt-3 flex justify-end gap-1').children(
+            h.div.class(DIALOG.actions).children(
               h.button
-                .class(primaryButton)
-                .attrs({ type: 'button' })
-                .disabled(group.busy)
-                .on('click', Message.ClosedNewGroup())
-                .children(t('Cancel')),
-              h.button
-                .class(primaryButton)
+                .class(DIALOG.button)
                 .attrs({ type: 'button' })
                 .disabled(
                   group.busy ||

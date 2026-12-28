@@ -4,9 +4,12 @@
 // (web/src/webKitGtk.ts). So this clicks with the mouse, at a place, and
 // listens in the page for what the click reached; the click goes no further,
 // so nothing is switched.
+import { settingsPage } from '../../settings-pages.mjs'
 import { DEFAULT, eventually } from '../world.mjs'
 
-const PANEL = '[role="dialog"][aria-label="Settings"] [role="tabpanel"]'
+/** The page beside the list: what of it scrolls. */
+const PANE = '[role="dialog"][aria-label="Settings"] [data-settings-pane]'
+const PANEL = `${PANE} > :last-child`
 
 /** The panel's controls within a scrollbar's reach of the content's right edge. */
 const find = selector => {
@@ -62,8 +65,8 @@ export const edgeSteps = [
       await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
       await w.entry('Settings').click()
     }
-    await settings.getByRole('tab', { name: a.text(0), exact: true }).click()
-    await w.page.locator(`${PANEL}[aria-label="${a.text(0)}"]`).waitFor({ timeout: DEFAULT })
+    await settingsPage(settings, a.text(0))
+    await w.page.locator(PANEL).waitFor({ timeout: DEFAULT })
     const { controls, scrolls } = await w.page.evaluate(find, PANEL)
     if (!scrolls || controls === 0) throw new Error(`nothing to check: ${controls} controls at the edge; the page ${scrolls ? 'scrolls' : 'fits'}`)
     const dead = []

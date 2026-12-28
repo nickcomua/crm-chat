@@ -2,9 +2,10 @@
  * An account's settings on its network: where it is logged in, its own
  * details, who may see and reach it, what it keeps on this device, its
  * password (crates/network/src/settings.rs). This is the frame: the calls,
- * the handlers `main.ts` spreads into its update, and the panel with its
- * menu. Each page is a module of its own; schemas in
- * `accountPanelSchema.ts`.
+ * the handlers `main.ts` spreads into its update, and which page is shown in
+ * the settings' window (settingsView.ts). Each page is a module of its own;
+ * schemas in `accountPanelSchema.ts`. The account's own page, `Menu`, is in
+ * accountManager.ts.
  *
  * A page is a list of what the network said and buttons that call it. What
  * can lock or log out the account is asked twice before the call.
@@ -30,14 +31,13 @@ import {
 } from './accountPanelSchema'
 import { detailsPage } from './detailsPage'
 import { devicesPage } from './devicesPage'
-import { closeIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { type Feature, can } from './networks'
 import { newChatsPage } from './newChatsPage'
-import { dangerButton, panelButton, panelNote } from './panelParts'
-import { passkeysPage, passwordPage } from './passwordPage'
-import { blockedPage, privacyPage } from './privacyPage'
+import { passkeysPage, passwordPage, passwordPart } from './passwordPage'
+import { blockedPage, privacyPage, privacyPart } from './privacyPage'
+import { opensPage } from './settingsSchema'
 import { spamPage } from './spamPage'
 import { SpamChat } from './spamSchema'
 import { storagePage } from './storagePage'
@@ -49,7 +49,7 @@ type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
 type Args = Readonly<Record<string, unknown>>
 
 /** Each page: its name in the menu, what it needs, and what it loads. */
-const pages: Readonly<
+export const pages: Readonly<
   Record<
     Exclude<AccountPage, 'Menu'>,
     { readonly name: string; readonly needs: Feature; readonly load: string }
@@ -95,19 +95,13 @@ const pageNames: ReadonlyArray<Exclude<AccountPage, 'Menu'>> = [
 ]
 
 /** The pages an account's network has. */
-const pagesOf = (
+export const pagesOf = (
   model: Model,
   network: Model['accounts'][number]['network'],
 ): ReadonlyArray<Exclude<AccountPage, 'Menu'>> =>
   pageNames.filter(page =>
     can(network, pages[page].needs, model.reportedFeatures),
   )
-
-/** Whether an account has any settings of its network's here. */
-export const accountSettingsOn = (
-  model: Model,
-  account: { readonly network: Model['accounts'][number]['network'] },
-): boolean => pagesOf(model, account.network).length > 0
 
 // The call.
 
@@ -278,6 +272,38 @@ const withPanel = (
     ),
   })
 
+/** Where the panel keeps what each page asked for. */
+const answerOf = {
+  Devices: 'devices',
+  Details: 'details',
+  Privacy: 'privacy',
+  NewChats: 'newChatTimer',
+  Blocked: 'blocked',
+  Spam: 'spam',
+  Storage: 'storage',
+  Password: 'password',
+  Passkeys: 'passkeys',
+} as const
+
+/** The same account's panel on another page. What the network said of the
+ *  others is kept, for the account's page shows it; this page asks anew. */
+const turned = (panel: AccountPanel, page: AccountPage): AccountPanel => {
+  const known = fresh(panel.accountId, panel.title)
+  return {
+    ...panel,
+    page,
+    // An answer on its way is for the page that was left.
+    busy: false,
+    note: '',
+    asking: Option.none(),
+    fields: {},
+    part: '',
+    code: Option.none(),
+    found: [],
+    ...(page === 'Menu' ? {} : { [answerOf[page]]: known[answerOf[page]] }),
+  }
+}
+
 /** Makes a call, unless one is on its way. */
 const calls = ($: Step, command: string, args: Args): Step => {
   const panel = Option.getOrUndefined($.model.accountPanel)
@@ -297,19 +323,32 @@ export const accountPanelUpdates = {
     { accountId, page }: Of<'ClickedAccountSettings'>,
   ): Step => {
     const account = $.model.accounts.find(known => known.id === accountId)
-    if (account === undefined || $.model.fixturePreview) {
+    if (account === undefined) {
       return $
     }
-    const all = pagesOf($.model, account.network)
-    // One page needs no menu.
-    const wanted = all.length === 1 ? all[0] : all.find(known => known === page)
+    const wanted = pagesOf($.model, account.network).find(
+      known => known === page,
+    )
     const open = $.evolve({
-      accountPanel: Option.some(fresh(accountId, account.title)),
+      menuOpen: false,
+      shortcutCapture: Option.none(),
+      accountPanel: Option.some(
+        Option.match(
+          Option.filter(
+            $.model.accountPanel,
+            panel => panel.accountId === accountId,
+          ),
+          {
+            onNone: () => fresh(accountId, account.title),
+            onSome: panel => turned(panel, 'Menu'),
+          },
+        ),
+      ),
     })
-    return wanted === undefined
+    return wanted === undefined || $.model.fixturePreview
       ? open
       : calls(
-          withPanel(open, panel => ({ ...panel, page: wanted })),
+          withPanel(open, panel => turned(panel, wanted)),
           pages[wanted].load,
           {},
         )
@@ -317,12 +356,7 @@ export const accountPanelUpdates = {
   ClosedAccountSettings: ($: Step): Step =>
     $.evolve({ accountPanel: Option.none() }),
   OpenedAccountPage: ($: Step, { page }: Of<'OpenedAccountPage'>): Step => {
-    const next = withPanel($, panel => ({
-      ...fresh(panel.accountId, panel.title),
-      page,
-      // An answer on its way is for the page that was left.
-      busy: false,
-    }))
+    const next = withPanel($, panel => turned(panel, page))
     return page === 'Menu' ? next : calls(next, pages[page].load, {})
   },
   OpenedAccountPart: ($: Step, { part }: Of<'OpenedAccountPart'>): Step =>
@@ -422,7 +456,7 @@ const withTitle = ($: Step, accountId: string, title: string): Step =>
     })),
   })
 
-/** Back: out of a question, a part, a page, then the panel. */
+/** Back: out of a question, a part, a page, then the account. */
 export const accountPanelBack = (model: Model): Option.Option<Message> =>
   Option.map(model.accountPanel, panel => {
     if (Option.isSome(panel.asking)) {
@@ -431,48 +465,36 @@ export const accountPanelBack = (model: Model): Option.Option<Message> =>
     if (panel.part !== '') {
       return Message.OpenedAccountPart({ part: '' })
     }
-    const account = model.accounts.find(({ id }) => id === panel.accountId)
-    return panel.page !== 'Menu' &&
-      account !== undefined &&
-      pagesOf(model, account.network).length > 1
+    return panel.page !== 'Menu'
       ? Message.OpenedAccountPage({ page: 'Menu' })
       : Message.ClosedAccountSettings()
   })
 
 // The view.
 
-const menu = (
-  model: Model,
-  panel: AccountPanel,
-  h: Html.H<Message>,
-): View.Input<Message> => {
-  const account = model.accounts.find(({ id }) => id === panel.accountId)
-  return account === undefined
-    ? null
-    : h.div
-        .key('menu')
-        .children(
-          pagesOf(model, account.network).map(page =>
-            h.button
-              .key(page)
-              .class(
-                'block w-full cursor-pointer rounded-xl border-0 bg-transparent px-3 py-3 text-left text-[15px] font-medium text-tg-text hover:bg-tg-hover',
-              )
-              .attrs({ type: 'button' })
-              .on('click', Message.OpenedAccountPage({ page }))
-              .children(t(pages[page].name)),
-          ),
-        )
-}
+/** What the page is called: the part of it that is open, or the page. */
+export const accountPageTitle = (panel: AccountPanel): string =>
+  panel.page === 'Menu'
+    ? panel.title
+    : (privacyPart(panel) ??
+      passwordPart(panel) ??
+      (panel.page === 'Devices' && panel.part === 'link'
+        ? t('Log in a new device')
+        : t(pages[panel.page].name)))
 
-const pageView = (
+/** Names the page, to give the focus back to what led to it. */
+export const accountPageKey = (panel: AccountPanel): string =>
+  opensPage(panel.accountId, panel.page, panel.part)
+
+/** A page of the account's network; its own page is accountManager.ts's. */
+export const accountPanelPage = (
   model: Model,
   panel: AccountPanel,
   h: Html.H<Message>,
 ): View.Input<Message> => {
   switch (panel.page) {
     case 'Menu':
-      return menu(model, panel, h)
+      return null
     case 'Devices':
       return devicesPage(model, panel, h)
     case 'Details':
@@ -492,93 +514,4 @@ const pageView = (
     case 'Passkeys':
       return passkeysPage(panel, h)
   }
-}
-
-const question = (panel: AccountPanel, h: Html.H<Message>) => {
-  const asking = Option.getOrUndefined(panel.asking)
-  if (asking === undefined) {
-    return null
-  }
-  const last = asking.questions.length === 1
-  return h.div
-    .key(`ask-${asking.questions.length}`)
-    .class('flex flex-col gap-3')
-    .attrs({ role: 'alertdialog', 'aria-label': t('Are you sure?') })
-    .children(
-      h.p.class('m-0 text-[15px] break-words').children(asking.questions[0]),
-      h.div
-        .class('flex justify-end gap-1')
-        .children(
-          panelButton(
-            t('Cancel'),
-            Message.AnsweredAccountQuestion({ yes: false }),
-            false,
-            h,
-          ),
-          dangerButton(
-            last ? asking.act : t('Continue'),
-            Message.AnsweredAccountQuestion({ yes: true }),
-            false,
-            h,
-          ),
-        ),
-    )
-}
-
-/** The panel with an account's settings, over everything, while open. */
-export const accountPanelDialog = (model: Model, h: Html.H<Message>) => {
-  const panel = Option.getOrUndefined(model.accountPanel)
-  if (panel === undefined) {
-    return null
-  }
-  const name =
-    panel.page === 'Menu'
-      ? t('Settings of {account}', { account: panel.title })
-      : t(pages[panel.page].name)
-  const back = Option.getOrUndefined(accountPanelBack(model))
-  const goesBack = back !== undefined && back._tag !== 'ClosedAccountSettings'
-  return h.div
-    .class(
-      'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4',
-    )
-    .children(
-      h.div
-        .class(
-          'tg-account-settings animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[28rem] flex-col gap-3 rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
-        )
-        .attrs({
-          role: 'dialog',
-          'aria-modal': 'true',
-          'aria-label': name,
-          'aria-busy': panel.busy ? 'true' : 'false',
-        })
-        .children(
-          h.div.class('flex items-center gap-2').children(
-            goesBack ? panelButton(t('Back'), back, false, h) : null,
-            h.h2
-              .class(
-                'm-0 min-w-0 flex-1 text-[18px] leading-snug font-semibold break-words',
-              )
-              .children(name),
-            h.button
-              .class(
-                'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-              )
-              .attrs({
-                type: 'button',
-                'aria-label': t('Close account settings'),
-              })
-              .on('click', Message.ClosedAccountSettings())
-              .children(closeIcon(h)),
-          ),
-          panelNote(panel.note, h),
-          h.div
-            .class('-mx-2 min-h-0 overflow-y-auto overscroll-contain px-2')
-            .children(
-              Option.isSome(panel.asking)
-                ? question(panel, h)
-                : pageView(model, panel, h),
-            ),
-        ),
-    )
 }

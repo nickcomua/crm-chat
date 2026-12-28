@@ -3,7 +3,7 @@
 // web/src/asideView.ts, opened from where a person opens them.
 import { bubbleOf, messageAction, sendInvite } from './shared.mjs'
 import { DEFAULT, eventually } from '../world.mjs'
-import { accountsTab } from './ui-only.mjs'
+import { accountPage } from './ui-only.mjs'
 
 export const dialog = (w, name) => w.page.getByRole('dialog', { name, exact: true })
 const LISTS = 'Mentions and kept messages'
@@ -100,7 +100,7 @@ const kindIn = (panel, word) => {
 }
 
 const openStatus = async w => {
-  const settings = await accountsTab(w)
+  const settings = await accountPage(w)
   await settings.getByRole('button', { name: /^Status of / }).first().click()
   const panel = w.page.getByRole('dialog', { name: /^Status of / })
   await ready(panel)

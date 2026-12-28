@@ -1071,6 +1071,7 @@
           root = ./.;
           fileset = pkgs.lib.fileset.unions [
             ./integration/driver.mjs
+            ./integration/settings-pages.mjs
             ./integration/cdp.mjs
             ./integration/static-serve.mjs
             ./integration/ui

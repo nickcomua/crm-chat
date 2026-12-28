@@ -1,4 +1,3 @@
-/** The views of the panels in `aside.ts`, and the buttons that open them. */
 import * as Option from 'effect/Option'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
@@ -15,13 +14,26 @@ import type {
 } from './asideSchema'
 import { faceFor } from './chatFace'
 import { dateField, dateTimeRow, timeField } from './dateTimeRow'
-import { closeIcon } from './icons'
+import { DIALOG } from './dialogParts'
+import { emptyState } from './emptyParts'
+/** The views of the panels in `aside.ts`, and the buttons that open them. */
+import {
+  bookmarkIcon,
+  closeIcon,
+  dayIcon,
+  editIcon,
+  mentionIcon,
+  userIcon,
+  usersIcon,
+} from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { canInChat } from './networks'
 import { previewText } from './overlays'
+import { factRow } from './profileParts'
 import { emojiText } from './richText'
 import { atLabel } from './sendOptions'
+import { navRow } from './settingsParts'
 import { baseChatId } from './topics'
 import { english, t, tCount } from './words'
 
@@ -66,18 +78,10 @@ const FOUND: Readonly<Record<FoundTab, readonly [string, string]>> = {
 const rowClass =
   'flex w-full cursor-pointer items-center gap-3 rounded-tg-item border-0 bg-transparent px-3 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
 
-const linkClass =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[15px] font-semibold text-tg-primary hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
-
 const fieldClass =
   'block w-full min-w-0 rounded-tg-field border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary disabled:opacity-50'
 
 const headingClass = 'm-0 mt-1 text-[14px] font-semibold text-tg-muted'
-
-const empty = (text: string, h: H) =>
-  h.p
-    .class('m-0 px-3 py-6 text-center text-[14px] text-tg-muted')
-    .children(text)
 
 /** A choice of a few, one of which holds. */
 const choice = (
@@ -117,7 +121,7 @@ const choice = (
 const more = (panel: Aside, message: Message, h: H) =>
   h.button
     .key('more')
-    .class(linkClass)
+    .class(DIALOG.button)
     .attrs({ type: 'button' })
     .disabled(panel.status !== 'Loaded')
     .on('click', message)
@@ -239,7 +243,13 @@ const found = (model: Model, panel: Panel<'Found'>, h: H) => {
         ),
       ),
     panel.rows.length === 0 && panel.status === 'Loaded'
-      ? h.div.key('none').children(empty(t(FOUND[panel.tab][1]), h))
+      ? emptyState(
+          {
+            icon: panel.tab === 'Kept' ? bookmarkIcon(h) : mentionIcon(h),
+            title: t(FOUND[panel.tab][1]),
+          },
+          h,
+        )
       : h.ul
           .key('rows')
           .class('m-0 flex list-none flex-col p-0')
@@ -336,15 +346,15 @@ const textField = (
 const buttons = (panel: Aside, label: string, h: H) =>
   h.div
     .key('buttons')
-    .class('flex justify-end gap-1')
+    .class(DIALOG.partActions)
     .children(
       h.button
-        .class(linkClass)
+        .class(DIALOG.button)
         .attrs({ type: 'button' })
         .on('click', Message.ClosedAside())
         .children(t('Cancel')),
       h.button
-        .class(linkClass)
+        .class(DIALOG.button)
         .attrs({ type: 'button' })
         .disabled(!canSubmit(panel))
         .on('click', Message.SubmittedAside())
@@ -459,7 +469,7 @@ const planned = (panel: Panel<'Plans'>, event: PlannedEvent, h: H) =>
             tCount(event.coming, '{count} interested', '{count} interested'),
           ),
         h.button
-          .class(linkClass)
+          .class(DIALOG.button)
           .attrs({
             type: 'button',
             'aria-pressed': event.mine ? 'true' : 'false',
@@ -542,14 +552,14 @@ const plans = (model: Model, panel: Panel<'Plans'>, h: H) => [
   canInChat(model, panel.chatId, 'makeEvents')
     ? h.button
         .key('new')
-        .class(`${linkClass} self-start`)
+        .class(`${DIALOG.button} self-start`)
         .attrs({ type: 'button' })
         .on('click', Message.OpenedNewPlan({ chatId: panel.chatId }))
         .children(t('New event'))
     : null,
   panel.events.length === 0
     ? panel.status === 'Loaded'
-      ? h.div.key('none').children(empty(t('Nothing is planned'), h))
+      ? emptyState({ icon: dayIcon(h), title: t('Nothing is planned') }, h)
       : null
     : h.ul
         .key('events')
@@ -654,7 +664,7 @@ const community = (panel: Panel<'Community'>, h: H) => {
   const action = (label: string, message: Message) =>
     h.button
       .key(label)
-      .class(`${linkClass} self-start`)
+      .class(`${DIALOG.button} self-start`)
       .attrs({ type: 'button' })
       .disabled(panel.status !== 'Loaded')
       .on('click', message)
@@ -664,18 +674,17 @@ const community = (panel: Panel<'Community'>, h: H) => {
   }
   if (roof === undefined) {
     return [
-      h.div
-        .key('none')
-        .children(
-          empty(
-            mayMake
-              ? t('This group is in no community')
-              : t(
-                  'This group is in no community. Its admins can put it into one.',
-                ),
-            h,
-          ),
-        ),
+      emptyState(
+        {
+          icon: usersIcon(h),
+          title: mayMake
+            ? t('This group is in no community')
+            : t(
+                'This group is in no community. Its admins can put it into one.',
+              ),
+        },
+        h,
+      ),
       mayMake
         ? action(
             t('New community with this group'),
@@ -685,7 +694,7 @@ const community = (panel: Panel<'Community'>, h: H) => {
       ...own.map(one =>
         h.button
           .key(one.id)
-          .class(`${linkClass} self-start`)
+          .class(`${DIALOG.button} self-start`)
           .attrs({ type: 'button' })
           .disabled(panel.status !== 'Loaded')
           .on('click', Message.ClickedPutInCommunity({ community: one.id }))
@@ -745,13 +754,13 @@ const communityTitle: Readonly<Record<Panel<'Community'>['form'], string>> = {
 const posts = (panel: Panel<'Posts'>, h: H) => [
   h.button
     .key('new')
-    .class(`${linkClass} self-start`)
+    .class(`${DIALOG.button} self-start`)
     .attrs({ type: 'button' })
     .on('click', Message.OpenedNewThread({ chatId: panel.chatId, post: true }))
     .children(t('New post')),
   panel.topics.length === 0
     ? panel.status === 'Loaded' && panel.next === undefined
-      ? h.div.key('none').children(empty(t('No posts yet'), h))
+      ? emptyState({ icon: editIcon(h), title: t('No posts yet') }, h)
       : null
     : h.ul
         .key('posts')
@@ -865,14 +874,10 @@ export const asideDialog = (model: Model, h: H) => {
   const waits = panel.status === 'Loading' || panel.status === 'Busy'
   return h.div
     .key(`aside:${panel._tag}`)
-    .class(
-      'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4',
-    )
+    .class(DIALOG.backdrop)
     .children(
       h.div
-        .class(
-          'tg-aside animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col gap-2 rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
-        )
+        .class(`tg-aside ${DIALOG.form} gap-2`)
         .attrs({
           role: 'dialog',
           'aria-modal': 'true',
@@ -880,10 +885,8 @@ export const asideDialog = (model: Model, h: H) => {
           'aria-busy': waits ? 'true' : 'false',
         })
         .children(
-          h.div.class('flex items-center gap-2').children(
-            h.h2
-              .class('m-0 min-w-0 flex-1 truncate text-[18px] font-semibold')
-              .children(...emojiText(title, h)),
+          h.div.class(DIALOG.head).children(
+            h.h2.class(DIALOG.title).children(...emojiText(title, h)),
             h.button
               .class(
                 'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
@@ -913,64 +916,63 @@ export const asideDialog = (model: Model, h: H) => {
     )
 }
 
-const profileRow = (label: string, message: Message, h: H) =>
-  h.button
-    .key(label)
-    .class(
-      'block w-full cursor-pointer border-0 bg-transparent px-4 py-2 text-left text-[15px] text-tg-primary hover:bg-tg-hover',
-    )
-    .attrs({ type: 'button' })
-    .on('click', message)
-    .children(label)
+const profileRow = (
+  label: string,
+  icon: View.Input<Message>,
+  message: Message,
+  h: H,
+) => navRow({ icon, title: label, message }, h)
 
-/** A profile's rows: what the person says about now, the note, the plans. */
+/** What the person says about now, among what is known of them. */
+export const statusFact = (
+  model: Model,
+  chat: { readonly id: string; readonly kind: string },
+  h: H,
+) => {
+  const text = chat.kind === 'Dialog' ? (model.statusTexts[chat.id] ?? '') : ''
+  return text === '' ? null : factRow(t('Status'), emojiText(text, h), h)
+}
+
+/** A profile's rows: the note, the name in a server, the plans. */
 export const profileAside = (
   model: Model,
   chat: { readonly id: string; readonly kind: string; readonly title: string },
   h: H,
-): View.Input<Message> => {
-  const text = chat.kind === 'Dialog' ? (model.statusTexts[chat.id] ?? '') : ''
-  const rows = [
-    text === ''
-      ? null
-      : h.div
-          .key('status')
-          .class('px-4 py-1.5')
-          .children(
-            h.div
-              .class('text-[15px] wrap-anywhere text-tg-text')
-              .children(...emojiText(text, h)),
-            h.div.class('text-[13px] text-tg-muted').children(t('Status')),
-          ),
-    chat.kind === 'Dialog' &&
-    model.people.ofChat[chat.id] !== undefined &&
-    canInChat(model, chat.id, 'personNotes')
-      ? profileRow(t('Note'), Message.OpenedNote({ chatId: chat.id }), h)
-      : null,
-    // In a server; a group DM has no names of its own.
-    faceFor(model.faces, baseChatId(chat.id)).forum === true &&
-    canInChat(model, chat.id, 'ownNames')
-      ? profileRow(
-          t('Your name here'),
-          Message.OpenedOwnName({ chatId: chat.id, title: chat.title }),
-          h,
-        )
-      : null,
-    chat.kind !== 'Dialog' && canInChat(model, chat.id, 'groupEvents')
-      ? profileRow(t('Events'), Message.OpenedPlans({ chatId: chat.id }), h)
-      : null,
-    chat.kind === 'Group' && canInChat(model, chat.id, 'communities')
-      ? profileRow(
-          t('Community'),
-          Message.OpenedCommunity({ chatId: chat.id }),
-          h,
-        )
-      : null,
-  ]
-  return rows.every(row => row === null)
-    ? null
-    : h.div
-        .key('aside')
-        .class('pb-2')
-        .children(...rows)
-}
+): ReadonlyArray<View.Input<Message>> => [
+  chat.kind === 'Dialog' &&
+  model.people.ofChat[chat.id] !== undefined &&
+  canInChat(model, chat.id, 'personNotes')
+    ? profileRow(
+        t('Note'),
+        editIcon(h),
+        Message.OpenedNote({ chatId: chat.id }),
+        h,
+      )
+    : null,
+  // In a server; a group DM has no names of its own.
+  faceFor(model.faces, baseChatId(chat.id)).forum === true &&
+  canInChat(model, chat.id, 'ownNames')
+    ? profileRow(
+        t('Your name here'),
+        userIcon(h),
+        Message.OpenedOwnName({ chatId: chat.id, title: chat.title }),
+        h,
+      )
+    : null,
+  chat.kind !== 'Dialog' && canInChat(model, chat.id, 'groupEvents')
+    ? profileRow(
+        t('Events'),
+        dayIcon(h),
+        Message.OpenedPlans({ chatId: chat.id }),
+        h,
+      )
+    : null,
+  chat.kind === 'Group' && canInChat(model, chat.id, 'communities')
+    ? profileRow(
+        t('Community'),
+        usersIcon(h),
+        Message.OpenedCommunity({ chatId: chat.id }),
+        h,
+      )
+    : null,
+]

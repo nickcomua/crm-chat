@@ -119,7 +119,7 @@ Feature: The app's own lock, look and files
     When A reloads the page
     Then Settings has the parts "Вигляд" and "Блокування програми"
     When A chooses the app's language "English"
-    Then Settings has the parts "Look" and "App lock"
+    Then Settings has the parts "Appearance" and "App lock"
 
   Scenario: Night by the clock
     When A sets "Night mode" to "At night"

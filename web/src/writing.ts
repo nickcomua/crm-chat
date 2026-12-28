@@ -12,6 +12,7 @@ import * as Option from 'effect/Option'
 import * as Schedule from 'effect/Schedule'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
+import * as Struct from 'effect/Struct'
 import { type Component, Subscription } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
@@ -140,12 +141,15 @@ export const ruleChanged = ($: Step, chatId: string): Step =>
 export const wrote = ($: Step, chatId: string): Step => {
   const { writing } = $.model
   const now = seconds()
+  const wrote = { chatId: baseChatId(chatId), at: now }
   return writing.rule.slow === 0 ||
     baseChatId(writing.chatId) !== baseChatId(chatId)
-    ? $
+    ? // The rule may be on its way still, made before this message.
+      $.evolve({ writing: known => ({ ...known, wrote }) })
     : $.evolve({
         writing: known => ({
           ...known,
+          wrote,
           now,
           rule: {
             ...known.rule,
@@ -157,7 +161,22 @@ export const wrote = ($: Step, chatId: string): Step => {
 
 /** A message did not go: slow mode's wait is not what was thought. */
 export const notSent = ($: Step, chatId: string): Step =>
-  $.model.writing.rule.slow === 0 ? $ : ruleChanged($, chatId)
+  $.model.writing.rule.slow === 0
+    ? $.evolve({ writing: known => Struct.omit(known, ['wrote']) })
+    : ruleChanged(
+        $.evolve({ writing: known => Struct.omit(known, ['wrote']) }),
+        chatId,
+      )
+
+/** A rule as it is after what the account wrote while it was asked for. */
+const sinceWrote = (
+  rule: WriteRule,
+  chatId: string,
+  wrote: Writing['wrote'],
+): WriteRule =>
+  rule.slow === 0 || wrote?.chatId !== baseChatId(chatId)
+    ? rule
+    : { ...rule, nextAt: Math.max(rule.nextAt, wrote.at + rule.slow) }
 
 export const writingUpdates = {
   LoadedWriteRule: (
@@ -165,7 +184,14 @@ export const writingUpdates = {
     { chatId, rule, now }: Of<'LoadedWriteRule'>,
   ): Step =>
     Option.contains($.model.maybeOpenChatId, chatId)
-      ? $.evolve({ writing: known => ({ ...known, chatId, rule, now }) })
+      ? $.evolve({
+          writing: known => ({
+            ...known,
+            chatId,
+            rule: sinceWrote(rule, chatId, known.wrote),
+            now,
+          }),
+        })
       : $,
   WaitedToWrite: ($: Step, { now }: Of<'WaitedToWrite'>): Step =>
     $.evolve({ writing: known => ({ ...known, now }) }),

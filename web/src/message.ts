@@ -62,6 +62,7 @@ import { rosterMessages } from './rosterSchema'
 import { scheduleMessages } from './scheduled'
 import { SendOptions } from './sendOptions'
 import { sendPreviewMessages } from './sendPreview'
+import { settingsMessages } from './settingsSchema'
 import { shareInMessages } from './shareInSchema'
 import { shortcutMessages } from './shortcuts'
 import { simMessages } from './simsSchema'
@@ -160,6 +161,7 @@ export const Message = UiSchema.TaggedEnum({
   // A new session for native notifications (cloneLogin.ts).
   ...cloneMessages,
   ...accountMessages,
+  ...settingsMessages,
   // Profile photos, stories and posts (storySchema.ts).
   ...storyMessages,
   // The account's own photos and a group's (ownPhotosSchema.ts).

@@ -15,12 +15,12 @@ import { chatsOf, personOfChat } from './addressBookState'
 import { mergedPeople } from './addressBookView'
 import { fileKey } from './chatFace'
 import type { Chat } from './generated/core'
-import { storyIcon } from './icons'
 import type { Model } from './main'
 import { avatar } from './mediaView'
 import { Message } from './message'
 import { remembered } from './remembered'
 import { emojiText } from './richText'
+import { settingsGroup } from './settingsParts'
 import { SIDE_SCROLL } from './sideScroll'
 import {
   type StorySteps,
@@ -135,14 +135,21 @@ export const ringedAvatar = (
 export const storyBarSetting = (model: Model, h: H) =>
   accountsWith(model, 'stories').length === 0
     ? null
-    : switchRow(
-        storyIcon(h),
-        t('Stories above the chat list'),
-        t(
-          'A bar with everyone who has stories. Off, a ring round someone’s picture shows they have some, and their profile has them.',
+    : settingsGroup(
+        {
+          key: 'story-bar',
+          hint: t(
+            'A bar with everyone who has stories. Off, a ring round someone’s picture shows they have some, and their profile has them.',
+          ),
+        },
+        switchRow(
+          null,
+          t('Stories above the chat list'),
+          '',
+          barShown(model),
+          Message.ToggledStoryBar(),
+          h,
         ),
-        barShown(model),
-        Message.ToggledStoryBar(),
         h,
       )
 
@@ -231,7 +238,7 @@ export const profileStories = (model: Model, h: H) => {
   const seen = model.stories.seen[seenKey(accountId, person.user)] ?? 0
   return h.div
     .key('stories')
-    .class('tg-profile-stories border-t border-tg-border px-4 py-2.5')
+    .class('tg-profile-stories mx-3 rounded-tg-card bg-tg-panel px-4 py-2.5')
     .attrs({ role: 'region', 'aria-label': t('Stories') })
     .children(
       h.h3.class('m-0 pb-2 text-[14px] font-medium').children(t('Stories')),

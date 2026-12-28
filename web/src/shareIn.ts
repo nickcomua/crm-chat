@@ -1,8 +1,3 @@
-/**
- * Android only: what another app shares into this one goes to a chat the
- * person picks, and stays unsent there until they send it (ShareIn.kt); and
- * a chat's own icon on the home screen (Shortcuts.kt).
- */
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
@@ -11,14 +6,21 @@ import type { Html } from 'effect/ui/html'
 
 import { closedChat } from './carriage'
 import { fileKey } from './chatFace'
-import { closeIcon, networkIcon } from './icons'
+/**
+ * Android only: what another app shares into this one goes to a chat the
+ * person picks, and stays unsent there until they send it (ShareIn.kt); and
+ * a chat's own icon on the home screen (Shortcuts.kt).
+ */
+import { DIALOG, closeButton } from './dialogParts'
+import { networkIcon, plusIcon } from './icons'
 import type { Model } from './main'
 import { avatar } from './mediaView'
 import { Message } from './message'
 import { accountOfChat, networkName } from './networks'
-import { byOrder, dialogBackdrop, dialogClass } from './overlays'
-import { panelButton, panelHint } from './panelParts'
+import { byOrder } from './overlays'
+import { panelHint } from './panelParts'
 import { emojiText } from './richText'
+import { navRow } from './settingsParts'
 import { opensTopics } from './topics'
 import { t, tCount } from './words'
 
@@ -244,32 +246,24 @@ export const sharedDialog = (model: Model, h: H) => {
     return null
   }
   const chats = sharedChats(model, shared.query)
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.div
-      .class(`${dialogClass} flex max-h-[min(36rem,85dvh)] flex-col gap-2 p-3`)
+      .class(`${DIALOG.ask} gap-2`)
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
         'aria-label': t('Send what was shared to'),
       })
       .children(
-        h.div.class('flex items-center gap-2').children(
-          h.h2
-            .class('m-0 min-w-0 flex-1 truncate text-[18px] font-semibold')
-            .children(
-              shared.files.length > 0
-                ? t('Send {files} to…', {
-                    files: filesLine(shared.files.length),
-                  })
-                : t('Send to…'),
-            ),
-          h.button
-            .class(
-              'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-            )
-            .attrs({ type: 'button', 'aria-label': t('Close') })
-            .on('click', Message.ClosedShared())
-            .children(closeIcon(h)),
+        h.div.class(DIALOG.head).children(
+          h.h2.class(DIALOG.title).children(
+            shared.files.length > 0
+              ? t('Send {files} to…', {
+                  files: filesLine(shared.files.length),
+                })
+              : t('Send to…'),
+          ),
+          closeButton(t('Close'), Message.ClosedShared(), h),
         ),
         shared.missing > 0
           ? panelHint(
@@ -340,15 +334,12 @@ export const sharedDialog = (model: Model, h: H) => {
 /** The profile's way to a home-screen icon, in the Android app. */
 export const shortcutButton = (model: Model, chatId: string, h: H) =>
   model.androidApp
-    ? h.div
-        .key('shortcut')
-        .class('border-t border-tg-border px-2 py-2')
-        .children(
-          panelButton(
-            t('Add to home screen'),
-            Message.ClickedAddShortcut({ chatId }),
-            false,
-            h,
-          ),
-        )
+    ? navRow(
+        {
+          icon: plusIcon(h),
+          title: t('Add to home screen'),
+          message: Message.ClickedAddShortcut({ chatId }),
+        },
+        h,
+      )
     : null

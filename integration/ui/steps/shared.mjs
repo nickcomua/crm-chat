@@ -14,6 +14,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import { attachFiles, chooseNetwork, chooseTelegram, giveCamera, holdAndLock } from '../../driver.mjs'
 import { mockChat, parseChat, parseKind, parseMsg, showChat, showMsg } from '../sentence.mjs'
+import { accountSettings, settingsOf, settingsPage } from '../../settings-pages.mjs'
 import { DEFAULT, NAMES_NO_ORIGIN, NETWORK_NAMES, QUIET, Skip, eventually, short, stays } from '../world.mjs'
 import { B_PHONE, contactsShared } from './contacts.mjs'
 import { threadPlace } from './older.mjs'
@@ -323,12 +324,12 @@ export const openSettings = async w => {
   await w.back()
   await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
   await w.entry('Settings').click()
-  return w.page.getByRole('dialog', { name: 'Settings', exact: true })
+  return open
 }
 
-const switchIn = async (w, label, on) => {
-  const settings = await openSettings(w)
-  const toggle = settings.getByRole('switch', { name: label }).or(settings.getByRole('checkbox', { name: label }))
+const switchIn = async (w, page, label, on) => {
+  const settings = await settingsPage(await openSettings(w), page)
+  const toggle = settings.getByRole('switch', { name: label })
   const checked = (await toggle.getAttribute('aria-checked')) === 'true' || (await toggle.evaluate(el => el.checked === true))
   if (checked !== on) await toggle.click()
   await w.page.getByRole('button', { name: 'Close settings' }).click()
@@ -900,14 +901,14 @@ export const shared = [
   ['A deletes the scheduled {text}', async (w, a) => scheduledAction(w, a.text(0), 'Delete')],
   ['A adds the sticker pack {text}', async (w, a) => stickerPack(w, a.text(0), true)],
   ['A removes the sticker pack {text}', async (w, a) => stickerPack(w, a.text(0), false)],
-  ['A turns ghost mode on', async w => switchIn(w, 'Ghost mode', true)],
-  ['A turns ghost mode off', async w => switchIn(w, 'Ghost mode', false)],
+  ['A turns ghost mode on', async w => switchIn(w, 'Privacy', 'Ghost mode', true)],
+  ['A turns ghost mode off', async w => switchIn(w, 'Privacy', 'Ghost mode', false)],
   ['A always uses ghost mode with B', async w => ghostWithB(w, 'Always')],
   ['A never uses ghost mode with B', async w => ghostWithB(w, 'Never')],
   ['A turns ghost mode on in {chat}', async (w, a) => ghostHere(w, a.chat(0), true)],
   ['A turns ghost mode off in {chat}', async (w, a) => ghostHere(w, a.chat(0), false)],
-  ['A turns the background download on', async w => switchIn(w, 'Download all chats in the background', true)],
-  ['A turns the background download off', async w => switchIn(w, 'Download all chats in the background', false)],
+  ['A turns the background download on', async w => switchIn(w, 'Data', 'Download all chats in the background', true)],
+  ['A turns the background download off', async w => switchIn(w, 'Data', 'Download all chats in the background', false)],
   ['A sets auto-delete in {chat} to 1 day', async (w, a) => autoDelete(w, a.chat(0), '1 day')],
   ['A turns auto-delete off in {chat}', async (w, a) => autoDelete(w, a.chat(0), 'Off')],
   ['A opens the link to the channel {text}', async (w, a) => openLink(w, a.text(0), 'public')],
@@ -1009,7 +1010,8 @@ export const shared = [
       await w.back()
       await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
       await w.entry('Accounts').click()
-      await w.page.getByRole('button', { name: /^Log out of / }).first().click()
+      const settings = await accountSettings(settingsOf(w.page))
+      await settings.getByRole('button', { name: /^Log out of / }).click()
       await w.page.getByRole('dialog', { name: 'Log out', exact: true }).getByRole('button', { name: 'Log out', exact: true }).click()
     },
   ],
@@ -1527,7 +1529,7 @@ export const shared = [
   [
     'the background download counts more downloaded chats',
     async (w, a) => {
-      const settings = await openSettings(w)
+      const settings = await settingsPage(await openSettings(w), 'Data')
       const line = settings.getByText(/Downloaded \d+ of \d+ chats|All \d+ chats downloaded/)
       const first = await line.textContent({ timeout: a.bound() })
       await eventually(a.bound(60_000), async () => (await line.textContent()) !== first || /All \d+ chats downloaded/.test(first), "Settings' line moves")
@@ -1536,7 +1538,7 @@ export const shared = [
   [
     'the background download makes no progress for {s} seconds',
     async (w, a) => {
-      const settings = await openSettings(w)
+      const settings = await settingsPage(await openSettings(w), 'Data')
       await stays(a.n(0) * 1000, async () => (await settings.getByText(/Downloaded \d+ of \d+ chats/).count()) === 0, "Settings' line is gone")
     },
   ],

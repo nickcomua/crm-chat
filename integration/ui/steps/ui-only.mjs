@@ -17,6 +17,7 @@ import { attachFiles, holdAndLock } from '../../driver.mjs'
 import { CLIPS, CLIP_SECONDS, FILES, clip, colourAt, sentAsFile } from '../clips.mjs'
 import { LINK_NAMES, putLink } from '../links.mjs'
 import { parseKind, parseMsg, showMsg } from '../sentence.mjs'
+import { accountSettings, closeSettings as closeWindow, settingsList, settingsPage } from '../../settings-pages.mjs'
 import { DEFAULT, NETWORK_NAMES, Skip, eventually, stays } from '../world.mjs'
 import { bubbleOf, chatLayout, openProfileTab, sendKind, withCamera } from './shared.mjs'
 
@@ -61,7 +62,7 @@ const bubbleWhere = async (w, pick) => {
   }
 }
 
-/** Settings, open on its Accounts tab. */
+/** Settings, with its list of accounts in view. */
 export const accountsTab = async w => {
   const settings = w.page.getByRole('dialog', { name: 'Settings', exact: true })
   if ((await settings.count()) === 0) {
@@ -69,15 +70,17 @@ export const accountsTab = async w => {
     await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
     await w.entry('Accounts').click()
   }
-  await settings.waitFor({ timeout: DEFAULT })
+  await settingsList(settings)
   return settings
 }
 
-const closeSettings = async w => {
-  const settings = w.page.getByRole('dialog', { name: 'Settings', exact: true })
-  await settings.getByRole('button', { name: 'Close settings', exact: true }).click()
-  await settings.waitFor({ state: 'detached', timeout: DEFAULT })
-}
+/** Settings, on A's account's own page; the first of `network`, if named. */
+export const accountPage = async (w, network) => accountSettings(await accountsTab(w), network)
+
+/** The person's ghost mode, in the open chat's profile. */
+const profileGhost = w => w.page.getByRole('complementary', { name: 'Profile' }).getByRole('combobox', { name: 'Ghost mode with them', exact: true })
+
+const closeSettings = async w => closeWindow(w.page)
 
 /** The words to look for in the open chat. */
 const searchField = w => w.page.getByRole('searchbox', { name: 'Search messages', exact: true })
@@ -349,7 +352,8 @@ export const uiOnly = [
   }, 'one row for the chat with B')],
   [/^A removes the account that was added twice$/u, async w => {
     const accounts = await accountsTab(w)
-    await accounts.locator('.tg-account', { hasText: 'Added twice' }).getByRole('button', { name: /^Remove / }).click()
+    await accounts.locator('.tg-account', { hasText: 'Added twice' }).getByRole('button').first().click()
+    await accounts.getByRole('button', { name: /^Remove / }).click()
     await w.page.getByRole('dialog', { name: 'Remove', exact: true }).getByRole('button', { name: 'Remove', exact: true }).click()
     await closeSettings(w)
   }],
@@ -1309,10 +1313,10 @@ export const uiOnly = [
   [/^A switches "Download all chats in the background" on in Settings$/u, async w => switchSetting(w, 'Download all chats in the background', true, false)],
   [/^A switches it off$/u, async w => switchSetting(w, 'Download all chats in the background', false)],
   [/^the profile marks ghost mode with them "([^"]*)", and says what goes before what$/u, async (w, a) => {
-    const choice = w.page.getByRole('radiogroup', { name: 'Ghost mode with them' })
+    const choice = profileGhost(w)
     await eventually(DEFAULT, async () => {
-      const marked = await choice.locator('[role="radio"][aria-checked="true"]').allTextContents()
-      return (marked.length === 1 && marked[0] === a.text(0)) || { seen: marked }
+      const marked = await choice.evaluate(el => el.selectedOptions[0]?.textContent)
+      return marked === a.text(0) || { seen: marked }
     }, `${a.text(0)} is marked`)
     const text = (await w.page.getByRole('complementary', { name: 'Profile' }).textContent()) ?? ''
     for (const line of [/goes before this, and this before Settings/, /no longer see when the other is online|everybody sees it: only ghost mode in Settings/]) {
@@ -1320,8 +1324,7 @@ export const uiOnly = [
     }
   }],
   [/^A chooses "([^"]*)" for ghost mode in the profile$/u, async (w, a) => {
-    const choice = w.page.getByRole('radiogroup', { name: 'Ghost mode with them' })
-    await choice.getByRole('radio', { name: a.text(0), exact: true }).click()
+    await profileGhost(w).selectOption({ label: a.text(0) })
     await w.page.getByRole('button', { name: 'Close profile' }).click()
   }],
   [/^the chat menu says ghost mode with them is "([^"]*)"$/u, async (w, a) => {
@@ -1963,6 +1966,9 @@ export const uiOnly = [
   [/^the browser downloads the document, whole$/u, skipOn(['desktop', 'android'], "the browser's download")],
 ]
 
+/** Which of Settings' pages a switch is on. */
+const PAGE_OF = { 'Ghost mode': 'Privacy', 'Download all chats in the background': 'Data' }
+
 const switchSetting = async (w, label, on, close = true) => {
   const settings = w.page.getByRole('dialog', { name: 'Settings', exact: true })
   if ((await settings.count()) === 0) {
@@ -1970,7 +1976,8 @@ const switchSetting = async (w, label, on, close = true) => {
     await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
     await w.entry('Settings').click()
   }
-  const toggle = settings.getByRole('switch', { name: label }).or(settings.getByRole('checkbox', { name: label }))
+  await settingsPage(settings, PAGE_OF[label])
+  const toggle = settings.getByRole('switch', { name: label })
   const checked = (await toggle.getAttribute('aria-checked')) === 'true' || (await toggle.evaluate(el => el.checked === true))
   if (checked !== on) await toggle.click()
   if (close) await w.page.getByRole('button', { name: 'Close settings' }).click()
@@ -1983,7 +1990,8 @@ const settingValue = async (w, label) => {
     await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
     await w.entry('Settings').click()
   }
-  const toggle = settings.getByRole('switch', { name: label }).or(settings.getByRole('checkbox', { name: label }))
+  await settingsPage(settings, PAGE_OF[label])
+  const toggle = settings.getByRole('switch', { name: label })
   const on = (await toggle.getAttribute('aria-checked')) === 'true' || (await toggle.evaluate(el => el.checked === true))
   await w.page.getByRole('button', { name: 'Close settings' }).click()
   return on

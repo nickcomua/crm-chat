@@ -2,8 +2,26 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import type { Message } from './message'
+import { SHAPE, TYPE } from './settingsParts'
 
-/** A setting that is on or off: an icon, its name, what it does. */
+/** The switch itself: what it stands in is what is pressed. */
+export const lever = (on: boolean, h: Html.H<Message>) =>
+  h.span
+    .class(
+      `tg-switch relative h-[1.375rem] w-[2.375rem] shrink-0 rounded-tg-switch ${on ? 'bg-tg-primary' : 'bg-tg-muted'}`,
+    )
+    .attr('aria-hidden', 'true')
+    .children(
+      h.span.class(
+        `tg-switch-knob absolute top-[2px] size-[1.125rem] rounded-tg-switch bg-white shadow ${on ? 'right-[2px]' : 'left-[2px]'}`,
+      ),
+    )
+
+/**
+ * A setting that is on or off: all of the row is the switch. `icon` is for
+ * rows of different things (a network's); `detail` is for what the name does
+ * not say.
+ */
 export const switchRow = (
   icon: View.Input<Message>,
   label: string,
@@ -13,32 +31,31 @@ export const switchRow = (
   h: Html.H<Message>,
 ) =>
   h.button
-    .class(
-      'flex w-full cursor-pointer items-center gap-4 rounded-tg-row border-0 bg-transparent px-3 py-2.5 text-left text-tg-text hover:bg-tg-hover',
-    )
+    .key(label)
+    .class(`${SHAPE.row} cursor-pointer hover:bg-tg-hover`)
     .attrs({
       type: 'button',
       role: 'switch',
       'aria-checked': on ? 'true' : 'false',
       'aria-label': label,
+      ...(detail === '' ? {} : { 'aria-description': detail }),
     })
     .on('click', message)
     .children(
-      h.span.class('flex shrink-0 text-tg-muted').children(icon),
+      icon === null
+        ? null
+        : h.span
+            .class(
+              'flex size-6 shrink-0 items-center justify-center text-tg-muted',
+            )
+            .children(icon),
       h.span
         .class('min-w-0 flex-1')
         .children(
-          h.span.class('block text-[15px] font-medium').children(label),
-          h.span.class('block text-[13px] text-tg-muted').children(detail),
+          h.span.class(`block break-words ${TYPE.row}`).children(label),
+          detail === ''
+            ? null
+            : h.span.class(`block break-words ${TYPE.detail}`).children(detail),
         ),
-      h.span
-        .class(
-          `tg-switch relative h-[1.25rem] w-[2.2rem] shrink-0 rounded-tg-switch transition-colors ${on ? 'bg-tg-primary' : 'bg-tg-badge-muted'}`,
-        )
-        .attr('aria-hidden', 'true')
-        .children(
-          h.span.class(
-            `tg-switch-knob absolute top-[2px] size-4 rounded-tg-switch bg-white shadow transition-[left] ${on ? 'left-[1.05rem]' : 'left-[2px]'}`,
-          ),
-        ),
+      lever(on, h),
     )

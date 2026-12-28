@@ -1,10 +1,3 @@
-/**
- * Search with filters (`searchFilters`): words, a kind of message, and days
- * from and to; in the open chat, in every chat, or among the posts of
- * public channels (`publicPosts`). Results come a page at a time, to the
- * last one there is. A hashtag in a message opens it. The calendar in the
- * chat's search goes to a day (`jumpToDate`).
- */
 import * as Effect from 'effect/Effect'
 import * as Equal from 'effect/Equal'
 import * as Option from 'effect/Option'
@@ -13,6 +6,14 @@ import { Command, type Component } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import type { StoredFace } from './chatFace'
+/**
+ * Search with filters (`searchFilters`): words, a kind of message, and days
+ * from and to; in the open chat, in every chat, or among the posts of
+ * public channels (`publicPosts`). Results come a page at a time, to the
+ * last one there is. A hashtag in a message opens it. The calendar in the
+ * chat's search goes to a day (`jumpToDate`).
+ */
+import { DIALOG, closeButton } from './dialogParts'
 import {
   type Finder,
   FinderAsk,
@@ -23,7 +24,7 @@ import {
 import type { Model } from './main'
 import { Message } from './message'
 import { accountIdOf, canInChat } from './networks'
-import { dialogBackdrop, previewText, primaryButton } from './overlays'
+import { previewText } from './overlays'
 import { emojiText } from './richText'
 import { SIDE_SCROLL } from './sideScroll'
 import {
@@ -427,7 +428,7 @@ export const finderDialog = (model: Model, h: Html.H<Message>) => {
     'all',
     ...(publicHere(model, ask.accountId) ? (['public'] as const) : []),
   ]
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.div
       .class(
         'tg-finder animate-menu-in flex h-[calc(100dvh-2rem)] max-h-[44rem] w-full max-w-[32rem] flex-col gap-2 rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
@@ -454,10 +455,11 @@ export const finderDialog = (model: Model, h: Html.H<Message>) => {
               key === 'Enter' ? Message.SubmittedFinder() : undefined,
             ),
           h.button
-            .class(primaryButton)
+            .class(DIALOG.button)
             .attrs({ type: 'button' })
             .on('click', Message.SubmittedFinder())
             .children(t('Find')),
+          closeButton(t('Close'), Message.ClosedFinder(), h),
         ),
         h.div
           .class(`flex shrink-0 gap-1.5 overflow-x-auto ${SIDE_SCROLL}`)
@@ -512,7 +514,7 @@ export const finderDialog = (model: Model, h: Html.H<Message>) => {
                   .key('more')
                   .children(
                     h.button
-                      .class(primaryButton)
+                      .class(DIALOG.button)
                       .attrs({ type: 'button' })
                       .on('click', Message.ClickedMoreFinder())
                       .children(t('Show more')),
@@ -533,11 +535,6 @@ export const finderDialog = (model: Model, h: Html.H<Message>) => {
                       ? t('That is all')
                       : '',
             ),
-          h.button
-            .class(primaryButton)
-            .attrs({ type: 'button' })
-            .on('click', Message.ClosedFinder())
-            .children(t('Close')),
         ),
       ),
   )

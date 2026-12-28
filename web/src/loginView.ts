@@ -24,10 +24,10 @@ const primaryClass =
   'w-full rounded-tg-button-lg bg-tg-primary px-4 py-[0.8rem] text-[15px] font-semibold case-tg-action tracking-tg-action text-tg-primary-text disabled:opacity-50'
 
 const linkClass =
-  'w-full rounded-tg-button-lg bg-tg-link-bg px-4 py-3 text-[14px] font-semibold case-tg-action tracking-tg-action text-tg-primary disabled:opacity-50'
+  'min-h-11 w-full rounded-tg-button-lg bg-transparent px-4 py-2 text-[15px] font-medium case-tg-action tracking-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 
 const textLinkClass =
-  'bg-transparent px-2 py-[0.35rem] text-[15px] font-medium case-tg-action tracking-tg-action text-tg-primary'
+  'min-h-11 rounded-tg-button-lg bg-transparent px-4 py-1 hover:bg-tg-hover text-[15px] font-medium case-tg-action tracking-tg-action text-tg-primary'
 
 const stepClass =
   'flex gap-3 [counter-increment:step] before:flex before:size-[1.4rem] before:shrink-0 before:items-center before:justify-center before:rounded-tg-badge before:bg-[color-mix(in_srgb,var(--tg-primary)_16%,transparent)] before:text-[12px] before:font-semibold before:text-tg-primary before:content-[counter(step)]'
@@ -335,10 +335,12 @@ export const loginScreen = (model: Model, h: Html.H<Message>) => {
             Qr: ({ image }) =>
               h.div
                 .key('qr')
-                .class('flex w-full flex-col items-center gap-4')
+                .class('flex w-full flex-col items-center gap-3')
                 .children(
                   h.img
-                    .class('w-64 rounded-tg-panel bg-[#f4f8fb] p-3')
+                    .class(
+                      'w-64 rounded-tg-panel bg-[#f4f8fb] p-3 [@media(max-height:820px)]:w-48',
+                    )
                     .attrs({ src: image, alt: t('Telegram login QR code') }),
                   h.h1.class(titleClass).children(t('Log in by QR Code')),
                   h.p

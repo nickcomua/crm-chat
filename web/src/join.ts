@@ -1,3 +1,13 @@
+import * as Effect from 'effect/Effect'
+import * as Equal from 'effect/Equal'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import { Command, type Component } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+
+import { accountsWith, forAccount } from './accountManager'
+import { StoredFace, fileKey, markFor, shownText, tintFor } from './chatFace'
+import { OpenLink } from './commands'
 /**
  * Joining chats, and Telegram's links to them, as Telegram's apps have
  * them (the client's side: `joinLink.ts`, crates/telegram's `join.rs`).
@@ -16,18 +26,11 @@
  *   from the list, under "Message requests" over it, until Accept moves
  *   one to the list.
  */
-import * as Effect from 'effect/Effect'
-import * as Equal from 'effect/Equal'
-import * as Option from 'effect/Option'
-import * as Schema from 'effect/Schema'
-import { Command, type Component } from 'effect/ui'
-import type { Html } from 'effect/ui/html'
-
-import { accountsWith, forAccount } from './accountManager'
-import { StoredFace, fileKey, markFor, shownText, tintFor } from './chatFace'
-import { OpenLink } from './commands'
+import { DIALOG } from './dialogParts'
 import { shownAccounts } from './duplicates'
+import { emptyState } from './emptyParts'
 import type { Chat } from './generated/core'
+import { chatIcon } from './icons'
 import {
   type InviteDialog,
   JoinResult,
@@ -667,9 +670,7 @@ export const requestsList = (model: Model, h: Html.H<Message>) =>
           .attrs({ type: 'button', 'aria-label': t('Back to chats') })
           .on('click', Message.ClickedRequests())
           .children('←'),
-        h.h2
-          .class('m-0 flex-1 text-[18px] font-semibold')
-          .children(t('Message requests')),
+        h.h2.class(DIALOG.title).children(t('Message requests')),
       ),
       h.ul.class('m-0 list-none p-0').children(
         model.requests.faces.map(face => {
@@ -704,7 +705,7 @@ export const requestsList = (model: Model, h: Html.H<Message>) =>
                   ),
                 h.div.class('-ml-3 flex').children(
                   h.button
-                    .class(primaryButton)
+                    .class(DIALOG.button)
                     .attrs({ type: 'button' })
                     .on(
                       'click',
@@ -712,7 +713,7 @@ export const requestsList = (model: Model, h: Html.H<Message>) =>
                     )
                     .children(t('Accept')),
                   h.button
-                    .class(dangerButton)
+                    .class(DIALOG.danger)
                     .attrs({ type: 'button' })
                     .on(
                       'click',
@@ -726,24 +727,9 @@ export const requestsList = (model: Model, h: Html.H<Message>) =>
       ),
       askingList(model, h),
       model.requests.faces.length === 0 && model.people.asking.length === 0
-        ? h.p
-            .key('none')
-            .class('m-0 px-3 py-6 text-center text-[14px] text-tg-muted')
-            .attr('role', 'status')
-            .children(t('No message requests'))
+        ? emptyState({ icon: chatIcon(h), title: t('No message requests') }, h)
         : null,
     )
-
-const dialogBackdrop =
-  'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
-const dialogClass =
-  'animate-menu-in w-full max-w-[24rem] rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel'
-const primaryButton =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
-// Whole, not `primaryButton` with a second colour: the stylesheet's order would
-// pick which of the two is seen.
-const dangerButton =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-danger hover:bg-tg-hover disabled:opacity-50'
 
 /** "12 subscribers", "1 member". */
 export const memberCount = (members: number, channel: boolean): string =>
@@ -776,9 +762,9 @@ export const inviteDialog = (model: Model, h: Html.H<Message>) =>
       const { info, busy } = invite
       const channel = info.kind === 'Channel'
       const image = photoOf(model, invite)
-      return h.div.class(dialogBackdrop).children(
+      return h.div.class(DIALOG.backdrop).children(
         h.div
-          .class(`${dialogClass} flex flex-col items-center text-center`)
+          .class(`${DIALOG.ask} items-center text-center`)
           .attrs({
             role: 'dialog',
             'aria-modal': 'true',
@@ -820,13 +806,13 @@ export const inviteDialog = (model: Model, h: Html.H<Message>) =>
               : null,
             h.div.class('mt-4 flex w-full justify-end gap-1').children(
               h.button
-                .class(primaryButton)
+                .class(DIALOG.button)
                 .attrs({ type: 'button' })
                 .disabled(busy)
                 .on('click', Message.ClosedInvite())
                 .children(t('Cancel')),
               h.button
-                .class(primaryButton)
+                .class(DIALOG.button)
                 .attrs({ type: 'button' })
                 .disabled(busy)
                 .on(

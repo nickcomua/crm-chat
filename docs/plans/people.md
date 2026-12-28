@@ -62,8 +62,8 @@ page says what is to come of it, and who does what.
 rule about any network. Stories, posts and photos carry a `Message`, so the
 viewer, downloads and sharing are the ones messages have.
 
-The page's own photos (`web/src/ownPhotos.ts`): Settings → Accounts →
-"Photos" on an account's row, and a group's or channel's profile → "Change
+The page's own photos (`web/src/ownPhotos.ts`): Settings → the account →
+"Photos", and a group's or channel's profile → "Change
 photo". The dialog lists the photos, newest (current) first: Add photo,
 Set photo (an older one of the account's own; not a group's), Delete. A
 picked picture goes as a square JPEG, 640 pixels a side, made in the page,
@@ -76,7 +76,7 @@ a group or channel. Its lines, emoji and links are kept, and a long one shows
 its first lines until "Show more". A profile opened again shows what was last
 heard at once and asks the client, which keeps a network's answer for a while
 where the network is not cheap to ask. The account's own
-(`web/src/ownBio.ts`): Settings → Accounts → "Bio" on an account's row. A copy
+(`web/src/ownBio.ts`): Settings → the account → "Bio". A copy
 kept on this device shows at once (`own_bio`, `stored`), and the network's
 own takes its place when it comes (`own_bio_now`). Only saving waits for the
 network. It

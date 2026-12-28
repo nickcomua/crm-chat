@@ -1,10 +1,12 @@
-/** The music library's dialog (library.ts). */
 import * as Option from 'effect/Option'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { durationLabel, sizeLabel } from './chatFace'
+/** The music library's dialog (library.ts). */
+import { DIALOG } from './dialogParts'
 import { shownAccounts } from './duplicates'
+import { emptyState } from './emptyParts'
 import {
   attachIcon,
   closeIcon,
@@ -49,8 +51,6 @@ type H = Html.H<Message>
 
 const iconButton =
   'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent p-0 text-tg-muted hover:bg-tg-hover disabled:cursor-default disabled:opacity-35'
-const textButton =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 const controlsClass = 'flex shrink-0 flex-wrap items-center gap-0.5 px-3 pb-1'
 const chip =
   'flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-tg-pill border-0 px-3 text-[13.5px] font-medium hover:bg-tg-hover'
@@ -257,7 +257,7 @@ const playControls = (
 ) =>
   h.div.class(controlsClass).children(
     h.button
-      .class(`${textButton} whitespace-nowrap`)
+      .class(`${DIALOG.button} whitespace-nowrap`)
       .attrs({ type: 'button' })
       .disabled(!songs.some(playsHere))
       .on('click', Message.ClickedPlayAll())
@@ -411,9 +411,22 @@ export const libraryDialog = (model: Model, h: H) => {
           songs.length === 0
             ? h.div
                 .class(
-                  'flex flex-1 items-center justify-center px-8 text-center text-[14.5px] text-tg-muted',
+                  'flex flex-1 items-center justify-center px-4 text-center text-[14.5px] text-tg-muted',
                 )
-                .children(emptyText(library))
+                .children(
+                  library.loaded
+                    ? emptyState(
+                        {
+                          icon:
+                            library.query.trim() === ''
+                              ? musicIcon(h)
+                              : searchIcon(h),
+                          title: emptyText(library),
+                        },
+                        h,
+                      )
+                    : emptyText(library),
+                )
             : h.ul
                 .class(
                   'm-0 min-h-0 flex-1 list-none overflow-y-auto p-0 px-1.5 pb-2',
@@ -477,12 +490,12 @@ const buttons = (
 ) =>
   h.div.class('mt-3 flex shrink-0 justify-end gap-1').children(
     h.button
-      .class(textButton)
+      .class(DIALOG.button)
       .attrs({ type: 'button' })
       .on('click', Message.ClosedLibraryPanel())
       .children(t('Cancel')),
     h.button
-      .class(`${textButton} ${look === 'danger' ? 'text-tg-danger!' : ''}`)
+      .class(`${DIALOG.button} ${look === 'danger' ? 'text-tg-danger' : ''}`)
       .attrs({ type: 'button' })
       .on('click', message)
       .children(done),
@@ -626,7 +639,7 @@ const playlistsOf = (library: LibraryState, song: Song, h: H) =>
       .class('mt-3 flex justify-end')
       .children(
         h.button
-          .class(textButton)
+          .class(DIALOG.button)
           .attrs({ type: 'button' })
           .on('click', Message.ClosedLibraryPanel())
           .children(t('Done')),

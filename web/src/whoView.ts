@@ -11,9 +11,11 @@ import { networkName, networkOfChat } from './networks'
 import { isBusy, relationLabel } from './people'
 import { personButtons } from './peopleView'
 import { bioOf, bioRow } from './profileBio'
-import { profileFrame } from './profileFrame'
+import { PROFILE_PAGE, profileFrame } from './profileFrame'
+import { factRow, headButton, profileGroup } from './profileParts'
 import { phoneLabel } from './profileView'
 import { emojiText, richText } from './richText'
+import { TYPE } from './settingsParts'
 import { postsGrid } from './storiesView'
 import { profileStories } from './storyPlaces'
 import { withLinks } from './textLinks'
@@ -22,28 +24,14 @@ import { PRESS_WHOLE, whoFace } from './whoButton'
 import type { PersonPage } from './whoSchema'
 import { t } from './words'
 
-const wideButton =
-  'cursor-pointer rounded-tg-pill border-0 bg-tg-primary px-4 py-1.5 text-[14px] font-medium text-tg-primary-text disabled:opacity-50'
-
 const infoRow = (label: string, value: string, h: Html.H<Message>) =>
   value === ''
     ? null
-    : h.div
-        .key(label)
-        .class('px-4 py-1.5')
-        .children(
-          h.div
-            .class('text-[15px] break-words whitespace-pre-wrap text-tg-text')
-            .children(
-              ...richText(
-                value,
-                withLinks(value, undefined),
-                () => undefined,
-                h,
-              ),
-            ),
-          h.div.class('text-[13px] text-tg-muted').children(label),
-        )
+    : factRow(
+        label,
+        richText(value, withLinks(value, undefined), () => undefined, h),
+        h,
+      )
 
 const content = (model: Model, page: PersonPage, h: Html.H<Message>) => {
   const { accountId, person, who, status, error } = page
@@ -57,10 +45,10 @@ const content = (model: Model, page: PersonPage, h: Html.H<Message>) => {
   )
   const relation = person === undefined ? '' : relationLabel[person.relation]
   const network = networkName[networkOfChat(model, `${accountId}:`)]
-  return h.div.class('min-h-0 flex-1 overflow-y-auto').children(
+  return h.div.class(PROFILE_PAGE).children(
     h.div
       .key('head')
-      .class('flex flex-col items-center gap-1 px-4 pt-2 pb-3 text-center')
+      .class('flex flex-col items-center gap-1 px-4 pt-2 text-center')
       .children(
         person?.photo === undefined
           ? face
@@ -75,7 +63,7 @@ const content = (model: Model, page: PersonPage, h: Html.H<Message>) => {
           .class('tg-profile-name mt-2 text-[20px] font-semibold wrap-anywhere')
           .children(...emojiText(shown.name || t('Someone'), h)),
         h.div
-          .class('text-[14px] text-tg-muted')
+          .class(TYPE.hint)
           .children(
             [network, relation === '' ? '' : t(relation)]
               .filter(part => part !== '')
@@ -85,7 +73,7 @@ const content = (model: Model, page: PersonPage, h: Html.H<Message>) => {
     status === 'Loading'
       ? h.p
           .key('loading')
-          .class('m-0 px-4 py-3 text-center text-[14px] text-tg-muted')
+          .class(`m-0 px-4 py-3 text-center ${TYPE.hint}`)
           .attr('role', 'status')
           .children(t('Loading…'))
       : status === 'Failed'
@@ -94,43 +82,41 @@ const content = (model: Model, page: PersonPage, h: Html.H<Message>) => {
             .class('px-4 py-3 text-center')
             .children(
               h.p
-                .class('m-0 text-[14px] wrap-anywhere text-tg-muted')
+                .class(`m-0 wrap-anywhere ${TYPE.hint}`)
                 .attr('role', 'status')
                 .children(error),
               h.button
-                .class(
-                  'mt-2 cursor-pointer rounded-tg-pill border-0 bg-tg-hover px-4 py-1.5 text-[14px] text-tg-primary',
-                )
+                .class(`mt-2 ${headButton}`)
                 .attrs({ type: 'button' })
                 .on('click', Message.ClickedWhoAgain())
                 .children(t('Try again')),
             )
         : null,
-    person === undefined
+    person === undefined || person.relation === 'me'
       ? null
       : h.div
-          .key('info')
-          .class('tg-profile-info pb-2')
+          .key('buttons')
+          .class('flex flex-wrap justify-center gap-2 px-4')
           .children(
-            person.relation === 'me'
-              ? null
-              : h.div
-                  .class('flex flex-wrap justify-center gap-2 px-4 pb-3')
-                  .children(
-                    h.button
-                      .class(wideButton)
-                      .attrs({ type: 'button' })
-                      .disabled(isBusy(model, accountId, person.user))
-                      .on(
-                        'click',
-                        Message.ClickedPersonMessage({
-                          accountId,
-                          user: person.user,
-                        }),
-                      )
-                      .children(t('Message##write')),
-                    ...personButtons(model, accountId, person, h),
-                  ),
+            h.button
+              .class(headButton)
+              .attrs({ type: 'button' })
+              .disabled(isBusy(model, accountId, person.user))
+              .on(
+                'click',
+                Message.ClickedPersonMessage({
+                  accountId,
+                  user: person.user,
+                }),
+              )
+              .children(t('Message##write')),
+            ...personButtons(model, accountId, person, h, headButton),
+          ),
+    person === undefined
+      ? null
+      : profileGroup(
+          { key: 'info', class: 'tg-profile-info' },
+          [
             bioRow(bioOf(undefined, person), page.wholeBio, true, h),
             infoRow(
               t('Username'),
@@ -143,12 +129,14 @@ const content = (model: Model, page: PersonPage, h: Html.H<Message>) => {
               h,
             ),
             infoRow(t('Link'), person.link ?? '', h),
-          ),
+          ],
+          h,
+        ),
     profileStories(model, h),
     person !== undefined && hasPosts(model, accountId)
       ? h.div
           .key('posts')
-          .class('tg-profile-tab border-t border-tg-border pb-4')
+          .class('tg-profile-tab grow bg-tg-panel pb-4')
           .attrs({ role: 'region', 'aria-label': t('Posts') })
           .children(
             h.h3

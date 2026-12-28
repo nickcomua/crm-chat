@@ -1,9 +1,3 @@
-/**
- * Starred messages (`starMessages`): Star in a message's menu, the mark
- * beside its time, and the menu's list of every starred message of an
- * account, where a tap goes to the message in its chat. A star is this
- * account's alone; the network keeps it for all its devices.
- */
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
@@ -13,10 +7,19 @@ import type { Html } from 'effect/ui/html'
 
 import { accountsWith, forAccount } from './accountManager'
 import type { ChatLine } from './chatFace'
+/**
+ * Starred messages (`starMessages`): Star in a message's menu, the mark
+ * beside its time, and the menu's list of every starred message of an
+ * account, where a tap goes to the message in its chat. A star is this
+ * account's alone; the network keeps it for all its devices.
+ */
+import { DIALOG, closeButton } from './dialogParts'
+import { emptyState } from './emptyParts'
+import { starIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { accountIdOf } from './networks'
-import { dialogBackdrop, previewText, primaryButton } from './overlays'
+import { previewText } from './overlays'
 import { emojiText } from './richText'
 import { accountCall, desktopFailure, foundMessages } from './telegram'
 import { t } from './words'
@@ -188,12 +191,10 @@ export const starredDialog = (model: Model, h: Html.H<Message>) => {
     chats.find(chat => chat.id === chatId)?.title ?? t('Chat')
   return h.div
     .key('starred')
-    .class(dialogBackdrop)
+    .class(DIALOG.backdrop)
     .children(
       h.div
-        .class(
-          'tg-starred animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
-        )
+        .class(`tg-starred ${DIALOG.form}`)
         .attrs({
           role: 'dialog',
           'aria-modal': 'true',
@@ -201,18 +202,23 @@ export const starredDialog = (model: Model, h: Html.H<Message>) => {
           'aria-busy': state.loading ? 'true' : 'false',
         })
         .children(
-          h.h2
-            .class('m-0 mb-2 text-[18px] font-semibold')
-            .children(t('Starred messages')),
+          h.div
+            .class(DIALOG.head)
+            .children(
+              h.h2.class(DIALOG.title).children(t('Starred messages')),
+              closeButton(t('Close'), Message.ClosedStarred(), h),
+            ),
           state.found.length > 0
             ? null
-            : h.p
-                .class('m-0 text-[15px] text-tg-muted')
-                .children(
-                  state.loading
+            : emptyState(
+                {
+                  icon: starIcon(h),
+                  title: state.loading
                     ? t('Loading…')
                     : (state.error ?? t('No message has a star yet.')),
-                ),
+                },
+                h,
+              ),
           h.ul
             .class('m-0 flex min-h-0 list-none flex-col overflow-y-auto p-0')
             .children(
@@ -256,15 +262,6 @@ export const starredDialog = (model: Model, h: Html.H<Message>) => {
                     ),
                 ),
               ),
-            ),
-          h.div
-            .class('mt-2 flex justify-end')
-            .children(
-              h.button
-                .class(primaryButton)
-                .attrs({ type: 'button' })
-                .on('click', Message.ClosedStarred())
-                .children(t('Close')),
             ),
         ),
     )

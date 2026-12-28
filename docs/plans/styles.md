@@ -2,7 +2,7 @@
 
 A style is the whole look of the app: letters, corners, lines or shadows,
 room, how bubbles are shaped and grouped, and colours by day and by night.
-It is picked in Settings, Look, and kept on the device
+It is picked in Settings, Appearance, and kept on the device
 (`settings.look.style`). Day or night is a separate setting.
 
 | Id | Shown as | What it is |

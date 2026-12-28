@@ -7,7 +7,8 @@ import { timerLabel } from './dates'
 import type { Model } from './main'
 import { Message } from './message'
 import { autoDeleteTimes } from './networks'
-import { panelHint, panelLoading, panelSelect } from './panelParts'
+import { panelLoading } from './panelParts'
+import { pickRow, settingsGroup, settingsPage } from './settingsParts'
 import { t } from './words'
 
 export const newChatsPage = (
@@ -21,11 +22,15 @@ export const newChatsPage = (
     return panel.busy ? panelLoading(h) : null
   }
   const times = autoDeleteTimes(account.network, model.reportedFeatures)
-  return h.div
-    .key('newChats')
-    .class('flex flex-col gap-2')
-    .children(
-      panelSelect(
+  return settingsPage(
+    'newChats',
+    settingsGroup(
+      {
+        hint: t(
+          'For chats that begin from now on, for everyone in them. This app keeps what it received.',
+        ),
+      },
+      pickRow(
         {
           label: t('Delete messages after'),
           value: String(timer),
@@ -45,11 +50,8 @@ export const newChatsPage = (
           }),
         h,
       ),
-      panelHint(
-        t(
-          'For chats that begin from now on, for everyone in them. This app keeps what it received.',
-        ),
-        h,
-      ),
-    )
+      h,
+    ),
+    h,
+  )
 }

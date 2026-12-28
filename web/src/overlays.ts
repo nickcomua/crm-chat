@@ -1,20 +1,9 @@
-/**
- * What opens over the chat shell: a message's context menu (with its
- * reactions), the delete dialog, the forward picker, a chat row's menu, the
- * composer's emoji and sticker panel, a sticker pack, settings and notices.
- * Also the bars the open chat adds: replying or editing above the composer,
- * the search bar under the header, and the header in selection mode.
- */
 import * as Option from 'effect/Option'
 import type { View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { accountName, accountsPage } from './accountManager'
-import { SettingsTab } from './accountManagerSchema'
+import { accountName } from './accountManager'
 import { connectionLine } from './accountTrouble'
-import { contactsSettings } from './addressBookView'
-import { appLockSettings } from './appLock'
-import { autoLoadSettings } from './autoLoad'
 import {
   type BackfillStatus,
   type ChatLine,
@@ -25,8 +14,15 @@ import {
   fileKey,
   shownText,
 } from './chatFace'
-import { cloneHint } from './cloneLogin'
+/**
+ * What opens over the chat shell: a message's context menu (with its
+ * reactions), the delete dialog, the forward picker, a chat row's menu, the
+ * composer's emoji and sticker panel, a sticker pack, settings and notices.
+ * Also the bars the open chat adds: replying or editing above the composer,
+ * the search bar under the header, and the header in selection mode.
+ */
 import { canDeleteChat, deleteChatLabel } from './deleteChat'
+import { DIALOG, closeButton } from './dialogParts'
 import { isExtra } from './duplicates'
 import { emojiSections } from './emoji'
 import { packTab } from './emojiPacksSchema'
@@ -46,7 +42,6 @@ import {
   editIcon,
   filterIcon,
   forwardIcon,
-  ghostIcon,
   heartIcon,
   infoIcon,
   moonIcon,
@@ -60,7 +55,6 @@ import {
   selectIcon,
   starIcon,
   stickerIcon,
-  streamIcon,
   timerIcon,
   translateIcon,
   trashIcon,
@@ -68,14 +62,20 @@ import {
   unreadIcon,
   upIcon,
 } from './icons'
-import { languageSettings } from './languages'
-import { desktopSection, isSnoozed } from './later'
+import { isSnoozed } from './later'
 import { musicLinkOf } from './library'
 import { isMusic } from './libraryUpdates'
-import { lookSettings } from './look'
 import { isLottie } from './lottie'
 import { type Model, isServerId, lineIn, loadedFile } from './main'
 import { animatedSticker } from './mediaView'
+import {
+  MENU,
+  MENU_FITS,
+  MENU_ITEM,
+  menuAt,
+  menuIcon,
+  menuLabel,
+} from './menuParts'
 import { Message } from './message'
 import { chatSearchKey } from './messageInfo'
 import {
@@ -89,7 +89,7 @@ import {
 } from './networks'
 import { silentLoop } from './onScreenVideo'
 import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
-import { QUICK_REACTIONS, quickReactionSetting } from './reactions'
+import { QUICK_REACTIONS } from './reactions'
 import { isUnread, shownFace } from './readHere'
 import { hasReplyDialog } from './replying'
 import { customEmojiView, emojiText, veiled } from './richText'
@@ -101,39 +101,19 @@ import {
   senderControl,
   senderOf,
 } from './senderSearch'
-import { shortcutsSettings } from './shortcutsView'
 import { SIDE_SCROLL } from './sideScroll'
-import { speechSettings } from './speechView'
 import { stickerPanel } from './stickerShelf'
-import { storyBarSetting } from './storyPlaces'
-import { switchRow } from './switchRow'
 import type { StickerItem } from './telegram'
 import { baseChatId, isTopic } from './topics'
 import { undoable } from './undo'
 import type { Who } from './whoSchema'
-import { english, t, tCount } from './words'
+import { t, tCount } from './words'
 import { closedChat, closedToReactions } from './writing'
 
-export const menuClass =
-  'animate-menu-in rounded-tg-menu bg-tg-menu py-1.5 text-tg-text shadow-tg-menu backdrop-blur-[12px]'
-
-const menuItemClass =
-  'mx-[0.3rem] flex w-[calc(100%-0.6rem)] cursor-pointer items-center gap-[1.1rem] rounded-tg-item border-0 bg-transparent px-3 py-[0.45rem] text-left text-[14px] font-medium hover:bg-tg-hover disabled:opacity-50'
+export const menuClass = `animate-menu-in ${MENU}`
 
 const backdropClass =
   'fixed inset-0 z-90 cursor-default border-0 bg-transparent'
-
-export const dialogBackdrop =
-  'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
-
-export const dialogClass =
-  'animate-menu-in w-full max-w-[24rem] rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel'
-
-const dialogButton =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action hover:bg-tg-hover disabled:opacity-50'
-export const primaryButton = `${dialogButton} text-tg-primary`
-/** What cannot be taken back: red, where `primaryButton`'s colour would win. */
-export const dangerButton = `${dialogButton} text-tg-danger`
 
 const item = (
   icon: View.Input<Message>,
@@ -143,23 +123,10 @@ const item = (
   danger = false,
 ) =>
   h.button
-    .class(`${menuItemClass}${danger ? ' text-tg-danger' : ''}`)
+    .class(`${MENU_ITEM}${danger ? ' text-tg-danger' : ''}`)
     .attrs({ type: 'button', role: 'menuitem' })
     .on('click', message)
-    .children(
-      h.span
-        .class(
-          `flex w-5 shrink-0 justify-center ${danger ? 'text-tg-danger' : 'text-tg-muted'}`,
-        )
-        .children(icon),
-      h.span.children(label),
-    )
-
-/** A menu at a point, kept on screen. */
-const placed = (x: number, y: number, width: string, height: string) => ({
-  left: `min(${Math.round(x)}px, calc(100vw - ${width} - 0.5rem))`,
-  top: `min(${Math.round(y)}px, calc(100dvh - ${height} - 0.5rem))`,
-})
+    .children(menuLabel(icon, label, h, danger))
 
 // With the arrow after them they fill the menu's width.
 const FIRST_REACTIONS = 8
@@ -252,359 +219,360 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
       .attrs({ type: 'button', 'aria-label': t('Close menu'), tabindex: '-1' })
       .on('click', Message.ClosedMessageMenu())
       .on('contextmenu', Message.ClosedMessageMenu(), { preventDefault: true }),
-    h.div
-      .class(`${menuClass} fixed z-100 ${every ? 'w-[19rem]' : 'w-[14.5rem]'}`)
-      .style(placed(x, y, width, '30rem'))
-      .attrs({
-        role: 'menu',
-        'aria-label': t('Message menu'),
-        // Busy until Telegram says what the message allows.
-        'aria-busy':
-          Option.isNone(actions) &&
-          isServerId(messageId, networkOfChat(model, chatId))
-            ? 'true'
-            : 'false',
-      })
-      .children(
-        reactions.length === 0 || line.deleted === true
-          ? null
-          : h.div
-              .class(
-                every
-                  ? 'flex max-h-[13rem] flex-wrap gap-0.5 overflow-y-auto px-2 pt-0.5 pb-1.5'
-                  : `flex gap-0.5 overflow-x-auto px-2 pt-0.5 pb-1.5 ${SIDE_SCROLL}`,
-              )
-              .attrs({ role: 'group', 'aria-label': t('React') })
-              .children(
-                anyEmoji || reactions.length > FIRST_REACTIONS
-                  ? h.button
-                      .key('every')
+    menuAt(
+      { x, y, width },
+      h.div
+        .class(`${menuClass} ${MENU_FITS}`)
+        .attrs({
+          role: 'menu',
+          'aria-label': t('Message menu'),
+          // Busy until Telegram says what the message allows.
+          'aria-busy':
+            Option.isNone(actions) &&
+            isServerId(messageId, networkOfChat(model, chatId))
+              ? 'true'
+              : 'false',
+        })
+        .children(
+          reactions.length === 0 || line.deleted === true
+            ? null
+            : h.div
+                .class(
+                  every
+                    ? 'flex max-h-[13rem] flex-wrap gap-0.5 overflow-y-auto px-2 pt-0.5 pb-1.5'
+                    : `flex gap-0.5 overflow-x-auto px-2 pt-0.5 pb-1.5 ${SIDE_SCROLL}`,
+                )
+                .attrs({ role: 'group', 'aria-label': t('React') })
+                .children(
+                  anyEmoji || reactions.length > FIRST_REACTIONS
+                    ? h.button
+                        .key('every')
+                        .class(
+                          'order-last flex size-[2.1rem] shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                        )
+                        .attrs({
+                          type: 'button',
+                          'aria-label': every
+                            ? t('Fewer reactions')
+                            : t('More reactions'),
+                          'aria-expanded': every ? 'true' : 'false',
+                        })
+                        .on('click', Message.ToggledEveryReaction())
+                        .children(every ? upIcon(h) : downIcon(h))
+                    : null,
+                  ...reactionsShown(reactions, every, anyEmoji).map(emoji =>
+                    h.button
+                      .key(emoji)
                       .class(
-                        'order-last flex size-[2.1rem] shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                        `flex size-[2.1rem] shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 text-[1.3rem] hover:bg-tg-hover ${
+                          (line.reactions ?? []).some(
+                            r => r.emoji === emoji && r.chosen,
+                          )
+                            ? 'bg-tg-hover'
+                            : 'bg-transparent'
+                        }`,
                       )
                       .attrs({
                         type: 'button',
-                        'aria-label': every
-                          ? t('Fewer reactions')
-                          : t('More reactions'),
-                        'aria-expanded': every ? 'true' : 'false',
+                        'aria-label': t('React {emoji}', { emoji }),
                       })
-                      .on('click', Message.ToggledEveryReaction())
-                      .children(every ? upIcon(h) : downIcon(h))
-                  : null,
-                ...reactionsShown(reactions, every, anyEmoji).map(emoji =>
-                  h.button
-                    .key(emoji)
-                    .class(
-                      `flex size-[2.1rem] shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 text-[1.3rem] hover:bg-tg-hover ${
-                        (line.reactions ?? []).some(
-                          r => r.emoji === emoji && r.chosen,
-                        )
-                          ? 'bg-tg-hover'
-                          : 'bg-transparent'
-                      }`,
-                    )
-                    .attrs({
-                      type: 'button',
-                      'aria-label': t('React {emoji}', { emoji }),
-                    })
-                    .on(
-                      'click',
-                      Message.ClickedReaction({ chatId, messageId, emoji }),
-                    )
-                    .children(
-                      ...emojiText(emoji, h, 'size-[1.5rem] object-contain'),
-                    ),
+                      .on(
+                        'click',
+                        Message.ClickedReaction({ chatId, messageId, emoji }),
+                      )
+                      .children(
+                        ...emojiText(emoji, h, 'size-[1.5rem] object-contain'),
+                      ),
+                  ),
                 ),
-              ),
-        (line.reactions ?? []).length > 0 &&
-          line.deleted !== true &&
-          canInChat(model, chatId, 'whoReacted')
-          ? item(
-              heartIcon(h),
-              t('Reactions'),
-              Message.OpenedReactors({ chatId, messageId, emoji: '' }),
-              h,
-            )
-          : null,
-        canReply && line.deleted !== true
-          ? item(
-              replyIcon(h),
-              t('Reply'),
-              Message.ClickedReply({ chatId, messageId }),
-              h,
-            )
-          : null,
-        canReply &&
-          line.deleted !== true &&
-          line.text !== '' &&
-          canInChat(model, chatId, 'quoteReplies')
-          ? item(
-              quoteIcon(h),
-              t('Quote and reply'),
-              Message.ClickedReplyPart({ chatId, messageId }),
-              h,
-            )
-          : null,
-        canEdit &&
-          line.deleted !== true &&
-          line.poll === undefined &&
-          line.location === undefined &&
-          line.contacts === undefined
-          ? item(
-              editIcon(h),
-              t('Edit'),
-              Message.ClickedEdit({ chatId, messageId }),
-              h,
-            )
-          : null,
-        // A poll: take the vote back; its author closes it (pollView.ts).
-        line.poll?.revocable === true && line.deleted !== true
-          ? item(
-              retractIcon(h),
-              t('Retract vote'),
-              Message.ClickedRetractVote({ chatId, messageId }),
-              h,
-            )
-          : null,
-        line.poll !== undefined &&
-          !line.poll.closed &&
-          line.mine &&
-          canStopPoll(model) &&
+          (line.reactions ?? []).length > 0 &&
+            line.deleted !== true &&
+            canInChat(model, chatId, 'whoReacted')
+            ? item(
+                heartIcon(h),
+                t('Reactions'),
+                Message.OpenedReactors({ chatId, messageId, emoji: '' }),
+                h,
+              )
+            : null,
+          canReply && line.deleted !== true
+            ? item(
+                replyIcon(h),
+                t('Reply'),
+                Message.ClickedReply({ chatId, messageId }),
+                h,
+              )
+            : null,
+          canReply &&
+            line.deleted !== true &&
+            line.text !== '' &&
+            canInChat(model, chatId, 'quoteReplies')
+            ? item(
+                quoteIcon(h),
+                t('Quote and reply'),
+                Message.ClickedReplyPart({ chatId, messageId }),
+                h,
+              )
+            : null,
           canEdit &&
-          line.deleted !== true
-          ? item(
-              stopPollIcon(h),
-              t('Stop poll'),
-              Message.ClickedStopPoll({ chatId, messageId }),
-              h,
-            )
-          : null,
-        line.text === ''
-          ? null
-          : item(
-              copyIcon(h),
-              t('Copy text'),
-              Message.ClickedCopyText({ chatId, messageId }),
+            line.deleted !== true &&
+            line.poll === undefined &&
+            line.location === undefined &&
+            line.contacts === undefined
+            ? item(
+                editIcon(h),
+                t('Edit'),
+                Message.ClickedEdit({ chatId, messageId }),
+                h,
+              )
+            : null,
+          // A poll: take the vote back; its author closes it (pollView.ts).
+          line.poll?.revocable === true && line.deleted !== true
+            ? item(
+                retractIcon(h),
+                t('Retract vote'),
+                Message.ClickedRetractVote({ chatId, messageId }),
+                h,
+              )
+            : null,
+          line.poll !== undefined &&
+            !line.poll.closed &&
+            line.mine &&
+            canStopPoll(model) &&
+            canEdit &&
+            line.deleted !== true
+            ? item(
+                stopPollIcon(h),
+                t('Stop poll'),
+                Message.ClickedStopPoll({ chatId, messageId }),
+                h,
+              )
+            : null,
+          line.text === ''
+            ? null
+            : item(
+                copyIcon(h),
+                t('Copy text'),
+                Message.ClickedCopyText({ chatId, messageId }),
+                h,
+              ),
+          ...profilesOf(chatId, line, sender).map(who =>
+            item(
+              personIcon(h),
+              t('Profile of {name}', { name: who.name }),
+              Message.OpenedWho({ who }),
               h,
             ),
-        ...profilesOf(chatId, line, sender).map(who =>
+          ),
+          canTranslate
+            ? item(
+                translateIcon(h),
+                Object.hasOwn(model.translations, `${chatId}/${messageId}`)
+                  ? t('Hide translation')
+                  : t('Translate'),
+                Message.ClickedTranslate({ chatId, messageId }),
+                h,
+              )
+            : null,
+          canSave
+            ? item(
+                downloadIcon(h),
+                t('Save to device'),
+                Message.ClickedSaveMedia({ chatId, messageId }),
+                h,
+              )
+            : null,
+          // The music library (library.ts): a message's song, or its link.
+          canSave && isMusic(line.media)
+            ? item(
+                musicIcon(h),
+                t('Add to library'),
+                Message.ClickedKeepSong({ chatId, messageId }),
+                h,
+              )
+            : null,
+          musicLink === undefined
+            ? null
+            : item(
+                musicIcon(h),
+                t('Add link to library'),
+                Message.ClickedKeepLink({ chatId, messageId, url: musicLink }),
+                h,
+              ),
+          line.media?.kind === 'videoNote'
+            ? item(
+                searchIcon(h),
+                t('Open full screen'),
+                Message.ClickedRoundFullscreen({ chatId, messageId }),
+                h,
+              )
+            : null,
+          line.media?.kind === 'sticker' && line.media.setId !== undefined
+            ? item(
+                stickerIcon(h),
+                t('View sticker pack'),
+                Message.ClickedOpenPack({ setId: line.media.setId }),
+                h,
+              )
+            : null,
+          line.media?.kind === 'animation' &&
+            line.deleted !== true &&
+            line.sending !== true &&
+            canInChat(model, chatId, 'saveGifs')
+            ? item(
+                bookmarkIcon(h),
+                t('Save GIF'),
+                Message.ClickedSaveGif({ chatId, messageId }),
+                h,
+              )
+            : null,
+          line.media?.kind === 'sticker'
+            ? item(
+                bookmarkIcon(h),
+                t('Save sticker'),
+                Message.ClickedSaveSticker({ chatId, messageId }),
+                h,
+              )
+            : null,
+          loaded?.canReplace === true && line.deleted !== true
+            ? // A label around a hidden file input opens the shell's picker.
+              h.label
+                .key('replace')
+                .class(MENU_ITEM)
+                .children(
+                  menuIcon(editIcon(h), h),
+                  h.span.children(
+                    line.media?.kind === 'document'
+                      ? t('Replace the file')
+                      : t('Replace the photo or video'),
+                  ),
+                  h.input
+                    .class('sr-only')
+                    .attrs({
+                      type: 'file',
+                      'aria-label': t('Replace the file'),
+                      ...(line.media?.kind === 'document'
+                        ? {}
+                        : { accept: 'image/*,video/*' }),
+                    })
+                    .on('change', ({ files }) =>
+                      Message.ChoseReplacement({ chatId, messageId, files }),
+                    ),
+                )
+            : null,
+          loaded?.canSeeReaders === true && line.deleted !== true
+            ? item(
+                readIcon(h),
+                t('Who read it'),
+                Message.ClickedRoster({
+                  of: { chatId, messageId, title: t('Read by') },
+                }),
+                h,
+              )
+            : null,
+          loaded?.canPin === true && line.deleted !== true
+            ? item(
+                line.pinned === true ? unpinIcon(h) : pinIcon(h),
+                line.pinned === true ? t('Unpin') : t('Pin'),
+                // Whether members are told is asked first (pins.ts).
+                line.pinned !== true && canInChat(model, chatId, 'pinNotice')
+                  ? Message.AskedPin({ chatId, messageId })
+                  : Message.ClickedPinMessage({
+                      chatId,
+                      messageId,
+                      pinned: line.pinned !== true,
+                    }),
+                h,
+              )
+            : null,
+          canInChat(model, chatId, 'starMessages') &&
+            isServerId(messageId, networkOfChat(model, chatId)) &&
+            line.deleted !== true
+            ? item(
+                starIcon(h),
+                line.extras?.starred === true ? t('Remove star') : t('Star'),
+                Message.ClickedStar({
+                  chatId,
+                  messageId,
+                  starred: line.extras?.starred !== true,
+                }),
+                h,
+              )
+            : null,
+          isServerId(messageId, networkOfChat(model, chatId))
+            ? item(
+                forwardIcon(h),
+                t('Forward'),
+                Message.ClickedForward({ chatId, messageIds: [messageId] }),
+                h,
+              )
+            : null,
+          isServerId(messageId, networkOfChat(model, chatId)) &&
+            line.deleted !== true
+            ? item(
+                timerIcon(h),
+                t('Remind me'),
+                Message.ClickedRemind({ chatId, messageId }),
+                h,
+              )
+            : null,
+          canInChat(model, chatId, 'keepMessages') &&
+            isServerId(messageId, networkOfChat(model, chatId)) &&
+            line.deleted !== true
+            ? item(
+                bookmarkIcon(h),
+                t('Keep'),
+                Message.ClickedKeepMessage({ chatId, messageId }),
+                h,
+              )
+            : null,
+          canInChat(model, chatId, 'startThreads') &&
+            isTopic(chatId) &&
+            isServerId(messageId, networkOfChat(model, chatId)) &&
+            line.deleted !== true
+            ? item(
+                replyIcon(h),
+                t('Start a thread'),
+                Message.OpenedNewThread({ chatId, messageId, post: false }),
+                h,
+              )
+            : null,
           item(
-            personIcon(h),
-            t('Profile of {name}', { name: who.name }),
-            Message.OpenedWho({ who }),
+            selectIcon(h),
+            t('Select'),
+            Message.ClickedSelect({ chatId, messageId }),
             h,
           ),
-        ),
-        canTranslate
-          ? item(
-              translateIcon(h),
-              Object.hasOwn(model.translations, `${chatId}/${messageId}`)
-                ? t('Hide translation')
-                : t('Translate'),
-              Message.ClickedTranslate({ chatId, messageId }),
-              h,
-            )
-          : null,
-        canSave
-          ? item(
-              downloadIcon(h),
-              t('Save to device'),
-              Message.ClickedSaveMedia({ chatId, messageId }),
-              h,
-            )
-          : null,
-        // The music library (library.ts): a message's song, or its link.
-        canSave && isMusic(line.media)
-          ? item(
-              musicIcon(h),
-              t('Add to library'),
-              Message.ClickedKeepSong({ chatId, messageId }),
-              h,
-            )
-          : null,
-        musicLink === undefined
-          ? null
-          : item(
-              musicIcon(h),
-              t('Add link to library'),
-              Message.ClickedKeepLink({ chatId, messageId, url: musicLink }),
-              h,
-            ),
-        line.media?.kind === 'videoNote'
-          ? item(
-              searchIcon(h),
-              t('Open full screen'),
-              Message.ClickedRoundFullscreen({ chatId, messageId }),
-              h,
-            )
-          : null,
-        line.media?.kind === 'sticker' && line.media.setId !== undefined
-          ? item(
-              stickerIcon(h),
-              t('View sticker pack'),
-              Message.ClickedOpenPack({ setId: line.media.setId }),
-              h,
-            )
-          : null,
-        line.media?.kind === 'animation' &&
-          line.deleted !== true &&
-          line.sending !== true &&
-          canInChat(model, chatId, 'saveGifs')
-          ? item(
-              bookmarkIcon(h),
-              t('Save GIF'),
-              Message.ClickedSaveGif({ chatId, messageId }),
-              h,
-            )
-          : null,
-        line.media?.kind === 'sticker'
-          ? item(
-              bookmarkIcon(h),
-              t('Save sticker'),
-              Message.ClickedSaveSticker({ chatId, messageId }),
-              h,
-            )
-          : null,
-        loaded?.canReplace === true && line.deleted !== true
-          ? // A label around a hidden file input opens the shell's picker.
-            h.label
-              .key('replace')
-              .class(menuItemClass)
-              .children(
-                h.span
-                  .class('flex shrink-0 text-tg-muted')
-                  .children(editIcon(h)),
-                h.span.children(
-                  line.media?.kind === 'document'
-                    ? t('Replace the file')
-                    : t('Replace the photo or video'),
-                ),
-                h.input
-                  .class('sr-only')
-                  .attrs({
-                    type: 'file',
-                    'aria-label': t('Replace the file'),
-                    ...(line.media?.kind === 'document'
-                      ? {}
-                      : { accept: 'image/*,video/*' }),
-                  })
-                  .on('change', ({ files }) =>
-                    Message.ChoseReplacement({ chatId, messageId, files }),
-                  ),
+          // A group member's messages, in the in-chat search (senderSearch.ts).
+          sender === undefined || !canInChat(model, chatId, 'search')
+            ? null
+            : item(
+                searchIcon(h),
+                t('Messages from {sender}', { sender: sender.name }),
+                Message.ClickedMessagesFrom({ chatId, sender }),
+                h,
+              ),
+          item(
+            infoIcon(h),
+            t('Details'),
+            Message.ClickedDetails({ chatId, messageId }),
+            h,
+          ),
+          canDelete &&
+            (line.deleted !== true ||
+              // Only here now; the network's client says when it can.
+              (line.expired === true && loaded?.canDeleteForSelf === true))
+            ? item(
+                trashIcon(h),
+                t('Delete'),
+                Message.ClickedDelete({ chatId, messageIds: [messageId] }),
+                h,
+                true,
               )
-          : null,
-        loaded?.canSeeReaders === true && line.deleted !== true
-          ? item(
-              readIcon(h),
-              t('Who read it'),
-              Message.ClickedRoster({
-                of: { chatId, messageId, title: t('Read by') },
-              }),
-              h,
-            )
-          : null,
-        loaded?.canPin === true && line.deleted !== true
-          ? item(
-              line.pinned === true ? unpinIcon(h) : pinIcon(h),
-              line.pinned === true ? t('Unpin') : t('Pin'),
-              // Whether members are told is asked first (pins.ts).
-              line.pinned !== true && canInChat(model, chatId, 'pinNotice')
-                ? Message.AskedPin({ chatId, messageId })
-                : Message.ClickedPinMessage({
-                    chatId,
-                    messageId,
-                    pinned: line.pinned !== true,
-                  }),
-              h,
-            )
-          : null,
-        canInChat(model, chatId, 'starMessages') &&
-          isServerId(messageId, networkOfChat(model, chatId)) &&
-          line.deleted !== true
-          ? item(
-              starIcon(h),
-              line.extras?.starred === true ? t('Remove star') : t('Star'),
-              Message.ClickedStar({
-                chatId,
-                messageId,
-                starred: line.extras?.starred !== true,
-              }),
-              h,
-            )
-          : null,
-        isServerId(messageId, networkOfChat(model, chatId))
-          ? item(
-              forwardIcon(h),
-              t('Forward'),
-              Message.ClickedForward({ chatId, messageIds: [messageId] }),
-              h,
-            )
-          : null,
-        isServerId(messageId, networkOfChat(model, chatId)) &&
-          line.deleted !== true
-          ? item(
-              timerIcon(h),
-              t('Remind me'),
-              Message.ClickedRemind({ chatId, messageId }),
-              h,
-            )
-          : null,
-        canInChat(model, chatId, 'keepMessages') &&
-          isServerId(messageId, networkOfChat(model, chatId)) &&
-          line.deleted !== true
-          ? item(
-              bookmarkIcon(h),
-              t('Keep'),
-              Message.ClickedKeepMessage({ chatId, messageId }),
-              h,
-            )
-          : null,
-        canInChat(model, chatId, 'startThreads') &&
-          isTopic(chatId) &&
-          isServerId(messageId, networkOfChat(model, chatId)) &&
-          line.deleted !== true
-          ? item(
-              replyIcon(h),
-              t('Start a thread'),
-              Message.OpenedNewThread({ chatId, messageId, post: false }),
-              h,
-            )
-          : null,
-        item(
-          selectIcon(h),
-          t('Select'),
-          Message.ClickedSelect({ chatId, messageId }),
-          h,
+            : null,
         ),
-        // A group member's messages, in the in-chat search (senderSearch.ts).
-        sender === undefined || !canInChat(model, chatId, 'search')
-          ? null
-          : item(
-              searchIcon(h),
-              t('Messages from {sender}', { sender: sender.name }),
-              Message.ClickedMessagesFrom({ chatId, sender }),
-              h,
-            ),
-        item(
-          infoIcon(h),
-          t('Details'),
-          Message.ClickedDetails({ chatId, messageId }),
-          h,
-        ),
-        canDelete &&
-          (line.deleted !== true ||
-            // Only here now; the network's client says when it can.
-            (line.expired === true && loaded?.canDeleteForSelf === true))
-          ? item(
-              trashIcon(h),
-              t('Delete'),
-              Message.ClickedDelete({ chatId, messageIds: [messageId] }),
-              h,
-              true,
-            )
-          : null,
-      ),
+      h,
+    ),
   )
 }
 
@@ -629,9 +597,9 @@ export const deleteDialog = (model: Model, h: Html.H<Message>) => {
   const network = networkName[networkOfChat(model, chatId)]
   // Not every network deletes for oneself alone, nor what others wrote.
   const refused = !canForAll && !canForSelf
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.div
-      .class(dialogClass)
+      .class(DIALOG.ask)
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
@@ -639,7 +607,7 @@ export const deleteDialog = (model: Model, h: Html.H<Message>) => {
       })
       .children(
         h.h2
-          .class('m-0 mb-2 text-[18px] font-semibold')
+          .class(DIALOG.titleAlone)
           .children(
             many
               ? tCount(
@@ -704,16 +672,16 @@ export const deleteDialog = (model: Model, h: Html.H<Message>) => {
                   : t('Delete for everyone'),
               )
           : null,
-        h.div.class('flex justify-end gap-1').children(
+        h.div.class(DIALOG.actions).children(
           h.button
-            .class(primaryButton)
+            .class(DIALOG.button)
             .attrs({ type: 'button' })
             .on('click', Message.ClosedDeleteDialog())
             .children(refused ? t('Close') : t('Cancel')),
           refused
             ? null
             : h.button
-                .class(dangerButton)
+                .class(DIALOG.danger)
                 .attrs({ type: 'button' })
                 .disabled(asking)
                 .on('click', Message.ConfirmedDelete())
@@ -752,12 +720,12 @@ export const deleteChatDialog = (model: Model, h: Html.H<Message>) => {
         : t('Are you sure you want to delete the chat with {title}?', { title })
   const canForAll =
     kind === 'Dialog' && faceFor(model.faces, chatId).canDeleteForAll === true
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.div
-      .class(dialogClass)
+      .class(DIALOG.ask)
       .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': heading })
       .children(
-        h.h2.class('m-0 mb-2 text-[18px] font-semibold').children(heading),
+        h.h2.class(DIALOG.titleAlone).children(heading),
         h.p.class('m-0 mb-3 text-[15px]').children(question),
         canForAll
           ? h.label
@@ -772,15 +740,15 @@ export const deleteChatDialog = (model: Model, h: Html.H<Message>) => {
               )
           : null,
         h.div
-          .class('flex justify-end gap-1')
+          .class(DIALOG.actions)
           .children(
             h.button
-              .class(primaryButton)
+              .class(DIALOG.button)
               .attrs({ type: 'button' })
               .on('click', Message.ClosedDeleteChatDialog())
               .children(t('Cancel')),
             h.button
-              .class(dangerButton)
+              .class(DIALOG.danger)
               .attrs({ type: 'button' })
               .on('click', Message.ConfirmedDeleteChat())
               .children(heading),
@@ -800,12 +768,12 @@ export const logOutDialog = (model: Model, h: Html.H<Message>) => {
   const twice = isExtra(model, accountId)
   const gone = twice || model.connection[accountId] === 'LoggedOut'
   const action = gone ? t('Remove') : t('Log out')
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.div
-      .class(dialogClass)
+      .class(DIALOG.ask)
       .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': action })
       .children(
-        h.h2.class('m-0 mb-2 text-[18px] font-semibold').children(action),
+        h.h2.class(DIALOG.titleAlone).children(action),
         h.p
           .class('m-0 mb-3 text-[15px]')
           .children(
@@ -823,15 +791,15 @@ export const logOutDialog = (model: Model, h: Html.H<Message>) => {
                     )
                   : t('Are you sure you want to log out of {name}?', { name }),
           ),
-        h.div.class('flex justify-end gap-1').children(
+        h.div.class(DIALOG.actions).children(
           h.button
-            .class(primaryButton)
+            .class(DIALOG.button)
             .attrs({ type: 'button' })
             .disabled(busy)
             .on('click', Message.ClosedLogOutDialog())
             .children(t('Cancel')),
           h.button
-            .class(dangerButton)
+            .class(DIALOG.danger)
             .attrs({ type: 'button' })
             .disabled(busy)
             .on('click', Message.ConfirmedLogOut())
@@ -1032,11 +1000,14 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
       .attrs({ type: 'button', 'aria-label': t('Close menu'), tabindex: '-1' })
       .on('click', Message.ClosedChatMenu())
       .on('contextmenu', Message.ClosedChatMenu(), { preventDefault: true }),
-    h.div
-      .class(`${menuClass} fixed z-100 w-[13.5rem]`)
-      .style(placed(x, y, '13.5rem', '28rem'))
-      .attrs({ role: 'menu', 'aria-label': t('Chat actions') })
-      .children(...chatMenuItems(model, chatId, true, h)),
+    menuAt(
+      { x, y, width: '13.5rem' },
+      h.div
+        .class(`${menuClass} ${MENU_FITS}`)
+        .attrs({ role: 'menu', 'aria-label': t('Chat actions') })
+        .children(...chatMenuItems(model, chatId, true, h)),
+      h,
+    ),
   )
 }
 
@@ -1303,9 +1274,9 @@ export const packDialog = (model: Model, h: Html.H<Message>) => {
   const { setId, pack, busy } = model.pack.value
   const loaded = Option.getOrUndefined(pack)
   const chatOpen = Option.isSome(model.maybeOpenChatId)
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.div
-      .class(`${dialogClass} flex max-h-[min(36rem,85dvh)] flex-col p-0`)
+      .class(DIALOG.list)
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
@@ -1313,18 +1284,12 @@ export const packDialog = (model: Model, h: Html.H<Message>) => {
       })
       .children(
         h.div
-          .class('flex items-center gap-2 border-b border-tg-border px-3 py-2')
+          .class(DIALOG.listHead)
           .children(
-            h.button
-              .class(
-                'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-              )
-              .attrs({ type: 'button', 'aria-label': t('Close') })
-              .on('click', Message.ClosedPack())
-              .children(closeIcon(h)),
-            h.div
-              .class('min-w-0 flex-1 truncate text-[16px] font-semibold')
+            h.h2
+              .class(DIALOG.title)
               .children(loaded?.title ?? t('Sticker pack')),
+            closeButton(t('Close'), Message.ClosedPack(), h),
           ),
         h.div.class('min-h-0 flex-1 overflow-y-auto').children(
           loaded === undefined
@@ -1385,196 +1350,6 @@ export const packDialog = (model: Model, h: Html.H<Message>) => {
   )
 }
 
-const TAB_NAMES: Readonly<Record<SettingsTab, string>> = {
-  General: english('General'),
-  Accounts: english('Accounts'),
-  Contacts: english('Contacts'),
-  Shortcuts: english('Shortcuts'),
-  Transcription: english('Transcription'),
-}
-
-const settingsTabs = (model: Model, h: Html.H<Message>) =>
-  h.div
-    .class('mb-2 flex shrink-0 flex-wrap gap-x-1 border-b border-tg-border')
-    .attrs({ role: 'tablist', 'aria-label': t('Settings') })
-    .children(
-      SettingsTab.literals.map(tab => {
-        const shown = tab === model.settingsTab
-        return h.button
-          .key(tab)
-          .class(
-            `cursor-pointer border-0 border-b-2 bg-transparent px-3 py-2 text-[14px] font-medium whitespace-nowrap ${shown ? 'border-tg-primary text-tg-primary' : 'border-transparent text-tg-muted'}`,
-          )
-          .attrs({
-            type: 'button',
-            role: 'tab',
-            'aria-selected': shown ? 'true' : 'false',
-          })
-          .on('click', Message.ClickedSettingsTab({ tab }))
-          .children(t(TAB_NAMES[tab]))
-      }),
-    )
-
-/** Settings: the page's own, kept on this device, and the accounts. */
-
-export const settingsDialog = (model: Model, h: Html.H<Message>) =>
-  !model.settingsOpen
-    ? null
-    : h.div.class(dialogBackdrop).children(
-        h.div
-          .class(
-            `${dialogClass} flex max-h-[calc(100dvh-2rem)] flex-col md:max-w-[28rem]`,
-          )
-          .attrs({
-            role: 'dialog',
-            'aria-modal': 'true',
-            'aria-label': t('Settings'),
-          })
-          .children(
-            h.div.class('mb-2 flex items-center justify-between').children(
-              h.h2
-                .class('m-0 text-[18px] font-semibold')
-                .children(t('Settings')),
-              h.button
-                .class(
-                  'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-                )
-                .attrs({ type: 'button', 'aria-label': t('Close settings') })
-                .on('click', Message.ClosedSettings())
-                .children(closeIcon(h)),
-            ),
-            settingsTabs(model, h),
-            h.div
-              .class('-mx-2 min-h-0 overflow-y-auto overscroll-contain')
-              .attrs({
-                role: 'tabpanel',
-                'aria-label': t(TAB_NAMES[model.settingsTab]),
-              })
-              .children(
-                model.settingsTab === 'Accounts'
-                  ? accountsPage(model, h)
-                  : model.settingsTab === 'Contacts'
-                    ? contactsSettings(model, h)
-                    : model.settingsTab === 'Shortcuts'
-                      ? shortcutsSettings(model, h)
-                      : model.settingsTab === 'Transcription'
-                        ? speechSettings(model, h)
-                        : generalSettings(model, h),
-              ),
-          ),
-      )
-
-const generalSettings = (model: Model, h: Html.H<Message>) =>
-  h.div.key('general').children(
-    switchRow(
-      ghostIcon(h),
-      t('Ghost mode'),
-      t(
-        'No read receipts, typing or online status while you read. Sending a message still shows you online, as Telegram requires.',
-      ),
-      model.settings.ghost,
-      Message.ToggledGhost(),
-      h,
-    ),
-    switchRow(
-      streamIcon(h),
-      t('Streamer mode'),
-      t(
-        'Hides the app from screenshots and screen capture where the device allows it (the Android app).',
-      ),
-      model.settings.streamer,
-      Message.ToggledStreamer(),
-      h,
-    ),
-    model.androidApp
-      ? switchRow(
-          bellIcon(h),
-          t('Native notifications'),
-          t(
-            "Through Google's push service (FCM), as the official apps get them, for the networks that send it; the others keep using UnifiedPush (Sunup).",
-          ),
-          model.settings.nativePush === true,
-          Message.ToggledNativePush(),
-          h,
-        )
-      : null,
-    quickReactionSetting(model, h),
-    cloneHint(model, h),
-    model.androidApp
-      ? switchRow(
-          bellIcon(h),
-          t('Stay connected to WhatsApp'),
-          t(
-            'WhatsApp sends this app no pushes, so the app stays connected by itself while it is closed and shows new messages. What that costs in battery is not measured yet. Off, it looks about every 15 minutes.',
-          ),
-          model.settings.stayConnected !== false,
-          Message.ToggledStayConnected({ network: 'whatsapp' }),
-          h,
-        )
-      : null,
-    model.androidApp
-      ? switchRow(
-          bellIcon(h),
-          t('Stay connected to Messenger'),
-          t(
-            'Messenger sends this app no notifications for encrypted chats, and most of its chats are. While this is off and the app is closed, you hear of a message there only when you open the app. On, the app stays connected by itself while it is closed and shows new messages. What that costs in battery is not measured yet.',
-          ),
-          model.settings.stayMessenger === true,
-          Message.ToggledStayConnected({ network: 'messenger' }),
-          h,
-        )
-      : null,
-    desktopSection(model, h),
-    // The apps show notifications of their own (Android).
-    model.inApp
-      ? null
-      : switchRow(
-          bellIcon(h),
-          t('Notifications'),
-          t(
-            'Shows new messages while this site is closed. The browser asks for permission first.',
-          ),
-          model.settings.notify === true,
-          Message.ToggledNotifications(),
-          h,
-        ),
-    languageSettings(model, h),
-    lookSettings(model, h),
-    storyBarSetting(model, h),
-    appLockSettings(model, h),
-    autoLoadSettings(model, h),
-    switchRow(
-      downloadIcon(h),
-      t('Download all chats in the background'),
-      t(
-        "Keeps every chat's messages on this device, a chat at a time and slowly. Nothing is marked as read.",
-      ),
-      model.settings.download === true,
-      Message.ToggledBackgroundDownload(),
-      h,
-    ),
-    model.settings.download === true
-      ? h.div
-          .class('pb-1 pl-[3.25rem] pr-3 text-[13px] text-tg-muted')
-          .attrs({
-            role: 'status',
-            'aria-label': t('Background download'),
-          })
-          .children(
-            model.accounts.map(account =>
-              h.p
-                .key(account.id)
-                .class('m-0')
-                .children(
-                  model.accounts.length > 1
-                    ? `${account.title}: ${backfillLabel(model.backfill[account.id])}`
-                    : backfillLabel(model.backfill[account.id]),
-                ),
-            ),
-          )
-      : null,
-  )
-
 /** Where an account's background download is, for Settings. */
 export const backfillLabel = (status: BackfillStatus | undefined): string => {
   if (status === undefined) {
@@ -1623,9 +1398,9 @@ export const firstLoadDialog = (model: Model, h: Html.H<Message>) =>
       onNone: () => null,
       onSome: ({ loaded, total, wait }) => {
         const known = total > 0 && loaded <= total
-        return h.div.class(dialogBackdrop).children(
+        return h.div.class(DIALOG.backdrop).children(
           h.div
-            .class(dialogClass)
+            .class(DIALOG.ask)
             .attrs({
               role: 'dialog',
               'aria-modal': 'true',
@@ -1633,7 +1408,7 @@ export const firstLoadDialog = (model: Model, h: Html.H<Message>) =>
             })
             .children(
               h.h2
-                .class('m-0 mb-2 text-[18px] font-semibold')
+                .class(DIALOG.titleAlone)
                 .children(t('Going to the first message')),
               h.p
                 .class('m-0 mb-3 text-[14px]')
@@ -1667,10 +1442,10 @@ export const firstLoadDialog = (model: Model, h: Html.H<Message>) =>
                   )
                 : null,
               h.div
-                .class('mt-3 flex justify-end')
+                .class(DIALOG.actions)
                 .children(
                   h.button
-                    .class(primaryButton)
+                    .class(DIALOG.button)
                     .attrs({ type: 'button' })
                     .on('click', Message.ClickedCancelFirstLoad())
                     .children(t('Cancel')),
@@ -2072,13 +1847,7 @@ export const selectionHeader = (
     )
     .attrs({ 'aria-label': t('Selected messages') })
     .children(
-      h.button
-        .class(
-          'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-        )
-        .attrs({ type: 'button', 'aria-label': t('Cancel selection') })
-        .on('click', Message.ClickedCancelSelection())
-        .children(closeIcon(h)),
+      closeButton(t('Cancel selection'), Message.ClickedCancelSelection(), h),
       h.div
         .class('min-w-0 flex-1 truncate text-[16px] font-semibold')
         .attr('role', 'status')

@@ -6,8 +6,9 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { attachFiles } from '../../driver.mjs'
+import { settingsPage } from '../../settings-pages.mjs'
 import { DEFAULT, eventually } from '../world.mjs'
-import { accountsTab } from './ui-only.mjs'
+import { accountPage } from './ui-only.mjs'
 
 const B_ROW = { kind: 'direct' }
 
@@ -192,25 +193,13 @@ export const offersSteps = [
       compare('main menu', main, [[/^Saved messages$/, 'savedMessages'], [/^Archived chats$/, 'archive']])
       if (main.includes('Choose chats') !== choosing) wrong.push(`main menu: Choose chats is ${choosing ? 'not ' : ''}there`)
       await shut('Menu')
-      const settings = await accountsTab(w)
+      const settings = await accountPage(w)
       await settings.getByRole('button', { name: /^Log out of / }).first().waitFor({ timeout: DEFAULT })
       one('own bio', (await settings.getByRole('button', { name: /^Bio of / }).count()) > 0, 'ownBio')
       one('proxy', (await settings.getByRole('button', { name: /^Proxy for / }).count()) > 0, 'proxy')
-      const own = settings.getByRole('button', { name: /^Settings of / }).first()
       const pages = [[/^Devices$/, 'devices'], [/^Name and username$/, 'ownDetails'], [/^Privacy$/, 'privacy'], [/^Blocked people$/, 'blockedList'], [/^Spam$/, 'reportSpam'], [/^Storage$/, 'storage'], [/^Password and login e-mail$/, 'accountPassword'], [/^Passkeys$/, 'passkeys']]
-      if ((await own.count()) > 0) {
-        await own.click()
-        const panel = w.page.locator('.tg-account-settings')
-        await panel.waitFor({ timeout: DEFAULT })
-        // A network with one page has no menu: it opens at once.
-        const title = await panel.getAttribute('aria-label')
-        compare('account settings', title.startsWith('Settings of ') ? await entriesOf(panel) : [title], pages)
-        await panel.getByRole('button', { name: 'Close account settings', exact: true }).click()
-      } else {
-        compare('account settings (no button)', [], pages)
-      }
-      await settings.getByRole('tab', { name: 'Contacts', exact: true }).click()
-      await settings.getByRole('tabpanel', { name: 'Contacts' }).waitFor({ timeout: DEFAULT })
+      compare('account settings', await entriesOf(settings.locator('.tg-account-settings')), pages)
+      await settingsPage(settings, 'Contacts')
       one('finding contacts', (await settings.getByRole('switch', { name: /^Find contacts on / }).count()) > 0, 'matchContacts')
       await settings.getByRole('button', { name: 'Close settings', exact: true }).click()
       if (wrong.length > 0) throw new Error(wrong.join('\n'))

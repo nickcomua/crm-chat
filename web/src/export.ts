@@ -1,8 +1,3 @@
-/**
- * "Save chat to files": the open chat, with or without its photos, videos
- * and files, to a folder the person picks (desktop/src/export.rs). For
- * every network, in the apps only: a browser page may not write a folder.
- */
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schedule from 'effect/Schedule'
@@ -11,12 +6,19 @@ import * as Stream from 'effect/Stream'
 import { Command, type Component, Subscription, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+/**
+ * "Save chat to files": the open chat, with or without its photos, videos
+ * and files, to a folder the person picks (desktop/src/export.rs). For
+ * every network, in the apps only: a browser page may not write a folder.
+ */
+import { DIALOG } from './dialogParts'
 import { type ExportPanel, ExportProgress } from './exportSchema'
-import { closeIcon } from './icons'
+import { closeIcon, downloadIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { Network, accountOfChat } from './networks'
 import { panelButton, panelHint, panelNote } from './panelParts'
+import { navRow } from './settingsParts'
 import { desktopFailure, invoke } from './telegram'
 import { t, tCount } from './words'
 
@@ -264,7 +266,7 @@ const body = (panel: ExportPanel, h: H): ReadonlyArray<View.Input<Message>> => {
           h,
         ),
         h.div
-          .class('flex justify-end gap-1')
+          .class(DIALOG.partActions)
           .children(
             panelButton(t('Cancel'), Message.ClosedExport(), false, h),
             panelButton(
@@ -317,57 +319,46 @@ export const exportDialog = (model: Model, h: H): View.Input<Message> => {
   const panel = Option.getOrUndefined(model.exporting)
   return panel === undefined
     ? null
-    : h.div
-        .class(
-          'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4',
-        )
-        .children(
-          h.div
-            .class(
-              'tg-export animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col gap-3 overflow-y-auto rounded-tg-panel bg-tg-panel p-4 text-tg-text shadow-tg-panel',
-            )
-            .attrs({
-              role: 'dialog',
-              'aria-modal': 'true',
-              'aria-label': t('Save chat to files'),
-            })
-            .children(
-              h.div.class('flex items-center gap-2').children(
-                h.h2
-                  .class('m-0 min-w-0 flex-1 text-[18px] font-semibold')
-                  .children(t('Save chat to files')),
-                h.button
-                  .class(
-                    'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-                  )
-                  .attrs({
-                    type: 'button',
-                    'aria-label':
-                      panel.status === 'Running'
-                        ? t('Stop saving')
-                        : t('Close saving'),
-                  })
-                  .on('click', Message.ClosedExport())
-                  .children(closeIcon(h)),
-              ),
-              panelNote(panel.note, h),
-              ...body(panel, h),
+    : h.div.class(DIALOG.backdrop).children(
+        h.div
+          .class(`tg-export ${DIALOG.form} gap-3`)
+          .attrs({
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-label': t('Save chat to files'),
+          })
+          .children(
+            h.div.class(DIALOG.head).children(
+              h.h2.class(DIALOG.title).children(t('Save chat to files')),
+              h.button
+                .class(
+                  'flex size-9 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                )
+                .attrs({
+                  type: 'button',
+                  'aria-label':
+                    panel.status === 'Running'
+                      ? t('Stop saving')
+                      : t('Close saving'),
+                })
+                .on('click', Message.ClosedExport())
+                .children(closeIcon(h)),
             ),
-        )
+            panelNote(panel.note, h),
+            ...body(panel, h),
+          ),
+      )
 }
 
 /** The profile's way in, in the apps. */
 export const exportButton = (model: Model, chatId: string, h: H) =>
   model.inApp
-    ? h.div
-        .key('export')
-        .class('border-t border-tg-border px-2 py-2')
-        .children(
-          panelButton(
-            t('Save chat to files'),
-            Message.ClickedExport({ chatId }),
-            false,
-            h,
-          ),
-        )
+    ? navRow(
+        {
+          icon: downloadIcon(h),
+          title: t('Save chat to files'),
+          message: Message.ClickedExport({ chatId }),
+        },
+        h,
+      )
     : null

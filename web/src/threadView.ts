@@ -903,7 +903,7 @@ const selectMark = (selected: boolean, h: Html.H<Message>) =>
     .children(selected ? checkIcon(h) : null)
 
 const failedActionClass =
-  'cursor-pointer border-0 bg-transparent font-semibold text-tg-primary'
+  'cursor-pointer rounded-tg-button border-0 bg-transparent px-1 font-semibold text-tg-primary hover:bg-tg-hover pointer-coarse:min-h-11 pointer-coarse:min-w-11'
 
 /**
  * Under a message its network refused: why, and Retry or Delete. Telegram's
@@ -1162,7 +1162,7 @@ const rowView = (
     unreadFrom
       ? h.div
           .class(
-            'tg-unread-mark -mx-3 mt-1 mb-2 bg-tg-pill py-1 text-center text-[14px] font-medium text-tg-pill-text md:-mx-4',
+            'tg-unread-mark mt-1 mb-2 rounded-tg-pill bg-tg-pill py-1 text-center text-[14px] font-medium text-tg-pill-text',
           )
           .attrs({ role: 'separator', 'aria-label': t('Unread messages') })
           .children(t('Unread messages'))

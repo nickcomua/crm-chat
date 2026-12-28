@@ -376,8 +376,6 @@ test('Settings → Contacts: a switch per account whose network can match, off a
       .toHaveAttribute('aria-checked', 'false')
       .expect(HtmlLocator.role('switch', { name: /^Find contacts on Me$/ }))
       .toBeAbsent()
-      .expect(HtmlLocator.role('switch', { name: 'One row per person' }))
-      .toHaveAttribute('aria-checked', 'false')
       .click(HtmlLocator.role('switch', { name: /^Find contacts on Me too/ }))
     expect(pendingArgs(s, 'CallPeople')).toMatchObject([
       {

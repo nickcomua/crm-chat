@@ -26,15 +26,20 @@ import { tellLockState } from './lockTold'
 import type { Model } from './main'
 import { Message } from './message'
 import {
-  dangerButton,
+  panelActions,
   panelButton,
   panelField,
-  panelHeading,
   panelHint,
   panelNote,
-  panelSelect,
 } from './panelParts'
 import { hashOf, newCode, newHashes, plainCode, waitAfter } from './pinHash'
+import {
+  actionRow,
+  pickRow,
+  settingsBody,
+  settingsGroup,
+} from './settingsParts'
+import { switchRow } from './switchRow'
 import { english, t } from './words'
 
 type H = Html.H<Message>
@@ -607,147 +612,143 @@ const secretField = (
     h,
   )
 
+/** Its form: a PIN to be chosen, or the one there is, to turn it off. */
+const lockForm = (lock: AppLock, h: H) =>
+  settingsBody(
+    lock.form,
+    [
+      secretField(
+        lock.form === 'New' ? t('New PIN') : t('PIN'),
+        'pin',
+        lock,
+        h,
+      ),
+      lock.form === 'New'
+        ? secretField(t('New PIN again'), 'again', lock, h)
+        : null,
+      panelNote(lock.note, h),
+      panelActions(
+        [
+          panelButton(
+            t('Cancel'),
+            Message.OpenedLockForm({ form: 'None' }),
+            lock.busy,
+            h,
+          ),
+          panelButton(
+            lock.form === 'New' ? t('Save PIN') : t('Turn off'),
+            Message.SavedLock(),
+            lock.busy,
+            h,
+          ),
+        ],
+        h,
+      ),
+    ],
+    h,
+  )
+
+const recoveryCode = (code: Redacted.Redacted<string>, h: H) =>
+  settingsBody(
+    'code',
+    [
+      h.p
+        .class('m-0')
+        .children(
+          t(
+            'Write this recovery code down and keep it away from this device. It is the only way in when you forget the PIN, and it is not shown again.',
+          ),
+        ),
+      h.p
+        .class('tg-lock-code m-0 text-center font-mono text-[17px] select-text')
+        .attrs({ 'aria-label': t('Recovery code') })
+        .children(Redacted.value(code)),
+      panelActions(
+        [
+          panelButton(t('Cancel'), Message.RemovedLock(), false, h),
+          panelButton(
+            t('I wrote it down, turn the lock on'),
+            Message.WroteDownCode(),
+            false,
+            h,
+          ),
+        ],
+        h,
+      ),
+    ],
+    h,
+  )
+
 /** Settings' part for it. */
 export const appLockSettings = (model: Model, h: H) => {
   const lock = model.appLock
   const stored = Option.getOrUndefined(lock.stored)
   const code = Option.getOrUndefined(lock.code)
-  return h.section
-    .key('app-lock')
-    .class('flex flex-col gap-2 px-3 py-2')
-    .attrs({ 'aria-label': t('App lock') })
-    .children(
-      panelHeading(t('App lock'), h),
-      code !== undefined
-        ? h.div
-            .key('code')
-            .class('flex flex-col gap-2')
-            .children(
-              h.p
-                .class('m-0 text-[15px]')
-                .children(
-                  t(
-                    'Write this recovery code down and keep it away from this device. It is the only way in when you forget the PIN, and it is not shown again.',
-                  ),
-                ),
-              h.p
-                .class(
-                  'tg-lock-code m-0 text-center font-mono text-[17px] select-text',
-                )
-                .attrs({ 'aria-label': t('Recovery code') })
-                .children(Redacted.value(code)),
-              panelButton(
-                t('I wrote it down, turn the lock on'),
-                Message.WroteDownCode(),
-                false,
-                h,
-              ),
-              panelButton(t('Cancel'), Message.RemovedLock(), false, h),
-            )
-        : lock.form !== 'None'
-          ? h.div
-              .key(lock.form)
-              .class('flex flex-col gap-2')
-              .children(
-                secretField(
-                  lock.form === 'New' ? t('New PIN') : t('PIN'),
-                  'pin',
-                  lock,
-                  h,
-                ),
-                lock.form === 'New'
-                  ? secretField(t('New PIN again'), 'again', lock, h)
-                  : null,
-                panelNote(lock.note, h),
-                h.div
-                  .class('flex justify-end gap-1')
-                  .children(
-                    panelButton(
-                      t('Cancel'),
-                      Message.OpenedLockForm({ form: 'None' }),
-                      lock.busy,
-                      h,
-                    ),
-                    panelButton(
-                      lock.form === 'New' ? t('Save PIN') : t('Turn off'),
-                      Message.SavedLock(),
-                      lock.busy,
-                      h,
-                    ),
-                  ),
-              )
-          : stored === undefined
-            ? h.div
-                .key('off')
-                .class('flex flex-col items-start gap-1')
-                .children(
-                  panelHint(
-                    t(
-                      'A PIN keeps out someone who picks up this device. It does not encrypt the files on it, and while it is locked, notifications say only that there is a new message.',
-                    ),
-                    h,
-                  ),
-                  panelButton(
-                    t('Set a PIN'),
-                    Message.OpenedLockForm({ form: 'New' }),
-                    false,
-                    h,
-                  ),
-                )
-            : h.div
-                .key('on')
-                .class('flex flex-col gap-2')
-                .children(
-                  panelSelect(
-                    {
-                      label: t('Lock##when'),
-                      value: String(stored.idle),
-                      options: idles.map(
-                        ([id, name]) => [id, t(name)] as const,
-                      ),
-                    },
-                    value => Message.ChoseLockIdle({ idle: Number(value) }),
-                    h,
-                  ),
-                  lock.canFingerprint
-                    ? h.label
-                        .class(
-                          'flex cursor-pointer items-center gap-3 text-[15px]',
-                        )
-                        .children(
-                          h.input
-                            .class(
-                              'size-[1.1rem] shrink-0 accent-[var(--tg-primary)]',
-                            )
-                            .attrs({ type: 'checkbox' })
-                            .prop('checked', stored.fingerprint)
-                            .on('change', Message.ToggledFingerprint()),
-                          t('Open with fingerprint'),
-                        )
-                    : null,
-                  h.label
-                    .class('flex cursor-pointer items-center gap-3 text-[15px]')
-                    .children(
-                      h.input
-                        .class(
-                          'size-[1.1rem] shrink-0 accent-[var(--tg-primary)]',
-                        )
-                        .attrs({ type: 'checkbox' })
-                        .prop('checked', stored.showWords === true)
-                        .on('change', Message.ToggledLockWords()),
-                      t('Show names and text in notifications while locked'),
-                    ),
-                  h.div
-                    .class('flex flex-wrap gap-1')
-                    .children(
-                      panelButton(t('Lock now'), Message.LockedApp(), false, h),
-                      dangerButton(
-                        t('Turn the lock off'),
-                        Message.OpenedLockForm({ form: 'Remove' }),
-                        false,
-                        h,
-                      ),
-                    ),
-                ),
+  const title = t('App lock')
+  if (code !== undefined || lock.form !== 'None') {
+    return settingsGroup(
+      { title },
+      code === undefined ? lockForm(lock, h) : recoveryCode(code, h),
+      h,
     )
+  }
+  return stored === undefined
+    ? settingsGroup(
+        {
+          title,
+          hint: t(
+            'A PIN keeps out someone who picks up this device. It does not encrypt the files on it, and while it is locked, notifications say only that there is a new message.',
+          ),
+        },
+        actionRow(
+          {
+            label: t('Set a PIN'),
+            message: Message.OpenedLockForm({ form: 'New' }),
+          },
+          h,
+        ),
+        h,
+      )
+    : settingsGroup(
+        { title },
+        [
+          pickRow(
+            {
+              label: t('Lock##when'),
+              value: String(stored.idle),
+              options: idles.map(([id, name]) => [id, t(name)] as const),
+            },
+            value => Message.ChoseLockIdle({ idle: Number(value) }),
+            h,
+          ),
+          lock.canFingerprint
+            ? switchRow(
+                null,
+                t('Open with fingerprint'),
+                '',
+                stored.fingerprint,
+                Message.ToggledFingerprint(),
+                h,
+              )
+            : null,
+          switchRow(
+            null,
+            t('Show names and text in notifications while locked'),
+            '',
+            stored.showWords === true,
+            Message.ToggledLockWords(),
+            h,
+          ),
+          actionRow({ label: t('Lock now'), message: Message.LockedApp() }, h),
+          actionRow(
+            {
+              label: t('Turn the lock off'),
+              message: Message.OpenedLockForm({ form: 'Remove' }),
+              danger: true,
+            },
+            h,
+          ),
+        ],
+        h,
+      )
 }

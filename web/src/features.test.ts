@@ -3416,6 +3416,7 @@ test('Log out is under Accounts, and a refused log out keeps the account', () =>
     s.given(signedIn)
       .click(HtmlLocator.role('button', { name: 'Menu' }))
       .click(HtmlLocator.role('button', { name: 'Accounts' }))
+      .click(HtmlLocator.role('button', { name: 'Settings of Me' }))
       .click(HtmlLocator.role('button', { name: 'Log out of Me' }))
       .expect(HtmlLocator.role('dialog', { name: 'Log out' }))
       .toHaveText(/Are you sure you want to log out of Me\?/)
@@ -3432,7 +3433,7 @@ test('Log out is under Accounts, and a refused log out keeps the account', () =>
       .toBeAbsent()
       .expect(notice('Could not log out: Telegram did not answer in time'))
       .toExist()
-      // Still there, under Accounts.
+      // Still there, on the account's page.
       .expect(HtmlLocator.role('button', { name: 'Log out of Me' }))
       .toExist()
   }).pipe(Effect.scoped, Effect.runSync)
@@ -3717,7 +3718,10 @@ test('Settings show how far the background download is', () => {
     const progress = HtmlLocator.role('status', {
       name: 'Background download',
     })
-    const open = UiStruct.evolve(signedIn, { settingsOpen: true })
+    const open = UiStruct.evolve(signedIn, {
+      settingsOpen: true,
+      settingsTab: 'Data',
+    })
     const on = (backfill: Model['backfill']) =>
       UiStruct.evolve(open, {
         settings: {

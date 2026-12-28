@@ -41,7 +41,7 @@ import {
 
 export { fileKey }
 import { accountChooser, accountsWith, forAccount } from './accountManager'
-import { AccountChooser, SettingsTab } from './accountManagerSchema'
+import { AccountChooser } from './accountManagerSchema'
 import * as Accounts from './accountPanel'
 import { AccountPanel } from './accountPanelSchema'
 import { encryptedChat } from './accountTrouble'
@@ -231,6 +231,8 @@ import { SendOptions } from './sendOptions'
 import { SendPreviewState, batchesOf } from './sendPreview'
 import * as SendPreview from './sendPreviewView'
 import * as SenderSearch from './senderSearch'
+import { SettingsTab } from './settingsSchema'
+import * as SettingsView from './settingsView'
 import * as ShareIn from './shareIn'
 import { Shared } from './shareInSchema'
 import { chatShell, loadingShell } from './shellView'
@@ -799,6 +801,8 @@ export const Model = Schema.Struct({
   settings: Settings,
   settingsOpen: Schema.Boolean,
   settingsTab: SettingsTab,
+  // What is looked for among the settings (settingsView.ts).
+  settingsQuery: Schema.String,
   // The shortcut in the settings that waits for its new keys.
   shortcutCapture: Schema.Option(ShortcutCapture),
   // The chat chosen last with the keyboard, whose row the list shows.
@@ -4359,7 +4363,7 @@ const firstLogin = (
     : startLogin(next.evolve({ login: Login.Editing() }), true)
 }
 
-/** The settings, on one of their tabs. */
+/** The settings, on one of their pages or at their list. */
 const openSettings = (
   $: Component.Step<Model, Message, never>,
   settingsTab: SettingsTab,
@@ -4367,7 +4371,13 @@ const openSettings = (
   Reactions.askQuickReaction(
     Carriage.askCarrierTexts(
       Clone.askCloneWanted(
-        $.evolve({ ...closedMenus, settingsOpen: true, settingsTab }),
+        $.evolve({
+          ...closedMenus,
+          settingsOpen: true,
+          settingsTab,
+          settingsQuery: '',
+          accountPanel: Option.none(),
+        }),
       ),
     ),
   )
@@ -4616,6 +4626,7 @@ const loggedOut = (
     ),
     accountChooser: Option.none(),
     settingsOpen: open => open && remaining.length > 0,
+    accountPanel: Option.filter(panel => panel.accountId !== accountId),
   })
   if (model.selectedAccountId !== accountId && remaining.length > 0) {
     return next
@@ -5246,6 +5257,7 @@ export const update = AppDef.update({
       countryOpen: false,
       error: '',
       settingsOpen: false,
+      accountPanel: Option.none(),
       ...closedMenus,
     })
     // A login given up: the account it began goes.
@@ -5350,18 +5362,20 @@ export const update = AppDef.update({
       accountsWith($.model, 'savedMessages'),
       openSaved,
     ),
-  ClickedAccounts: $ => openSettings($, 'Accounts'),
+  ClickedAccounts: $ => openSettings($, 'Home'),
   ClickedSettingsTab: ($, { tab }) => {
     const next = Reactions.askQuickReaction(
       $.evolve({
         ...closedMenus,
         settingsOpen: true,
         settingsTab: tab,
+        accountPanel: Option.none(),
         shortcutCapture: Option.none(),
       }),
     )
     return tab === 'Transcription' ? Speech.openedTab(next) : next
   },
+  UpdatedSettingsQuery: ($, { value }) => $.evolve({ settingsQuery: value }),
   ClosedAccountChooser: $ => $.evolve({ accountChooser: Option.none() }),
   ChoseAccount: ($, { accountId }) => {
     const chooser = Option.getOrUndefined($.model.accountChooser)
@@ -5384,7 +5398,11 @@ export const update = AppDef.update({
     return account === undefined || model.status === 'Busy'
       ? $
       : chooseNetwork(
-          $.evolve({ login: Login.Choosing(), settingsOpen: false }),
+          $.evolve({
+            login: Login.Choosing(),
+            settingsOpen: false,
+            accountPanel: Option.none(),
+          }),
           { network: account.network, again: account.id },
         )
   },
@@ -7905,9 +7923,14 @@ export const update = AppDef.update({
       }),
     })
   },
-  ClickedSettings: $ => openSettings($, 'General'),
+  ClickedSettings: $ => openSettings($, 'Home'),
   ClosedSettings: $ =>
-    $.evolve({ settingsOpen: false, shortcutCapture: Option.none() }),
+    $.evolve({
+      settingsOpen: false,
+      settingsQuery: '',
+      accountPanel: Option.none(),
+      shortcutCapture: Option.none(),
+    }),
   ToggledGhost: $ =>
     storeSettings($, { ...$.model.settings, ghost: !$.model.settings.ghost }),
   ToggledGhostChat: ($, { chatId }) => {
@@ -8359,7 +8382,8 @@ export const initialModel: Model = {
   seeking: Option.none(),
   settings: { ghost: false, ghostChats: [], streamer: false },
   settingsOpen: false,
-  settingsTab: 'General',
+  settingsTab: 'Home',
+  settingsQuery: '',
   accountChooser: Option.none(),
   firstLoad: Option.none(),
   backfill: {},
@@ -8523,10 +8547,6 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(proxyBack)) {
     return proxyBack
   }
-  const panelBack = Accounts.accountPanelBack(model)
-  if (Option.isSome(panelBack)) {
-    return panelBack
-  }
   // Over the profile it opens from.
   const roomsBack = Rooms.roomsBack(model)
   if (Option.isSome(roomsBack)) {
@@ -8610,8 +8630,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(model.accountChooser)) {
     return Option.some(Message.ClosedAccountChooser())
   }
-  if (model.settingsOpen) {
-    return Option.some(Message.ClosedSettings())
+  const leaving = SettingsView.settingsBack(model)
+  if (Option.isSome(leaving)) {
+    return leaving
   }
   // The popup's Cancel.
   if (Option.exists(model.firstLoad, load => load.shown)) {
@@ -8746,7 +8767,8 @@ const appView = (h: Html.H<Message>, model: Model) =>
             Forward.forwardPicker(model, h),
             Forward.forwardTray(model, h),
             Overlays.packDialog(model, h),
-            Overlays.settingsDialog(model, h),
+            SettingsView.settingsDialog(model, h),
+            SettingsView.settingsQuestion(model, h),
             // Opened from the settings, so over them.
             Overlays.logOutDialog(model, h),
             accountChooser(model, h),
@@ -8762,7 +8784,6 @@ const appView = (h: Html.H<Message>, model: Model) =>
             finderDialog(model, h),
             Bots.botDialogs(model, h),
             Effects.effectOverlay(model, h),
-            Accounts.accountPanelDialog(model, h),
             ChatKeys.chatKeyDialog(model, h),
             Export.exportDialog(model, h),
             ShareIn.sharedDialog(model, h),
@@ -9127,7 +9148,8 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     // it takes none.
     ...(Option.isSome(model.maybeOpenChatId) &&
     Option.isNone(model.sendPreview) &&
-    !model.settingsOpen
+    !model.settingsOpen &&
+    Option.isNone(model.accountPanel)
       ? [
           Subscription.make('files-in', 'open', () =>
             Stream.map(filesIn(document), files =>

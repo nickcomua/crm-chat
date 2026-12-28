@@ -1,3 +1,11 @@
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import { Command, type Component, type View } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+
+import { type StoredFace, markFor, tintFor } from './chatFace'
+import { CopyText } from './commands'
 /**
  * Contacts in the page. A message's contacts are cards with the name and
  * the number, and Message (opens the chat, when they are on the network),
@@ -9,14 +17,7 @@
  * Schemas and pure rules are in `places.ts`, the calls in
  * `placesCalls.ts`.
  */
-import * as Effect from 'effect/Effect'
-import * as Option from 'effect/Option'
-import * as Schema from 'effect/Schema'
-import { Command, type Component, type View } from 'effect/ui'
-import type { Html } from 'effect/ui/html'
-
-import { type StoredFace, markFor, tintFor } from './chatFace'
-import { CopyText } from './commands'
+import { DIALOG } from './dialogParts'
 import type { Model } from './main'
 import { Message } from './message'
 import {
@@ -410,12 +411,6 @@ const canInChatHere = (model: Model): boolean =>
     canInChat(model, chatId, 'contacts'),
   )
 
-const dialogBackdrop =
-  'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
-const dialogClass =
-  'animate-menu-in flex max-h-[min(38rem,calc(100dvh-2rem))] w-full max-w-[24rem] flex-col overflow-hidden rounded-tg-panel bg-tg-panel text-tg-text shadow-tg-panel'
-const textButton =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-2 text-[14px] font-semibold case-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 const rowClass =
   'flex w-full cursor-pointer items-center gap-3 rounded-tg-item border-0 bg-transparent px-2 py-1.5 text-left text-tg-text hover:bg-tg-hover'
 
@@ -437,9 +432,9 @@ export const contactPicker = (model: Model, h: Html.H<Message>) => {
     Option.getOrElse(picker.contacts, () => []),
     picker.query,
   )
-  return h.div.class(dialogBackdrop).children(
+  return h.div.class(DIALOG.backdrop).children(
     h.div
-      .class(dialogClass)
+      .class(DIALOG.list)
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
@@ -447,7 +442,7 @@ export const contactPicker = (model: Model, h: Html.H<Message>) => {
       })
       .children(
         h.h2
-          .class('m-0 px-4 pt-4 pb-2 text-[18px] font-semibold')
+          .class(`${DIALOG.listHead} m-0 text-[18px] font-semibold`)
           .children(t('Send contact')),
         picker.error === ''
           ? null
@@ -555,10 +550,10 @@ export const contactPicker = (model: Model, h: Html.H<Message>) => {
               ),
         h.div
           .key('buttons')
-          .class('flex justify-end gap-1 p-3')
+          .class(DIALOG.listActions)
           .children(
             h.button
-              .class(textButton)
+              .class(DIALOG.button)
               .attrs({ type: 'button' })
               .on(
                 'click',
@@ -570,7 +565,7 @@ export const contactPicker = (model: Model, h: Html.H<Message>) => {
             chosen === undefined
               ? null
               : h.button
-                  .class(textButton)
+                  .class(DIALOG.button)
                   .attrs({ type: 'button' })
                   .on('click', Message.ClickedSendContact())
                   .children(t('Send')),

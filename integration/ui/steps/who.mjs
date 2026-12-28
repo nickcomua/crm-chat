@@ -5,6 +5,7 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { settingsPage } from '../../settings-pages.mjs'
 import { parseChat, parseMsg } from '../sentence.mjs'
 import { DEFAULT, eventually } from '../world.mjs'
 import { B_PHONE } from './contacts.mjs'
@@ -148,7 +149,7 @@ export const whoSteps = [
       await w.page.getByRole('button', { name: 'Menu', exact: true }).first().click()
       await w.entry('Settings').click()
       const settings = dialog(w, 'Settings')
-      await settings.getByRole('tab', { name: 'Contacts', exact: true }).click()
+      await settingsPage(settings, 'Contacts')
       await settings.locator('input[type=file][aria-label="Import a .vcf file"]').setInputFiles([path])
       await settings.getByRole('status').filter({ hasText: /contacts? added/ }).first().waitFor({ timeout: DEFAULT })
       await settings.getByRole('button', { name: 'Close settings', exact: true }).click()

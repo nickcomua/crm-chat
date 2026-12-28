@@ -6,6 +6,9 @@
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { DIALOG } from './dialogParts'
+import { emptyState } from './emptyParts'
+import { folderIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { forumAccounts, forumRule } from './rooms'
@@ -19,7 +22,7 @@ import {
   listClass,
   muted,
   select,
-  submit,
+  submitRow,
   text,
   textButton,
 } from './roomsView'
@@ -70,7 +73,7 @@ export const forumView = (model: Model, panel: RoomPanel, h: H): Children => {
               off,
             ),
       ),
-    submit(panel, t('Create'), h),
+    submitRow(panel, t('Create'), h),
   ]
 }
 
@@ -127,7 +130,7 @@ const groupName = (panel: RoomPanel, group: TopicGroup): string =>
 
 export const topicGroupsView = (panel: RoomPanel, h: H): Children => [
   panel.groups.length === 0 && panel.status === 'Loaded'
-    ? h.p.key('none').class(muted).children(t('No groups yet'))
+    ? emptyState({ icon: folderIcon(h), title: t('No groups yet') }, h)
     : null,
   h.ul
     .key('list')
@@ -198,7 +201,7 @@ export const topicGroupsView = (panel: RoomPanel, h: H): Children => [
     .class(muted)
     .children(t('The topics of a deleted group stay.')),
   text(panel, 'name', t('New group’s name'), h),
-  submit(panel, t('Add'), h),
+  submitRow(panel, t('Add'), h),
 ]
 
 /** Asks before a topic goes, by its name. */
@@ -219,7 +222,7 @@ export const dropTopicView = (
           { name },
         ),
       ),
-    submit(panel, t('Delete topic'), h, danger),
+    submitRow(panel, t('Delete topic'), h, DIALOG.danger),
   ]
 }
 
@@ -239,6 +242,6 @@ export const dropForumView = (
       ),
     ),
   forumRule(model, panel.chatId)?.delete === true
-    ? submit(panel, t('Delete server'), h, danger)
+    ? submitRow(panel, t('Delete server'), h, DIALOG.danger)
     : null,
 ]

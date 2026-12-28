@@ -10,13 +10,16 @@ import type { Html } from 'effect/ui/html'
 import type { AccountPanel, StorageKind } from './accountPanelSchema'
 import { Message } from './message'
 import { byteSize } from './messageInfo'
+import { dangerButton, panelLoading } from './panelParts'
 import {
-  dangerButton,
-  panelHeading,
-  panelHint,
-  panelLoading,
-  panelSelect,
-} from './panelParts'
+  actionRow,
+  emptyRow,
+  pickRow,
+  settingsBody,
+  settingsGroup,
+  settingsPage,
+  thingRow,
+} from './settingsParts'
 import { english, t, tCount } from './words'
 
 type H = Html.H<Message>
@@ -75,93 +78,112 @@ export const storagePage = (panel: AccountPanel, h: H) => {
     count: number,
     message: Message,
   ) =>
-    h.li
-      .key(key)
-      .class('flex items-center gap-2')
-      .children(
-        h.span.class('min-w-0 flex-1 truncate text-[15px]').children(name),
-        h.span
-          .class('text-[13px] text-tg-muted tabular-nums')
-          .attrs({ title: tCount(count, '{count} file', '{count} files') })
-          .children(byteSize(size)),
-        dangerButton(
-          t('Clear'),
-          message,
-          panel.busy || size === 0,
-          h,
-          t('Clear {what}', { what: name }),
-        ),
-      )
-  return h.div
-    .key('storage')
-    .class('flex flex-col gap-2')
-    .children(
-      h.p
-        .class('tg-storage-total m-0 text-[15px]')
-        .children(
-          t(
-            '{files} of files that can be loaded again, {messages} of messages.',
-            { files: byteSize(all), messages: byteSize(use.database) },
-          ),
-        ),
-      h.p
-        .class('tg-storage-kept m-0 text-[13px] text-tg-muted')
-        .children(
-          use.onlyHere > 0
-            ? t(
-                'Clearing never deletes what is only on this device: deleted messages that were kept, saved self-destructing media and your songs ({size}).',
-                { size: byteSize(use.onlyHere) },
-              )
-            : t(
-                'Clearing never deletes what is only on this device: deleted messages that were kept, saved self-destructing media and your songs.',
-              ),
-        ),
-      panelSelect(
-        {
-          label: t('Clear##what'),
-          value: panel.fields['age'] ?? '0',
-          options: ages.map(([days, name]) => [days, t(name)] as const),
-          disabled: panel.busy,
-        },
-        value => Message.UpdatedAccountField({ field: 'age', value }),
-        h,
-      ),
+    thingRow(
+      {
+        key,
+        title: name,
+        details: [
+          `${byteSize(size)} · ${tCount(count, '{count} file', '{count} files')}`,
+        ],
+      },
       dangerButton(
-        t('Clear all files'),
-        clear(t('All chats'), {}),
-        panel.busy || all === 0,
+        t('Clear'),
+        message,
+        panel.busy || size === 0,
+        h,
+        t('Clear {what}', { what: name }),
+      ),
+      h,
+    )
+  return settingsPage(
+    'storage',
+    [
+      settingsGroup(
+        {
+          key: 'all',
+          hint: h.span
+            .class('tg-storage-kept')
+            .children(
+              use.onlyHere > 0
+                ? t(
+                    'Clearing never deletes what is only on this device: deleted messages that were kept, saved self-destructing media and your songs ({size}).',
+                    { size: byteSize(use.onlyHere) },
+                  )
+                : t(
+                    'Clearing never deletes what is only on this device: deleted messages that were kept, saved self-destructing media and your songs.',
+                  ),
+            ),
+        },
+        [
+          settingsBody(
+            'total',
+            h.p
+              .class('tg-storage-total m-0')
+              .children(
+                t(
+                  '{files} of files that can be loaded again, {messages} of messages.',
+                  { files: byteSize(all), messages: byteSize(use.database) },
+                ),
+              ),
+            h,
+          ),
+          pickRow(
+            {
+              label: t('Clear##what'),
+              value: panel.fields['age'] ?? '0',
+              options: ages.map(([days, name]) => [days, t(name)] as const),
+              disabled: panel.busy,
+            },
+            value => Message.UpdatedAccountField({ field: 'age', value }),
+            h,
+          ),
+          actionRow(
+            {
+              label: t('Clear all files'),
+              message: clear(t('All chats'), {}),
+              disabled: panel.busy || all === 0,
+              danger: true,
+            },
+            h,
+          ),
+        ],
         h,
       ),
-      panelHeading(t('By kind'), h),
-      h.ul
-        .class('m-0 list-none p-0')
-        .attrs({ 'aria-label': t('By kind') })
-        .children(
-          use.parts.map(part =>
-            row(
-              part.kind,
-              t(kindName[part.kind]),
-              part.size,
-              part.count,
-              clear(t(kindName[part.kind]), { kinds: [part.kind] }),
+      // With no files there are no kinds of them.
+      use.parts.length === 0
+        ? null
+        : settingsGroup(
+            { title: t('By kind'), list: t('By kind') },
+            use.parts.map(part =>
+              row(
+                part.kind,
+                t(kindName[part.kind]),
+                part.size,
+                part.count,
+                clear(t(kindName[part.kind]), { kinds: [part.kind] }),
+              ),
             ),
+            h,
           ),
-        ),
-      panelHeading(t('By chat'), h),
-      use.chats.length === 0 ? panelHint(t('Nothing.'), h) : null,
-      h.ul
-        .class('m-0 list-none p-0')
-        .attrs({ 'aria-label': t('By chat') })
-        .children(
-          use.chats.map(chat =>
-            row(
-              chat.chatId,
-              chat.title,
-              chat.size,
-              chat.count,
-              clear(chat.title, { chats: [chat.chatId] }),
+      settingsGroup(
+        {
+          title: t('By chat'),
+          ...(use.chats.length === 0 ? {} : { list: t('By chat') }),
+        },
+        use.chats.length === 0
+          ? emptyRow(t('Nothing.'), h)
+          : use.chats.map(chat =>
+              row(
+                chat.chatId,
+                chat.title,
+                chat.size,
+                chat.count,
+                clear(chat.title, { chats: [chat.chatId] }),
+              ),
             ),
-          ),
-        ),
-    )
+        h,
+      ),
+    ],
+    h,
+  )
 }

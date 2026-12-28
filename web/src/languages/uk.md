@@ -23,7 +23,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Login link | Посилання для входу |
 | Let it in | Дозволити вхід |
 | The device that shows this code will read and write everything in this account. Is it yours? | Пристрій, який показує цей код, зможе читати й писати все в цьому обліковому записі. Він ваш? |
-| Log in a new device | Увійти на новому пристрої |
 | Log out all other devices | Вийти на всіх інших пристроях |
 | Log out every device but this one? | Вийти на всіх пристроях, крім цього? |
 | All of them lose this account at once, with anything not sent from them and their secret chats. This cannot be taken back. Log them all out? | Усі вони одразу втратять цей обліковий запис разом із ненадісланим і секретними чатами. Скасувати це не можна. Вийти на всіх? |
@@ -39,16 +38,16 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Last name | Прізвище |
 | A name has at most {limit} characters. | В імені може бути щонайбільше {limit} символів. |
 | Save the name | Зберегти ім’я |
-| Username | Ім’я користувача |
 | Whoever knows it finds this account without its number. Leave it empty to have none. | Хто його знає, знайде цей обліковий запис без номера. Лишіть поле порожнім, якщо воно вам не потрібне. |
 | Whoever knows it finds this account without its number, at {link}. Leave it empty to have none. | Хто його знає, знайде цей обліковий запис без номера за адресою {link}. Лишіть поле порожнім, якщо воно вам не потрібне. |
+| Username | Ім’я користувача |
 | Save the username | Зберегти ім’я користувача |
 | Give up the username {username}? Anyone may take it then. | Відмовитися від імені користувача {username}? Тоді його зможе зайняти будь-хто. |
 | Give it up | Відмовитися |
 | Birthday | День народження |
 | Day | День |
-| Month | Місяць |
 | Year (may be left out) | Рік (необов’язково) |
+| Month | Місяць |
 | Remove the birthday | Прибрати день народження |
 | Save the birthday | Зберегти день народження |
 | Colour of the name | Колір імені |
@@ -60,18 +59,22 @@ says when something fails: that is in `fromRust.uk.json`, and in
 
 | English | Ukrainian |
 | --- | --- |
+| Set a password | Установити пароль |
+| Change password | Змінити пароль |
+| Turn off the password | Вимкнути пароль |
+| Recovery e-mail | Пошта для відновлення |
+| Forgot password? | Забули пароль? |
+| Login e-mail | Пошта для входу |
 | If you forget it and have no recovery address, the account can be lost for good. Have you written it down? | Якщо ви його забудете й не матимете адреси для відновлення, обліковий запис можна втратити назавжди. Ви його записали? |
 | New password | Новий пароль |
 | The same again | Ще раз |
 | Hint, seen by whoever logs in | Підказка, її бачить кожен, хто входить |
 | It is asked after the login code on every new device. The recovery address gets a code if you forget it. | Його запитують після коду для входу на кожному новому пристрої. Якщо ви його забудете, код надійде на адресу для відновлення. |
-| Recovery e-mail | Пошта для відновлення |
 | Set password | Установити пароль |
 | Set the password without a recovery address? Nobody can bring it back then. | Установити пароль без адреси для відновлення? Тоді його ніхто не зможе відновити. |
 | Set this password? Every new login will ask for it. | Установити цей пароль? Його запитуватимуть під час кожного нового входу. |
 | The old password stops working at once. | Старий пароль одразу перестане діяти. |
 | Password now | Поточний пароль |
-| Change password | Змінити пароль |
 | Change the password? Every new login will ask for the new one. | Змінити пароль? Під час кожного нового входу запитуватимуть новий. |
 | Without it, whoever can read your login code gets into the account. | Без нього до облікового запису потрапить кожен, хто може прочитати ваш код для входу. |
 | Turn the password off? | Вимкнути пароль? |
@@ -93,21 +96,18 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Confirm | Підтвердити |
 | Enter the code sent to the address. | Введіть код, надісланий на адресу. |
 | Enter the code sent to {to}. | Введіть код, надісланий на {to}. |
+| It has no recovery address: if you forget it, nobody can bring it back. | Адреси для відновлення немає: якщо ви забудете пароль, його ніхто не зможе відновити. |
 | The password is on. | Пароль увімкнено. |
 | The password is on. Hint: {hint} | Пароль увімкнено. Підказка: {hint} |
 | There is no password: the login code alone opens the account. | Пароля немає: для входу вистачає самого коду. |
 | Change recovery e-mail | Змінити пошту для відновлення |
 | Add recovery e-mail | Додати пошту для відновлення |
-| Forgot password? | Забули пароль? |
 | Send a code to the recovery address? | Надіслати код на адресу для відновлення? |
-| Set a password | Установити пароль |
-| It has no recovery address: if you forget it, nobody can bring it back. | Адреси для відновлення немає: якщо ви забудете пароль, його ніхто не зможе відновити. |
 | The recovery address {to} waits for its code. | Адреса для відновлення {to} чекає на код. |
 | Drop the address | Прибрати адресу |
-| Login e-mail | Пошта для входу |
 | Change login e-mail | Змінити пошту для входу |
-| This account has no passkeys. They are added in the network’s own app. | У цього облікового запису немає ключів доступу. Їх додають у власній програмі мережі. |
 | Each opens the account without a code. New ones are added in the network’s own app. | Кожен відкриває обліковий запис без коду. Нові додають у власній програмі мережі. |
+| This account has no passkeys. They are added in the network’s own app. | У цього облікового запису немає ключів доступу. Їх додають у власній програмі мережі. |
 | Added {day} | Додано {day} |
 | last used {day} | останнє використання: {day} |
 | never used | не використовувався |
@@ -133,8 +133,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Show when you’re online | Показувати, коли ви онлайн |
 | Everyone | Усі |
 | Nobody | Ніхто |
-| Off *(switch)* | Вимкнено |
-| On *(switch)* | Увімкнено |
 | Always allowed | Завжди дозволено |
 | Never allowed | Ніколи не дозволено |
 | No one is named. | Нікого не вказано. |
@@ -146,16 +144,16 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Never *(allowed)* | Ніколи |
 | Never allow {person} | Ніколи не дозволяти: {person} |
 | Ghost mode is on in this app, so it does not show you as online. | У цій програмі ввімкнено режим привида, тож вона не показує, що ви онлайн. |
-| No one is blocked. | Нікого не заблоковано. |
 | They cannot write to you, call you or see when you were last here. | Вони не можуть писати вам, телефонувати й бачити, коли ви були тут востаннє. |
+| No one is blocked. | Нікого не заблоковано. |
 | Unblock {person} | Розблокувати: {person} |
 
 ## Account settings: spam
 
 | English | Ukrainian |
 | --- | --- |
-| Nothing is held as spam. | У спамі нічого немає. |
 | “Not spam” puts a chat back in the chat list. Whoever is in it can write to you again. | «Не спам» повертає чат до списку чатів. Його учасники знову зможуть вам писати. |
+| Nothing is held as spam. | У спамі нічого немає. |
 | Not spam | Не спам |
 | {chat} is not spam | {chat} — не спам |
 
@@ -172,16 +170,16 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | {what}: the files are deleted from this device and loaded again when you open them. Messages stay, and so does everything that is only here. | {what}: файли буде видалено з цього пристрою і завантажено знову, коли ви їх відкриєте. Повідомлення лишаться, як і все, що є тільки тут. |
 | {what}: the files not opened lately are deleted from this device and loaded again when you open them. Messages stay, and so does everything that is only here. | {what}: файли, які давно не відкривали, буде видалено з цього пристрою і завантажено знову, коли ви їх відкриєте. Повідомлення лишаться, як і все, що є тільки тут. |
 | Clear {what} | Очистити: {what} |
-| {files} of files that can be loaded again, {messages} of messages. | {files} — файли, які можна завантажити знову, {messages} — повідомлення. |
 | Clearing never deletes what is only on this device: deleted messages that were kept, saved self-destructing media and your songs ({size}). | Очищення ніколи не видаляє того, що є лише на цьому пристрої: збережених видалених повідомлень, збережених самознищуваних медіа та ваших пісень ({size}). |
 | Clearing never deletes what is only on this device: deleted messages that were kept, saved self-destructing media and your songs. | Очищення ніколи не видаляє того, що є лише на цьому пристрої: збережених видалених повідомлень, збережених самознищуваних медіа та ваших пісень. |
+| {files} of files that can be loaded again, {messages} of messages. | {files} — файли, які можна завантажити знову, {messages} — повідомлення. |
 | Clear *(what)* | Що очищати |
 | Clear all files | Очистити всі файли |
 | By kind | За типом |
 | By chat | За чатом |
 | Nothing. | Нічого. |
 
-## Account settings: the menu
+## Account settings: the names of the pages
 
 | English | Ukrainian |
 | --- | --- |
@@ -196,18 +194,14 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Storage | Сховище |
 | The network answered something unexpected. | Мережа відповіла неочікувано. |
 | Nobody was found. | Нікого не знайдено. |
-| Are you sure? | Ви впевнені? |
-| Continue | Продовжити |
-| Settings of {account} | Налаштування: {account} |
-| Back | Назад |
-| Close account settings | Закрити налаштування облікового запису |
+| Log in a new device | Увійти на новому пристрої |
 
 ## Account settings: timer of new chats
 
 | English | Ukrainian |
 | --- | --- |
-| Delete messages after | Видаляти повідомлення через |
 | For chats that begin from now on, for everyone in them. This app keeps what it received. | Для чатів, які почнуться відтепер, і для всіх їхніх учасників. Ця програма зберігає те, що отримала. |
+| Delete messages after | Видаляти повідомлення через |
 
 ## Adding a story
 
@@ -217,7 +211,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Add a photo or video | Додати фото або відео |
 | Photo or video of the story | Фото або відео історії |
 | Remove the file | Прибрати файл |
-| Add a story | Додати історію |
 | What is new? | Що нового? |
 | Words of the story | Текст історії |
 | Who sees it | Хто це бачить |
@@ -258,13 +251,13 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | After 5 minutes | Через 5 хвилин |
 | After 1 hour | Через 1 годину |
 | Only at the start and by hand | Лише під час запуску та вручну |
-| App lock | Блокування програми |
-| Write this recovery code down and keep it away from this device. It is the only way in when you forget the PIN, and it is not shown again. | Запишіть цей код відновлення і зберігайте його окремо від пристрою. Якщо ви забудете PIN-код, увійти можна буде лише з ним, і більше його не буде показано. |
-| I wrote it down, turn the lock on | Записано, увімкнути блокування |
 | New PIN | Новий PIN-код |
 | New PIN again | Новий PIN-код ще раз |
 | Save PIN | Зберегти PIN-код |
 | Turn off | Вимкнути |
+| Write this recovery code down and keep it away from this device. It is the only way in when you forget the PIN, and it is not shown again. | Запишіть цей код відновлення і зберігайте його окремо від пристрою. Якщо ви забудете PIN-код, увійти можна буде лише з ним, і більше його не буде показано. |
+| I wrote it down, turn the lock on | Записано, увімкнути блокування |
+| App lock | Блокування програми |
 | A PIN keeps out someone who picks up this device. It does not encrypt the files on it, and while it is locked, notifications say only that there is a new message. | PIN-код не впустить того, хто візьме цей пристрій у руки. Файлів на ньому він не шифрує. Поки програму заблоковано, сповіщення повідомляють лише про те, що є нове повідомлення. |
 | Set a PIN | Установити PIN-код |
 | Lock *(when)* | Блокувати |
@@ -395,9 +388,11 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Off. On, your contacts' numbers go to {name} to see who is on it. | Вимкнено. Якщо ввімкнути, номери ваших контактів буде передано в {name}, щоб дізнатися, хто там є. |
 | {network} could not be asked: {error} | Не вдалося запитати {network}: {error} |
 | Your contacts' numbers go to {network}. {count} contacts are on it. | Номери ваших контактів передаються в {network}. Там є {count} контакт. / Номери ваших контактів передаються в {network}. Там є {count} контакти. / Номери ваших контактів передаються в {network}. Там є {count} контактів. / Номери ваших контактів передаються в {network}. Там є {count} контакту. |
-| {count} contacts on this device | {count} контакт на цьому пристрої / {count} контакти на цьому пристрої / {count} контактів на цьому пристрої / {count} контакту на цьому пристрої |
+| Chats with someone you joined across networks show as one row, with their networks to switch between in the chat. | Чати з людиною, яку ви об’єднали між мережами, показано одним рядком; мережу можна перемкнути в чаті. |
+| One row per person | Один рядок на людину |
 | From the phone: {phone}. From files: {files}. They are sent nowhere unless a switch below is on. | З телефона: {phone}. З файлів: {files}. Їх нікуди не надсилають, доки не ввімкнено перемикач нижче. |
 | From the phone: {phone}. From accounts: {accounts}. From files: {files}. They are sent nowhere unless a switch below is on. | З телефона: {phone}. З облікових записів: {accounts}. З файлів: {files}. Їх нікуди не надсилають, доки не ввімкнено перемикач нижче. |
+| {count} contacts on this device | {count} контакт на цьому пристрої / {count} контакти на цьому пристрої / {count} контактів на цьому пристрої / {count} контакту на цьому пристрої |
 | Forget phone contacts | Забути контакти телефона |
 | Forget imported files | Забути імпортовані файли |
 | Contacts of {account} | Контакти облікового запису {account} |
@@ -406,8 +401,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Find contacts on networks | Пошук контактів у мережах |
 | None of your accounts’ networks can look for contacts. | Жодна з мереж ваших облікових записів не вміє шукати контакти. |
 | Find contacts on {account} | Шукати контакти через {account} |
-| One row per person | Один рядок на людину |
-| Chats with someone you joined across networks show as one row, with their networks to switch between in the chat. | Чати з людиною, яку ви об’єднали між мережами, показано одним рядком; мережу можна перемкнути в чаті. |
 | Also on | Також є в |
 | Not the same person | Це інша людина |
 | Networks | Мережі |
@@ -522,7 +515,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Files | Файли |
 | Links | Посилання |
 | Voice | Голосові |
-| GIFs | GIF |
 | This chat | Цей чат |
 | All chats | Усі чати |
 | Public posts | Публічні дописи |
@@ -622,9 +614,8 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | {name} sees what you read and play, and that you type{where}, also with ghost mode on in Settings. Your online status still follows Settings. | {name} бачить, що ви читаєте, відтворюєте й набираєте{where}, навіть коли в налаштуваннях увімкнено режим привида. Ваш статус «онлайн» і далі залежить від налаштувань. |
 | Ghost mode is on in Settings. | У налаштуваннях режим привида ввімкнено. |
 | Ghost mode is off in Settings. | У налаштуваннях режим привида вимкнено. |
-| Ghost mode with {name} | Режим привида: {name} |
-| Ghost mode with them | Режим привида з цією людиною |
 | “Ghost mode here” in a chat goes before this, and this before Settings. | «Режим привида тут» у чаті важить більше за це, а це — більше за налаштування. |
+| Ghost mode with them | Режим привида з цією людиною |
 
 ## Google Messages: SIM cards
 
@@ -648,10 +639,10 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Message | Повідомлення |
 | Text message | Текстове повідомлення |
 | RCS message | Повідомлення RCS |
-| Allow SMS and MMS | Дозволити SMS і MMS |
 | Your carrier may charge for each one. Turned off, no new one is sent from here; one that already waits for your phone still goes. | Оператор може брати плату за кожне. Якщо вимкнути, нові звідси не надсилатимуться; те, що вже чекає на ваш телефон, усе одно піде. |
 | Off, and RCS is off on your phone or not connected yet: this app sends nothing for now. Turn RCS on in Google Messages on the phone. Your carrier may charge for SMS and MMS. | Вимкнено, а RCS на вашому телефоні вимкнено або ще не під’єднано: зараз програма нічого не надсилає. Увімкніть RCS у Google Messages на телефоні. Оператор може брати плату за SMS і MMS. |
 | Off: this app sends by RCS only. Your carrier may charge for SMS and MMS. If your phone is set to resend failed RCS messages as text, turn that off there too. | Вимкнено: програма надсилає лише через RCS. Оператор може брати плату за SMS і MMS. Якщо телефон налаштовано повторно надсилати невдалі повідомлення RCS як текстові, вимкніть це й там. |
+| Allow SMS and MMS | Дозволити SMS і MMS |
 | This sender takes no answers | Цей відправник не приймає відповідей |
 | RCS is off on your phone or not connected yet, so this chat would go by SMS or MMS. Your carrier may charge for each message. Turn RCS on in Google Messages on the phone, or allow SMS and MMS here. | RCS на вашому телефоні вимкнено або ще не під’єднано, тож цей чат ішов би через SMS або MMS. Оператор може брати плату за кожне повідомлення. Увімкніть RCS у Google Messages на телефоні або дозвольте SMS і MMS тут. |
 | This chat goes by SMS or MMS, which is off. Your carrier may charge for each message. | Цей чат іде через SMS або MMS, а їх вимкнено. Оператор може брати плату за кожне повідомлення. |
@@ -713,11 +704,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Clear history | Очистити історію |
 | Groups in common | Спільні групи |
 | Similar channels | Схожі канали |
-| Folders | Папки |
 | Folder | Папка |
-| New channel | Новий канал |
-| New server | Новий сервер |
-| Quick replies | Швидкі відповіді |
 | Quick reply | Швидка відповідь |
 
 ## Groups, folders, topics: the windows
@@ -1012,6 +999,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Enter the login code Telegram sent to your e-mail. | Введіть код для входу, який Telegram надіслав на вашу пошту. |
 | Enter the login code Telegram sent to {address}. | Введіть код для входу, який Telegram надіслав на {address}. |
 | Enter the login code Telegram sent to your app or phone. | Введіть код для входу, який Telegram надіслав у програму або на телефон. |
+| Continue | Продовжити |
 | Change number | Змінити номер |
 | Log in by QR Code | Увійти за QR-кодом |
 | Sign in to Telegram | Вхід у Telegram |
@@ -1105,6 +1093,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Available in the desktop and Android apps | Доступно в програмах для комп’ютера й Android |
 | The {network} login arrives with its client. | Вхід у {network} з’явиться разом із його клієнтом. |
 | Experimental: not yet tested with a real account | Експериментально: ще не перевірено зі справжнім обліковим записом |
+| Experimental | Експериментально |
 | Other networks | Інші мережі |
 | Choose the network of the account. | Виберіть мережу облікового запису. |
 
@@ -1145,7 +1134,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Could not load the members | Не вдалося завантажити учасників |
 | No members | Учасників немає |
 
-## Menus, questions, Settings, search in a chat
+## Menus, questions, search in a chat
 
 | English | Ukrainian |
 | --- | --- |
@@ -1228,25 +1217,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Loading stickers… | Завантаження стікерів… |
 | Remove {count} stickers | Прибрати {count} стікер / Прибрати {count} стікери / Прибрати {count} стікерів / Прибрати {count} стікера |
 | Add {count} stickers | Додати {count} стікер / Додати {count} стікери / Додати {count} стікерів / Додати {count} стікера |
-| General | Загальні |
-| Accounts | Облікові записи |
-| Shortcuts | Клавіші |
-| Transcription | Мовлення |
-| Close settings | Закрити налаштування |
-| Ghost mode | Режим привида |
-| No read receipts, typing or online status while you read. Sending a message still shows you online, as Telegram requires. | Поки ви читаєте, інші не бачать прочитання, набору тексту й статусу «онлайн». Надсилання повідомлення все одно показує вас онлайн, як вимагає Telegram. |
-| Streamer mode | Режим стримера |
-| Hides the app from screenshots and screen capture where the device allows it (the Android app). | Приховує програму зі знімків і записів екрана там, де це дозволяє пристрій (програма для Android). |
-| Native notifications | Системні сповіщення |
-| Through Google's push service (FCM), as the official apps get them, for the networks that send it; the others keep using UnifiedPush (Sunup). | Через службу push-сповіщень Google (FCM), як їх отримують офіційні програми, для мереж, які ними користуються; решта й далі працює через UnifiedPush (Sunup). |
-| Stay connected to WhatsApp | Лишатися на зв’язку з WhatsApp |
-| WhatsApp sends this app no pushes, so the app stays connected by itself while it is closed and shows new messages. What that costs in battery is not measured yet. Off, it looks about every 15 minutes. | WhatsApp не надсилає цій програмі push-сповіщень, тож вона сама лишається на зв’язку, коли закрита, і показує нові повідомлення. Скільки це забирає заряду, ще не виміряно. Якщо вимкнути, вона перевірятиме приблизно кожні 15 хвилин. |
-| Stay connected to Messenger | Лишатися на зв’язку з Messenger |
-| Messenger sends this app no notifications for encrypted chats, and most of its chats are. While this is off and the app is closed, you hear of a message there only when you open the app. On, the app stays connected by itself while it is closed and shows new messages. What that costs in battery is not measured yet. | Messenger не надсилає цій програмі сповіщень про зашифровані чати, а таких у ньому більшість. Поки це вимкнено й програму закрито, про повідомлення в них ви дізнаєтеся, лише коли відкриєте програму. Якщо ввімкнути, вона сама лишатиметься на зв’язку, коли закрита, і показуватиме нові повідомлення. Скільки це забирає заряду, ще не виміряно. |
-| Shows new messages while this site is closed. The browser asks for permission first. | Показує нові повідомлення, поки цей сайт закрито. Спершу браузер попросить дозволу. |
-| Download all chats in the background | Завантажувати всі чати у фоні |
-| Keeps every chat's messages on this device, a chat at a time and slowly. Nothing is marked as read. | Зберігає повідомлення всіх чатів на цьому пристрої, повільно й по одному чату. Нічого не позначається прочитаним. |
-| Background download | Завантаження у фоні |
 | Starting… | Початок… |
 | {done} of {count} chats | {done} з {count} чату / {done} з {count} чатів |
 | All {count} chats downloaded | Завантажено {count} чат / Завантажено всі {count} чати / Завантажено всі {count} чатів / Завантажено всі {count} чату |
@@ -1823,7 +1793,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 
 | English | Ukrainian |
 | --- | --- |
-| Chats | Чати |
 | Media | Медіа |
 | No saved messages from other chats | Немає збережених повідомлень з інших чатів |
 | No messages saved from here | Звідси нічого не збережено |
@@ -1836,7 +1805,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Video {duration} | Відео {duration} |
 | Saved from {topic} | Збережено з «{topic}» |
 | Saved from | Збережено з |
-| Saved messages | Збережені повідомлення |
 | Link {link} | Посилання {link} |
 | Video message · {duration} | Відеоповідомлення · {duration} |
 | Could not load these | Не вдалося це завантажити |
@@ -1896,7 +1864,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | {emoji} reactions | Реакції {emoji} |
 | Who reacted | Хто відреагував |
 | Double tap reaction | Реакція на подвійне натискання |
-| A double tap on a message adds it. Kept with the account. | Подвійне натискання на повідомлення додає її. Зберігається в обліковому записі. |
+| A double tap on a message adds it. Kept with {account}. | Подвійне натискання на повідомлення додає її. Зберігається в обліковому записі {account}. |
 | A double tap on a message adds it. Kept on this device. | Подвійне натискання на повідомлення додає її. Зберігається на цьому пристрої. |
 
 ## Reading a page in the app
@@ -1984,11 +1952,11 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Until {at}, or a new message | Повернеться {at} або з новим повідомленням |
 | Unsnooze | Не відкладати |
 | Shows new messages, but not those of muted and snoozed chats or of the chat you are reading. | Показує нові повідомлення, крім тих, що в чатах без звуку, у відкладених чатах і в чаті, який ви читаєте. |
-| Keep running when closed | Працювати після закриття |
+| This computer | Цей комп’ютер |
 | Closing the window hides it; the tray icon opens it again, or quits. | Закриття вікна лише ховає його; значок у лотку відкриває його знову або завершує програму. |
 | This desktop shows no tray icons, so closing the window quits. | Ця стільниця не показує значків у лотку, тож закриття вікна завершує програму. |
+| Keep running when closed | Працювати після закриття |
 | Open at login | Відкривати під час входу |
-| Starts crm-chat when you log in to this computer. | Запускає crm-chat, коли ви входите в систему на цьому комп’ютері. |
 
 ## Replying in another chat, quoting
 
@@ -2098,6 +2066,29 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | No contacts here. | Тут немає контактів. |
 | No contact found. | Контакт не знайдено. |
 | Send {contact}? | Надіслати контакт «{contact}»? |
+| Back | Назад |
+
+## Settings: appearance
+
+| English | Ukrainian |
+| --- | --- |
+| Is this how it should look? | Отак має бути? |
+| Just like this | Саме так |
+| Text size | Розмір тексту |
+| Style | Стиль |
+| Night mode | Нічний режим |
+| By hand | Вручну |
+| As this device has it | Як на цьому пристрої |
+| At night | Уночі |
+| From | Від |
+| Until | До |
+| Colours | Кольори |
+| Usual *(colours)* | Звичайні |
+| Background | Тло |
+| Only on this device; nobody else sees it. | Лише на цьому пристрої; більше ніхто цього не бачить. |
+| Plain | Без малюнка |
+| My picture | Моє зображення |
+| Background picture | Зображення тла |
 
 ## Settings: keyboard shortcuts
 
@@ -2116,7 +2107,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Click keys and press new ones. While the page waits, Esc leaves them as they are. | Клацніть клавіші й натисніть нові. Поки сторінка чекає, Esc лишає їх як є. |
 | Put back all the usual keys | Повернути всі звичайні клавіші |
 
-## Settings: the accounts
+## Settings: the accounts and the page of each
 
 | English | Ukrainian |
 | --- | --- |
@@ -2124,22 +2115,31 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Logged out | Вихід виконано |
 | Waiting for network… | Очікування мережі… |
 | Added twice | Додано двічі |
-| {named}, {network}, added twice | {named}, {network}, додано двічі |
-| Photos of {named} | Фото: {named} |
-| Photos | Фото |
-| Status of {named} | Статус: {named} |
-| Status | Статус |
-| Bio of {named} | Про себе: {named} |
-| Bio | Про себе |
-| Settings of {named} | Налаштування: {named} |
-| Settings | Налаштування |
-| Remove {named} | Прибрати: {named} |
-| Log out of {named} | Вийти: {named} |
-| Remove | Прибрати |
-| Log out | Вийти |
 | Its chats are in the list once already. Removing it here leaves the other login as it is. | Його чати вже є в списку. Якщо прибрати його тут, інший вхід лишиться без змін. |
 | Log in again | Увійти знову |
+| {named}, {network}, added twice | {named}, {network}, додано двічі |
+| Settings of {named} | Налаштування: {named} |
 | Add account | Додати обліковий запис |
+| On *(switch)* | Увімкнено |
+| Off *(switch)* | Вимкнено |
+| Profile | Профіль |
+| Photos | Фото |
+| Photos of {named} | Фото: {named} |
+| Bio | Про себе |
+| Bio of {named} | Про себе: {named} |
+| Status | Статус |
+| Status of {named} | Статус: {named} |
+| Privacy and security | Приватність і безпека |
+| Chats | Чати |
+| Folders | Папки |
+| Folders of {named} | Папки: {named} |
+| Quick replies | Швидкі відповіді |
+| Quick replies of {named} | Швидкі відповіді: {named} |
+| This device | Цей пристрій |
+| Remove | Прибрати |
+| Log out | Вийти |
+| Remove {named} | Прибрати: {named} |
+| Log out of {named} | Вийти: {named} |
 | Saved messages of | Збережені повідомлення: чиї? |
 | Starred messages of | Повідомлення із зіркою: чиї? |
 | Open with | Відкрити через |
@@ -2153,44 +2153,38 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Language | Мова |
 | A machine made this translation; nobody who speaks the language has read it yet. | Цей переклад зробила машина; ніхто, хто володіє мовою, його ще не читав. |
 
-## Settings: the look
+## Settings: the list, privacy, notifications, data
 
 | English | Ukrainian |
 | --- | --- |
-| Sea | Море |
-| Forest | Ліс |
-| Plum | Слива |
-| Brick | Цегла |
-| Slate | Сланець |
-| Mist | Туман |
-| Meadow | Лука |
-| Dusk | Сутінки |
-| Sand | Пісок |
-| Black and white | Чорне й біле |
-| Small | Малий |
-| Usual *(text size)* | Звичайний |
-| Large | Великий |
-| Largest | Найбільший |
-| This picture could not be read. | Не вдалося прочитати це зображення. |
-| This picture could not be used. | Не вдалося використати це зображення. |
-| Look | Вигляд |
-| Night mode | Нічний режим |
-| By hand | Вручну |
-| As this device has it | Як на цьому пристрої |
-| At night | Уночі |
-| From | Від |
-| Until | До |
-| Text size | Розмір тексту |
-| Colours | Кольори |
-| Usual *(colours)* | Звичайні |
-| Background | Тло |
-| Plain | Без малюнка |
-| My picture | Моє зображення |
-| Background picture | Зображення тла |
-| Only on this device; nobody else sees it. | Лише на цьому пристрої; більше ніхто цього не бачить. |
-| Chat theme | Тема чату |
-| Usual *(chat theme)* | Звичайна |
-| Both of you see it. | Її бачите ви обоє. |
+| Privacy and lock | Приватність і блокування |
+| Appearance | Вигляд |
+| Data and downloads | Дані й завантаження |
+| Shortcuts | Клавіші |
+| Transcription | Мовлення |
+| No read receipts, typing or online status while you read. Sending a message still shows you online, as Telegram requires. | Поки ви читаєте, інші не бачать прочитання, набору тексту й статусу «онлайн». Надсилання повідомлення все одно показує вас онлайн, як вимагає Telegram. |
+| Ghost mode | Режим привида |
+| Hides the app from screenshots and screen capture where the device allows it (the Android app). | Приховує програму зі знімків і записів екрана там, де це дозволяє пристрій (програма для Android). |
+| Streamer mode | Режим стримера |
+| Through Google's push service (FCM), as the official apps get them, for the networks that send it; the others keep using UnifiedPush (Sunup). | Через службу push-сповіщень Google (FCM), як їх отримують офіційні програми, для мереж, які ними користуються; решта й далі працює через UnifiedPush (Sunup). |
+| Native notifications | Системні сповіщення |
+| WhatsApp sends this app no pushes, so the app stays connected by itself while it is closed and shows new messages. What that costs in battery is not measured yet. Off, it looks about every 15 minutes. | WhatsApp не надсилає цій програмі push-сповіщень, тож вона сама лишається на зв’язку, коли закрита, і показує нові повідомлення. Скільки це забирає заряду, ще не виміряно. Якщо вимкнути, вона перевірятиме приблизно кожні 15 хвилин. |
+| Stay connected to WhatsApp | Лишатися на зв’язку з WhatsApp |
+| Messenger sends this app no notifications for encrypted chats, and most of its chats are. While this is off and the app is closed, you hear of a message there only when you open the app. On, the app stays connected by itself while it is closed and shows new messages. What that costs in battery is not measured yet. | Messenger не надсилає цій програмі сповіщень про зашифровані чати, а таких у ньому більшість. Поки це вимкнено й програму закрито, про повідомлення в них ви дізнаєтеся, лише коли відкриєте програму. Якщо ввімкнути, вона сама лишатиметься на зв’язку, коли закрита, і показуватиме нові повідомлення. Скільки це забирає заряду, ще не виміряно. |
+| Stay connected to Messenger | Лишатися на зв’язку з Messenger |
+| Shows new messages while this site is closed. The browser asks for permission first. | Показує нові повідомлення, поки цей сайт закрито. Спершу браузер попросить дозволу. |
+| Background download | Завантаження у фоні |
+| Keeps every chat's messages on this device, a chat at a time and slowly. Nothing is marked as read. | Зберігає повідомлення всіх чатів на цьому пристрої, повільно й по одному чату. Нічого не позначається прочитаним. |
+| Download all chats in the background | Завантажувати всі чати у фоні |
+| Storage of {account} | Сховище: {account} |
+| Stories above the chat list | Історії над списком чатів |
+| Auto-Detect | Автовизначення |
+| Languages | Мови |
+| No setting has this name. | Налаштування з такою назвою немає. |
+| Settings found | Знайдені налаштування |
+| Close settings | Закрити налаштування |
+| Search settings | Пошук налаштувань |
+| Are you sure? | Ви впевнені? |
 
 ## Settings: what loads by itself
 
@@ -2199,9 +2193,9 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Always | Завжди |
 | Not on mobile data | Не через мобільний інтернет |
 | Never | Ніколи |
-| Load photos by themselves | Завантажувати фото автоматично |
-| Load GIFs by themselves | Завантажувати GIF автоматично |
+| Loading by itself | Автоматичне завантаження |
 | Everything else loads when you tap it. | Решта завантажується, коли ви її торкнетеся. |
+| GIFs | GIF |
 
 ## Sharing into the app
 
@@ -2267,6 +2261,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 
 | English | Ukrainian |
 | --- | --- |
+| Story *(under the plus)* | Історія |
 | Stories of {person} | Історії: {person} |
 | Nobody saw it yet | Ще ніхто не бачив |
 | Seen by {count}: {names} | Переглянули ({count}): {names} |
@@ -2388,17 +2383,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | You:  | Ви:  |
 | All messages, by kind and day | Усі повідомлення за видом і днем |
 | All messages in {account}, by kind and day | Усі повідомлення в {account} за видом і днем |
-| Archived chats | Архівовані чати |
-| Menu | Меню |
-| Starred messages | Повідомлення із зіркою |
-| Reminders and snoozed | Нагадування й відкладене |
-| Your stories | Ваші історії |
-| Your stories: {account} | Ваші історії: {account} |
-| Choose chats | Вибрати чати |
-| Mark all as read | Позначити все прочитаним |
-| Day mode | Денний режим |
-| Refresh chats | Оновити чати |
-| Build | Збірка |
 | Chat folders | Папки чатів |
 | {folder}: {count} unread | {folder}: непрочитаних {count} |
 | Select a chat to start messaging | Виберіть чат, щоб почати листування |
@@ -2416,6 +2400,30 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | With them | Із цією людиною |
 | Loading older messages… | Завантаження давніших повідомлень… |
 | Loading chats | Завантаження чатів |
+
+## The look: a picture as the background
+
+| English | Ukrainian |
+| --- | --- |
+| Sea | Море |
+| Forest | Ліс |
+| Plum | Слива |
+| Brick | Цегла |
+| Slate | Сланець |
+| Mist | Туман |
+| Meadow | Лука |
+| Dusk | Сутінки |
+| Sand | Пісок |
+| Black and white | Чорне й біле |
+| Small | Малий |
+| Usual *(text size)* | Звичайний |
+| Large | Великий |
+| Largest | Найбільший |
+| This picture could not be read. | Не вдалося прочитати це зображення. |
+| This picture could not be used. | Не вдалося використати це зображення. |
+| Chat theme | Тема чату |
+| Both of you see it. | Її бачите ви обоє. |
+| Usual *(chat theme)* | Звичайна |
 
 ## The paper clip menu
 
@@ -2570,16 +2578,13 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Voice messages are read as text in the apps, not in a browser. | Голосові повідомлення розпізнаються як текст у програмах, а не в браузері. |
 | Voice messages are read by | Хто розпізнає голосові повідомлення |
 | Who reads them | Хто їх розпізнає |
-| This device | Цей пристрій |
 | The recordings stay here. Works offline. | Записи лишаються тут. Працює без мережі. |
 | This build has no recognizer of its own. | Ця збірка не має власного розпізнавача. |
 | {networks}'s servers | Сервери {networks} |
 | In {networks} chats only; other chats are read on this device. | Лише в чатах {networks}; в інших чатах розпізнає цей пристрій. |
 | This build cannot read voice messages on the device. | Ця збірка не може розпізнавати голосові повідомлення на пристрої. |
-| Languages | Мови |
-| Downloaded from Telegram on Hugging Face when you press Download, and used on this device only. | Завантажуються від Telegram на Hugging Face, коли ви натискаєте «Завантажити», і використовуються лише на цьому пристрої. |
-| Auto-Detect | Автовизначення |
 | Hears which language it is. Off: only the languages ticked below. | Визначає мову на слух. Якщо вимкнено — лише мови, позначені нижче. |
+| Downloaded from Telegram on Hugging Face when you press Download, and used on this device only. | Завантажуються від Telegram на Hugging Face, коли ви натискаєте «Завантажити», і використовуються лише на цьому пристрої. |
 | Search languages | Пошук мов |
 
 ## Voice to text
@@ -2789,6 +2794,28 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Blocks | Блоки |
 | Heavy lines, hard shadows, loud colours | Грубі лінії, різкі тіні, яскраві кольори |
 
+## mainMenu
+
+| English | Ukrainian |
+| --- | --- |
+| Saved messages | Збережені повідомлення |
+| Starred messages | Повідомлення із зіркою |
+| Archived chats | Архівовані чати |
+| Reminders and snoozed | Нагадування й відкладене |
+| New channel | Новий канал |
+| New server | Новий сервер |
+| Your stories | Ваші історії |
+| Your stories: {account} | Ваші історії: {account} |
+| Add a story | Додати історію |
+| Choose chats | Вибрати чати |
+| Mark all as read | Позначити все прочитаним |
+| Refresh chats | Оновити чати |
+| Accounts | Облікові записи |
+| Settings | Налаштування |
+| Day mode | Денний режим |
+| Menu | Меню |
+| Build | Збірка |
+
 ## mediaFacts
 
 | English | Ukrainian |
@@ -2812,13 +2839,11 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | English | Ukrainian |
 | --- | --- |
 | Close profile | Закрити профіль |
-| Profile | Профіль |
 
 ## storyPlaces
 
 | English | Ukrainian |
 | --- | --- |
-| Stories above the chat list | Історії над списком чатів |
 | A bar with everyone who has stories. Off, a ring round someone’s picture shows they have some, and their profile has them. | Рядок з усіма, хто має історії. Якщо вимкнено, історії видно з кільця навколо фото, і вони є в профілі людини. |
 | Story, {time} | Історія, {time} |
 
@@ -2830,7 +2855,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Tea at seven? | Чай о сьомій? |
 | Yes! | Так! |
 | With cake. | З тортом. |
-| Style | Стиль |
 
 ## undo
 

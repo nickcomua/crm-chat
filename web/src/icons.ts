@@ -613,6 +613,74 @@ export const speakerIcon = <Message>(h: Html.H<Message>) =>
     'size-4',
   )
 
+/** A person. */
+export const userIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M12 11.5a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20.5c.6-4 3.6-6 7.5-6s6.9 2 7.5 6',
+  )
+
+/** What is kept from others. */
+export const shieldIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M12 3l7.5 2.8v5.4c0 4.6-3 8-7.5 9.8-4.5-1.8-7.5-5.2-7.5-9.8V5.8z',
+  )
+
+/** A drop of paint, half of it full. */
+export const paintIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M12 3.5c3.6 4 6 7 6 10.2a6 6 0 0 1-12 0C6 10.5 8.4 7.5 12 3.5zM9 14a3 3 0 0 0 3 3',
+  )
+
+export const chatIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M4 5h16v11H9l-5 4V5zM8 9.2h8M8 12.3h5')
+
+/** What is kept on this device. */
+export const storeIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M4.5 6.5c0-1.7 3.4-3 7.5-3s7.5 1.3 7.5 3-3.4 3-7.5 3-7.5-1.3-7.5-3zM4.5 6.5v11c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-11M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3',
+  )
+
+export const keyboardIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M3.5 6.5h17v11h-17zM7 10h.01M10.3 10h.01M13.7 10h.01M17 10h.01M8 14h8',
+  )
+
+export const globeIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM3.5 12h17M12 3.5c5 5 5 12 0 17M12 3.5c-5 5-5 12 0 17',
+  )
+
+export const devicesIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M3.5 5h13v9.5h-13zM8 18.5h5M10 14.5v4M16.5 9.5h4v10h-4z')
+
+export const keyIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M8 19.5a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM10.8 12.7l8.7-8.7M16 7.5l2.5 2.5M13 10.5l1.5 1.5',
+  )
+
+export const passwordIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M3.5 7.5h17v9h-17zM7.5 12h.01M12 12h.01M16.5 12h.01')
+
+export const blockedIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM6 6l12 12')
+
+export const logOutIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M13.5 4.5h-8v15h8M10 12h10.5M16.5 8l4 4-4 4')
+
+/** Where one is named: an @. */
+export const mentionIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M15.8 12a3.8 3.8 0 1 1-7.6 0 3.8 3.8 0 0 1 7.6 0zM15.8 8.2v5a2.6 2.6 0 0 0 5.2 0V12a9 9 0 1 0-3.6 7.2',
+  )
+
 /** One person: a profile. */
 export const personIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(h, 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4.5 20a7.5 7.5 0 0 1 15 0')

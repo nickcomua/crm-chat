@@ -153,6 +153,7 @@ test('logging out asks about the account of the row, not the open chat’s', () 
     s
       .click(button('Menu'))
       .click(button('Accounts'))
+      .click(button('Settings of Work'))
       .click(button('Log out of Work'))
       .expect(HtmlLocator.role('dialog', { name: 'Log out' }))
       .toHaveText(/log out of Work \(Telegram\)\?/)
@@ -168,7 +169,7 @@ test('logging out asks about the account of the row, not the open chat’s', () 
 test('Back closes the dialog over the settings first', () => {
   const open = UiStruct.evolve(signedIn(ann, work), {
     settingsOpen: () => true,
-    settingsTab: () => 'Accounts' as const,
+    settingsTab: () => 'Home' as const,
   })
   expect(backMessage(open)).toEqual(Option.some(Message.ClosedSettings()))
   story(open, s => {

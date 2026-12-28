@@ -17,7 +17,7 @@ const settings = (androidApp: boolean): Model =>
     androidApp: () => androidApp,
     inApp: () => true,
     settingsOpen: () => true,
-    settingsTab: () => 'General' as const,
+    settingsTab: () => 'Notifications' as const,
   })
 
 const stay = HtmlLocator.role('switch', { name: 'Stay connected to WhatsApp' })

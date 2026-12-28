@@ -612,8 +612,9 @@ const unavailable = (model: Model, network: Network): string | undefined =>
             network: networkName[network],
           })
 
-/** What Add account and the login say of a network nobody has tried yet. */
+/** What the login says of a network nobody has tried yet, and Add account in a word. */
 const UNTRIED = english('Experimental: not yet tested with a real account')
+const UNTRIED_SHORT = english('Experimental')
 
 /** Whether Add account lists a network: an experimental one only where the shell has its client. */
 const listed = (model: Model, network: Network): boolean =>
@@ -651,7 +652,7 @@ export const networkChooser = (model: Model, h: Html.H<Message>) =>
         NETWORKS.filter(network => listed(model, network)).map(network => {
           // In the browser only Telegram logs in; the list says so.
           const note = isExperimental(network)
-            ? t(UNTRIED)
+            ? t(UNTRIED_SHORT)
             : model.inApp
               ? undefined
               : unavailable(model, network)
