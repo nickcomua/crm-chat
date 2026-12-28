@@ -420,7 +420,6 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
         // What only Discord has here so far.
         'topicRules',
         'runForums',
-        'muteFor',
         'noticeLevels',
         'emojiPacks',
         'ownStatus',

@@ -109,6 +109,12 @@ pub(crate) fn offered(available: &types::AvailableReactions) -> Vec<String> {
 /// Telegram's muted "forever" is any time past a year.
 pub(crate) const FOREVER: i32 = 366 * 24 * 60 * 60;
 
+/// How long a mute for a time is told to Telegram: at least a second, as 0
+/// unmutes, and short of what it takes for good.
+fn mute_seconds(seconds: u32) -> i32 {
+    i32::try_from(seconds).map_or(FOREVER - 1, |seconds| seconds.clamp(1, FOREVER - 1))
+}
+
 impl Client {
     /// Replaces the text of this account's message (or a media caption).
     pub async fn edit_message(
@@ -654,6 +660,17 @@ impl Client {
 
     /// Turns a chat's notifications off for good, or back on.
     pub async fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> Result<(), String> {
+        self.mute_by(id, chat_id, if muted { FOREVER } else { 0 })
+            .await
+    }
+
+    /// Turns a chat's notifications off for so many seconds; Telegram turns
+    /// them back on by itself.
+    pub async fn mute_for(&self, id: &str, chat_id: &str, seconds: u32) -> Result<(), String> {
+        self.mute_by(id, chat_id, mute_seconds(seconds)).await
+    }
+
+    async fn mute_by(&self, id: &str, chat_id: &str, seconds: i32) -> Result<(), String> {
         let client_id = self.ready_client(id)?;
         let td_chat_id = chat_tdlib_id(id, chat_id)?;
         let one_at_a_time = std::sync::Arc::clone(
@@ -670,7 +687,7 @@ impl Client {
             .map_err(public_error)?;
         let settings = types::ChatNotificationSettings {
             use_default_mute_for: false,
-            mute_for: if muted { FOREVER } else { 0 },
+            mute_for: seconds,
             ..chat.notification_settings
         };
         functions::set_chat_notification_settings(td_chat_id, settings, client_id)
@@ -751,8 +768,16 @@ fn hidden_from(
 
 #[cfg(test)]
 mod tests {
-    use super::{emoji_of, reaction_emoji, MessageActions};
+    use super::{emoji_of, mute_seconds, reaction_emoji, MessageActions, FOREVER};
     use tdlib_rs::{enums, types};
+
+    #[test]
+    fn a_mute_for_a_time_neither_unmutes_nor_lasts_for_good() {
+        assert_eq!(mute_seconds(3600), 3600);
+        assert_eq!(mute_seconds(0), 1);
+        assert_eq!(mute_seconds(366 * 24 * 60 * 60), FOREVER - 1);
+        assert_eq!(mute_seconds(u32::MAX), FOREVER - 1);
+    }
 
     #[test]
     fn reactions_drop_the_presentation_selector() {

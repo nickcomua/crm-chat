@@ -1,29 +1,20 @@
 /**
- * A person's ghost switch (ghost.ts): in their profile, and in the menu of a
- * private chat with them. Both have the same three answers, and the profile
- * says what goes before what.
+ * A chat's ghost mode (ghost.ts): one choice, in the menu of the chat and in
+ * the profile of a person, which also says what it does.
  */
 import type { Html } from 'effect/ui/html'
 
 import { personOfChat } from './addressBookState'
 import type { Chat } from './generated/core'
-import { type GhostChoice, chatsWith, ghostWith } from './ghost'
+import { type GhostMode, chatsWith, ghostMode, ghostWhy } from './ghost'
 import { ghostIcon } from './icons'
 import type { Model } from './main'
+import { MENU, MENU_ITEM, SUBMENU, menuLabel, menuValue } from './menuParts'
 import { Message } from './message'
 import { networkName, networkOfChat } from './networks'
 import { profileGroup } from './profileParts'
 import { pickRow } from './settingsParts'
 import { locale, t } from './words'
-
-const CHOICES: ReadonlyArray<GhostChoice> = ['General', 'Always', 'Never']
-
-export const ghostChoiceLabel = (choice: GhostChoice): string =>
-  choice === 'General'
-    ? t('As in Settings')
-    : choice === 'Always'
-      ? t('Always##ghost mode')
-      : t('Never##ghost mode')
 
 /** Whether a chat is with one person, who can have a switch of their own. */
 export const hasGhostPerson = (chat: Pick<Chat, 'kind'>): boolean =>
@@ -32,6 +23,32 @@ export const hasGhostPerson = (chat: Pick<Chat, 'kind'>): boolean =>
 const nameOf = (model: Model, chat: Chat): string => {
   const joined = personOfChat(model.addressBook.book.people, chat.id)?.name
   return joined === undefined || joined === '' ? chat.title : joined
+}
+
+/** What a chat can be set to: a group has no person to set it for. */
+const choicesFor = (chat: Pick<Chat, 'kind'>): ReadonlyArray<GhostMode> =>
+  hasGhostPerson(chat)
+    ? ['General', 'Always', 'Never', 'Chat']
+    : ['General', 'Chat']
+
+export const ghostLabel = (
+  model: Model,
+  chat: Chat,
+  mode: GhostMode,
+): string => {
+  switch (mode) {
+    case 'General':
+      // A topic of a group it is on in, or a post's comments.
+      return ghostWhy(model, chat.id) === 'thread'
+        ? t('As in the whole chat')
+        : t('As in Settings')
+    case 'Always':
+      return t('On with {name}', { name: nameOf(model, chat) })
+    case 'Never':
+      return t('Off with {name}', { name: nameOf(model, chat) })
+    case 'Chat':
+      return t('Only in this chat')
+  }
 }
 
 /** What someone ghost mode is always on with sees of the online status. */
@@ -78,7 +95,12 @@ export const ghostExplained = (model: Model, chat: Chat): string => {
       : t(' on {networks}', {
           networks: new Intl.ListFormat(locale()).format(networks),
         })
-  switch (ghostWith(model, chat.id)) {
+  switch (ghostMode(model, chat.id)) {
+    case 'Chat':
+      return t(
+        '{name} does not see what you read or play here, or that you type.',
+        { name },
+      )
     case 'Always':
       return t(
         '{name} does not see what you read or play, or that you type{where}. {online}',
@@ -96,7 +118,7 @@ export const ghostExplained = (model: Model, chat: Chat): string => {
   }
 }
 
-/** The person's switch in their profile. */
+/** The choice in a person's profile. */
 export const ghostSection = (model: Model, chat: Chat, h: Html.H<Message>) => {
   if (!hasGhostPerson(chat)) {
     return null
@@ -109,27 +131,23 @@ export const ghostSection = (model: Model, chat: Chat, h: Html.H<Message>) => {
         h.span.key('now').children(`${ghostExplained(model, chat)} `),
         h.span
           .key('order')
-          .children(
-            t(
-              '“Ghost mode here” in a chat goes before this, and this before Settings.',
-            ),
-          ),
+          .children(t('What is chosen here goes before Settings.')),
       ],
     },
     [
       pickRow(
         {
           icon: ghostIcon(h),
-          label: t('Ghost mode with them'),
-          value: ghostWith(model, chat.id),
-          options: CHOICES.map(
-            choice => [choice, ghostChoiceLabel(choice)] as const,
+          label: t('Ghost mode'),
+          value: ghostMode(model, chat.id),
+          options: choicesFor(chat).map(
+            mode => [mode, ghostLabel(model, chat, mode)] as const,
           ),
         },
         value =>
-          Message.ChoseGhostWith({
+          Message.ChoseGhost({
             chatId: chat.id,
-            choice: CHOICES.find(choice => choice === value) ?? 'General',
+            choice: choicesFor(chat).find(mode => mode === value) ?? 'General',
           }),
         h,
       ),
@@ -138,23 +156,51 @@ export const ghostSection = (model: Model, chat: Chat, h: Html.H<Message>) => {
   )
 }
 
-/** The three answers as a menu's entries. */
-export const ghostMenuEntries = (
-  model: Model,
-  chat: Chat,
-  entryClass: string,
-  h: Html.H<Message>,
-) => {
-  const chosen = ghostWith(model, chat.id)
-  return CHOICES.map(choice =>
-    h.button
-      .key(choice)
-      .class(entryClass)
-      .attrs({
-        role: 'menuitemradio',
-        'aria-checked': chosen === choice ? 'true' : 'false',
-      })
-      .on('click', Message.ChoseGhostWith({ chatId: chat.id, choice }))
-      .children(ghostChoiceLabel(choice)),
-  )
+/** "Ghost mode" in the chat's menu: what it is set to, and the choices. */
+export const ghostItem = (model: Model, chat: Chat, h: Html.H<Message>) => {
+  const chosen = ghostMode(model, chat.id)
+  const now = ghostLabel(model, chat, chosen)
+  const open = model.ghostMenuOpen
+  return h.div
+    .key('ghost')
+    .class('relative')
+    .children(
+      h.button
+        .class(MENU_ITEM)
+        .attrs({
+          type: 'button',
+          role: 'menuitem',
+          'aria-label': t('Ghost mode'),
+          'aria-description': now,
+          'aria-haspopup': 'menu',
+          'aria-expanded': open ? 'true' : 'false',
+        })
+        .on('click', Message.ClickedGhostMenu())
+        .children(
+          ...menuLabel(ghostIcon(h), t('Ghost mode'), h),
+          menuValue(now, h),
+        ),
+      open
+        ? h.div
+            .class(`${MENU} ${SUBMENU}`)
+            .attrs({ role: 'menu', 'aria-label': t('Ghost mode') })
+            .children(
+              ...choicesFor(chat).map(mode =>
+                h.button
+                  .key(mode)
+                  .class(MENU_ITEM)
+                  .attrs({
+                    type: 'button',
+                    role: 'menuitemradio',
+                    'aria-checked': chosen === mode ? 'true' : 'false',
+                  })
+                  .on(
+                    'click',
+                    Message.ChoseGhost({ chatId: chat.id, choice: mode }),
+                  )
+                  .children(ghostLabel(model, chat, mode)),
+              ),
+            )
+        : null,
+    )
 }

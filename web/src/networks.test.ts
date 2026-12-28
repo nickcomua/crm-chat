@@ -368,7 +368,7 @@ describe('one chat list for every network', () => {
         .expect(HtmlLocator.role('button', { name: 'Create poll' }))
         .toExist()
         // Ghost mode is on every network.
-        .expect(HtmlLocator.role('switch', { name: 'Ghost mode here' }))
+        .expect(HtmlLocator.role('menuitem', { name: 'Ghost mode' }))
         .toExist()
     }).pipe(Effect.scoped, Effect.runSync)
   })
@@ -420,7 +420,7 @@ describe('one chat list for every network', () => {
         .click(HtmlLocator.role('button', { name: 'Chat menu' }))
         .expect(HtmlLocator.role('button', { name: 'Auto-delete' }))
         .toExist()
-        .expect(HtmlLocator.role('switch'))
+        .expect(HtmlLocator.role('menuitem', { name: 'Ghost mode' }))
         .toExist()
     }).pipe(Effect.scoped, Effect.runSync)
   })

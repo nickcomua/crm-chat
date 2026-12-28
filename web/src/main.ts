@@ -113,6 +113,7 @@ import { historyFailed, withoutHistory } from './historyFailure'
 import { moonIcon, sunIcon } from './icons'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
+import { knownUpdates } from './knownPeople'
 import { KeptLanguage } from './languageSchema'
 import { languageSubscriptions, languageUpdates } from './languages'
 import * as Later from './later'
@@ -164,6 +165,7 @@ import {
   senderSearchFields,
 } from './messageInfo'
 import { MessageRow, movedRow } from './messageRows'
+import { mutedFor } from './muteMenu'
 import { canLogIn, choosesNetwork } from './networkLogin'
 import {
   Network,
@@ -333,6 +335,9 @@ export const Settings = Schema.Struct({
   ghostPeople: Schema.optional(Schema.Record(Schema.String, PersonGhost)),
   // Whom a network shows no online status, and whether this app asked.
   ghostHidden: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
+  // Whether the last message deleted went for the others too, where there
+  // was a choice: the next one's box is as it was left. Not for whole chats.
+  deleteForAll: Schema.optional(Schema.Boolean),
   // Hide the app from screen capture where the shell can.
   streamer: Schema.Boolean,
   // Download every chat's whole history in the background.
@@ -487,8 +492,10 @@ export const Model = Schema.Struct({
   ),
   headerTool: Schema.Literals(['Closed', 'Search']),
   autoDeleteOpen: Schema.Boolean,
-  // The chat menu's "Ghost mode with …", its three answers shown.
+  // The chat menu's "Ghost mode", its answers shown.
   ghostMenuOpen: Schema.Boolean,
+  // "Mute", in the chat's or a row's menu, with its choices shown.
+  muteMenuOpen: Schema.Boolean,
   // The open chat's Delete chat dialog: the chat, and whether "Also delete
   // for" is ticked.
   deletingChat: Schema.Option(
@@ -3804,6 +3811,7 @@ const closedMenus = {
   headerMenuOpen: false,
   autoDeleteOpen: false,
   ghostMenuOpen: false,
+  muteMenuOpen: false,
 } as const
 const phoneForLogin = (model: Model) => {
   const typed = Redacted.value(model.phone).trim()
@@ -4435,6 +4443,7 @@ const changeChat = (
   const next = $.evolve({
     chatMenu: Option.none(),
     headerMenuOpen: false,
+    muteMenuOpen: false,
     aside: Option.none(),
     faces: faces =>
       faces.some(face => face.id === chatId)
@@ -4535,6 +4544,15 @@ const changeListed = (
           )
   }
 }
+
+/** Whether a message is deleted for the others too, until the person says:
+ *  as the last time there was a choice, and at first yes. */
+const forAllAtFirst = (
+  model: Pick<Model, 'settings'>,
+  canForAll: boolean,
+  canForSelf: boolean,
+): boolean =>
+  canForAll && (!canForSelf || (model.settings.deleteForAll ?? true))
 
 /** Sets a chat's auto-delete timer, in seconds, on its face. */
 const withAutoDelete =
@@ -5092,6 +5110,7 @@ export const update = AppDef.update({
   ...Scheduling.scheduleUpdates,
   ...Later.laterUpdates,
   // Contacts and people joined across networks (addressBookView.ts).
+  ...knownUpdates,
   ...AddressBook.addressBookUpdates({
     openFace: openForwardTarget,
     readOpen: $ =>
@@ -5426,6 +5445,7 @@ export const update = AppDef.update({
       headerMenuOpen: open => !open,
       autoDeleteOpen: false,
       ghostMenuOpen: false,
+      muteMenuOpen: false,
       menuOpen: false,
     }),
   // The search's field takes the focus as it opens.
@@ -6295,14 +6315,29 @@ export const update = AppDef.update({
           ) || current,
       }),
   ClickedAutoDelete: $ =>
-    $.evolve({ autoDeleteOpen: open => !open, ghostMenuOpen: false }),
-  ClickedGhostWith: $ =>
-    $.evolve({ ghostMenuOpen: open => !open, autoDeleteOpen: false }),
-  ChoseGhostWith: ($, { chatId, choice }) =>
-    storeSettings($.evolve(closedMenus), {
-      ...$.model.settings,
-      ghostPeople: Ghost.chooseGhostWith($.model, chatId, choice),
+    $.evolve({
+      autoDeleteOpen: open => !open,
+      ghostMenuOpen: false,
+      muteMenuOpen: false,
     }),
+  ClickedGhostMenu: $ =>
+    $.evolve({
+      ghostMenuOpen: open => !open,
+      autoDeleteOpen: false,
+      muteMenuOpen: false,
+    }),
+  ChoseGhost: ($, { chatId, choice }) =>
+    storeSettings(
+      $.evolve(closedMenus),
+      Ghost.chooseGhost($.model, chatId, choice),
+    ),
+  ClickedMuteMenu: $ =>
+    $.evolve({
+      muteMenuOpen: open => !open,
+      autoDeleteOpen: false,
+      ghostMenuOpen: false,
+    }),
+  ChoseMuteFor: ($, { chatId, seconds }) => mutedFor($, chatId, seconds),
   FoundOnlineChange: ($, { accountId, chatId, hidden }) =>
     $.run(
       Ghost.HideOnline.make({
@@ -7195,6 +7230,7 @@ export const update = AppDef.update({
       (chat?.kind !== 'Saved' &&
         lines.length > 0 &&
         lines.every(line => line.mine || chat?.kind === 'Dialog'))
+    const canForSelf = menuActions?.canDeleteForSelf ?? true
     const asking =
       menuActions === undefined &&
       !model.fixturePreview &&
@@ -7205,9 +7241,9 @@ export const update = AppDef.update({
       deleting: Option.some({
         chatId,
         messageIds,
-        forAll: canForAll,
+        forAll: forAllAtFirst(model, canForAll, canForSelf),
         canForAll,
-        canForSelf: menuActions?.canDeleteForSelf ?? true,
+        canForSelf,
         goesWith: (menuActions?.goesWith ?? []).filter(
           id => !messageIds.includes(id),
         ),
@@ -7242,7 +7278,7 @@ export const update = AppDef.update({
                     canForAll,
                     canForSelf,
                     goesWith: goesWith.filter(id => !messageIds.includes(id)),
-                    forAll: canForAll,
+                    forAll: forAllAtFirst($.model, canForAll, canForSelf),
                   }),
                 }),
               },
@@ -7261,9 +7297,16 @@ export const update = AppDef.update({
     if (Option.isNone(model.deleting)) {
       return $
     }
-    const { chatId, forAll, goesWith } = model.deleting.value
+    const { chatId, forAll, goesWith, canForAll, canForSelf } =
+      model.deleting.value
     const messageIds = [...model.deleting.value.messageIds, ...goesWith]
-    const next = $.evolve({
+    const kept =
+      canForAll &&
+      canForSelf &&
+      forAll !== (model.settings.deleteForAll ?? true)
+        ? storeSettings($, { ...model.settings, deleteForAll: forAll })
+        : $
+    const next = kept.evolve({
       deleting: Option.none(),
       selection: Option.none(),
       faces: faces =>
@@ -7933,15 +7976,6 @@ export const update = AppDef.update({
     }),
   ToggledGhost: $ =>
     storeSettings($, { ...$.model.settings, ghost: !$.model.settings.ghost }),
-  ToggledGhostChat: ($, { chatId }) => {
-    const { ghostChats } = $.model.settings
-    return storeSettings($.evolve({ headerMenuOpen: false }), {
-      ...$.model.settings,
-      ghostChats: ghostChats.includes(chatId)
-        ? ghostChats.filter(id => id !== chatId)
-        : [...ghostChats, chatId],
-    })
-  },
   ChangedMobileData: ($, { mobile }) => $.evolve({ mobileData: mobile }),
   ChoseAutoLoad: ($, { what, when }) =>
     storeSettings($, choseAutoLoad($.model.settings, what, when)),
@@ -8268,6 +8302,7 @@ export const initialModel: Model = {
   headerTool: 'Closed',
   autoDeleteOpen: false,
   ghostMenuOpen: false,
+  muteMenuOpen: false,
   deletingChat: Option.none(),
   reportingSpam: Option.none(),
   loggingOut: Option.none(),
@@ -8640,6 +8675,12 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   }
   if (model.autoDeleteOpen) {
     return Option.some(Message.ClickedAutoDelete())
+  }
+  if (model.ghostMenuOpen) {
+    return Option.some(Message.ClickedGhostMenu())
+  }
+  if (model.muteMenuOpen) {
+    return Option.some(Message.ClickedMuteMenu())
   }
   if (model.headerMenuOpen) {
     return Option.some(Message.ClickedHeaderMenu())

@@ -19,7 +19,7 @@ import { LINK_NAMES, putLink } from '../links.mjs'
 import { parseKind, parseMsg, showMsg } from '../sentence.mjs'
 import { accountSettings, closeSettings as closeWindow, settingsList, settingsPage } from '../../settings-pages.mjs'
 import { DEFAULT, NETWORK_NAMES, Skip, eventually, stays } from '../world.mjs'
-import { bubbleOf, chatLayout, openProfileTab, sendKind, withCamera } from './shared.mjs'
+import { bubbleOf, chatLayout, muteIn, openProfileTab, sendKind, withCamera } from './shared.mjs'
 
 /** The music library's dialog. */
 const library = w => w.page.locator('.tg-library')
@@ -78,7 +78,7 @@ export const accountsTab = async w => {
 export const accountPage = async (w, network) => accountSettings(await accountsTab(w), network)
 
 /** The person's ghost mode, in the open chat's profile. */
-const profileGhost = w => w.page.getByRole('complementary', { name: 'Profile' }).getByRole('combobox', { name: 'Ghost mode with them', exact: true })
+const profileGhost = w => w.page.getByRole('complementary', { name: 'Profile' }).getByRole('combobox', { name: 'Ghost mode', exact: true })
 
 const closeSettings = async w => closeWindow(w.page)
 
@@ -610,9 +610,9 @@ export const uiOnly = [
   [/^A opens A's own notes$/u, async w => w.open({ kind: 'notes' })],
   [/^A opens the channel "([^"]*)"$/u, async (w, a) => w.open({ kind: 'channel', name: a.text(0) })],
   [/^A opens the group "([^"]*)"$/u, async (w, a) => w.open({ kind: 'group', name: a.text(0) })],
-  [/^A chooses "([^"]*)" in the menu of the topic list$/u, async (w, a) => {
+  [/^A mutes the forum in the menu of the topic list$/u, async w => {
     await w.page.locator('.tg-topic-list').getByRole('button', { name: 'Chat menu', exact: true }).click()
-    await w.entry(a.text(0), w.page.getByRole('menu', { name: 'Chat menu', exact: true })).click()
+    await muteIn(w, w.page.getByRole('menu', { name: 'Chat menu', exact: true }), 'Until unmuted')
   }],
   [/^A searches the topic list for "([^"]*)"$/u, async (w, a) => {
     const list = w.page.locator('.tg-topic-list')
@@ -1312,29 +1312,22 @@ export const uiOnly = [
   [/^A switches Ghost mode (on|off) in Settings$/u, async (w, a) => switchSetting(w, 'Ghost mode', a.text(0) === 'on')],
   [/^A switches "Download all chats in the background" on in Settings$/u, async w => switchSetting(w, 'Download all chats in the background', true, false)],
   [/^A switches it off$/u, async w => switchSetting(w, 'Download all chats in the background', false)],
-  [/^the profile marks ghost mode with them "([^"]*)", and says what goes before what$/u, async (w, a) => {
+  [/^the profile marks ghost mode "([^"]*)"$/u, async (w, a) => {
     const choice = profileGhost(w)
     await eventually(DEFAULT, async () => {
       const marked = await choice.evaluate(el => el.selectedOptions[0]?.textContent)
       return marked === a.text(0) || { seen: marked }
     }, `${a.text(0)} is marked`)
+  }],
+  [/^the profile says that this goes before Settings, and who still sees A online$/u, async w => {
     const text = (await w.page.getByRole('complementary', { name: 'Profile' }).textContent()) ?? ''
-    for (const line of [/goes before this, and this before Settings/, /no longer see when the other is online|everybody sees it: only ghost mode in Settings/]) {
+    for (const line of [/goes before Settings/, /no longer see when the other is online|everybody sees it: only ghost mode in Settings/]) {
       if (!line.test(text)) throw new Error(`the profile does not say ${line}`)
     }
   }],
   [/^A chooses "([^"]*)" for ghost mode in the profile$/u, async (w, a) => {
     await profileGhost(w).selectOption({ label: a.text(0) })
     await w.page.getByRole('button', { name: 'Close profile' }).click()
-  }],
-  [/^the chat menu says ghost mode with them is "([^"]*)"$/u, async (w, a) => {
-    await w.chatMenu()
-    const line = w.entry('Ghost mode with them')
-    await eventually(DEFAULT, async () => {
-      const text = (await line.textContent()) ?? ''
-      return text.includes(a.text(0)) || { seen: text }
-    }, `the menu says ${a.text(0)}`)
-    await w.page.press('Escape')
   }],
   [/^Ghost mode is (on|off)$/u, async (w, a) => {
     const value = await settingValue(w, 'Ghost mode')

@@ -36,6 +36,9 @@ const closeSettings = async w => {
   await settings.waitFor({ state: 'detached', timeout: DEFAULT })
 }
 
+/** B among those the network knows. */
+const knownB = (w, panel) => panel.getByRole('button', { name: new RegExp(`^${w.titleOf(B_ROW)} on `) })
+
 const panelOf = w => w.page.getByRole('dialog', { name: 'Contacts', exact: true })
 
 const closePanel = async w => {
@@ -165,6 +168,42 @@ export const contactSteps = [
       for (const name of [a.text(0), a.text(1)]) {
         await panel.getByRole('listitem', { name: `Contact: ${name}`, exact: true }).waitFor({ timeout: a.bound() })
       }
+    },
+  ],
+  [
+    /^the Contacts panel lists B on the network$/u,
+    async (w, a) => {
+      const panel = await openPanel(w)
+      await knownB(w, panel).waitFor({ timeout: a.bound() })
+      if ((await knownB(w, panel).count()) !== 1) throw new Error('B is listed more than once')
+    },
+  ],
+  [
+    /^a search in it for "([^"]*)" says that there is nobody$/u,
+    async (w, a) => {
+      const search = panelOf(w).getByRole('searchbox', { name: 'Search contacts', exact: true })
+      await search.fill(a.text(0))
+      await panelOf(w).getByText('Nobody by that name').waitFor({ timeout: DEFAULT })
+      await search.fill('')
+    },
+  ],
+  [
+    /^A opens B in the Contacts panel$/u,
+    async w => {
+      await knownB(w, panelOf(w)).click()
+      await panelOf(w).waitFor({ state: 'detached', timeout: DEFAULT })
+    },
+  ],
+  [
+    /^the Contacts panel lists C only where the network has a contact list that needs no switch$/u,
+    async (w, a) => {
+      const can = await w.world('capabilities', {})
+      const wanted = can.includes('contacts') && !can.includes('phoneBook')
+      const panel = await openPanel(w)
+      await knownB(w, panel).waitFor({ timeout: a.bound() })
+      const there = async () => ((await panel.getByRole('button', { name: /^C on / }).count()) === 1) === wanted
+      await eventually(a.bound(), there, `C is ${wanted ? '' : 'not '}listed`)
+      await stays(2_000, there, `C is ${wanted ? '' : 'not '}listed`)
     },
   ],
   [

@@ -8,7 +8,7 @@ are in [telegram-gaps.md](telegram-gaps.md).
 
 | # | Feature | Size | Note |
 |---|---|---|---|
-| 12 | Mute for a time, sounds, notification settings | M | |
+| 12 | Sounds of their own for chats, notification settings | M | muting for a time is built (2026-12-28) |
 | 26 | Channel statistics and boosts | L | needs an own larger channel; boosting needs Premium |
 | 27 | Communities | L | |
 | 37 | Translate a whole chat | M | Premium in Telegram's own apps; one message at a time works |

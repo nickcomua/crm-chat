@@ -602,10 +602,18 @@ export const words: Words = {
   'Logging in…': 'Вхід…',
   'Log in': 'Увійти',
 
+  // muteMenu
+  'For an hour': 'На годину',
+  'Until…': 'До…',
+  'Until unmuted': 'Доки не ввімкну',
+  Sounds: 'Звуки',
+
   // ghostView
   'As in Settings': 'Як усюди',
-  'Always##ghost mode': 'Завжди',
-  'Never##ghost mode': 'Ніколи',
+  'As in the whole chat': 'Як у всьому чаті',
+  'On with {name}': 'Увімкнено: {name}',
+  'Off with {name}': 'Вимкнено: {name}',
+  'Only in this chat': 'Лише в цьому чаті',
   'this app': 'ця програма',
   'On {names} you two no longer see when the other is online.':
     '{names}: ви двоє більше не бачите, коли інший онлайн.',
@@ -618,11 +626,12 @@ export const words: Words = {
     '{name} бачить, що ви читаєте, відтворюєте й набираєте{where}, навіть коли в налаштуваннях увімкнено режим привида. Ваш статус «онлайн» і далі залежить від налаштувань.',
   'Ghost mode could not be saved. It works now, but may be off when the app starts again.':
     'Не вдалося зберегти режим привида. Зараз він діє, але після перезапуску програми може бути вимкнений.',
+  '{name} does not see what you read or play here, or that you type.':
+    '{name} не бачить, що ви тут читаєте, відтворюєте чи набираєте.',
+  'What is chosen here goes before Settings.':
+    'Вибране тут важить більше за налаштування.',
   'Ghost mode is on in Settings.': 'У налаштуваннях режим привида ввімкнено.',
   'Ghost mode is off in Settings.': 'У налаштуваннях режим привида вимкнено.',
-  'Ghost mode with them': 'Режим привида з цією людиною',
-  '“Ghost mode here” in a chat goes before this, and this before Settings.':
-    '«Режим привида тут» у чаті важить більше за це, а це — більше за налаштування.',
 
   // loginFields
   Country: 'Країна',
@@ -1045,7 +1054,6 @@ export const words: Words = {
   Archive: 'До архіву',
   Unmute: 'Увімкнути звук',
   Mute: 'Вимкнути звук',
-  'Notifications…': 'Сповіщення…',
   'Mark as read': 'Позначити прочитаним',
   'Mark as unread': 'Позначити непрочитаним',
   Unsnooze: 'Не відкладати',
@@ -1233,6 +1241,9 @@ export const words: Words = {
   'Goes {at}, if the app is running then':
     'Буде надіслано {at}, якщо програма тоді працюватиме',
   'Reminder set for {at}': 'Нагадування встановлено: {at}',
+  '{title} is muted until {at}': '«{title}» без звуку; звук повернеться {at}',
+  'Mute until': 'Вимкнути звук до',
+  '{title} is silent until then.': 'До того часу «{title}» мовчить.',
   '{title} is snoozed until a new message':
     '«{title}» відкладено до нового повідомлення',
   '{title} is snoozed until {at}, or a new message':
@@ -1460,12 +1471,16 @@ export const words: Words = {
   Suggestions: 'Підказки',
   People: 'Люди',
   'Contacts ({length})': 'Контакти ({length})',
-  'None yet. Turn on the contacts of an account’s phone in Settings → Contacts, or import a .vcf file: they stay on this device.':
-    'Ще немає. Увімкніть контакти телефона облікового запису в розділі «Налаштування → Контакти» або імпортуйте файл .vcf: вони лишаються на цьому пристрої.',
-  'None yet. Import your phone’s contacts or a .vcf file: they stay on this device. Settings → Contacts says which networks may look for them.':
-    'Ще немає. Імпортуйте контакти телефона або файл .vcf: вони лишаються на цьому пристрої. У розділі «Налаштування → Контакти» видно, які мережі можуть їх шукати.',
-  'None yet. Import a .vcf file: its contacts stay on this device. Settings → Contacts says which networks may look for them.':
-    'Ще немає. Імпортуйте файл .vcf: контакти лишаються на цьому пристрої. У розділі «Налаштування → Контакти» видно, які мережі можуть їх шукати.',
+  'Turn on the contacts of an account’s phone in Settings → Contacts, or import a .vcf file: they stay on this device.':
+    'Увімкніть контакти телефона облікового запису в розділі «Налаштування → Контакти» або імпортуйте файл .vcf: вони лишаються на цьому пристрої.',
+  'Import your phone’s contacts or a .vcf file: they stay on this device. Settings → Contacts says which networks may look for them.':
+    'Імпортуйте контакти телефона або файл .vcf: вони лишаються на цьому пристрої. У розділі «Налаштування → Контакти» видно, які мережі можуть їх шукати.',
+  'Import a .vcf file: its contacts stay on this device. Settings → Contacts says which networks may look for them.':
+    'Імпортуйте файл .vcf: контакти лишаються на цьому пристрої. У розділі «Налаштування → Контакти» видно, які мережі можуть їх шукати.',
+  'Nobody yet. The people your networks know show here once you have a chat with them.':
+    'Ще нікого немає. Люди, яких знають ваші мережі, з’являться тут, щойно у вас буде чат із ними.',
+  'On your networks': 'У ваших мережах',
+  'Nobody by that name': 'Нікого з таким ім’ям',
   'Search contacts': 'Пошук контактів',
   '{value} more: search to find them': 'Ще {value}: скористайтеся пошуком',
   "Off. On, your contacts' numbers go to {name} to see who is on it.":
@@ -1512,11 +1527,6 @@ export const words: Words = {
     'Залишено. Воно у «Згадках і залишеному».',
 
   // asideView
-  'For 15 minutes': 'На 15 хвилин',
-  'For 1 hour': 'На 1 годину',
-  'For 3 hours': 'На 3 години',
-  'For 8 hours': 'На 8 годин',
-  'For 24 hours': 'На 24 години',
   'All messages': 'Усі повідомлення',
   'Only mentions of me': 'Лише згадки про мене',
   Nothing: 'Нічого',
@@ -1533,7 +1543,6 @@ export const words: Words = {
     'Немає. Виберіть «Залишити» в меню повідомлення.',
   'Tell me of': 'Сповіщати про',
   Muted: 'Без звуку',
-  'Until I turn it back on': 'Доки не ввімкну знову',
   Account: 'Обліковий запис',
   'Take off this list': 'Прибрати з цього списку',
   'Saving…': 'Збереження…',
@@ -2591,10 +2600,6 @@ export const words: Words = {
   'Auto-delete menu': 'Меню автовидалення',
   'Go to first message': 'Перейти до першого повідомлення',
   'Create poll': 'Створити опитування',
-  'Ghost mode is on everywhere': 'Режим привида ввімкнено всюди',
-  'Ghost mode: on here': 'Режим привида: увімкнено тут',
-  'Ghost mode here': 'Режим привида тут',
-  'With them': 'Із цією людиною',
   'Loading older messages…': 'Завантаження давніших повідомлень…',
   'Loading chats': 'Завантаження чатів',
 

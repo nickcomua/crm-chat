@@ -487,10 +487,10 @@ Settings (the menu's Settings, kept in `localStorage` on the device):
   servers do that by themselves, for five minutes, and the client says
   offline again as soon as the message is sent (`docs/plans/tdlib-online.md`).
 - **With one person** (`web/src/ghost.ts`): the chat's menu and the profile
-  have "Ghost mode with them": as in Settings, Always or Never. It holds in
-  every private chat with that person, on each network their contact is
-  merged from. "Ghost mode here" on a chat or a topic goes before it, and it
-  goes before Settings. Merging contacts keeps the choice (Always, when the
+  have "Ghost mode": as in Settings, on or off with them, or only in this
+  chat. On or off with them holds in every private chat with that person, on
+  each network their contact is merged from, and goes before Settings. "Only
+  in this chat", which a group or a topic has too, goes before both. Merging contacts keeps the choice (Always, when the
   two differ); splitting one leaves it with both.
   The page also gives the shell the rules (`ghost_rules`, kept in
   `.ghost.json` next to the accounts), so that Reply and Mark as read in a
@@ -1077,7 +1077,7 @@ a forum's row) and `web/src/topicSchema.ts`.
   it. In the discussion group itself, comments show as replies to the
   post's copy, as before.
 - **Ghost mode** on a forum, a discussion group or a channel covers its
-  topics and comments; "Ghost mode here" in a topic covers that topic.
+  topics and comments; "Only in this chat" in a topic covers that topic.
 - Not done: custom emoji topic icons, creating, editing, closing or
   pinning topics, and a topic's own pinned messages. A poll (`polls.rs`)
   goes to the chat, not the open topic, and so does a media message the

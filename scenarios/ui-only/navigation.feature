@@ -241,7 +241,7 @@ Feature: Moving around
   Scenario: A forum's list of topics has its row's menu in the header
     Given A and B are in the forum "Test forum"
     When A opens the forum "Test forum"
-    And A chooses "Mute" in the menu of the topic list
+    And A mutes the forum in the menu of the topic list
     Then the group "Test forum" is muted
 
   @needs:forums @needs:search

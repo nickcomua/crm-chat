@@ -348,20 +348,40 @@ const inMenuOf = async (w, chat, act) => {
   if (!same) await w.back()
 }
 
-/** The person's own switch, in the menu of the chat with them. */
-export const ghostWithB = (w, choice) =>
-  inMenuOf(w, { kind: 'direct' }, async () => {
-    await w.entry('Ghost mode with them').click()
+/** Chooses in "Ghost mode", in a chat's menu. */
+const ghostIn = (w, chat, choice) =>
+  inMenuOf(w, chat, async () => {
+    await w.entry('Ghost mode', w.page.getByRole('menu', { name: 'Chat menu', exact: true })).click()
     await w.page.getByRole('menuitemradio', { name: choice, exact: true }).click()
   })
 
-/** A chat's own switch, in its menu. */
-const ghostHere = (w, chat, on) =>
-  inMenuOf(w, chat, async () => {
-    const toggle = w.page.getByRole('menu', { name: 'Chat menu', exact: true }).getByRole('switch', { name: /^Ghost mode( here|: on here)$/ })
-    if (((await toggle.getAttribute('aria-checked')) === 'true') !== on) await toggle.click()
-    else await w.page.press('Escape')
-  })
+/** Ghost mode with B, in the menu of the chat with them. */
+export const ghostWithB = (w, on) => ghostIn(w, { kind: 'direct' }, `${on ? 'On' : 'Off'} with ${w.titleOf({ kind: 'direct' })}`)
+
+/** On in one chat alone, or there as everywhere. */
+const ghostHere = (w, chat, on) => ghostIn(w, chat, on ? 'Only in this chat' : 'As in Settings')
+
+/**
+ * "Mute" in an open menu, and `choice` behind it. A network that only turns a
+ * chat's notifications off and on has that one entry.
+ */
+export const muteIn = async (w, menu, choice) => {
+  await menu.waitFor({ timeout: DEFAULT })
+  const mute = w.entry('Mute', menu)
+  if ((await mute.count()) > 0 && (await mute.getAttribute('aria-haspopup')) === 'menu') {
+    await mute.click()
+    await w.entry(choice, menu).click()
+  } else {
+    await w.entry(choice === 'Until unmuted' ? 'Mute' : choice, menu).click()
+  }
+}
+
+/** The same in the menu of a chat's row. */
+export const muteBy = async (w, chat, choice) => {
+  await w.rowMenu(chat)
+  await muteIn(w, w.page.getByRole('menu', { name: 'Chat actions' }), choice)
+  await w.calm(0)
+}
 
 const rowAction = async (w, chat, name) => {
   await w.rowMenu(chat)
@@ -688,8 +708,8 @@ export const shared = [
     },
   ],
   ['A marks {chat} unread', async (w, a) => rowAction(w, a.chat(0), 'Mark as unread')],
-  ['A mutes {chat}', async (w, a) => rowAction(w, a.chat(0), 'Mute')],
-  ['A unmutes {chat}', async (w, a) => rowAction(w, a.chat(0), 'Unmute')],
+  ['A mutes {chat}', async (w, a) => muteBy(w, a.chat(0), 'Until unmuted')],
+  ['A unmutes {chat}', async (w, a) => muteBy(w, a.chat(0), 'Unmute')],
   [
     'A sets the draft {text} in {chat}',
     async (w, a) => {
@@ -903,8 +923,8 @@ export const shared = [
   ['A removes the sticker pack {text}', async (w, a) => stickerPack(w, a.text(0), false)],
   ['A turns ghost mode on', async w => switchIn(w, 'Privacy', 'Ghost mode', true)],
   ['A turns ghost mode off', async w => switchIn(w, 'Privacy', 'Ghost mode', false)],
-  ['A always uses ghost mode with B', async w => ghostWithB(w, 'Always')],
-  ['A never uses ghost mode with B', async w => ghostWithB(w, 'Never')],
+  ['A always uses ghost mode with B', async w => ghostWithB(w, true)],
+  ['A never uses ghost mode with B', async w => ghostWithB(w, false)],
   ['A turns ghost mode on in {chat}', async (w, a) => ghostHere(w, a.chat(0), true)],
   ['A turns ghost mode off in {chat}', async (w, a) => ghostHere(w, a.chat(0), false)],
   ['A turns the background download on', async w => switchIn(w, 'Data', 'Download all chats in the background', true)],

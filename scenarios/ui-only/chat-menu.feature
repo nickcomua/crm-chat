@@ -90,9 +90,10 @@ Feature: Menus, Details and Settings
   Scenario: A person's ghost mode is one switch, in the menu and the profile
     Given A always uses ghost mode with B
     When A opens the profile of the chat with B
-    Then the profile marks ghost mode with them "Always", and says what goes before what
+    Then the profile marks ghost mode "On with B"
+    And the profile says that this goes before Settings, and who still sees A online
     When A chooses "As in Settings" for ghost mode in the profile
-    Then the chat menu says ghost mode with them is "As in Settings"
+    Then the chat menu says ghost mode is "As in Settings"
 
   # The desktop app's web view laid an unseen scrollbar over the right edge of
   # what scrolls, and it took the clicks on the switches and buttons there.

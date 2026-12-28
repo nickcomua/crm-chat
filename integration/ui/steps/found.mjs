@@ -1,7 +1,7 @@
 // The sentences of scenarios/found.feature, word for word the network
 // half's (integration/networks/src/steps/found.rs): the panels of
 // web/src/asideView.ts, opened from where a person opens them.
-import { bubbleOf, messageAction, sendInvite } from './shared.mjs'
+import { bubbleOf, messageAction, muteBy, sendInvite } from './shared.mjs'
 import { DEFAULT, eventually } from '../world.mjs'
 import { accountPage } from './ui-only.mjs'
 
@@ -67,9 +67,8 @@ const takeOff = tab => async (w, a) => {
 
 const openNotices = async (w, chat) => {
   await w.back()
-  await w.rowMenu(chat)
-  await w.entry('Notifications…', w.page.getByRole('menu', { name: 'Chat actions' })).click()
-  const panel = dialog(w, 'Notifications')
+  await muteBy(w, chat, 'Sounds')
+  const panel = dialog(w, 'Sounds')
   await ready(panel)
   return panel
 }
@@ -247,10 +246,8 @@ export const foundSteps = [
   [
     'A mutes {chat} for an hour',
     async (w, a) => {
-      const panel = await openNotices(w, a.chat(0))
-      await panel.getByRole('button', { name: 'For 1 hour', exact: true }).click()
-      // The panel closes once the network took it.
-      await panel.waitFor({ state: 'detached', timeout: DEFAULT })
+      await w.back()
+      await muteBy(w, a.chat(0), 'For an hour')
     },
   ],
   [

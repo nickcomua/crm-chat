@@ -113,6 +113,7 @@ export const FindContactChat = Command.make(
         onSuccess: face =>
           Message.FoundContactChat({
             contact,
+            accountId,
             ...(face === undefined ? {} : { face }),
           }),
         onFailure: error =>
@@ -243,13 +244,17 @@ export const contactUpdates = ({ openChat }: ContactSteps) => ({
         ),
   FoundContactChat: (
     $: Step,
-    { contact, face }: Of<'FoundContactChat'>,
+    { contact, accountId, face }: Of<'FoundContactChat'>,
   ): Step =>
     face === undefined
       ? $.evolve({
           notice: t('{contact} is not on {network}', {
             contact: contactName(contact),
-            network: networkName[selectedNetwork($.model)],
+            network:
+              networkName[
+                $.model.accounts.find(({ id }) => id === accountId)?.network ??
+                  selectedNetwork($.model)
+              ],
           }),
         })
       : openChat($, face, undefined),
