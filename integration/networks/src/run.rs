@@ -19,7 +19,7 @@ use crate::config::{self, name_of, Config};
 use crate::registry::{pick, Entry};
 use crate::steps;
 use crate::text::Nonce;
-use crate::world::{set_current, Other, Run, World};
+use crate::world::{on_run, Other, Run, World};
 
 /// The scenarios' directory: `$CRM_CHAT_SCENARIOS`, else the repository's.
 pub fn scenarios_dir() -> PathBuf {
@@ -229,12 +229,11 @@ async fn pass(
     let network = run.network.clone();
     let cannot = run.config.cannot.clone();
     let skipped: Arc<Mutex<Vec<Skipped>>> = Arc::default();
-    set_current(Some(run));
     let any = Regex::new("^.*$").expect("valid");
     let dirs = [dir.to_path_buf(), dir.join("live-only")];
     let only = only.map(str::to_owned);
     let noted = skipped.clone();
-    let writer = cucumber::Cucumber::<World, _, _, _, _, _>::new()
+    let scenarios = cucumber::Cucumber::<World, _, _, _, _, _>::new()
         .max_concurrent_scenarios(Some(1))
         // A person does not go through scenarios without a break
         // (`CRM_CHAT_PAUSE`, seconds between them).
@@ -324,9 +323,8 @@ async fn pass(
                 }
                 false
             },
-        )
-        .await;
-    set_current(None);
+        );
+    let writer = on_run(run, scenarios).await;
     let stats = writer.scenarios_stats();
     let skipped = std::mem::take(&mut *skipped.lock().unwrap_or_else(|e| e.into_inner()));
     Outcome {
