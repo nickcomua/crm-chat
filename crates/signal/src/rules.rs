@@ -505,11 +505,15 @@ pub(crate) mod tests {
                     count("people muted", one.muted_until_timestamp > 0);
                     count("people blocked", one.blocked);
                     count("people archived", one.archived);
+                    count("people accepted", one.whitelisted);
                 }
                 Some(Record::GroupV2(one)) => {
                     count("groups muted", one.muted_until_timestamp > 0);
                     count("groups blocked", one.blocked);
                     count("groups archived", one.archived);
+                }
+                Some(Record::Account(one)) => {
+                    count("the account hides its number", one.unlisted_phone_number);
                 }
                 Some(Record::ChatFolder(one)) => {
                     let gone = one.deleted_at_timestamp_ms > 0;
@@ -560,6 +564,105 @@ pub(crate) mod tests {
             assert!(said.contains(part), "{said}");
         }
         assert!(!said.contains("Mine") && !said.contains("secret"));
+    }
+
+    /// Whether a number can be one, without a digit of it.
+    fn form(number: &presage::libsignal_service::prelude::phonenumber::PhoneNumber) -> String {
+        let national = number.national().value().to_string();
+        let whole = format!("{}{national}", number.code().value());
+        let e164 = number
+            .format()
+            .mode(presage::libsignal_service::prelude::phonenumber::Mode::E164);
+        format!(
+            "valid: {}, a 0 after the country code: {}, nothing lost: {}",
+            number.is_valid(),
+            number.national().zeros() > 0,
+            e164.to_string() == format!("+{whole}"),
+        )
+    }
+
+    /// Offline: the number in the file `CRM_SIGNAL_NUMBER_FILE`.
+    #[test]
+    #[ignore = "needs a file with a number"]
+    fn the_number_in_a_file() {
+        let file = std::env::var("CRM_SIGNAL_NUMBER_FILE").expect("CRM_SIGNAL_NUMBER_FILE");
+        let text = std::fs::read_to_string(file).expect("read");
+        let number = presage::libsignal_service::prelude::phonenumber::parse(None, text.trim());
+        let number = number.unwrap_or_else(|_| panic!("a number"));
+        println!("{}", form(&number));
+        let e164 = number
+            .format()
+            .mode(presage::libsignal_service::prelude::phonenumber::Mode::E164)
+            .to_string();
+        println!("as it is written: {}", e164 == text.trim());
+    }
+
+    /// Asks Signal's directory once for the number of another test account,
+    /// past what this device knows, and says what came back in counts.
+    /// `CRM_SIGNAL_CHECK_DIR` asks, `CRM_SIGNAL_CHECK_OTHER` is asked for.
+    /// `CRM_SIGNAL_ASKED` is made right before: while it is there, nothing is
+    /// asked. No messages are received, nothing is sent or kept.
+    #[tokio::test]
+    #[ignore = "asks Signal, with a real account"]
+    async fn the_number_of_a_test_account() {
+        let store = |name: &str| {
+            let dir = std::env::var(name).expect(name);
+            let path = std::path::Path::new(&dir).join("signal.db");
+            assert!(path.is_file(), "no Signal account there");
+            crate::store::SignalStore::open(&path).expect("opened")
+        };
+        let (own, other) = (
+            store("CRM_SIGNAL_CHECK_DIR"),
+            store("CRM_SIGNAL_CHECK_OTHER"),
+        );
+        let me = own.load_registration_data().await.expect("read");
+        let them = other.load_registration_data().await.expect("read");
+        let (me, them) = (me.expect("a login"), them.expect("a login"));
+        assert!(me.service_ids.aci != them.service_ids.aci, "itself");
+        drop(other);
+        let number: presage::libsignal_service::protocol::E164 = them
+            .phone_number
+            .format()
+            .mode(presage::libsignal_service::prelude::phonenumber::Mode::E164)
+            .to_string()
+            .parse()
+            .unwrap_or_else(|_| panic!("a number with its country"));
+        println!("{}", form(&them.phone_number));
+        let mut manager = presage::Manager::load_registered(own)
+            .await
+            .unwrap_or_else(|_| panic!("a manager"));
+        let asked = std::env::var("CRM_SIGNAL_ASKED").expect("CRM_SIGNAL_ASKED");
+        let once = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(asked);
+        once.expect("asked already");
+        println!("asked: 1");
+        let search = Box::pin(manager.discover_contacts_by_phone_number([number]));
+        let answer = tokio::time::timeout(std::time::Duration::from_secs(45), search).await;
+        let found = match answer.expect("no answer in time") {
+            Ok(found) => found,
+            Err(error) => {
+                // No digits: they could be a number.
+                let said = format!("{error:?}").replace(|c: char| c.is_ascii_digit(), "#");
+                panic!("refused: {said}");
+            }
+        };
+        println!("returned: {}", found.len());
+        for (_, who) in found {
+            let (pni, aci) = match who {
+                Some(ServiceId::Pni(id)) => (Some(Uuid::from(id)), None),
+                Some(ServiceId::Aci(id)) => (None, Some(Uuid::from(id))),
+                None => (None, None),
+            };
+            println!(
+                "a number's id: {}, theirs: {}; an account's id: {}, theirs: {}",
+                pni.is_some(),
+                pni == Some(them.service_ids.pni),
+                aci.is_some(),
+                aci == Some(them.service_ids.aci),
+            );
+        }
     }
 
     /// Looks at a real account's list and changes nothing of it: only what
