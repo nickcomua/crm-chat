@@ -4,7 +4,6 @@
  */
 [data-style='blocks'] {
   --tg-font: 'Style Rubik', ui-rounded, system-ui, sans-serif;
-  --tg-font-plain: ui-rounded, system-ui, sans-serif;
   --tg-action-case: uppercase;
   --tg-action-tracking: 0.02em;
   --tg-icon-stroke: 2.4;

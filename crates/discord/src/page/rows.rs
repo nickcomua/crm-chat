@@ -4,26 +4,50 @@
 //! Discord's chat list names a chat's newest message, not its words, and
 //! counts nothing. A few channels' newest may come with their server
 //! (`Client::take_said`); else one page of history is read, as opening the
-//! chat would, for both at once. From the top of the list, one after another,
-//! slowly, a few in a run, and kept, so the next start asks nothing for a chat
-//! where nothing was written since. The first refusal ends it. What is left
-//! over shows that there is something, and is counted when it is opened.
+//! chat would, for both at once. From the top of the list, one after another:
+//! a few after the start, then some more, minutes apart, while the app is on
+//! the screen (`turns`). All of it is kept, so the next start asks nothing for
+//! a chat where nothing was written since. The first refusal ends it. What is
+//! left over shows that there is something, and is counted when it is opened.
 //!
 //! Discord's Gateway has a request for this (opcode 34), but its web client,
 //! as which this account is there, was not found to send it.
 
 use super::last_lines::{line_end, newest_topic};
+use super::turns::Pace;
 use super::*;
 
-/// The rows whose words are looked up: about what a list shows before it is
-/// scrolled. A direct chat further down is still counted.
+/// The rows whose words are looked up at once: about what a list shows before
+/// it is scrolled. A direct chat further down is still counted.
 const FIRST_ROWS: usize = 20;
-/// How many histories one run of an account reads unasked, at most.
-pub(super) const MAX_LOOKS: usize = 12;
-/// The pause before each ([`paced`]).
-const LOOK_SPACING: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 1_500 });
+/// How many histories one run of an account reads unasked, at most: right
+/// after the start, and then slowly.
+const QUICK_LOOKS: usize = 12;
+const SLOW_LOOKS: usize = if cfg!(test) { 6 } else { 20 };
 /// Discord's codes for a channel whose messages this account may not read.
 const CLOSED: [u64; 2] = [50_001, 50_013];
+
+/// How many looks a run has left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Looks {
+    quick: usize,
+    slow: usize,
+}
+
+impl Looks {
+    pub(super) const OF_A_RUN: Self = Self {
+        quick: QUICK_LOOKS,
+        slow: SLOW_LOOKS,
+    };
+    pub(super) const NONE: Self = Self { quick: 0, slow: 0 };
+
+    fn at(&mut self, pace: Pace) -> &mut usize {
+        match pace {
+            Pace::Quick => &mut self.quick,
+            Pace::Slow => &mut self.slow,
+        }
+    }
+}
 
 /// Where a chat's newest message is, or a server's channel's.
 pub(super) struct Spot {
@@ -212,7 +236,7 @@ impl AccountRuntime {
 
     /// The first row of the list that needs a look, and how many messages to
     /// read: as many as one page has where they are counted.
-    async fn next_look(&self, client: &Client) -> Option<(Spot, u8)> {
+    async fn next_look(&self, client: &Client, pace: Pace) -> Option<(Spot, u8)> {
         let chats = client.chats().await.ok()?;
         let wanted: Vec<(Spot, u8)> = {
             let inner = self.inner.lock().expect("discord account lock");
@@ -227,7 +251,8 @@ impl AccountRuntime {
                     && spot.unread
                     && !inner.is_counted(&spot)
                     && !inner.found_nothing(spot.key(), spot.end);
-                let words = at < FIRST_ROWS && inner.last_line(chat).is_none();
+                let near = at < FIRST_ROWS || pace == Pace::Slow;
+                let words = near && inner.last_line(chat).is_none();
                 let limit = if count { COUNT_PAGE } else { HISTORY_LIMIT };
                 (spot.end > 0 && (count || words)).then_some((spot, limit))
             };
@@ -259,48 +284,91 @@ impl AccountRuntime {
         }
         {
             let mut inner = self.inner.lock().expect("discord account lock");
-            if !inner.may_look || !inner.look_wanted || inner.looking || inner.looks_left == 0 {
+            // Asked again once it is connected.
+            let ready = inner.may_look && inner.connection == Connection::Ready;
+            if !ready || !inner.look_wanted || inner.looking || inner.looks_left == Looks::NONE {
                 return;
             }
             inner.looking = true;
         }
-        let weak = Arc::downgrade(self);
+        let (weak, turns) = (Arc::downgrade(self), Arc::clone(&self.turns));
         tokio::spawn(async move {
             loop {
-                tokio::time::sleep(paced(LOOK_SPACING)).await;
                 let Some(rt) = weak.upgrade() else {
                     return;
                 };
-                if !rt.look().await {
+                let Some(pace) = rt.next_pace().await else {
+                    return;
+                };
+                drop(rt);
+                let _turn = turns.next(pace).await;
+                let Some(rt) = weak.upgrade() else {
+                    return;
+                };
+                if !rt.look(pace).await {
                     return;
                 }
             }
         });
     }
 
+    /// How soon the next look may be. None, and no longer looking, where
+    /// there is nothing to look at, or no looks are left for it.
+    async fn next_pace(&self) -> Option<Pace> {
+        loop {
+            let mut left = {
+                let mut inner = self.inner.lock().expect("discord account lock");
+                inner.look_wanted = false;
+                inner.looks_left
+            };
+            if let Ok(client) = self.client() {
+                for pace in [Pace::Quick, Pace::Slow] {
+                    if *left.at(pace) > 0 && self.next_look(client, pace).await.is_some() {
+                        return Some(pace);
+                    }
+                }
+            }
+            let mut inner = self.inner.lock().expect("discord account lock");
+            // Something was found meanwhile.
+            inner.looking = inner.look_wanted && !inner.closed && inner.looks_left != Looks::NONE;
+            if !inner.looking {
+                return None;
+            }
+        }
+    }
+
     /// Looks at one chat. False when that was the last.
-    async fn look(&self) -> bool {
+    async fn look(&self, pace: Pace) -> bool {
         let stop = || {
             self.inner.lock().expect("discord account lock").looking = false;
             false
         };
+        // It stays wanted.
+        let later = || {
+            self.inner.lock().expect("discord account lock").look_wanted = true;
+            stop()
+        };
         let Ok(client) = self.client() else {
-            return stop();
+            return later();
+        };
+        if self.connection() != Connection::Ready {
+            return later();
+        }
+        // Another may have been opened, or have come, while this waited.
+        let Some((spot, limit)) = self.next_look(client, pace).await else {
+            return true;
         };
         {
             let mut inner = self.inner.lock().expect("discord account lock");
-            if inner.closed || inner.looks_left == 0 {
+            // A refusal meanwhile ended it.
+            let left = inner.looks_left.at(pace);
+            let may = *left > 0;
+            *left = left.saturating_sub(1);
+            if !may || inner.closed {
                 inner.looking = false;
                 return false;
             }
-            inner.look_wanted = false;
         }
-        let Some((spot, limit)) = self.next_look(client).await else {
-            let mut inner = self.inner.lock().expect("discord account lock");
-            inner.looking = inner.look_wanted;
-            return inner.looking;
-        };
-        self.inner.lock().expect("discord account lock").looks_left -= 1;
         let (page, refused) = match client.history(&spot.target(), None, limit).await {
             Ok(page) => (Some(page.messages), false),
             // The channel is gone: nothing is there, and nobody refused.
@@ -311,11 +379,10 @@ impl AccountRuntime {
             }) if CLOSED.contains(&code) => (None, true),
             // Not reached: tried again when something happens next.
             Err(crate::Error::Http(_) | crate::Error::Unreachable(_)) => {
-                self.inner.lock().expect("discord account lock").look_wanted = true;
-                return stop();
+                return later();
             }
             Err(_) => {
-                self.inner.lock().expect("discord account lock").looks_left = 0;
+                self.inner.lock().expect("discord account lock").looks_left = Looks::NONE;
                 return stop();
             }
         };
@@ -332,7 +399,7 @@ impl AccountRuntime {
                 inner.nothing_new.insert(spot.key().to_owned(), spot.end);
             }
             if refused {
-                inner.looks_left = 0;
+                inner.looks_left = Looks::NONE;
             }
         }
         self.tell_row(&spot.chat).await;

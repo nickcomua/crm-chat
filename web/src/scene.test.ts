@@ -103,11 +103,13 @@ test('a chat is called empty only where nothing hints at a message in it', () =>
   // Unread, and the network has not told its words since the start.
   expect(wordless({ ...none, unread: 3 })).toBe('New messages')
   expect(wordless({ ...none, unread: 3, time: '12:00' })).toBe('New messages')
+  expect(wordless({ ...none, unreadAtLeast: true })).toBe('New messages')
+  // A line where there is a time, whatever else is not known.
+  for (const dated of [{ time: '12:00' }, { date: 1_798_000_000 }]) {
+    expect(wordless({ ...none, ...dated })).toBe('Earlier messages')
+  }
   for (const hint of [
-    { time: '12:00' },
-    { date: 1_798_000_000 },
     { markedUnread: true },
-    { unreadAtLeast: true },
     { readInbox: '1048576' },
     { readOutbox: '1048576' },
   ]) {

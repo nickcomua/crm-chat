@@ -71,9 +71,9 @@ From the weakest to the strongest:
 Inter, JetBrains Mono, Literata and Rubik, each under the SIL Open Font License
 1.1 (`web/public/font-licences.txt`), from the `@fontsource-variable` packages,
 Latin and Cyrillic only. All eight files are 252 KB in the build. The browser
-fetches them only for the style in use, 49 to 118 KB, and JetBrains Mono also where another
-style but the usual one shows code; the picker's samples
-of other styles are set in the device's own letters for that reason.
+fetches them only for the style in use, 49 to 118 KB, and JetBrains Mono also
+where another style but the usual one shows code. Settings → Appearance shows
+every style in its own letters, so it fetches them all.
 
 ## Rules for a new style
 

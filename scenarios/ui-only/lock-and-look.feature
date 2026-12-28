@@ -97,6 +97,14 @@ Feature: The app's own lock, look and files
     When A chooses the style "Usual"
     Then the app is drawn in the style "usual"
 
+  Scenario: Each style's sample looks like that style, whichever is on
+    Then each style's sample looks the same under every style, in that style's letters
+    When A sets "Colours" to "Forest"
+    And A sets "Night mode" to "At night"
+    And A sets night to last all day
+    Then the page is dark
+    And each style's sample looks the same under every style, in that style's letters
+
   Scenario: The styles are chosen with the keyboard
     When A goes to the next style with the arrow key
     Then the app is drawn in the style "gallery"

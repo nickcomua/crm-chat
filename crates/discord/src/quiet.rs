@@ -13,7 +13,7 @@ use http::Method;
 use serde_json::{json, Value};
 
 use crate::client::Client;
-use crate::model::ClientStateCache;
+use crate::model::{ChatPreview, ClientStateCache, LiveEvent};
 use crate::proto::gateway::{MuteConfig, UserGuildSettingsEntry};
 use crate::rest::RestClient;
 use crate::session::now_unix_secs;
@@ -55,6 +55,11 @@ impl Rule {
         self.muted && self.until.is_none_or(|until| until > now)
     }
 
+    /// When a mute for a time ends.
+    fn end(&self) -> Option<i64> {
+        self.until.filter(|_| self.muted)
+    }
+
     fn mute(&mut self, muting: Muting, now: i64) {
         self.muted = muting != Muting::No;
         self.until = match muting {
@@ -84,7 +89,7 @@ fn put(set: &mut HashSet<String>, server: &str, there: bool) {
     }
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     i64::try_from(now_unix_secs()).unwrap_or(i64::MAX)
 }
 
@@ -133,6 +138,12 @@ impl Quiet {
             .is_some_and(|rule| rule.quiet(now()))
     }
 
+    /// When the next mute after `now` ends.
+    pub fn next_end(&self, now: i64) -> Option<i64> {
+        let rules = self.servers.values().chain(self.channels.values());
+        rules.filter_map(Rule::end).filter(|end| *end > now).min()
+    }
+
     /// What is told of a server (`channel` none), a channel of it, or a DM
     /// (`server` none).
     pub fn level(&self, server: Option<&str>, channel: Option<&str>) -> NoticeLevel {
@@ -170,6 +181,43 @@ impl ClientStateCache {
                 .iter()
                 .any(|topic| topic.unread && !topic.muted);
         }
+    }
+
+    /// What shows a mute of a server, or of one channel of it: the server's
+    /// row, and those of the channels it changes. One with a mute of its own
+    /// is as it was.
+    pub fn muted_rows(&self, server: &str, channel: Option<&str>) -> LiveEvent {
+        let topics = self.forums.get(server).map(|forum| &forum.topics);
+        let ids = topics.into_iter().flatten().map(|topic| &topic.id);
+        let changed = |id: &&String| match channel {
+            Some(channel) => *id == channel,
+            None => !self.quiet.channel_muted(id),
+        };
+        LiveEvent::TopicRows {
+            chat_id: server.to_owned(),
+            topic_ids: ids.filter(changed).cloned().collect(),
+        }
+    }
+
+    /// What changed as mutes ended after `since`, up to `now`. Discord is
+    /// not known to tell of it: a mute says its end as it is made.
+    pub fn mutes_ended(&self, since: i64, now: i64) -> Vec<LiveEvent> {
+        let ended = |rules: &HashMap<String, Rule>| -> Vec<String> {
+            let over = |rule: &Rule| rule.end().is_some_and(|end| since < end && end <= now);
+            let ended = rules.iter().filter(|(_, rule)| over(rule));
+            ended.map(|(id, _)| id.clone()).collect()
+        };
+        let servers = ended(&self.quiet.servers).into_iter();
+        let mut events: Vec<_> = servers.map(|id| self.muted_rows(&id, None)).collect();
+        for channel in ended(&self.quiet.channels) {
+            let has = |forum: &&ChatPreview| forum.topics.iter().any(|topic| topic.id == channel);
+            let server = self.forums.values().find(has);
+            events.push(match server {
+                Some(server) => self.muted_rows(&server.id, Some(&channel)),
+                None => LiveEvent::Row { chat_id: channel },
+            });
+        }
+        events
     }
 
     /// Whether a chat's unread messages are to be told of.

@@ -5,7 +5,6 @@
  */
 [data-style='broadsheet'] {
   --tg-font: 'Style Literata', ui-serif, Georgia, serif;
-  --tg-font-plain: ui-serif, Georgia, serif;
   --tg-action-case: none;
   --tg-action-tracking: 0;
   --tg-icon-stroke: 1.4;

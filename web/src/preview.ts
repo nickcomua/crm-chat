@@ -691,7 +691,8 @@ const previewModel = (screen: string): Model => {
     })
   }
   // `?screen=unread-rows`: what is unread and counted, counted in part and
-  // not at all, marked by hand, and one server in two accounts.
+  // not at all, marked by hand, one server in two accounts, and rows whose
+  // words are not known.
   if (screen === 'unread-rows') {
     const row = (id: string, more: Partial<StoredFace>): StoredFace => ({
       id,
@@ -706,6 +707,12 @@ const previewModel = (screen: string): Model => {
       ...more,
     })
     const server = { forum: true, thread: 't2', threadName: 'general' }
+    const untold = {
+      preview: '',
+      by: undefined,
+      unread: 0,
+      unreadAtLeast: false,
+    }
     const group = (id: string, title: string) => ({
       id,
       title,
@@ -723,6 +730,9 @@ const previewModel = (screen: string): Model => {
             group('one:2', 'Garden'),
             group('one:3', 'Trip'),
             group('one:4', 'Neighbours'),
+            group('one:5', 'Workshop'),
+            group('one:6', 'Library'),
+            group('one:7', 'Cinema'),
           ],
         },
         {
@@ -745,6 +755,14 @@ const previewModel = (screen: string): Model => {
           unreadAtLeast: false,
           markedUnread: true,
         }),
+        row('one:5', { ...server, ...untold }),
+        row('one:6', {
+          ...server,
+          ...untold,
+          unread: 1,
+          unreadAtLeast: true,
+        }),
+        row('one:7', untold),
       ],
     })
   }

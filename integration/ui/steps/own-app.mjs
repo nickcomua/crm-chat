@@ -148,6 +148,47 @@ const CHOICES = {
   'Load photos by themselves': ['Data', 'Photos', 'list'],
 }
 
+/** In the page: the style that is on, and whether letters are on their way. */
+const readStyle = () => [{
+  on: document.querySelector('.app-wallpaper')?.getAttribute('data-style'),
+  fetching: document.fonts.status === 'loading',
+}]
+
+/** In the page: how each style's sample looks. Its measures follow the card,
+ *  and all of CSS takes WebKitGTK minutes, so: letters, colours, corners,
+ *  lines and room. */
+const readSamples = () => {
+  const sides = ['top', 'right', 'bottom', 'left']
+  const names = [
+    'content', 'display', 'opacity', 'color', 'box-shadow', 'background-color', 'background-image',
+    'font-family', 'font-size', 'font-weight', 'font-style', 'font-variant-caps', 'font-variant-numeric',
+    'letter-spacing', 'line-height', 'text-align', 'text-transform',
+    ...['top-left', 'top-right', 'bottom-left', 'bottom-right'].map(corner => `border-${corner}-radius`),
+    ...sides.flatMap(side => [`border-${side}-width`, `border-${side}-style`, `border-${side}-color`, `padding-${side}`]),
+  ]
+  const looksOf = root => {
+    const looks = {}
+    for (const [at, one] of [root, ...root.querySelectorAll('*')].entries()) {
+      for (const part of ['', '::before', '::after']) {
+        const style = getComputedStyle(one, part === '' ? null : part)
+        if (part !== '' && /^(?:none|normal)$/u.test(style.content)) continue
+        for (const name of names) looks[`${at}${part} ${name}`] = style.getPropertyValue(name)
+      }
+    }
+    return looks
+  }
+  const root = document.querySelector('.app-wallpaper')
+  const fonts = [...document.fonts]
+  const samples = Object.fromEntries([...document.querySelectorAll('.tg-style-sample')].map(one => {
+    const letters = getComputedStyle(one).fontFamily
+    // The families this app brings: one of each must have been fetched.
+    const brought = [...letters.matchAll(/Style [\w ]+/gu)].map(([name]) => name.trim())
+    const missing = brought.filter(name => !fonts.some(font => font.family.includes(name) && font.status === 'loaded'))
+    return [one.getAttribute('data-style'), { letters, missing, looks: looksOf(one) }]
+  }))
+  return [{ letters: getComputedStyle(root).fontFamily, samples }]
+}
+
 export const ownAppSteps = [
   [/^A sets the viewer's volume to (\d+) percent$/u, async (w, a) => {
     const volume = videoControls(w).getByRole('slider', { name: 'Volume' })
@@ -247,6 +288,36 @@ export const ownAppSteps = [
     // The radio itself is for the keyboard and readers; a hand presses its card.
     const card = settings.locator('.tg-style-card').filter({ has: w.page.getByRole('radio', { name: new RegExp(`^${a.text(0)}\\.`, 'u') }) })
     await card.click()
+  })],
+  // What a style passes on reaches into the samples of the others, unless each
+  // says it anew: so all of a sample's looks are compared, under every style,
+  // with what they are under its own.
+  [/^each style's sample looks the same under every style, in that style's letters$/u, async w => inSettings(w, 'Appearance', async settings => {
+    const cards = settings.locator('.tg-style-card')
+    await cards.first().waitFor({ timeout: DEFAULT })
+    const ids = await settings.locator('.tg-style-sample').evaluateAll(all => all.map(one => one.getAttribute('data-style')))
+    if (ids.length < 2) throw new Error(`only ${ids.length} samples`)
+    const under = {}
+    for (const [at, id] of ids.entries()) {
+      await cards.nth(at).click()
+      await eventually(DEFAULT, async () => {
+        const [seen] = await w.page.locator('body').evaluateAll(readStyle)
+        return (seen.on === id && !seen.fetching) || { seen }
+      }, `the page in the style ${id}, its letters fetched`)
+      ;[under[id]] = await w.page.locator('body').evaluateAll(readSamples)
+    }
+    const wrong = []
+    for (const id of ids) {
+      const own = under[id].samples[id]
+      if (own.letters !== under[id].letters) wrong.push(`${id}: letters ${own.letters}, the page's are ${under[id].letters}`)
+      for (const on of ids) {
+        const seen = under[on].samples[id]
+        if (seen.missing.length > 0) wrong.push(`${id} under ${on}: ${seen.missing.join(', ')} not fetched`)
+        const others = Object.keys(own.looks).filter(key => own.looks[key] !== seen.looks[key])
+        for (const key of others.slice(0, 5)) wrong.push(`${id} under ${on}: ${key} is ${seen.looks[key]}, not ${own.looks[key]}`)
+      }
+    }
+    if (wrong.length > 0) throw new Error(`${wrong.length} differ: ${wrong.slice(0, 20).join('; ')}`)
   })],
   [/^A goes to the next style with the arrow key$/u, async w => inSettings(w, 'Appearance', async settings => {
     await settings.getByRole('radiogroup', { name: 'Style', exact: true }).getByRole('radio').first().evaluate(one => one.focus())
