@@ -5,9 +5,7 @@
  */
 [data-style='reference'] {
   --tg-font: 'Style Inter', ui-sans-serif, system-ui, sans-serif;
-  --tg-font-plain: ui-sans-serif, system-ui, sans-serif;
   --tg-font-meta: 'Style JetBrains Mono', ui-monospace, monospace;
-  --tg-font-meta-plain: ui-monospace, monospace;
   --font-mono: var(--tg-font-meta);
   --tg-tracking: -0.006em;
   --tg-action-case: none;

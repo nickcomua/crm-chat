@@ -5,7 +5,6 @@
  */
 [data-style='terminal'] {
   --tg-font: 'Style JetBrains Mono', ui-monospace, monospace;
-  --tg-font-plain: ui-monospace, monospace;
   --font-mono: var(--tg-font);
   --tg-tracking: -0.02em;
   --tg-action-case: lowercase;
