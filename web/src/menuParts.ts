@@ -60,6 +60,20 @@ export const menuLabel = (
   danger = false,
 ) => [menuIcon(icon, h, danger), h.span.children(label)]
 
+/** What an entry is set to, at its right. */
+export const menuValue = (value: string, h: H) =>
+  h.span
+    .class('ml-auto min-w-0 truncate text-[13px] text-tg-faint')
+    .children(value)
+
+/**
+ * Where a menu an entry opens stands: beside the entry's own. Below `md` it
+ * opens under the entry, as wide as the menu: a phone's width has no room
+ * beside it.
+ */
+export const SUBMENU =
+  'absolute right-full -top-1.5 z-40 mr-1 w-max min-w-40 max-w-72 max-md:left-0 max-md:right-0 max-md:top-full max-md:mr-0 max-md:mt-1 max-md:w-auto max-md:max-w-none'
+
 export const menuLine = (key: string, h: H) =>
   h.div
     .key(key)

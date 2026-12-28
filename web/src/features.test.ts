@@ -547,7 +547,42 @@ test('deleting asks first, then deletes for everyone or only here', () => {
       { accountId: 'a', chatId: 'a:1', messageIds: ['2097152'], revoke: false },
     ])
     expect(s.model.faces.find(item => item.id === 'a:1')?.lines).toHaveLength(1)
-    s.resolve(DeleteChosen, quiet)
+    s.resolve(StoreSettings, quiet).resolve(DeleteChosen, quiet)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the box for the others’ copy stays as it was left, for messages alone', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const ask = (allowed: { canForAll: boolean; canForSelf: boolean }) => {
+      s.send(Message.ClickedDelete({ chatId: 'a:1', messageIds: ['2097152'] }))
+      s.resolve(LoadDeletable, deletable(['2097152'], allowed))
+      return Option.getOrUndefined(s.model.deleting)?.forAll
+    }
+    const choice = { canForAll: true, canForSelf: true }
+    s.given(openAnn)
+    expect(ask(choice)).toBe(true)
+    // Not a choice yet: the dialog is closed again.
+    s.send(Message.ToggledDeleteForAll()).send(Message.ClosedDeleteDialog())
+    expect(ask(choice)).toBe(true)
+    s.send(Message.ToggledDeleteForAll()).send(Message.ConfirmedDelete())
+    s.resolve(StoreSettings, quiet).resolve(DeleteChosen, quiet)
+    expect(s.model.settings.deleteForAll).toBe(false)
+    expect(ask(choice)).toBe(false)
+    s.send(Message.ClosedDeleteDialog())
+    // Where a message goes for everyone or not at all, there is no choice,
+    // and none is remembered.
+    expect(ask({ canForAll: true, canForSelf: false })).toBe(true)
+    s.send(Message.ConfirmedDelete()).resolve(DeleteChosen, quiet)
+    expect(s.model.settings.deleteForAll).toBe(false)
+    expect(ask(choice)).toBe(false)
+    s.send(Message.ToggledDeleteForAll()).send(Message.ConfirmedDelete())
+    s.resolve(StoreSettings, quiet).resolve(DeleteChosen, quiet)
+    expect(ask(choice)).toBe(true)
+    s.send(Message.ClosedDeleteDialog())
+    // A whole chat asks anew each time.
+    s.send(Message.ClickedDeleteListed({ chatId: 'a:1' }))
+    expect(Option.getOrUndefined(s.model.deletingChat)?.revoke).toBe(false)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

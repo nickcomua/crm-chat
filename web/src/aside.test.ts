@@ -20,7 +20,6 @@ import {
   LoadPosts,
   MakeCommunity,
   MakePlan,
-  MuteFor,
   SetNote,
   SetNoticeLevel,
   SetOwnName,
@@ -98,7 +97,7 @@ test('only a network that has the lists is asked for them', () => {
   expect(foundTabs(seeded, 'nobody')).toEqual([])
 })
 
-test('a chat says what it tells of, and a mute for a time closes the panel', () => {
+test('a chat says what it tells of, behind Sounds', () => {
   story((s, panel) => {
     s.send(Message.OpenedNotices({ chatId: 'a:g' }))
     s.resolve(
@@ -109,12 +108,6 @@ test('a chat says what it tells of, and a mute for a time closes the panel', () 
     s.send(Message.ChoseNoticeLevel({ level: 'all' }))
     s.resolve(SetNoticeLevel, Message.FailedAside({ error: 'Not now' }))
     expect(panel()).toMatchObject({ status: 'Loaded', error: 'Not now' })
-    s.send(Message.ChoseMute({ seconds: 3600 }))
-    expect(args(s, 'MuteFor')).toEqual([
-      { accountId: 'a', chatId: 'a:g', seconds: 3600 },
-    ])
-    s.resolve(MuteFor, closed)
-    expect(Option.isNone(s.model.aside)).toBe(true)
   })
 })
 

@@ -179,7 +179,7 @@ Given, where it waits for that state.
 | `A pins {chat}` / `A unpins {chat}` | `PinChats` | the chat's menu, Pin / Unpin |
 | `A archives {chat}` / `A unarchives {chat}` | `Archive` | the chat's menu, Archive / Unarchive |
 | `A marks {chat} unread` | `MarkUnread` | the chat's menu, Mark as unread |
-| `A mutes {chat}` / `A unmutes {chat}` | `Mute` | the chat's menu, Mute / Unmute |
+| `A mutes {chat}` / `A unmutes {chat}` | `Mute` | the row's menu, Mute / Unmute; where Mute opens a menu, Until unmuted / Unmute in it |
 | `A sets the draft {text} in {chat}` | `set_draft(A, chat, text)` (core) | type {text} in the field without sending, go back to the list |
 | `A starts typing in {chat}` / `A stops typing in {chat}` | `Typing` with `Activity::Typing` / `Activity::Cancel` | type into the field / clear it and wait |
 | `A starts recording a voice message in {chat}` | `Typing` with `Activity::RecordingVoice` | hold the record button |
@@ -217,8 +217,8 @@ Given, where it waits for that state.
 | `A deletes the scheduled {text}` | `Scheduling` delete | Scheduled messages, Delete |
 | `A adds the sticker pack {text}` / `A removes the sticker pack {text}` | `Stickers` add / remove | open the pack from a sticker, Add / Remove |
 | `A turns ghost mode on` / `off` | `set_ghost(A, true / false)`; on, up to 30 s until B no longer sees A online (A was online a moment before) | Settings, Ghost mode |
-| `A always uses ghost mode with B` / `A never uses ghost mode with B` | kept by the run as the app keeps it: the steps after ask for no read, played or typing mark (always) or for all of them (never); with ghost mode on, the network only stays hidden (`stay_hidden`). Where the network has `hideOnline`, B goes on its list or off it (`hide_online`), and off it again after the scenario | the menu of the chat with B, With them, Always / Never; a chat not open before is closed again, or it would read what B sends next |
-| `A turns ghost mode on in {chat}` / `off in {chat}` | kept by the run in the same way, for that chat: it goes before B's switch and Settings | the chat's menu, Ghost mode here |
+| `A always uses ghost mode with B` / `A never uses ghost mode with B` | kept by the run as the app keeps it: the steps after ask for no read, played or typing mark (always) or for all of them (never); with ghost mode on, the network only stays hidden (`stay_hidden`). Where the network has `hideOnline`, B goes on its list or off it (`hide_online`), and off it again after the scenario | the menu of the chat with B, Ghost mode, On with B / Off with B; a chat not open before is closed again, or it would read what B sends next |
+| `A turns ghost mode on in {chat}` / `off in {chat}` | kept by the run in the same way, for that chat: it goes before B's switch and Settings | the chat's menu, Ghost mode, Only in this chat / As in Settings |
 | `A turns the background download on` / `off` | `Backfill` for every chat, on / off | Settings, "Download all chats in the background" |
 | `A sets auto-delete in {chat} to 1 day` / `A turns auto-delete off in {chat}` | `AutoDelete` 86400 / 0 | the chat menu's Auto-delete, 1 day / Off |
 | `A opens the link to the channel {text}` / `... to the newest post of the channel {text}` / `A opens the invite link to the channel {text}` / `A opens a broken invite link` | `Joining` resolve | open the link from a message |
@@ -671,9 +671,9 @@ too.
 | `A takes {msg} off the mentions` | `MentionsInbox::drop_mention` | the row's "Take off this list" |
 | `A keeps the message {msg}` / `A keeps {msg} no longer` | `KeptMessages::keep_message` | the message menu's Keep / the row's "Take off this list" |
 | `{msg} is among what A kept` / `is not among what A kept` | `KeptMessages::kept_messages` | the panel's tab Kept |
-| `A wants to hear of {chat} only when mentioned` / `A wants to hear of everything in {chat}` | `Mute::set_notice_level` | the row menu's "Notifications…" |
+| `A wants to hear of {chat} only when mentioned` / `A wants to hear of everything in {chat}` | `Mute::set_notice_level` | the row's menu, Mute, Sounds |
 | `{chat} tells A only of mentions` / `{chat} tells A of everything` | `Mute::notice_level` | the same panel's choice |
-| `A mutes {chat} for an hour` | `Mute::mute_for`, 3600 seconds | the same panel's "For 1 hour" |
+| `A mutes {chat} for an hour` | `Mute::mute_for`, 3600 seconds | the row's menu, Mute, For an hour |
 | `A plans the event {text} at {text} in the group {text}` | `GroupEvents::make_event`, an hour from now, for an hour | the group's profile → Events → New event, tomorrow from 18:00 to 20:00 |
 | `the group {text} plans {text} at {text}` / `B finds {text} among the plans of the group {text}` | `GroupEvents::group_events` of A / of B | the profile's Events / the mock's plans |
 | `A comes to {text} in the group {text}` / `A does not come to {text} in the group {text}` | `GroupEvents::join_event` | the event's Interested |

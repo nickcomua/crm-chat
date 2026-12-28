@@ -12,6 +12,7 @@ import { carrier } from './carrier.mjs'
 import { sims } from './sims.mjs'
 import { chatListSteps } from './chat-list.mjs'
 import { chatViewSteps, chatViewUi } from './chat-view.mjs'
+import { choiceSteps } from './choices.mjs'
 import { contactSteps } from './contacts.mjs'
 import { edgeSteps } from './edge.mjs'
 import { olderSteps } from './older.mjs'
@@ -102,7 +103,7 @@ const make = (sentence, run, origin) => ({
 /** Every binding, shared first. */
 export const bindings = [
   ...[...shared, ...stories, ...ownStories, ...ownPhotoSteps, ...bioSteps, ...settingsSteps, ...rightsSteps, ...chatViewSteps, ...foundSteps, ...communitySteps, ...quickReplySteps, ...roomSteps, ...runForumSteps, ...sendingSteps, ...serviceLineSteps, ...speechSteps, ...pairCodeSteps].map(([sentence, run]) => make(sentence, run, 'shared')),
-  ...[...uiOnly, ...chatViewUi, ...ownStoriesUi, ...bioUiSteps, ...serviceLineUiSteps, ...roomUiSteps, ...runForumUiSteps, ...settingsUiSteps, ...ownAppSteps, ...laterSteps, ...extrasSteps, ...edgeSteps, ...olderSteps, ...mistakeSteps, ...offersSteps, ...contactSteps, ...sharing, ...googleMessages, ...carrier, ...sims, ...firstLogin, ...pasting, ...heavySteps, ...chatListSteps, ...shortcutSteps, ...unreadCountSteps, ...noticeSteps, ...speechUi, ...editorSteps, ...whoSteps, ...storyPlaceSteps].map(([sentence, run]) => make(sentence, run, 'ui-only')),
+  ...[...uiOnly, ...chatViewUi, ...ownStoriesUi, ...bioUiSteps, ...serviceLineUiSteps, ...roomUiSteps, ...runForumUiSteps, ...settingsUiSteps, ...ownAppSteps, ...laterSteps, ...extrasSteps, ...edgeSteps, ...olderSteps, ...mistakeSteps, ...offersSteps, ...contactSteps, ...choiceSteps, ...sharing, ...googleMessages, ...carrier, ...sims, ...firstLogin, ...pasting, ...heavySteps, ...chatListSteps, ...shortcutSteps, ...unreadCountSteps, ...noticeSteps, ...speechUi, ...editorSteps, ...whoSteps, ...storyPlaceSteps].map(([sentence, run]) => make(sentence, run, 'ui-only')),
 ]
 
 /** The bindings a step's text matches. */

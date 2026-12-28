@@ -40,16 +40,6 @@ import { english, t, tCount } from './words'
 type H = Html.H<Message>
 type Panel<T extends Aside['_tag']> = Extract<Aside, { readonly _tag: T }>
 
-const HOUR = 3600
-
-const MUTES: ReadonlyArray<readonly [label: string, seconds: number]> = [
-  [english('For 15 minutes'), HOUR / 4],
-  [english('For 1 hour'), HOUR],
-  [english('For 3 hours'), 3 * HOUR],
-  [english('For 8 hours'), 8 * HOUR],
-  [english('For 24 hours'), 24 * HOUR],
-]
-
 const LEVELS: ReadonlyArray<readonly [NoticeLevel, string]> = [
   ['all', english('All messages')],
   ['mentions', english('Only mentions of me')],
@@ -127,61 +117,24 @@ const more = (panel: Aside, message: Message, h: H) =>
     .on('click', message)
     .children(panel.status === 'Busy' ? t('Loading…') : t('Show more'))
 
-const notices = (model: Model, panel: Panel<'Notices'>, h: H) => {
-  const { chatId } = panel
-  const muted = faceFor(model.faces, chatId).muted === true
-  const busy = panel.status !== 'Loaded'
-  return [
-    canInChat(model, chatId, 'noticeLevels')
-      ? h.div
-          .key('levels')
-          .attrs({ role: 'radiogroup', 'aria-label': t('Tell me of') })
-          .children(
-            h.h3.class(headingClass).children(t('Tell me of')),
-            ...LEVELS.map(([level, label]) =>
-              choice(
-                t(label),
-                '',
-                panel.level === level && panel.status !== 'Loading',
-                busy,
-                Message.ChoseNoticeLevel({ level }),
-                h,
-              ),
-            ),
-          )
-      : null,
-    h.div.key('mute').children(
-      h.h3.class(headingClass).children(muted ? t('Muted') : t('Mute')),
-      muted
-        ? h.button
-            .key('unmute')
-            .class(rowClass)
-            .attrs({ type: 'button' })
-            .on('click', Message.ClickedMuteChat({ chatId, muted: false }))
-            .children(t('Unmute'))
-        : null,
-      ...(canInChat(model, chatId, 'muteFor')
-        ? MUTES.map(([label, seconds]) =>
-            h.button
-              .key(label)
-              .class(rowClass)
-              .attrs({ type: 'button' })
-              .disabled(panel.status === 'Busy')
-              .on('click', Message.ChoseMute({ seconds }))
-              .children(t(label)),
-          )
-        : []),
-      muted
-        ? null
-        : h.button
-            .key('good')
-            .class(rowClass)
-            .attrs({ type: 'button' })
-            .on('click', Message.ClickedMuteChat({ chatId, muted: true }))
-            .children(t('Until I turn it back on')),
+const notices = (panel: Panel<'Notices'>, h: H) => [
+  h.div
+    .key('levels')
+    .attrs({ role: 'radiogroup', 'aria-label': t('Tell me of') })
+    .children(
+      h.h3.class(headingClass).children(t('Tell me of')),
+      ...LEVELS.map(([level, label]) =>
+        choice(
+          t(label),
+          '',
+          panel.level === level && panel.status !== 'Loading',
+          panel.status !== 'Loaded',
+          Message.ChoseNoticeLevel({ level }),
+          h,
+        ),
+      ),
     ),
-  ]
-}
+]
 
 const found = (model: Model, panel: Panel<'Found'>, h: H) => {
   const accounts = model.accounts.filter(
@@ -840,7 +793,7 @@ const thread = (panel: Panel<'Thread'>, h: H) => {
 const titleOf = (panel: Aside): string => {
   switch (panel._tag) {
     case 'Notices':
-      return t('Notifications')
+      return t('Sounds')
     case 'Found':
       return t('Mentions and kept messages')
     case 'Status':
@@ -869,7 +822,7 @@ const contents = (
 ): ReadonlyArray<View.Input<Message>> => {
   switch (panel._tag) {
     case 'Notices':
-      return notices(model, panel, h)
+      return notices(panel, h)
     case 'Found':
       return found(model, panel, h)
     case 'Status':

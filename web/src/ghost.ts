@@ -2,10 +2,12 @@
  * Ghost mode: no read marks, played marks, typing or online status. Three
  * switches say where, the nearer before the farther:
  *
- * 1. the chat's own ("Ghost mode here"), on in that chat whatever the rest;
- * 2. the person's ("Ghost mode with …"): always or never, in every chat with
- *    them, on every network they are joined from (addressBookState.ts);
- * 3. Settings, for everything else.
+ * 1. the chat's own ("Only in this chat"), on in that chat whatever the rest;
+ * 2. the person's ("On with …", "Off with …"): always or never, in every chat
+ *    with them, on every network they are joined from (addressBookState.ts);
+ * 3. Settings ("As in Settings"), for everything else.
+ *
+ * The chat's menu and the profile offer them as one choice (`GhostMode`).
  *
  * The person's is kept by private chat, one entry for each of theirs. So a
  * joined person who is split keeps it in every part, and people who are
@@ -37,6 +39,9 @@ export type PersonGhost = typeof PersonGhost.Type
 
 /** A person's switch: always, never, or as Settings say. */
 export type GhostChoice = PersonGhost | 'General'
+
+/** The one choice a chat has: its person's, or on in this chat alone. */
+export type GhostMode = GhostChoice | 'Chat'
 
 /** The settings ghost mode is in (`Settings` in main.ts). */
 type GhostSettings = {
@@ -149,6 +154,47 @@ export const chooseGhostWith = (
       ? []
       : theirs.map(id => [id, choice] satisfies [string, PersonGhost])),
   ])
+}
+
+/** What a chat's choice is now. On with the person is on here as well. */
+export const ghostMode = (
+  model: Pick<GhostModel, 'addressBook' | 'settings'>,
+  chatId: string,
+): GhostMode => {
+  const person = ghostWith(model, chatId)
+  return person !== 'Always' && model.settings.ghostChats.includes(chatId)
+    ? 'Chat'
+    : person
+}
+
+/**
+ * The settings with a chat's choice. "Only in this chat" ends "On with …",
+ * which is on elsewhere too, and leaves "Off with …" for the person's other
+ * chats. The others are about the person, so none of their chats keeps one
+ * of its own.
+ */
+export const chooseGhost = <S extends GhostSettings>(
+  model: Pick<GhostModel, 'addressBook'> & { readonly settings: S },
+  chatId: string,
+  mode: GhostMode,
+): S => {
+  const { settings } = model
+  const theirs = chatsWith(model, chatId)
+  const only = mode === 'Chat'
+  return {
+    ...settings,
+    ghostChats: [
+      ...settings.ghostChats.filter(id =>
+        only ? id !== chatId : !theirs.includes(id),
+      ),
+      ...(only ? [chatId] : []),
+    ],
+    ...(only && ghostWith(model, chatId) !== 'Always'
+      ? {}
+      : {
+          ghostPeople: chooseGhostWith(model, chatId, only ? 'General' : mode),
+        }),
+  }
 }
 
 /** The settings with every chat id put through `moved`; `undefined` goes. */

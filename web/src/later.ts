@@ -38,6 +38,7 @@ import {
 } from './laterState'
 import { type Model, lineIn, openMessage } from './main'
 import { Message } from './message'
+import { mutedFor } from './muteMenu'
 import {
   accountOfChat,
   canInChat,
@@ -283,7 +284,7 @@ const textOf = (model: Model, chatId: string, messageId: string): string => {
 
 const openPicker = (
   $: Step,
-  kind: 'Remind' | 'Snooze' | 'Send',
+  kind: 'Remind' | 'Snooze' | 'Send' | 'Mute',
   chatId: string,
   messageId?: string,
 ): Step =>
@@ -291,6 +292,7 @@ const openPicker = (
     $.evolve({
       chatMenu: Option.none(),
       headerMenuOpen: false,
+      muteMenuOpen: false,
       messageMenu: Option.none(),
     }),
     () => ({
@@ -319,6 +321,20 @@ const putOff = ($: Step, when: number | undefined): Step => {
   }
   const title = titleOf(model, chatId)
   const now = new Date()
+  if (kind === 'Mute') {
+    return when === undefined
+      ? $
+      : mutedFor(
+          closed.evolve({
+            notice: t('{title} is muted until {at}', {
+              title,
+              at: atLabel(when, now),
+            }),
+          }),
+          chatId,
+          Math.max(1, when - unix()),
+        )
+  }
   if (kind === 'Send') {
     const text = model.draft
     return when === undefined || text.trim() === ''
@@ -491,6 +507,8 @@ export const laterUpdates = {
     $.evolve({ notice: error }),
   ClickedRemind: ($: Step, { chatId, messageId }: Of<'ClickedRemind'>): Step =>
     openPicker($, 'Remind', chatId, messageId),
+  ClickedMuteUntil: ($: Step, { chatId }: Of<'ClickedMuteUntil'>): Step =>
+    openPicker($, 'Mute', chatId),
   ClickedSnooze: ($: Step, { chatId }: Of<'ClickedSnooze'>): Step =>
     openPicker($, 'Snooze', chatId),
   ClickedSendLater: ($: Step): Step =>
@@ -639,11 +657,14 @@ export const laterPicker = (model: Model, h: Html.H<Message>) => {
   const now = new Date()
   const snoozing = picker.kind === 'Snooze'
   const sending = picker.kind === 'Send'
+  const muting = picker.kind === 'Mute'
   const label = snoozing
     ? t('Snooze chat')
     : sending
       ? t('Send later')
-      : t('Remind me')
+      : muting
+        ? t('Mute until')
+        : t('Remind me')
   return h.div.class(DIALOG.backdrop).children(
     h.div
       .class(DIALOG.ask)
@@ -663,13 +684,17 @@ export const laterPicker = (model: Model, h: Html.H<Message>) => {
                     network: networkName[networkOfChat(model, picker.chatId)],
                   },
                 )
-              : picker.messageId === undefined
-                ? t('About {chat}. Kept on this device only.', {
-                    chat: titleOf(model, picker.chatId),
+              : muting
+                ? t('{title} is silent until then.', {
+                    title: titleOf(model, picker.chatId),
                   })
-                : t('About a message in {chat}. Kept on this device only.', {
-                    chat: titleOf(model, picker.chatId),
-                  }),
+                : picker.messageId === undefined
+                  ? t('About {chat}. Kept on this device only.', {
+                      chat: titleOf(model, picker.chatId),
+                    })
+                  : t('About a message in {chat}. Kept on this device only.', {
+                      chat: titleOf(model, picker.chatId),
+                    }),
         ),
         h.div.class('-mx-1 mb-2 flex flex-col').children(
           ...readyTimes(now).map(ready =>
@@ -736,7 +761,9 @@ export const laterPicker = (model: Model, h: Html.H<Message>) => {
                   ? t('Snooze')
                   : sending
                     ? t('Send then')
-                    : t('Set reminder'),
+                    : muting
+                      ? t('Mute')
+                      : t('Set reminder'),
               ),
           ),
       ),

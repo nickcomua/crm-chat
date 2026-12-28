@@ -41,19 +41,15 @@ import { formattingBar } from './formatting'
 import { foundIn } from './foundText'
 import type { Chat } from './generated/core'
 import { type SwipeEvent, SwipeGestures } from './gestures'
-import { ghostWhy, ghostWith } from './ghost'
-import { ghostChoiceLabel, ghostMenuEntries, hasGhostPerson } from './ghostView'
+import { ghostItem } from './ghostView'
 import {
   archiveIcon,
   backIcon,
-  bellIcon,
-  bellOffIcon,
   chatIcon,
   checkIcon,
   checksIcon,
   editIcon,
   emojiIcon,
-  ghostIcon,
   hamburgerIcon,
   lockIcon,
   moreIcon,
@@ -75,8 +71,9 @@ import { linkCardBar } from './linkCard'
 import type { Model } from './main'
 import { mainMenu } from './mainMenu'
 import { avatar } from './mediaView'
-import { MENU, MENU_ITEM, menuLabel } from './menuParts'
+import { MENU, MENU_ITEM, SUBMENU, menuLabel } from './menuParts'
 import { Message } from './message'
+import { muteItem } from './muteMenu'
 import { namesakeAccount } from './namesakes'
 import {
   type Feature,
@@ -313,11 +310,6 @@ const shellClass =
 // list's scroll area carries the bottom corners instead.
 const listClass =
   'tg-list min-h-0 bg-tg-panel text-tg-text md:rounded-tg-list md:shadow-tg-list'
-
-// Below `md` a submenu opens under its item, as wide as the menu, instead
-// of beside the menu, which a phone's width has no room for.
-const subMenuBelow =
-  'max-md:left-0 max-md:right-0 max-md:top-full max-md:ml-0 max-md:mr-0 max-md:mt-1 max-md:w-auto'
 
 // Text inputs are 16px on a touch screen, whatever its width: iOS zooms the
 // page into smaller ones when they take focus.
@@ -1885,9 +1877,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                             ),
                                           model.autoDeleteOpen
                                             ? h.div
-                                                .class(
-                                                  `${MENU} absolute right-full -top-1.5 z-40 mr-1 w-40 ${subMenuBelow}`,
-                                                )
+                                                .class(`${MENU} ${SUBMENU}`)
                                                 .attrs({
                                                   role: 'menu',
                                                   'aria-label':
@@ -1922,38 +1912,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                 )
                                             : null,
                                         ),
-                                    !canHere(model, 'mute')
-                                      ? null
-                                      : h.button
-                                          .class(MENU_ITEM)
-                                          .on('click', Message.ClickedMute())
-                                          .children(
-                                            ...menuLabel(
-                                              muted
-                                                ? bellIcon(h)
-                                                : bellOffIcon(h),
-                                              muted ? t('Unmute') : t('Mute'),
-                                              h,
-                                            ),
-                                          ),
-                                    canHere(model, 'noticeLevels') ||
-                                      canHere(model, 'muteFor')
-                                      ? h.button
-                                          .class(MENU_ITEM)
-                                          .on(
-                                            'click',
-                                            Message.OpenedNotices({
-                                              chatId: chat.id,
-                                            }),
-                                          )
-                                          .children(
-                                            ...menuLabel(
-                                              bellIcon(h),
-                                              t('Notifications…'),
-                                              h,
-                                            ),
-                                          )
-                                      : null,
+                                    muteItem(model, chat.id, true, h),
                                     canHere(model, 'startThreads') &&
                                       isTopic(chat.id)
                                       ? h.button
@@ -2012,104 +1971,9 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                             ),
                                           )
                                       : null,
-                                    !canHere(model, 'ghost')
-                                      ? null
-                                      : h.button
-                                          .class(MENU_ITEM)
-                                          .attrs({
-                                            role: 'switch',
-                                            'aria-checked':
-                                              model.settings.ghostChats.includes(
-                                                chat.id,
-                                              )
-                                                ? 'true'
-                                                : 'false',
-                                          })
-                                          .disabled(
-                                            ghostWhy(model, chat.id) ===
-                                              'everywhere',
-                                          )
-                                          .on(
-                                            'click',
-                                            Message.ToggledGhostChat({
-                                              chatId: chat.id,
-                                            }),
-                                          )
-                                          .children(
-                                            ...menuLabel(
-                                              ghostIcon(h),
-                                              ghostWhy(model, chat.id) ===
-                                                'everywhere'
-                                                ? t(
-                                                    'Ghost mode is on everywhere',
-                                                  )
-                                                : model.settings.ghostChats.includes(
-                                                      chat.id,
-                                                    )
-                                                  ? t('Ghost mode: on here')
-                                                  : t('Ghost mode here'),
-                                              h,
-                                            ),
-                                          ),
-                                    !canHere(model, 'ghost') ||
-                                      !hasGhostPerson(chat)
-                                      ? null
-                                      : h.div.class('relative').children(
-                                          h.button
-                                            .class(
-                                              `${MENU_ITEM} justify-between`,
-                                            )
-                                            .attrs({
-                                              'aria-label': t(
-                                                'Ghost mode with them',
-                                              ),
-                                              'aria-haspopup': 'menu',
-                                              'aria-expanded':
-                                                model.ghostMenuOpen
-                                                  ? 'true'
-                                                  : 'false',
-                                            })
-                                            .on(
-                                              'click',
-                                              Message.ClickedGhostWith(),
-                                            )
-                                            .children(
-                                              ...menuLabel(
-                                                ghostIcon(h),
-                                                t('With them'),
-                                                h,
-                                              ),
-                                              h.span
-                                                .class(
-                                                  'ml-auto text-[13px] text-tg-faint',
-                                                )
-                                                .children(
-                                                  ghostChoiceLabel(
-                                                    ghostWith(model, chat.id),
-                                                  ),
-                                                ),
-                                            ),
-                                          model.ghostMenuOpen
-                                            ? h.div
-                                                .class(
-                                                  `${MENU} absolute right-full -top-1.5 z-40 mr-1 w-40 ${subMenuBelow}`,
-                                                )
-                                                .attrs({
-                                                  role: 'menu',
-                                                  'aria-label': t(
-                                                    'Ghost mode with them',
-                                                  ),
-                                                })
-                                                .children(
-                                                  ghostMenuEntries(
-                                                    model,
-                                                    chat,
-                                                    MENU_ITEM,
-                                                    h,
-                                                  ),
-                                                )
-                                            : null,
-                                        ),
+                                    canHere(model, 'ghost')
+                                      ? ghostItem(model, chat, h)
+                                      : null,
                                     !canReportSpam(model, chat)
                                       ? null
                                       : h.button

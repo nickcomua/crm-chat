@@ -919,7 +919,8 @@ capability!(Archive {
 
 capability!(Mute {
     fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> ();
-});
+    fn mute_for(&self, id: &str, chat_id: &str, seconds: u32) -> ();
+} says { for_a_time });
 
 capability!(MarkUnread {
     fn set_chat_read(&self, id: &str, chat_id: &str, read: bool) -> ();

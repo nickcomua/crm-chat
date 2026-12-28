@@ -41,8 +41,8 @@ import * as Commands from './commands'
  * page: Settings → Contacts (importing the phone's address book or a .vcf
  * file, and a switch per account whose network can say which contacts it
  * has, off at first), the Contacts panel (suggestions of who is the same
- * person, the people joined, the contacts and where they were found), the
- * other accounts in a person's profile, and, with "One row per person",
+ * person, the people joined, the contacts and where they were found, and
+ * whom the networks know, knownPeople.ts), the other accounts in a person's profile, and, with "One row per person",
  * the switch between a joined person's networks in the chat's header.
  *
  * The contacts stay in the shell's file (crates/share's `people`); a
@@ -52,7 +52,14 @@ import * as Commands from './commands'
 import { DIALOG, closeButton } from './dialogParts'
 import { EMPTY_ACTION, emptyState } from './emptyParts'
 import { isGhost } from './ghost'
-import { networkIcon, searchIcon, usersIcon } from './icons'
+import { networkIcon, usersIcon } from './icons'
+import {
+  askKnown,
+  knownPeople,
+  knownRow,
+  matching,
+  peopleSearch,
+} from './knownPeople'
 import { type Model, type Settings, openMessage } from './main'
 import { Message } from './message'
 import { type Network, networkName } from './networks'
@@ -215,13 +222,15 @@ const listed = (model: Model, chatId: string): boolean =>
 /** The contacts' messages' handlers, spread into `main.ts`'s update. */
 export const addressBookUpdates = ({ openFace, readOpen }: PeopleSteps) => ({
   ClickedContacts: ($: Step): Step =>
-    ask(
-      evolvePeople($.evolve({ menuOpen: false }), () => ({
-        open: true,
-        notice: '',
-        query: '',
-      })),
-      PeopleRequest.Book(),
+    askKnown(
+      ask(
+        evolvePeople($.evolve({ menuOpen: false }), () => ({
+          open: true,
+          notice: '',
+          query: '',
+        })),
+        PeopleRequest.Book(),
+      ),
     ),
   ClosedContacts: ($: Step): Step =>
     evolvePeople($, () => ({ open: false, notice: '', error: '' })),
@@ -703,13 +712,47 @@ const shownContacts = (model: Model) => {
     )
 }
 
-/** The Contacts panel: suggestions on top, then people, then contacts. */
+/** How the contacts of a phone or a file get here. */
+const importHint = (model: Model): string =>
+  accountsWith(model, 'phoneBook').length > 0
+    ? t(
+        'Turn on the contacts of an account’s phone in Settings → Contacts, or import a .vcf file: they stay on this device.',
+      )
+    : hasPhoneBook()
+      ? t(
+          'Import your phone’s contacts or a .vcf file: they stay on this device. Settings → Contacts says which networks may look for them.',
+        )
+      : t(
+          'Import a .vcf file: its contacts stay on this device. Settings → Contacts says which networks may look for them.',
+        )
+
+const moreLine = (left: number, h: H) =>
+  left <= 0
+    ? null
+    : h.p
+        .class(`${lineClass} m-0 px-3 py-1`)
+        .children(
+          t('{value} more: search to find them', { value: String(left) }),
+        )
+
+/**
+ * The Contacts panel: suggestions on top, then the people joined, the
+ * contacts kept here, and whom the networks know.
+ */
 export const contactsPanel = (model: Model, h: H) => {
   if (!model.addressBook.open) {
     return null
   }
-  const { book } = model.addressBook
+  const { book, query } = model.addressBook
   const contacts = shownContacts(model)
+  const everyone = knownPeople(model)
+  const known = matching(everyone, query)
+  const nobody =
+    book.contacts.length === 0 &&
+    everyone.length === 0 &&
+    book.people.length === 0 &&
+    book.suggestions.length === 0
+  const searched = book.contacts.length > 0 || everyone.length > 0
   return h.div.class(DIALOG.backdrop).children(
     h.div
       .class(DIALOG.form)
@@ -725,8 +768,15 @@ export const contactsPanel = (model: Model, h: H) => {
             h.h2.class(DIALOG.title).children(t('Contacts')),
             closeButton(t('Close'), Message.ClosedContacts(), h),
           ),
-        book.contacts.length === 0 ? null : importRow(model, h),
+        nobody ? null : importRow(model, h),
+        !nobody && book.contacts.length === 0
+          ? h.p
+              .key('hint')
+              .class(`${lineClass} m-0 mb-2`)
+              .children(importHint(model))
+          : null,
         ...statusLines(model, h),
+        searched ? peopleSearch(model, h) : null,
         h.div.class('min-h-0 overflow-y-auto').children(
           book.suggestions.length === 0
             ? null
@@ -748,67 +798,14 @@ export const contactsPanel = (model: Model, h: H) => {
                   .attr('aria-label', t('People'))
                   .children(...book.people.map(p => personRow(model, p, h))),
               ),
-          // The window says it already, where there is nothing else in it.
-          book.contacts.length === 0 &&
-            book.people.length === 0 &&
-            book.suggestions.length === 0
+          contacts.length === 0
             ? null
-            : h.h3
-                .key('contacts-heading')
-                .class(headingClass)
-                .children(
-                  book.contacts.length === 0
-                    ? t('Contacts')
-                    : t('Contacts ({length})', {
-                        length: book.contacts.length,
-                      }),
+            : h.div.key('contacts').children(
+                h.h3.class(headingClass).children(
+                  t('Contacts ({length})', {
+                    length: book.contacts.length,
+                  }),
                 ),
-          book.contacts.length === 0
-            ? emptyState(
-                {
-                  icon: usersIcon(h),
-                  title:
-                    accountsWith(model, 'phoneBook').length > 0
-                      ? t(
-                          'None yet. Turn on the contacts of an account’s phone in Settings → Contacts, or import a .vcf file: they stay on this device.',
-                        )
-                      : hasPhoneBook()
-                        ? t(
-                            'None yet. Import your phone’s contacts or a .vcf file: they stay on this device. Settings → Contacts says which networks may look for them.',
-                          )
-                        : t(
-                            'None yet. Import a .vcf file: its contacts stay on this device. Settings → Contacts says which networks may look for them.',
-                          ),
-                  // Not while the kept ones are read: a file chosen from a
-                  // button that then moves would be lost.
-                  action:
-                    !model.addressBook.loaded && model.addressBook.busy
-                      ? null
-                      : importRow(model, h, EMPTY_ACTION),
-                },
-                h,
-              )
-            : h.div.key('list').children(
-                h.label
-                  .class(
-                    'mb-1 flex items-center gap-2 rounded-tg-card bg-tg-hover px-3 py-1.5 text-tg-muted',
-                  )
-                  .children(
-                    searchIcon(h),
-                    h.input
-                      .class(
-                        'min-w-0 flex-1 border-0 bg-transparent text-[15px] text-tg-text outline-none',
-                      )
-                      .attrs({
-                        type: 'search',
-                        placeholder: t('Search contacts'),
-                        'aria-label': t('Search contacts'),
-                      })
-                      .value(model.addressBook.query)
-                      .on('input', ({ value }) =>
-                        Message.UpdatedPeopleQuery({ value }),
-                      ),
-                  ),
                 h.ul
                   .class(listClass)
                   .attr('aria-label', t('Contacts'))
@@ -819,14 +816,49 @@ export const contactsPanel = (model: Model, h: H) => {
                         contactRow(model, card, index, h),
                       ),
                   ),
-                contacts.length > SHOWN_CONTACTS
-                  ? h.p.class(`${lineClass} m-0 px-3 py-1`).children(
-                      t('{value} more: search to find them', {
-                        value: contacts.length - SHOWN_CONTACTS,
-                      }),
-                    )
-                  : null,
+                moreLine(contacts.length - SHOWN_CONTACTS, h),
               ),
+          known.length === 0
+            ? null
+            : h.div.key('known').children(
+                h.h3.class(headingClass).children(t('On your networks')),
+                h.ul
+                  .class(listClass)
+                  .attr('aria-label', t('On your networks'))
+                  .children(
+                    ...known
+                      .slice(0, SHOWN_CONTACTS)
+                      .map((person, index) =>
+                        knownRow(model, person, index, h),
+                      ),
+                  ),
+                moreLine(known.length - SHOWN_CONTACTS, h),
+              ),
+          searched && contacts.length === 0 && known.length === 0
+            ? h.p
+                .key('no-match')
+                .class(`${lineClass} m-0 px-3 py-4 text-center`)
+                .attr('role', 'status')
+                .children(t('Nobody by that name'))
+            : null,
+          nobody
+            ? emptyState(
+                {
+                  icon: usersIcon(h),
+                  title: t(
+                    'Nobody yet. The people your networks know show here once you have a chat with them.',
+                  ),
+                  hint: importHint(model),
+                  // Not while the kept ones are read: a file chosen from a
+                  // button that then moves would be lost.
+                  action:
+                    !model.addressBook.loaded && model.addressBook.busy
+                      ? null
+                      : importRow(model, h, EMPTY_ACTION),
+                },
+                h,
+              )
+            : null,
         ),
       ),
   )

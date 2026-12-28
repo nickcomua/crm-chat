@@ -31,7 +31,6 @@ import { gifPanel } from './gifs'
 import {
   archiveIcon,
   bellIcon,
-  bellOffIcon,
   bookmarkIcon,
   checkIcon,
   closeIcon,
@@ -78,6 +77,7 @@ import {
 } from './menuParts'
 import { Message } from './message'
 import { chatSearchKey } from './messageInfo'
+import { muteItem } from './muteMenu'
 import {
   accountOfChat,
   canHere,
@@ -892,7 +892,6 @@ export const chatMenuItems = (
   const face = shownFace(model, chatId)
   const pinned = face.pinned === true
   const archived = face.archived === true
-  const muted = face.muted === true
   const unread = isUnread(face)
   const chat = model.accounts
     .flatMap(account => account.chats)
@@ -938,23 +937,7 @@ export const chatMenuItems = (
           h,
         )
       : null,
-    canInChat(model, chatId, 'mute')
-      ? item(
-          muted ? bellIcon(h) : bellOffIcon(h),
-          muted ? t('Unmute') : t('Mute'),
-          Message.ClickedMuteChat({ chatId, muted: !muted }),
-          h,
-        )
-      : null,
-    canInChat(model, chatId, 'noticeLevels') ||
-    canInChat(model, chatId, 'muteFor')
-      ? item(
-          bellIcon(h),
-          t('Notifications…'),
-          Message.OpenedNotices({ chatId }),
-          h,
-        )
-      : null,
+    muteItem(model, chatId, false, h),
     canInChat(model, chatId, 'markUnread')
       ? item(
           unreadIcon(h),

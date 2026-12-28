@@ -160,15 +160,32 @@ was typed; every login leads back to the networks' list. A draft outlives a
 cancelled photo, another chat and the list. Without a network the list says
 "Waiting for network…", and what is sent waits and goes once.
 
-### For the owner to choose
+### Chosen by the owner
 
-- **"Mute" and "Notifications…"** are two entries for one thing in every
-  menu. Suggestion: "Mute" alone, with "For an hour", "Until…" and "Sounds"
-  behind it.
-- **"Ghost mode here" and "With them: As in Settings"** look alike and read
-  as a riddle. Suggestion: one entry, "Ghost mode", that offers "As in
-  Settings", "On with B", "Off with B", "Only in this chat".
-- **"Also delete for B"** is ticked when a message is deleted and not when a
-  chat is. Suggestion: remember the last choice for messages, never for chats.
-- **Contacts** holds the device's address book, and says "None yet" on a
-  computer although the networks know people. Suggestion: list these there.
+Asked on 2026-12-28, and yes to all four:
+
+- **"Mute" is one entry** in a chat's menus; "Notifications…" is gone. Where
+  the network only turns notifications off and on (Messenger, Slack and
+  others), it does that at once. Else it opens "For an hour" and "Until…"
+  (Telegram, WhatsApp, Discord, Signal: `muteFor`), "Until unmuted",
+  "Unmute" on a muted chat, and "Sounds" (Discord: `noticeLevels`).
+  "Sounds" is which messages the chat tells of; no network's client here has
+  a sound per chat. Times that are gone from the list (15 minutes, 3, 8 and 24
+  hours) are picked with "Until…". A topic's own menu and the bar over
+  several chosen chats keep their plain Mute.
+- **"Ghost mode" is one entry**: "As in Settings", "On with B", "Off with B",
+  "Only in this chat"; a group has the first and the last. The profile has the
+  same choice. What was chosen before holds: a chat that had its own switch on
+  says "Only in this chat", a person set to Always "On with B", to Never "Off
+  with B". "Only in this chat" ends "On with B" in their other chats, and
+  leaves "Off with B" there.
+- **"Also delete for B"** (in a group "Delete for everyone") is as it was left
+  when a message was last deleted, also after a restart. A message that can go
+  only one way changes nothing in it, and a whole chat asks with the box empty
+  each time.
+- **Contacts lists whom the networks know**: everyone with a private chat, on
+  every network, and the networks' own contact lists where they have one
+  (Telegram, WhatsApp, Signal), asked once for each account as the panel
+  opens. Listing them looks up no number. Google Messages' list is the phone's, which
+  has a switch in Settings → Contacts, so it shows only with that on. A press
+  opens the chat, and the search looks through everyone.
