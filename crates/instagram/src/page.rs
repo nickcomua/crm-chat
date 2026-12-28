@@ -180,9 +180,36 @@ struct Overview {
     me: String,
     #[serde(default)]
     mailbox: String,
+    /// The emoji this account gave stories, by story: Instagram's answers do
+    /// not say.
+    #[serde(default)]
+    story_reactions: HashMap<String, StoryReaction>,
 }
 
+/// An emoji this account gave a story, kept while the story can be up.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct StoryReaction {
+    emoji: String,
+    /// Unix seconds.
+    at: i64,
+}
+
+/// How long a story is up, at most.
+const STORY_LIFE: i64 = 24 * 60 * 60;
+
 impl Overview {
+    fn note_story_reaction(&mut self, story: &str, emoji: &str, now: i64) {
+        self.story_reactions
+            .retain(|_, given| given.at + STORY_LIFE > now);
+        self.story_reactions.insert(
+            story.to_owned(),
+            StoryReaction {
+                emoji: emoji.to_owned(),
+                at: now,
+            },
+        );
+    }
+
     /// `user_id`'s overview in `dir`; an empty one when there is none.
     fn load(dir: &Path, user_id: &str) -> Self {
         std::fs::read(dir.join(OVERVIEW))

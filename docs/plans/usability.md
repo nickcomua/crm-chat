@@ -82,8 +82,8 @@ list."
   until switched on, also for those who had the bar before (`storyBar`). It is
   there once an account's network has stories, and holds for all of them.
 - **A ring** is round the picture of whoever has stories, in the chat list, in
-  the archive and in the open chat's header: coloured until this device showed
-  the newest, then grey. The Terminal style has no picture in the header, and
+  the archive and in the open chat's header: coloured until the newest was seen
+  here or, where the network says so, on another device; then grey. The Terminal style has no picture in the header, and
   so no ring there. A joined person's row has it for any of their chats.
 - **A press on a ringed picture** opens that person's stories and nothing
   else; the rest of the row opens the chat, and the name in the header the
@@ -95,15 +95,26 @@ list."
 - **One's own** are in the main menu as "Your stories" while there are any,
   above "Add a story", which was there already.
 - **What is asked of the networks**: who has stories, once for each account as
-  the app starts, as before; the rings need that. The pictures of everyone
+  the app starts, and again a second after the network tells of a change; the
+  rings need that. The pictures of everyone
   with stories are asked for only with the bar on. Someone's stories are asked
   for when their profile or their stories are opened. Nobody is told
   either way.
 
-Not there: a ring shows what was known when the app started, or since their
-profile was opened. A story put up later shows after the next start, as it did
-in the bar. A press on a ring whose stories have ended says so, and the ring
-goes.
+**Rings follow the stories** while the app runs (`LiveEvent::Stories`, network
+word `storyNews`): a new one puts a ring up or colours it again, one taken
+down or run out takes it away. What each network tells:
+
+| Network | New, taken down | Run out | Seen on another device |
+|---|---|---|---|
+| Telegram | told | told | told |
+| WhatsApp | told | by this device's clock | not told |
+| Signal | new ones told; one its author took down stays until it runs out | by this device's clock | not told |
+| Instagram | not told: known at the next start, or when a profile or story is opened | by this device's clock | as it was at the last answer |
+
+Instagram is not asked again and again for it: that is more traffic than its
+page makes, so it is left as it is. A press on a ring whose stories have ended
+says so, and the ring goes.
 
 ## 3. Faults found on a walk through the app
 
@@ -129,6 +140,15 @@ its scenarios only. First by how often one meets it and how bad it is.
 | Forward something, cancel | an empty "Saved Messages" stayed in the list | shown once there is something in it |
 | Open a row's menu | names of its entries did not stand in line | they do |
 | "B pinned a message" | read "Bpinned a message" | has its space |
+| Open a forum: mute it, search it | only "New topic" in the header of its topics | search and the row's own menu too; a message found opens among all of the forum's |
+| Look at a chat with no message yet | its row said "group", as if somebody had written it | "No messages yet", and only where nothing hints at one; "New messages" where some are unread and the network has not told their words |
+| Scroll up in a wide window | the buttons that lead down stood at the window's far edge | beside the messages |
+| Somebody puts up a story, or it ends | the ring was that of the app's start | follows (section 2) |
+| Anything fails while a phone shows the chat list | the red line lay over the folders | at the bottom of the list |
+| Write the first message of an empty chat | now and then it was drawn 32 pixels too low for a moment: the list guessed a row's height before it had measured it | in its place from the start (mended on t3/ui-renovation, a873ab4b; the same lines here) |
+| Mute, snooze or read from the open chat's menu | the menu stayed open in some of them | it closes |
+| Open a message found, in a chat not opened since the start, on Instagram and others that cannot load around a message | "Loading messages…" for ever | opens there |
+| Ukrainian: a person the network does not name | "хто такий", said of a man | worded for anybody |
 
 While results are shown, Up in an empty message field does not edit the last
 message: there it goes through the results.
@@ -139,18 +159,6 @@ An empty or wrong number, code or password at login says so and keeps what
 was typed; every login leads back to the networks' list. A draft outlives a
 cancelled photo, another chat and the list. Without a network the list says
 "Waiting for network…", and what is sent waits and goes once.
-
-### Left, the worst first
-
-1. A forum's list of topics has only "New topic" in its header. Mute, search
-   and the rest are in its row's menu and its profile.
-2. An empty chat's row says "group" where its last message would be.
-3. The buttons that scroll down stand far from a wide window's thread.
-4. Rings show stories known at the app's start (section 2).
-5. On a phone's chat list the red line lies over the folders for its ten
-   seconds, or until its cross.
-6. The first message of an empty chat is now and then drawn 32 pixels too low
-   for a moment. It was so before this work.
 
 ### For the owner to choose
 

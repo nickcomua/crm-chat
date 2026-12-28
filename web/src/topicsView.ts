@@ -15,13 +15,19 @@ import {
   moreIcon,
   pinIcon,
   plusIcon,
+  searchIcon,
   speakerIcon,
 } from './icons'
 import { type Model, customEmojiShown } from './main'
 import { avatar } from './mediaView'
 import { Message } from './message'
 import { canInChat } from './networks'
-import { previewText } from './overlays'
+import {
+  chatMenuItems,
+  chatSearchBar,
+  menuClass,
+  previewText,
+} from './overlays'
 import { customEmojiView, emojiText, richText } from './richText'
 import { forumRule, may } from './rooms'
 import type { ForumTopic } from './topicSchema'
@@ -302,8 +308,9 @@ const topicsBody = (model: Model, chatId: string, h: Html.H<Message>) => {
 
 /**
  * A forum's topic list, as it opens (`<forum>~topics`): the forum's header
- * (Back to the chat list, its profile), then its topics, pinned first,
- * each with its newest message and unread count. A topic opens its
+ * (Back to the chat list, its profile, a new topic, search, its row's
+ * menu), then its topics, pinned first, each with its newest message and
+ * unread count. A topic opens its
  * thread.
  */
 export const topicListPane = (model: Model, chat: Chat, h: Html.H<Message>) => {
@@ -367,7 +374,33 @@ export const topicListPane = (model: Model, chat: Chat, h: Html.H<Message>) => {
                 .on('click', Message.OpenedRoom({ view: 'topic', chatId }))
                 .children(plusIcon(h))
             : null,
+          // Over all its topics: what is found opens among its messages.
+          canInChat(model, chatId, 'search')
+            ? h.button
+                .class(iconButtonClass)
+                .attrs({
+                  type: 'button',
+                  'aria-label': t('Search'),
+                  'aria-pressed':
+                    model.headerTool === 'Search' ? 'true' : 'false',
+                })
+                .on('click', Message.ClickedHeaderSearch())
+                .children(searchIcon(h))
+            : null,
+          h.button
+            .class(iconButtonClass)
+            .attrs({ type: 'button', 'aria-label': t('Chat menu') })
+            .on('click', Message.ClickedHeaderMenu())
+            .children(moreIcon(h)),
+          model.headerMenuOpen
+            ? h.div
+                .class(`${menuClass} absolute top-12 right-2 z-40 w-[13.5rem]`)
+                .attrs({ role: 'menu', 'aria-label': t('Chat menu') })
+                // What the forum's row has.
+                .children(...chatMenuItems(model, chatId, false, h))
+            : null,
         ),
+      chatSearchBar(model, forum, h)?.key('search') ?? null,
       h.div
         .key('topics')
         .class('relative flex min-h-0 flex-1 flex-col')

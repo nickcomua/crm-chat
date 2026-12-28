@@ -990,6 +990,8 @@ impl Client for FakeClient {
             person: someone(user),
             count: 1,
             newest,
+            until: 0,
+            seen: 0,
         };
         Ok(vec![author("b", 10), author("c", 20)])
     }

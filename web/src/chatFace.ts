@@ -874,6 +874,8 @@ export const LiveEvent = UiSchema.TaggedEnum({
   Trouble: { text: Schema.String, page: Schema.optional(Schema.String) },
   // The contacts of the phone the account is on changed.
   Contacts: {},
+  // Who has stories changed (stories.ts).
+  Stories: {},
   // "Go to the first message": `loaded` of the chat's messages are on this
   // device, of about `total` (0: Telegram did not say); `wait` seconds
   // Telegram asked to wait, 0 when not waiting.

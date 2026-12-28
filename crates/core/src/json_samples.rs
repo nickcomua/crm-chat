@@ -833,6 +833,7 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                     page: Some("https://discord.com/channels/@me".to_owned()),
                 },
                 crate::LiveEvent::Contacts,
+                crate::LiveEvent::Stories,
             ]),
         ),
         (

@@ -25,6 +25,7 @@ import { Message } from './message'
 import { chatSearchKey } from './messageInfo'
 import { emojiText } from './richText'
 import { chatMembers } from './telegram'
+import { searchedChat } from './topics'
 import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
@@ -105,19 +106,16 @@ const searchFrom = ($: Step, chatId: string, sender: Sender, query: string) => {
       )
 }
 
-const openChatId = (model: Model): string =>
-  Option.getOrElse(model.maybeOpenChatId, () => '')
-
 export const senderSearchUpdates = {
   ClickedMessagesFrom: (
     $: Step,
     { chatId, sender }: Of<'ClickedMessagesFrom'>,
   ): Step =>
-    openChatId($.model) === chatId ? searchFrom($, chatId, sender, '') : $,
+    searchedChat($.model) === chatId ? searchFrom($, chatId, sender, '') : $,
   // Opens the member picker (the field then finds members), or closes it.
   ClickedSearchByMember: ($: Step): Step => {
     const { model } = $
-    const chatId = openChatId(model)
+    const chatId = searchedChat(model)
     if (chatId === '') {
       return $
     }
@@ -154,7 +152,7 @@ export const senderSearchUpdates = {
     const search = model.chatSearch
     if (
       search.picking !== true ||
-      openChatId(model) !== chatId ||
+      searchedChat(model) !== chatId ||
       query !== search.query.trim() ||
       model.fixturePreview ||
       model.selectedAccountId === ''
@@ -179,7 +177,7 @@ export const senderSearchUpdates = {
       : $
   },
   ChoseSearchSender: ($: Step, { sender }: Of<'ChoseSearchSender'>): Step => {
-    const chatId = openChatId($.model)
+    const chatId = searchedChat($.model)
     return chatId === '' ? $ : searchFrom($, chatId, sender, '')
   },
   // "from:" goes: the words alone search again (once typing pauses).
@@ -202,7 +200,7 @@ const MEMBER_PAUSE = '300 millis'
 export const memberSearchSubscriptions = (model: Model) => {
   const search = model.chatSearch
   const query = search.query.trim()
-  const chatId = openChatId(model)
+  const chatId = searchedChat(model)
   return search.picking !== true ||
     model.headerTool !== 'Search' ||
     chatId === '' ||

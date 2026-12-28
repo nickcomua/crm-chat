@@ -606,6 +606,49 @@ export const uiOnly = [
   [/^A opens A's own notes$/u, async w => w.open({ kind: 'notes' })],
   [/^A opens the channel "([^"]*)"$/u, async (w, a) => w.open({ kind: 'channel', name: a.text(0) })],
   [/^A opens the group "([^"]*)"$/u, async (w, a) => w.open({ kind: 'group', name: a.text(0) })],
+  [/^A chooses "([^"]*)" in the menu of the topic list$/u, async (w, a) => {
+    await w.page.locator('.tg-topic-list').getByRole('button', { name: 'Chat menu', exact: true }).click()
+    await w.entry(a.text(0), w.page.getByRole('menu', { name: 'Chat menu', exact: true })).click()
+  }],
+  [/^A searches the topic list for "([^"]*)"$/u, async (w, a) => {
+    const list = w.page.locator('.tg-topic-list')
+    const field = list.getByRole('searchbox', { name: 'Search messages', exact: true })
+    if ((await field.count()) === 0) await list.getByRole('button', { name: 'Search', exact: true }).click()
+    await field.fill(a.text(0))
+    // Some networks search only once Enter is pressed.
+    await w.page.press('Enter')
+  }],
+  [/^the topic list still shows, with nothing found$/u, async w =>
+    eventually(DEFAULT, async () => {
+      const said = (await w.page.locator('.tg-topic-list [role=search] [role=status]').allTextContents()).join('')
+      const topics = await w.page.locator('.tg-topic-list .tg-topic').count()
+      return (/^No results/u.test(said) && topics > 0) || { seen: { said, topics } }
+    }, 'nothing is found')],
+  [/^under B's name in the chat list is "([^"]*)"$/u, async (w, a) => {
+    await w.back()
+    const wanted = a.text(0)
+    await eventually(DEFAULT, async () => {
+      const row = await w.row(B_ROW)
+      return row?.line === wanted || { seen: row }
+    }, `the row says ${wanted}`)
+  }],
+  [/^A scrolls up the thread$/u, async w =>
+    eventually(DEFAULT, async () => {
+      await w.page.evaluate(() => document.querySelector('.tg-open-chat .tg-scroll')?.scrollTo(0, 0))
+      return (await w.page.locator('.tg-thread-buttons').count()) > 0
+    }, 'the buttons that scroll show')],
+  [/^the buttons that scroll stand beside the messages, or at the edge where there is no room$/u, async w =>
+    eventually(DEFAULT, async () => {
+      const at = await w.page.evaluate(() => {
+        const box = selector => document.querySelector(`.tg-open-chat ${selector}`)?.getBoundingClientRect()
+        const [buttons, list, thread] = [box('.tg-thread-buttons'), box('.tg-scroll [role=list]'), box('.tg-scroll')]
+        return [buttons?.left, buttons?.right, list?.right, thread?.right].map(value => Math.round(value ?? -1))
+      })
+      const [left, right, column, edge] = at
+      const beside = Math.abs(left - column - 16) <= 8
+      const atEdge = edge - column < 88 && Math.abs(edge - right - 16) <= 8
+      return (left > 0 && (beside || atEdge)) || { seen: at }
+    }, 'the buttons are near the messages')],
   [/^A opens the forum "([^"]*)"$/u, async (w, a) => w.clickRow({ kind: 'group', name: a.text(0) })],
   [/^A opens the topic "([^"]*)"$/u, async (w, a) => w.page.locator('.tg-topic-list').getByText(a.text(0), { exact: true }).first().click()],
   [/^the topic list shows$/u, async w => w.page.locator('.tg-topic-list').waitFor({ timeout: DEFAULT })],

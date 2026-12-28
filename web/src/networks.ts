@@ -219,6 +219,8 @@ export const FEATURES = [
   'stories',
   // Putting up a story of one's own, and who saw it.
   'postStories',
+  // Taking back a reaction to someone's story.
+  'undoStoryReaction',
   // The posts on someone's profile.
   'posts',
   // Sending a refused message again.
@@ -488,6 +490,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'editFolders',
     'stories',
     'postStories',
+    'undoStoryReaction',
     'suggestMentions',
     'anyReaction',
     'muteFor',

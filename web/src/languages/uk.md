@@ -1368,7 +1368,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Could not load messages | Не вдалося завантажити повідомлення |
 | This chat is end-to-end encrypted. Its earlier messages are not on this device; new ones show here. | Цей чат захищено наскрізним шифруванням. Попередніх повідомлень на цьому пристрої немає; нові з’являтимуться тут. |
 | No messages here yet | Тут ще немає повідомлень |
-| No messages yet | Повідомлень ще немає |
 | Scroll to newest messages | До найновіших повідомлень |
 | Loading newer messages… | Завантаження новіших повідомлень… |
 
@@ -2290,6 +2289,8 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | The network does not say who this chat is with. | Мережа не повідомляє, з ким цей чат. |
 | These stories are over. | Ці історії вже закінчилися. |
 | Reply sent | Відповідь надіслано |
+| The reaction was not sent | Реакцію не надіслано |
+| The reaction was not sent: {error} | Реакцію не надіслано: {error} |
 
 ## Telegram in the browser
 
@@ -2368,6 +2369,8 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Record video message | Записати відеоповідомлення |
 | Send voice message | Надіслати голосове повідомлення |
 | Send video message | Надіслати відеоповідомлення |
+| New messages | Нові повідомлення |
+| No messages yet | Повідомлень ще немає |
 | Draft:  | Чернетка:  |
 | Mentioned | Вас згадано |
 | Marked unread | Позначено непрочитаним |
@@ -2843,7 +2846,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | English | Ukrainian |
 | --- | --- |
 | The network does not say who this is. | Мережа не каже, хто це. |
-| The network does not say who {name} is, so there is no profile. | Мережа не каже, хто такий {name}, тож профілю немає. |
+| The network does not say who {name} is, so there is no profile. | Мережа не каже, хто це ({name}), тож профілю немає. |
 | The network tells no more about them. | Більше мережа про цю людину не розповідає. |
 
 ## Said by the core: Every network
@@ -3580,7 +3583,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Username is invalid | Неправильне ім’я користувача |
 | Chat not found | Чат не знайдено |
 | The account is moving to its new login. Try again in a moment. | Обліковий запис переходить на новий вхід. Спробуйте за мить. |
-| The account was hidden by the user | Користувач приховав свій обліковий запис |
+| The account was hidden by the user | Обліковий запис приховано |
 | The original message is not available | Початкове повідомлення недоступне |
 | This channel is private | Це приватний канал |
 | This group is private | Це приватна група |

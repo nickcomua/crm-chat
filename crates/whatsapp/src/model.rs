@@ -445,6 +445,8 @@ pub enum Update {
     Media {
         message: Box<Message>,
     },
+    /// Who has statuses up changed.
+    Statuses,
     /// The account's lists changed: all of them, in their order.
     Folders {
         folders: Vec<crm_chat_core::Folder>,

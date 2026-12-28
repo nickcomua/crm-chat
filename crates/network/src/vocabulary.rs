@@ -117,7 +117,9 @@
 //! | `runForums` | [`RunForums`](crate::RunForums) | yes |
 //! | `manageTopics` | [`Forums::manages`](crate::Forums::manages) | yes |
 //! | `stories` | [`Stories`](crate::Stories) | yes |
+//! | `storyNews` | [`Stories::tells_of_stories`](crate::Stories::tells_of_stories) | no |
 //! | `postStories` | [`OwnStories`](crate::OwnStories) | yes |
+//! | `undoStoryReaction` | [`Stories::undoes_reactions`](crate::Stories::undoes_reactions) | yes |
 //! | `posts` | [`Posts`](crate::Posts) | yes |
 //! | `unseenMentions` | `UnseenKind::Mention` in [`Unseen`](crate::Unseen) | yes |
 //! | `unseenReactions` | `UnseenKind::Reaction` in [`Unseen`](crate::Unseen) | yes |
@@ -337,7 +339,9 @@ pub const MANAGE_TOPICS: &str = "manageTopics";
 pub const RUN_FORUMS: &str = "runForums";
 pub const CHANGE_LINKS: &str = "changeLinks";
 pub const STORIES: &str = "stories";
+pub const STORY_NEWS: &str = "storyNews";
 pub const POST_STORIES: &str = "postStories";
+pub const UNDO_STORY_REACTION: &str = "undoStoryReaction";
 pub const POSTS: &str = "posts";
 pub const UNSEEN_MENTIONS: &str = "unseenMentions";
 pub const UNSEEN_REACTIONS: &str = "unseenReactions";
@@ -570,7 +574,9 @@ pub const ALL: &[&str] = &[
     ORDER_PINS,
     MANAGE_TOPICS,
     STORIES,
+    STORY_NEWS,
     POST_STORIES,
+    UNDO_STORY_REACTION,
     POSTS,
     UNSEEN_MENTIONS,
     UNSEEN_REACTIONS,
@@ -732,6 +738,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     MANAGE_TOPICS,
     STORIES,
     POST_STORIES,
+    UNDO_STORY_REACTION,
     POSTS,
     RESEND,
     UNSEEN_MENTIONS,
@@ -1021,7 +1028,19 @@ impl Capabilities {
                 network.forums().is_some_and(|forums| forums.manages()),
             ),
             (STORIES, network.story_feed().is_some()),
+            (
+                STORY_NEWS,
+                network
+                    .story_feed()
+                    .is_some_and(|stories| stories.tells_of_stories()),
+            ),
             (POST_STORIES, network.own_stories().is_some()),
+            (
+                UNDO_STORY_REACTION,
+                network
+                    .story_feed()
+                    .is_some_and(|stories| stories.undoes_reactions()),
+            ),
             (POSTS, network.posts_of().is_some()),
             (UNSEEN_MENTIONS, unseen(UnseenKind::Mention)),
             (UNSEEN_REACTIONS, unseen(UnseenKind::Reaction)),

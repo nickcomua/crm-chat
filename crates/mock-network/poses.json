@@ -356,6 +356,7 @@
       "stickerPacks",
       "stickers",
       "stories",
+      "storyNews",
       "suggestMentions",
       "typing",
       "viewOnce",
@@ -501,8 +502,10 @@
       "stickerPacks",
       "stickers",
       "stories",
+      "storyNews",
       "suggestMentions",
       "typing",
+      "undoStoryReaction",
       "viewOnce",
       "voice",
       "writeRules"

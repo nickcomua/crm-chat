@@ -56,3 +56,23 @@ Feature: Where stories are
     When A puts up the story "from the menu" for B
     Then no bar of stories is above the chat list
     And the menu leads to A's story "from the menu"
+
+  @needs:storyNews
+  Scenario: The ring comes and goes with the stories while the app runs
+    Then B's picture in the chat list has a coloured ring
+    When B takes all B's stories down
+    Then B's picture in the chat list has no ring
+    When B puts up a story
+    Then B's picture in the chat list has a coloured ring
+    When A watches B's stories
+    Then B's picture in the chat list has a grey ring
+    When B puts up a story
+    Then B's picture in the chat list has a coloured ring
+
+  @needs:storyNews
+  Scenario: The ring goes as the last story runs out
+    When B takes all B's stories down
+    Then B's picture in the chat list has no ring
+    When B puts up a story for 15 seconds
+    Then B's picture in the chat list has a coloured ring
+    And B's picture in the chat list has no ring once the story is over

@@ -940,6 +940,26 @@ const chosenAttrs = (
     : {}),
 })
 
+/**
+ * What a row says where the words of its last message are not known. Not every
+ * network tells them after a start: a chat is called empty only where nothing
+ * hints at a message in it.
+ */
+export const wordless = (face: Omit<StoredFace, 'id'>): string => {
+  if (face.unread > 0 || (face.mentions ?? 0) > 0) {
+    return t('New messages')
+  }
+  const hinted =
+    face.markedUnread === true ||
+    face.unreadAtLeast === true ||
+    face.time !== '' ||
+    (face.date ?? 0) > 0 ||
+    face.lines.length > 0 ||
+    (face.readInbox ?? '') !== '' ||
+    (face.readOutbox ?? '') !== ''
+  return hinted ? '' : t('No messages yet')
+}
+
 const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
   // A joined person's row: every chat's unread added up (addressBookState.ts).
   const joined = rowFace(mergedPeople(model), chat.id, id => {
@@ -952,7 +972,9 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
     : namesakeAccount(model.accounts, () => shownAccounts(model), chat.id)
   const preview =
     face.preview === ''
-      ? t(kindStatus[chat.kind])
+      ? chat.kind === 'Saved'
+        ? ''
+        : wordless(face)
       : shownText({ text: face.preview, label: face.label })
   // Like Telegram, an unsent draft replaces the preview, except in the open chat.
   const draft =

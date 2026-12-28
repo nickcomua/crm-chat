@@ -46,6 +46,10 @@ impl ForwardHow {
 pub struct PersonAt {
     pub who: Sender,
     pub at: i32,
+    /// The emoji they gave a story of this account's; "" for none, and for
+    /// anything but a story.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reaction: String,
 }
 
 /// A page of people, and where the next starts.

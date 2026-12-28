@@ -18,7 +18,8 @@ Checked on 2026-12-27 with 53 files made with ffmpeg, on the mock network.
 - **Android** (`MediaConvert.kt`): what the WebView does not play is made
   into an MP4 on the phone by Media3 Transformer 1.8.0 (Apache-2.0), with
   the phone's own decoders. Tracks an MP4 can hold are copied, but an
-  AVI's picture is always encoded anew (it lacks the header an MP4 needs).
+  AVI's picture is always encoded anew (it lacks the header an MP4 needs),
+  and its pictures get their times in the order the decoder shows them.
   The phone is kept awake meanwhile. Only after
   Play, one at a time, stopped when left; the last 512 MB made are kept in
   the app's cache.
@@ -35,11 +36,12 @@ Before, no plain file played in the desktop app. Plain files were not
 measured on the web before.
 
 **Android is judged from the documented formats of the WebView, Media3 and
-Android's required decoders.** On a Pixel 9 Pro XL (2026-12-27, locked, so
-without real playing): MPEG-TS with H.264 converts in 5.5 s for 12 s of video,
-and the result loads and seeks; WMV is refused after 5 s. Both AVI files failed
-there, and are not checked again since the mend. Media3 1.8.0 does not reorder
-an AVI's B-frames, so H.264 in one may play unevenly.
+Android's required decoders.** Run on a Pixel 9 Pro XL (2026-12-27), 12 s of
+video each: MPEG-TS with H.264 (1 to 6 s), Xvid AVI (6 s) and H.264 AVI (6 s)
+convert, play with sound and seek; WMV is refused after 5 s. A Short and a
+reel play from their links, seek, and play again. The H.264 AVI kept
+only 153 of its 300 pictures: its B-frames had the wrong times
+(`ShownTimes.kt` puts them right; not run on a phone since).
 
 These play everywhere, both ways (desktop, files: no → yes):
 `aac.aac`, `aac.m4a`, `aac.mka`, `anim.gif`, `av1.mp4`, `av1.webm`,

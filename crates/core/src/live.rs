@@ -147,6 +147,9 @@ pub enum LiveEvent {
     PersonNote { user: String, text: String },
     /// The contacts of the phone the account is on changed (`phoneBook`).
     Contacts,
+    /// Who has stories changed: one went up, was taken down, or was seen on
+    /// another device. The page asks for them again.
+    Stories,
     /// How far a download or upload is: `done` of `total` bytes.
     Progress {
         file_id: i32,

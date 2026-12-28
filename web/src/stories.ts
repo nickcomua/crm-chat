@@ -11,15 +11,16 @@
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import * as Struct from 'effect/Struct'
-import { Command, type Component } from 'effect/ui'
+import { Command, type Component, Subscription } from 'effect/ui'
 
 import { accountsWith } from './accountManager'
 import { plainForward } from './across'
 import { type ChatLine, Sender } from './chatFace'
 import type { Model } from './main'
 import { Message } from './message'
-import { accountOfChat } from './networks'
+import { accountOfChat, can } from './networks'
 import {
   type Gallery,
   PostItem,
@@ -30,6 +31,8 @@ import {
   type StoryPlace,
   type StoryViewer,
   mergeAuthors,
+  nextEnd,
+  sameEmoji,
   seenKey,
 } from './storySchema'
 import { TdMessage, accountCall, desktopFailure, lineFrom } from './telegram'
@@ -68,6 +71,8 @@ const AuthorWire = Schema.Struct({
   person: StoryPerson,
   count: Schema.Number,
   newest: Schema.Number,
+  until: Schema.optional(Schema.Number),
+  seen: Schema.optional(Schema.Number),
 })
 
 /** Everyone the account sees stories of, the newest first. */
@@ -99,21 +104,28 @@ export const storiesOf = async (
     await accountCall(accountId, 'stories', { user }),
   ).map(story => {
     const line = lineFrom(story.message)
-    const given = line.reactions?.find(reaction => reaction.chosen)?.emoji
+    const given = line.reactions?.find(
+      // A custom emoji has no text to show it by here.
+      reaction => reaction.chosen && reaction.emoji !== '',
+    )?.emoji
     return {
       line,
       until: story.until,
       canReply: story.canReply,
       canReact: story.canReact,
       link: story.link ?? '',
-      ...(story.reactions === undefined ? {} : { reactions: story.reactions }),
+      ...(story.reactions === undefined || story.reactions.length === 0
+        ? {}
+        : { reactions: story.reactions }),
       ...(story.canDelete === undefined ? {} : { canDelete: story.canDelete }),
       ...(given === undefined ? {} : { reaction: given }),
     }
   })
 
 const SeenBy = Schema.Struct({
-  people: Schema.Array(Schema.Struct({ who: Sender })),
+  people: Schema.Array(
+    Schema.Struct({ who: Sender, reaction: Schema.optional(Schema.String) }),
+  ),
   refusal: Schema.optional(Schema.String),
 })
 
@@ -210,6 +222,28 @@ export const LoadStoryAuthors = Command.make(
     ),
 )
 
+// Stories that come one after another are asked for once.
+const NEWS_PAUSE = '1 second'
+
+/** Asks again who has stories, once the news of them pause. */
+export const ReloadStoryAuthors = Command.make(
+  'ReloadStoryAuthors',
+  {
+    args: { accountId: Schema.String },
+    mode: 'switch',
+    group: ['accountId'],
+  },
+  ({ accountId }) =>
+    Effect.sleep(NEWS_PAUSE).pipe(
+      Effect.andThen(Effect.tryPromise(() => storyAuthors(accountId))),
+      Effect.match({
+        onSuccess: authors =>
+          Message.LoadedStoryAuthors({ accountId, authors }),
+        onFailure: () => Message.FailedStoryAuthors({ accountId }),
+      }),
+    ),
+)
+
 export const LoadStories = Command.make(
   'LoadStories',
   { args: { accountId: Schema.String, user: Schema.String } },
@@ -280,7 +314,10 @@ export const ReactToStory = Command.make(
         onSuccess: () =>
           Message.ReactedToStory({ user, storyId: story, emoji }),
         onFailure: error =>
-          Message.FailedStoryReaction({ error: desktopFailure(error.cause) }),
+          Message.FailedStoryReaction({
+            storyId: story,
+            error: desktopFailure(error.cause),
+          }),
       }),
     ),
 )
@@ -298,7 +335,10 @@ export const LoadStoryViewers = Command.make(
     ).pipe(
       Effect.match({
         onSuccess: ({ people, refusal }) => ({
-          people: people.map(person => person.who),
+          people: people.map(({ who, reaction }) => ({
+            ...who,
+            reaction: reaction ?? '',
+          })),
           refusal: told(refusal ?? ''),
         }),
         onFailure: error => ({
@@ -422,6 +462,40 @@ export const startStories = (step: Step): Step => {
       })).run(...fresh.map(accountId => LoadStoryAuthors.make({ accountId })))
 }
 
+/** Who has stories changed on an account: asked again, if it was asked. */
+export const storiesChanged = (step: Step, accountId: string): Step =>
+  step.model.stories.asked.includes(accountId)
+    ? step.run(ReloadStoryAuthors.make({ accountId }))
+    : step
+
+// A sleeping computer's timers stand still: the clock is looked at this
+// often.
+const LONGEST_WAIT = 60_000
+
+/** Waits for the next author's last story to be over. */
+export const storyEndSubscriptions = (model: Model) => {
+  const end = nextEnd(model.stories.authors)
+  return end === undefined || model.fixturePreview
+    ? []
+    : [
+        Subscription.make('story-end', end, until =>
+          Stream.fromEffect(
+            Effect.gen(function* () {
+              for (;;) {
+                const left = until * 1000 - Date.now()
+                if (left <= 0) {
+                  return Message.EndedStories({
+                    now: Math.floor(Date.now() / 1000),
+                  })
+                }
+                yield* Effect.sleep(Math.min(left, LONGEST_WAIT))
+              }
+            }),
+          ),
+        ),
+      ]
+}
+
 /** Loads the Posts tab of a chat's profile, or of a person's page. */
 export const loadPosts = (step: Step, chatId: string, user?: string): Step => {
   const { model } = step
@@ -445,6 +519,54 @@ export const loadPosts = (step: Step, chatId: string, user?: string): Step => {
 
 const current = (viewer: StoryViewer): StoryPlace | undefined =>
   viewer.order[viewer.at]
+
+/** Whether the viewer's story stays though its time is over. */
+const waits = (viewer: StoryViewer): boolean =>
+  viewer.paused ||
+  viewer.picking === true ||
+  (viewer.reacting !== undefined &&
+    viewer.reacting.storyId === viewer.stories[viewer.index]?.line.id)
+
+/** Lets the story go on, its time anew, unless something else holds it. */
+const goOn = ($: Step, steps: StorySteps): Step => {
+  const viewer = Option.getOrUndefined($.model.stories.viewer)
+  return viewer === undefined || waits(viewer) ? $ : show($, steps)
+}
+
+/** Shows this account's reaction on a story, wherever the story is kept. */
+const withReaction = (
+  $: Step,
+  storyId: string,
+  emoji: string | undefined,
+): Step => {
+  const put = (stories: ReadonlyArray<StoryItem>) =>
+    stories.map(story =>
+      story.line.id !== storyId
+        ? story
+        : emoji === undefined || emoji === ''
+          ? Struct.omit(story, ['reaction'])
+          : { ...story, reaction: emoji },
+    )
+  return evolveStories($, stories => ({
+    ...stories,
+    viewer: Option.map(stories.viewer, viewer => ({
+      ...viewer,
+      stories: put(viewer.stories),
+    })),
+    shown: Option.map(stories.shown, shown => ({
+      ...shown,
+      stories: put(shown.stories),
+    })),
+  }))
+}
+
+/** The answer to the reaction on its way came. */
+const answered = ($: Step, storyId: string): Step =>
+  evolveViewer($, viewer =>
+    viewer.reacting?.storyId === storyId
+      ? Struct.omit(viewer, ['reacting'])
+      : viewer,
+  )
 
 /** The files a line shows: a photo's own, a video's and its still. */
 const filesOf = (lines: ReadonlyArray<ChatLine>) =>
@@ -576,7 +698,12 @@ const stepStory = ($: Step, step: number, steps: StorySteps): Step => {
       : openAt($, viewer.order, viewer.at - 1, viewer.timer + 1)
   }
   return show(
-    evolveViewer($, current => ({ ...current, index, reply: '' })),
+    evolveViewer($, current => ({
+      ...current,
+      index,
+      reply: '',
+      picking: false,
+    })),
     steps,
   )
 }
@@ -600,8 +727,16 @@ export const storyUpdates = (steps: StorySteps) => ({
           : [{ fileId: author.person.photo, mime: 'image/jpeg' }],
       ),
     ),
-  // The row stays as it was; it is asked again at the next start.
+  // The row stays as it was; it is asked again at the next start, or when
+  // stories change.
   FailedStoryAuthors: ($: Step): Step => $,
+  EndedStories: ($: Step, { now }: Of<'EndedStories'>): Step =>
+    evolveStories($, stories => ({
+      ...stories,
+      authors: stories.authors.filter(
+        ({ until = 0 }) => until === 0 || until > now,
+      ),
+    })),
   ClickedStoryAuthor: (
     $: Step,
     { accountId, user }: Of<'ClickedStoryAuthor'>,
@@ -683,7 +818,7 @@ export const storyUpdates = (steps: StorySteps) => ({
     Option.match($.model.stories.viewer, {
       onNone: () => $,
       onSome: viewer =>
-        viewer.timer !== timer || viewer.paused || viewer.status !== 'Loaded'
+        viewer.timer !== timer || waits(viewer) || viewer.status !== 'Loaded'
           ? $
           : stepStory($, 1, steps),
     }),
@@ -740,31 +875,79 @@ export const storyUpdates = (steps: StorySteps) => ({
     const viewer = Option.getOrUndefined($.model.stories.viewer)
     const place = viewer === undefined ? undefined : current(viewer)
     const story = viewer?.stories[viewer.index]
-    if (place === undefined || story?.line.id === undefined) {
+    const network = $.model.accounts.find(
+      account => account.id === place?.accountId,
+    )?.network
+    if (
+      place === undefined ||
+      story?.line.id === undefined ||
+      network === undefined ||
+      // One at a time: the answers would not say which came last.
+      viewer?.reacting !== undefined
+    ) {
       return $
     }
-    return $.run(
-      ReactToStory.make({
-        ...place,
-        story: story.line.id,
-        // The same one again takes it back.
-        emoji: story.reaction === emoji ? '' : emoji,
-      }),
-    )
+    const again = sameEmoji(story.reaction, emoji)
+    if (again && !can(network, 'undoStoryReaction', $.model.reportedFeatures)) {
+      return $
+    }
+    // The same one again takes it back.
+    const given = again ? '' : emoji
+    const storyId = story.line.id
+    // Shown at once; the story waits for the answer.
+    return withReaction(
+      evolveViewer($, open => ({
+        ...open,
+        note: '',
+        picking: false,
+        reacting: {
+          storyId,
+          ...(story.reaction === undefined ? {} : { before: story.reaction }),
+        },
+      })),
+      storyId,
+      given,
+    ).run(ReactToStory.make({ ...place, story: storyId, emoji: given }))
   },
-  ReactedToStory: ($: Step, { storyId, emoji }: Of<'ReactedToStory'>): Step =>
-    evolveViewer($, viewer => ({
-      ...viewer,
-      stories: viewer.stories.map(story =>
-        story.line.id !== storyId
-          ? story
-          : emoji === ''
-            ? Struct.omit(story, ['reaction'])
-            : { ...story, reaction: emoji },
-      ),
-    })),
-  FailedStoryReaction: ($: Step, { error }: Of<'FailedStoryReaction'>): Step =>
-    evolveViewer($, viewer => ({ ...viewer, note: error })),
+  ReactedToStory: ($: Step, { storyId, emoji }: Of<'ReactedToStory'>): Step => {
+    const viewer = Option.getOrUndefined($.model.stories.viewer)
+    const next = answered(withReaction($, storyId, emoji), storyId)
+    return viewer?.stories[viewer.index]?.line.id === storyId
+      ? goOn(next, steps)
+      : next
+  },
+  FailedStoryReaction: (
+    $: Step,
+    { storyId, error }: Of<'FailedStoryReaction'>,
+  ): Step => {
+    const viewer = Option.getOrUndefined($.model.stories.viewer)
+    // A code of the network's says nothing to a person.
+    const note = /^[A-Z0-9_]*$/.test(error)
+      ? t('The reaction was not sent')
+      : t('The reaction was not sent: {error}', { error })
+    if (viewer === undefined) {
+      return $.evolve({ notice: note })
+    }
+    const reacting = viewer.reacting
+    const next =
+      reacting?.storyId === storyId
+        ? answered(withReaction($, storyId, reacting.before), storyId)
+        : $
+    return (
+      viewer.stories[viewer.index]?.line.id === storyId
+        ? goOn(next, steps)
+        : next
+    ).pipe(step => evolveViewer(step, open => ({ ...open, note })))
+  },
+  ToggledStoryReactions: ($: Step): Step => {
+    const viewer = Option.getOrUndefined($.model.stories.viewer)
+    if (viewer === undefined) {
+      return $
+    }
+    const picking = viewer.picking !== true
+    const next = evolveViewer($, open => ({ ...open, picking }))
+    return picking ? next : goOn(next, steps)
+  },
   LoadedStoryViewers: (
     $: Step,
     { storyId, viewers }: Of<'LoadedStoryViewers'>,

@@ -45,6 +45,7 @@ impl Client {
                     let who = format!("user:{td_chat_id}");
                     ReadBy {
                         people: vec![PersonAt {
+                            reaction: String::new(),
                             who: Sender {
                                 name: names.of(&who, client_id).await,
                                 id: who,
@@ -74,6 +75,7 @@ impl Client {
         for viewer in found.viewers {
             let who = format!("user:{}", viewer.user_id);
             people.push(PersonAt {
+                reaction: String::new(),
                 who: Sender {
                     name: names.of(&who, client_id).await,
                     id: who,

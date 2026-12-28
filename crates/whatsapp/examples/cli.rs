@@ -414,6 +414,7 @@ fn print_update(update: &Update) {
             println!("[{chat_id}] {receipt:?}: {}", message_ids.join(", "));
         }
         Update::Chat { chat } => println!("chat: {}", chat_line(chat)),
+        Update::Statuses => println!("who has status updates changed"),
         Update::Expired {
             chat_id,
             message_ids,

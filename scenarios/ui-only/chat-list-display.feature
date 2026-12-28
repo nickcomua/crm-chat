@@ -73,3 +73,8 @@ Feature: How the chat list and header show state
     When B sends "Hello, we met at the market on Saturday: you asked for the name of the shop with the blue door, and I have found it"
     Then the message request reads "Hello, we met at the market on Saturday: you asked for the name of the shop with the blue door, and I have found it" in full
     And deleting B's message request asks first, and Cancel leaves it
+
+  Scenario: The row of an empty chat says so
+    Then under B's name in the chat list is "No messages yet"
+    When B sends "the first of all"
+    Then under B's name in the chat list is "the first of all"
