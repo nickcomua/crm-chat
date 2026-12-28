@@ -146,6 +146,7 @@ async fn listen(
 ) -> Result<()> {
     let mut end = tokio::time::Instant::now() + time;
     let (mut before, mut answered) = (String::new(), false);
+    let mut link_before = Connection::Ready;
     while tokio::time::Instant::now() < end {
         let page = net.messages(id, chat, None).await?;
         let rows = net.chat_previews(id).await?;
@@ -162,6 +163,11 @@ async fn listen(
             !matches!(link, Connection::LoggedOut | Connection::Banned),
             "STOP: {link:?}"
         );
+        // A text cannot come while the connection is away: it is said.
+        if link != link_before {
+            println!("{} LINK: {link:?}", clock());
+            link_before = link;
+        }
         if answers > had && !answered {
             answered = true;
             end = end.min(tokio::time::Instant::now() + AFTER);
@@ -262,12 +268,18 @@ async fn wait_for(
     time: Duration,
 ) -> Result<(ChatPreview, bool, usize)> {
     let end = tokio::time::Instant::now() + time;
+    let mut link_before = Connection::Ready;
     while somebody_new(net, id, other, since).await?.is_none() {
         let link = net.connection(id).await?;
         ensure!(
             !matches!(link, Connection::LoggedOut | Connection::Banned),
             "STOP: {link:?}"
         );
+        // A text cannot come while the connection is away: it is said.
+        if link != link_before {
+            println!("{} LINK: {link:?}", clock());
+            link_before = link;
+        }
         ensure!(tokio::time::Instant::now() < end, "NOBODY wrote in time");
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
