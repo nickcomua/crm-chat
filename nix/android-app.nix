@@ -30,6 +30,10 @@
   # crates it needs real; flake.nix srcWith) with the same vendored crates.
   src,
   libSrc ? src,
+  # The dependency layer's source as it is, where crane's own, with every
+  # member of the workspace a stub, will not do: a dependency compiles
+  # against one of them ([patch] in Cargo.toml).
+  depsSrc ? null,
   cargoVendorDir ? null,
   # The library crates real and the app's crate a stub, for a layer between
   # the dependencies and the library. null: no such layer.
@@ -136,12 +140,23 @@
         export TAURI_ANDROID_PROJECT_PATH=$ANDROID_GEN/project
       '';
     };
-    deps = craneLib.buildDepsOnly (cargoArgs
+    deps = craneLib.buildDepsOnly (
+      (
+        if depsSrc == null
+        then cargoArgs
+        else
+          removeAttrs cargoArgs ["src"]
+          // {
+            dummySrc = depsSrc;
+            cargoVendorDir = vendorDir;
+          }
+      )
       // {
         postInstall = ''
           cp -r $ANDROID_GEN $out/android-gen
         '';
-      });
+      }
+    );
     vendorDir =
       if cargoVendorDir != null
       then cargoVendorDir

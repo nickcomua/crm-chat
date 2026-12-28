@@ -371,6 +371,8 @@
               buildStamp = buildStamp + pkgs.lib.optionalString personal personalStamp;
             }
             // pkgs.lib.optionalAttrs personal {
+              # Signal's `boring`, a dependency, compiles against this member.
+              depsSrc = srcWith "android-personal-deps" [./crates/signal/boring-sys] [];
               features = personalFeatures;
               extraNativeBuildInputs = personalTools;
               variant = "-personal";
