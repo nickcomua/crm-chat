@@ -1096,10 +1096,12 @@ impl AccountRuntime {
             let weak = Arc::downgrade(self);
             let handle = tokio::spawn(async move {
                 let mut paused = std::pin::pin!(follow_asks(weak.clone(), asks, asked));
+                let mut mutes = std::pin::pin!(follow_mutes(weak.clone()));
                 loop {
                     let event = tokio::select! {
                         event = rx.recv() => event,
                         () = &mut paused => break,
+                        () = &mut mutes => break,
                     };
                     match event {
                         Ok(event) => {
@@ -1311,6 +1313,10 @@ impl AccountRuntime {
             // For who waits for it (`Client::press`).
             dmodel::LiveEvent::Interaction { .. } => {}
             dmodel::LiveEvent::Row { chat_id } => needs_preview_chat = Some((chat_id, None)),
+            dmodel::LiveEvent::TopicRow { chat_id, topic_id } => {
+                topic_changed = true;
+                needs_preview_chat = Some((chat_id, Some(topic_id)));
+            }
             dmodel::LiveEvent::Topic { chat_id, topic_id } => {
                 let topic = match self.client() {
                     Ok(client) => {
@@ -2047,6 +2053,37 @@ async fn rest_while_asked(rt: &std::sync::Weak<AccountRuntime>) {
             () = tokio::time::sleep(left.min(NAP)) => {}
             () = retry_now.notified() => {}
         }
+    }
+}
+
+/// How long a mute set meanwhile may go unseen by [`follow_mutes`].
+const MUTES_LOOK: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 60_000 });
+
+/// Shows what a mute was on as it ends: rows are only made when something
+/// happens, and nothing may. By this device's clock, and Discord is asked
+/// nothing. Ends with the account.
+async fn follow_mutes(rt: std::sync::Weak<AccountRuntime>) {
+    let mut seen = crate::quiet::now();
+    loop {
+        let Some(client) = rt.upgrade().and_then(|rt| rt.opened().map(Arc::clone).ok()) else {
+            return;
+        };
+        let now = crate::quiet::now();
+        let (ended, next) = {
+            let state = client.state().read().await;
+            (state.mutes_ended(seen, now), state.quiet.next_end(now))
+        };
+        drop(client);
+        seen = seen.max(now);
+        for event in ended {
+            let Some(rt) = rt.upgrade() else {
+                return;
+            };
+            rt.handle_gateway_event(event).await;
+        }
+        let left = next.map(|end| u64::try_from(end - now).unwrap_or_default());
+        let left = left.map_or(MUTES_LOOK, Duration::from_secs);
+        tokio::time::sleep(left.min(MUTES_LOOK)).await;
     }
 }
 

@@ -387,3 +387,78 @@ fn a_chat_with_nothing_new_in_it_is_looked_at_once() {
         let _ = tokio::fs::remove_dir_all(&root).await;
     });
 }
+
+/// Nothing else happens in them: the open page is told all the same.
+#[test]
+fn a_mute_for_a_time_ends_on_the_open_page() {
+    block_on(async {
+        let root = saved_account("row-mute").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        *gateway.ready.lock().unwrap() = json!({
+            "private_channels": [dm("7", "903")],
+            "guilds": [club("30", &json!([channel("31", "general", "500")])),
+                club("40", &json!([channel("41", "general", "500")]))],
+            "read_state": read(&[("7", "903"), ("31", "500"), ("41", "500")]),
+        });
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        let end = time::OffsetDateTime::now_utc() + time::Duration::seconds(3);
+        let end = end.format(&time::format_description::well_known::Rfc3339);
+        let muted = json!({ "muted": true, "mute_config": { "end_time": end.unwrap() } });
+        let of_channel = |id: &str| {
+            let mut rule = muted.clone();
+            rule["channel_id"] = json!(id);
+            json!([rule])
+        };
+        let mut server = muted.clone();
+        server["guild_id"] = json!("30");
+        for (at, settings) in [
+            server,
+            json!({ "guild_id": "40", "channel_overrides": of_channel("41") }),
+            json!({ "guild_id": null, "channel_overrides": of_channel("7") }),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let update = json!({ "op": 0, "s": 3 + at, "t": "USER_GUILD_SETTINGS_UPDATE",
+                "d": settings });
+            gateway.say.send(Some(update)).expect("connected");
+        }
+        // Only what the page was told: asking for the rows makes them anew.
+        let told = |id: &str| {
+            let inner = rt.inner.lock().expect("lock");
+            let mut events = inner.events.iter().rev();
+            events.find_map(|event| match event {
+                LiveEvent::Preview { preview } if preview.id == id => Some(preview.muted),
+                _ => None,
+            })
+        };
+        let channel_told = || {
+            let inner = rt.inner.lock().expect("lock");
+            let mut events = inner.events.iter().rev();
+            events.find_map(|event| match event {
+                LiveEvent::Topic { chat_id, state, .. } if chat_id == "dc-1:40" => {
+                    state.as_ref().map(|state| state.muted)
+                }
+                _ => None,
+            })
+        };
+        for wanted in [true, false] {
+            let all = || {
+                told("dc-1:30") == Some(wanted)
+                    && told("dc-1:7") == Some(wanted)
+                    && (wanted || channel_told() == Some(false))
+            };
+            for _ in 0..1_000 {
+                if all() {
+                    break;
+                }
+                tokio::time::sleep(SOON).await;
+            }
+            assert!(all(), "muted: {wanted}");
+        }
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
