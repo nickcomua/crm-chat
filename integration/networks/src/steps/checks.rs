@@ -107,6 +107,31 @@ pub async fn is_state(w: &mut World, a: Args, elsewhere: bool) -> Result<()> {
     })
 }
 
+/// The row as an app that is open has it: the newest `LiveEvent::Preview` of
+/// the chat, with nothing asked for again.
+pub async fn open_app_shows(w: &mut World, a: Args) -> Result<()> {
+    let chat = a.chat(0)?;
+    let state = State::parse(a.text(1))?;
+    let id = w.a_chat(&chat).await?;
+    check!(state.negative(), a.bound(), {
+        let log = w.a_log.lock().unwrap_or_else(|e| e.into_inner());
+        let row = log
+            .iter()
+            .rev()
+            .find_map(|(_, event)| match event {
+                LiveEvent::Preview { preview } if preview.id == id => Some(preview),
+                _ => None,
+            })
+            .ok_or_else(|| anyhow!("the open app was told nothing of {chat}"))?;
+        ensure!(
+            state.holds(row),
+            "the open app does not show {chat} {state:?}: {}",
+            describe(row)
+        );
+        Ok(())
+    })
+}
+
 fn describe(row: &ChatPreview) -> String {
     format!(
         "pinned {}, archived {}, marked unread {}, muted {}, unread {}",

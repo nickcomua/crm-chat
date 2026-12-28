@@ -831,6 +831,13 @@ with one switch for being seen online (`PrivacyKey::ActivityStatus`):
 | `A and B show when they are online` | `Privacy::privacy` of each account, noted before the first change; `set_privacy` where it is off |
 | `A and B show when they are online as before` | what was noted is set again and read back; the run does it at its end where a scenario failed before |
 
+`scenarios/live-only/mute.feature`:
+
+| Step | Network half |
+|---|---|
+| `A mutes {chat} for {n} seconds` | `Mute::mute_for` (`steps/found.rs`) |
+| `A's open app shows {chat} {state}` | the chat's newest `LiveEvent::Preview`, with nothing asked for again (`steps/checks.rs`) |
+
 `scenarios/live-only/files.feature` (`steps/live_files.rs`):
 
 | Step | Network half |
