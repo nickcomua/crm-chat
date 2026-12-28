@@ -1533,7 +1533,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | People on {account} | Люди через {account} |
 | The search failed | Пошук не вдався |
 | Nobody found | Нікого не знайдено |
-| New chat | Новий чат |
 | Name, username or number | Ім’я, ім’я користувача або номер |
 | Search on networks for “{query}” | Шукати «{query}» у мережах |
 | Friend requests | Запити в друзі |
@@ -2799,6 +2798,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Starred messages | Повідомлення із зіркою |
 | Archived chats | Архівовані чати |
 | Reminders and snoozed | Нагадування й відкладене |
+| New chat | Новий чат |
 | New channel | Новий канал |
 | New server | Новий сервер |
 | Your stories | Ваші історії |
