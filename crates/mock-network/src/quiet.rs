@@ -3,14 +3,19 @@
 //! A mute's end is by the mock's clock, so a scenario may set the clock on
 //! to see it. The levels hold for the notices and the pushes alike.
 
-use crm_chat_core::NoticeLevel;
-use crm_chat_network::Result;
+use crm_chat_core::{ChatKind, Network, NoticeLevel};
+use crm_chat_network::{Error, Result};
 
 use crate::format;
 use crate::network::MockNetwork;
 use crate::world::{ChatData, State, Who, A};
 
 impl State {
+    /// WhatsApp mutes a channel for good or not at all.
+    pub(crate) fn mutes_for_good(&self, chat: &ChatData) -> bool {
+        self.pose == Network::WhatsApp && chat.kind == ChatKind::Channel
+    }
+
     /// Whether the chat's unread messages are to be told of, by its level.
     pub(crate) fn tells(&self, chat: &ChatData, who: Who<'_>) -> bool {
         let level = chat
@@ -28,6 +33,20 @@ impl State {
 }
 
 impl MockNetwork {
+    pub(crate) fn mute_seconds(&self, id: &str, chat: &str, seconds: u32) -> Result<()> {
+        let (key, _) = self.chat(id, chat)?;
+        let seconds = i32::try_from(seconds).unwrap_or(i32::MAX);
+        let until = self.read(|state| {
+            if state.mutes_for_good(state.chat(&key)?) {
+                return Err(Error::new(
+                    "WhatsApp mutes a channel for good or not at all",
+                ));
+            }
+            Ok(state.now().saturating_add(seconds))
+        })?;
+        self.mute_until(id, chat, true, until)
+    }
+
     pub(crate) fn mute_until(&self, id: &str, chat: &str, muted: bool, until: i32) -> Result<()> {
         let (key, _) = self.chat(id, chat)?;
         self.write(|state| {
@@ -90,6 +109,31 @@ mod tests {
         mute.set_muted(A, "a:g", true).await.expect("muted");
         assert!(muted(&network, "a:g").await);
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn whatsapp_mutes_a_channel_for_good_or_not_at_all() {
+        use crate::tests::posed;
+        use crm_chat_core::Network as N;
+        for (pose, name) in [(N::WhatsApp, "channel-wa"), (N::Telegram, "channel-tg")] {
+            let network = posed(name, pose).await;
+            let mute = network.mute().expect("mute");
+            let rows = network.chat_previews(A).await.expect("rows");
+            let for_good = pose == N::WhatsApp;
+            let channel = rows.iter().find(|row| row.kind == ChatKind::Channel);
+            let channel = channel.expect("a channel");
+            assert_eq!(channel.mute_for_good, for_good, "{pose:?}");
+            // Only its channels.
+            assert_eq!(
+                rows.iter().filter(|row| row.mute_for_good).count(),
+                usize::from(for_good)
+            );
+            let timed = mute.mute_for(A, &channel.id, 3600).await;
+            assert_eq!(timed.is_err(), for_good, "{pose:?}");
+            assert_eq!(muted(&network, &channel.id).await, !for_good);
+            mute.set_muted(A, &channel.id, true).await.expect("muted");
+            assert!(muted(&network, &channel.id).await);
+        }
     }
 
     #[tokio::test]

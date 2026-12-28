@@ -207,6 +207,16 @@ export const contactSteps = [
     },
   ],
   [
+    /^the Contacts panel lists B only where the network does not call it a bot$/u,
+    async (w, a) => {
+      const wanted = !['telegram', 'discord'].includes(w.pose)
+      const panel = await openPanel(w)
+      const there = async () => ((await knownB(w, panel).count()) === 1) === wanted
+      await eventually(a.bound(), there, `B is ${wanted ? '' : 'not '}listed`)
+      await stays(2_000, there, `B is ${wanted ? '' : 'not '}listed`)
+    },
+  ],
+  [
     /^the Contacts panel lists no contacts$/u,
     async (w, a) => {
       const panel = await openPanel(w)

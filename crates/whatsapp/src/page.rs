@@ -300,6 +300,8 @@ pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
         badge: None,
         sim: None,
         encrypted: false,
+        bot: false,
+        mute_for_good: crate::channels::is(&chat.id),
         thread_name: None,
     }
 }
@@ -2207,6 +2209,13 @@ mod tests {
         assert_eq!(row.draft, "soon");
         assert_eq!(row.order, "1700000000");
         assert_eq!(row.kind, core::ChatKind::Dialog);
+        assert!(!row.mute_for_good);
+        let channel = model::Chat {
+            id: "120363000000000001@newsletter".into(),
+            kind: ChatKind::Channel,
+            ..chat
+        };
+        assert!(preview("acc", &channel).mute_for_good);
     }
 
     // The end of a connection, from whatsapp-rust's own events: no test here

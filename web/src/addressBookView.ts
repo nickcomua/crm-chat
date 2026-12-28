@@ -58,6 +58,7 @@ import {
   knownPeople,
   knownRow,
   matching,
+  peopleChats,
   peopleSearch,
 } from './knownPeople'
 import { type Model, type Settings, openMessage } from './main'
@@ -99,14 +100,12 @@ export type PeopleSteps = {
  */
 export const privateChats = (model: Model): ReadonlyArray<Member> =>
   model.accounts.flatMap(account =>
-    account.chats
-      .filter(chat => chat.kind === 'Dialog')
-      .map(chat => ({
-        network: account.network,
-        account: account.id,
-        chat: chat.id,
-        name: chat.title,
-      })),
+    peopleChats(model, account).map(chat => ({
+      network: account.network,
+      account: account.id,
+      chat: chat.id,
+      name: chat.title,
+    })),
   )
 
 // Commands

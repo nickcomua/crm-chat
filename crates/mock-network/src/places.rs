@@ -224,8 +224,11 @@ impl Contacts for MockNetwork {
     async fn contacts(&self, id: &str) -> Result<Vec<Contact>> {
         self.read(|state| {
             Self::signed_in(state, id)?;
+            let direct = state.world.chats.get(keys::DIRECT);
+            let bot = direct.is_some_and(|chat| state.says_bot(chat));
             Ok([(B, B_PHONE), (C, C_PHONE)]
                 .into_iter()
+                .filter(|(user, _)| !(bot && *user == B))
                 .map(|(user, phone)| Contact {
                     name: name_of(user).to_owned(),
                     phones: vec![phone.to_owned()],

@@ -475,6 +475,8 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
         badge: None,
         sim: None,
         encrypted: false,
+        bot: false,
+        mute_for_good: false,
         thread_name: None,
     }
 }

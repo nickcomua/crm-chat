@@ -126,6 +126,13 @@ pub struct ChatPreview {
     /// nothing about what was written before.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub encrypted: bool,
+    /// The other side is a bot, as the network says, not a person.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bot: bool,
+    /// A mute here never ends by itself, though the network's other chats
+    /// can be muted for a time (`muteFor`): WhatsApp's channels.
+    #[serde(rename = "muteForGood", skip_serializing_if = "std::ops::Not::not")]
+    pub mute_for_good: bool,
 }
 
 impl ChatPreview {

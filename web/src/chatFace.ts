@@ -523,6 +523,10 @@ export const StoredFace = Schema.Struct({
   sim: Schema.optional(SimCard),
   // What is written here now goes end-to-end encrypted (carriage.ts).
   encrypted: Schema.optional(Schema.Boolean),
+  // The other side is a bot, not a person.
+  bot: Schema.optional(Schema.Boolean),
+  // A mute here never ends by itself, though others of the network can.
+  muteForGood: Schema.optional(Schema.Boolean),
 })
 export type StoredFace = typeof StoredFace.Type
 
@@ -568,6 +572,8 @@ export type ChatFace = {
   readonly badge?: Badge | undefined
   readonly sim?: SimCard | undefined
   readonly encrypted?: boolean | undefined
+  readonly bot?: boolean | undefined
+  readonly muteForGood?: boolean | undefined
 }
 
 /** A message's text: the core's own words in the app's language, and what

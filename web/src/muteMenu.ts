@@ -6,11 +6,12 @@ import type { Html } from 'effect/ui/html'
 
 /**
  * "Mute", the one entry about a chat's notifications in every menu. Where
- * the network only turns them off and on, it does that. Where a mute can end
- * by itself (`muteFor`), or the network keeps which messages a chat tells of
+ * the network only turns them off and on, there or anywhere, it does that.
+ * Where a mute can end by itself (`muteFor`), or the network keeps which messages a chat tells of
  * (`noticeLevels`), it opens what there is to choose: in place in a row's
  * menu, which scrolls, and beside the header's menu.
  */
+import { faceFor } from './chatFace'
 import { bellIcon, bellOffIcon } from './icons'
 import type { Model } from './main'
 import { MENU, MENU_ITEM, SUBMENU, menuLabel, menuValue } from './menuParts'
@@ -80,7 +81,9 @@ export const muteItem = (
     return null
   }
   const muted = shownFace(model, chatId).muted === true
-  const forTime = canInChat(model, chatId, 'muteFor')
+  const forTime =
+    canInChat(model, chatId, 'muteFor') &&
+    faceFor(model.faces, chatId).muteForGood !== true
   const levels = canInChat(model, chatId, 'noticeLevels')
   const item = (label: string, message: Message) =>
     h.button

@@ -259,6 +259,8 @@ fn sample_preview() -> crate::ChatPreview {
             rcs: Some(true),
         }),
         encrypted: false,
+        bot: true,
+        mute_for_good: true,
     }
 }
 

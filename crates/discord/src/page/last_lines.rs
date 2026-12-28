@@ -140,6 +140,7 @@ mod tests {
             icon_url: None,
             recipient_ids: Vec::new(),
             owner_id: None,
+            bot: false,
             topics: Vec::new(),
         }
     }

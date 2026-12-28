@@ -1440,7 +1440,16 @@ impl State {
             read_inbox: self.inbox_mark(chat, self.read_mark(chat, who)),
             reactions: self.unseen_reactions(chat, who),
             badge: chat.room.badge,
+            bot: self.says_bot(chat),
+            mute_for_good: self.mutes_for_good(chat),
         }
+    }
+
+    /// Whether the posed network says that the other side is a bot: the
+    /// others' clients are not told.
+    pub(crate) fn says_bot(&self, chat: &ChatData) -> bool {
+        use crm_chat_core::Network::{Discord, Telegram};
+        chat.bot.is_some() && matches!(self.pose, Telegram | Discord)
     }
 
     /// Whether the chat is in `user`'s list.

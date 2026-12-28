@@ -2586,6 +2586,8 @@ fn convert_preview(
         badge: None,
         sim: None,
         encrypted: false,
+        bot: chat.bot,
+        mute_for_good: false,
     }
 }
 
@@ -5057,6 +5059,7 @@ mod tests {
             icon_url: None,
             recipient_ids: vec!["20".into()],
             owner_id: None,
+            bot: false,
             topics: Vec::new(),
         }
     }
@@ -5244,6 +5247,7 @@ mod tests {
             icon_url: Some("https://cdn.discordapp.com/avatars/20/abc.png?size=128".into()),
             recipient_ids: vec!["20".into()],
             owner_id: None,
+            bot: false,
             topics: Vec::new(),
         };
         let p_dialog = convert_preview("dc-1", &dialog, &mut inner);
@@ -5268,6 +5272,7 @@ mod tests {
             icon_url: None,
             recipient_ids: Vec::new(),
             owner_id: None,
+            bot: false,
             topics: vec![dmodel::Topic {
                 id: "201".into(),
                 forum_id: "200".into(),

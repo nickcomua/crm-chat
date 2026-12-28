@@ -13,6 +13,7 @@ import type { Html } from 'effect/ui/html'
  */
 import { accountName, accountsWith } from './accountManager'
 import { type Member, chatsOf } from './addressBookState'
+import { faceFor } from './chatFace'
 import { FindContactChat } from './contactsView'
 import { networkIcon, searchIcon } from './icons'
 import type { Model } from './main'
@@ -24,6 +25,16 @@ import { locale, t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
+
+/** The private chats with people: not those the network calls bots. */
+export const peopleChats = (
+  model: Model,
+  account: Model['accounts'][number],
+): Model['accounts'][number]['chats'] =>
+  account.chats.filter(
+    ({ id, kind }) =>
+      kind === 'Dialog' && faceFor(model.faces, id).bot !== true,
+  )
 
 /** Someone a network knows: by their chat, or else by the network's list. */
 export type Known = {
@@ -96,7 +107,7 @@ export const knownPeople = (model: Model): ReadonlyArray<Known> => {
   return model.accounts
     .flatMap(account => {
       const { id, network } = account
-      const chats = account.chats.filter(chat => chat.kind === 'Dialog')
+      const chats = peopleChats(model, account)
       const names = chats.map(chat => chat.title.trim().toLowerCase())
       const contacts = (known[id] ?? []).filter(contact => {
         const at = names.indexOf(contact.name.trim().toLowerCase())
