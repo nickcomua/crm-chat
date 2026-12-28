@@ -511,7 +511,7 @@ export const settingsUiSteps = [
     await openPage(w, 'Details')
     await field(w, 'Username').fill('')
     await button(w, 'Save the username').click()
-    await panel(w).getByRole('alertdialog').getByRole('button', { name: 'Give it up', exact: true }).click()
+    await asked(w).getByRole('button', { name: 'Give it up', exact: true }).click()
     await settled(w)
   }],
   [/^A has no username, and no link to one$/u, async w => {
