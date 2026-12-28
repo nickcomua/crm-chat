@@ -96,11 +96,12 @@ Feature: Menus, Details and Settings
 
   # The desktop app's web view laid an unseen scrollbar over the right edge of
   # what scrolls, and it took the clicks on the switches and buttons there.
-  @shell:desktop
+  # These pages have controls that near the edge; the Shortcuts page has none.
+  @shell:desktop @shell:web
   Scenario: What stands at the right edge of Settings takes a click
     Then every control at the right edge of Settings' Data page takes a click
     And every control at the right edge of Settings' Appearance page takes a click
-    And every control at the right edge of Settings' Shortcuts page takes a click
+    And every control at the right edge of Settings' Notifications page takes a click
 
   @needs:firstMessage
   Scenario: Settings show the background download's progress, and its end
