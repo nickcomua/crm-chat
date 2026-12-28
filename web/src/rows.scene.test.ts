@@ -53,3 +53,32 @@ test('the same server in two accounts says whose each row is, and what is new', 
     expect(s.all(HtmlLocator.role('img', { name: 'Unread' })).length).toBe(2)
   }).pipe(Effect.scoped, Effect.runSync)
 })
+
+test('a row whose words are not known says what is known', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    const said = { preview: '', by: undefined, unread: 0, unreadAtLeast: false }
+    const chats = ['Club', 'Garden', 'Trip'].map((title, at) => ({
+      id: `one:3${at}`,
+      title,
+      kind: 'Group' as const,
+    }))
+    s.given(
+      UiStruct.evolve(initialModel, {
+        login: { _tag: 'Closed' },
+        accounts: [{ ...login('one', '@first'), chats }],
+        selectedAccountId: 'one',
+        faces: [
+          row('one:30', said),
+          row('one:31', { ...said, unread: 1, unreadAtLeast: true }),
+          row('one:32', { ...said, forum: undefined, thread: undefined }),
+        ],
+      }),
+    )
+    const list = HtmlLocator.role('region', { name: 'Chats' })
+    for (const line of [/# general/, /general · New messages/]) {
+      s.expect(list).toHaveText(line)
+    }
+    s.expect(list).toHaveText(/Trip.*Earlier messages/s)
+  }).pipe(Effect.scoped, Effect.runSync)
+})

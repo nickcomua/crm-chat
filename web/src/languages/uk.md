@@ -2365,6 +2365,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Send voice message | Надіслати голосове повідомлення |
 | Send video message | Надіслати відеоповідомлення |
 | New messages | Нові повідомлення |
+| Earlier messages | Попередні повідомлення |
 | No messages yet | Повідомлень ще немає |
 | Draft:  | Чернетка:  |
 | Mentioned | Вас згадано |

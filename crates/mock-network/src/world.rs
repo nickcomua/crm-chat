@@ -153,8 +153,8 @@ pub struct Member {
     /// and says of more only that there are more.
     #[serde(default)]
     pub counts_to: Option<i32>,
-    /// This user's chat list says that there is a newest message, and not
-    /// what it is, as Discord's does.
+    /// This user's chat list says that there is a newest message, and in
+    /// which topic, and not what it is, as Discord's does.
     #[serde(default)]
     pub wordless: bool,
     pub draft: String,
@@ -1379,6 +1379,7 @@ impl State {
         };
         let (unread, unread_at_least) = Self::told_unread(chat, who, self.unread(chat, who, None));
         let date = last.map_or(0, |m| m.date);
+        let newest = last;
         let last = last.filter(|_| !member.wordless);
         ChatPreview {
             id: Self::chat_id(who, &chat.key, None),
@@ -1414,8 +1415,8 @@ impl State {
             auto_delete: chat.auto_delete,
             can_delete_for_all: chat.kind == ChatKind::Dialog || chat.owner == who.user,
             forum: chat.forum,
-            thread: last.and_then(|m| m.thread.clone()),
-            thread_name: last
+            thread: newest.and_then(|m| m.thread.clone()),
+            thread_name: newest
                 .and_then(|m| m.thread.as_deref()?.strip_prefix('t')?.parse().ok())
                 .and_then(|topic: i32| chat.topics.get(&topic).cloned()),
             scheduled: chat

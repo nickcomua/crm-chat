@@ -1790,6 +1790,17 @@ pub fn run() {
                     api.prevent_close();
                 }
             }
+            #[cfg(desktop)]
+            if let tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::Focused(_) | tauri::WindowEvent::Resized(_),
+                ..
+            } = &event
+            {
+                if label == "main" {
+                    background::changed(_app);
+                }
+            }
             // The networks' clients write what they still hold before the app
             // ends, so their sessions stay whole.
             if let tauri::RunEvent::Exit = event {
