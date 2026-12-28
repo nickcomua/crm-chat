@@ -83,6 +83,7 @@ pub fn preview(id: &str, unread: i32, muted: bool) -> ChatPreview {
         reactions: 0,
         sim: None,
         encrypted: false,
+        thread_name: None,
     }
 }
 

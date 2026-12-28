@@ -341,6 +341,10 @@ pub struct ReadyGuild {
     pub channels: Vec<WireGuildChannel>,
     #[serde(default)]
     pub threads: Vec<WireGuildChannel>,
+    /// The newest message of some of its channels, where Discord sends them
+    /// along. Read one by one, as the next ones are.
+    #[serde(default)]
+    pub last_messages: Vec<serde_json::Value>,
     /// Read one by one (`stickers::readable`).
     #[serde(default)]
     pub stickers: Vec<serde_json::Value>,

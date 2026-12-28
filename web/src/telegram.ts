@@ -2513,7 +2513,14 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
         : {}),
       ...(value['forum'] === true ? { forum: true } : {}),
       ...(typeof value['thread'] === 'string'
-        ? { thread: value['thread'] }
+        ? {
+            thread: value['thread'],
+            // Said also when it is not: an older row's is another topic's.
+            threadName:
+              typeof value['threadName'] === 'string'
+                ? value['threadName']
+                : undefined,
+          }
         : {}),
       ...(isCarriage(carriage) ? { carriage } : {}),
       ...(isClosed(closed) ? { closed } : {}),

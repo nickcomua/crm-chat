@@ -793,6 +793,7 @@ fn preview(account: &str, chat: &Chat, unread: i32, photo: Option<i32>) -> core:
         badge: None,
         sim: None,
         encrypted: false,
+        thread_name: None,
     }
 }
 

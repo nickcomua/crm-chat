@@ -761,6 +761,29 @@ pub struct ClientStateCache {
     pub names: Arc<std::sync::RwLock<Names>>,
     /// The newest messages there are, by chat or channel.
     pub ends: HashMap<String, crate::ends::End>,
+    /// The channels' newest messages that came with their servers, until
+    /// they are taken (`Client::take_said`).
+    pub said: Vec<Message>,
+}
+
+impl ChatPreview {
+    /// Sums up a server from its channels: its newest message, and what is
+    /// unread.
+    fn sum_up(&mut self) {
+        let ids = self.topics.iter().filter_map(|topic| {
+            let id = topic.last_message_id.as_deref()?;
+            Some((snowflake::parse_id(id).ok()?, id))
+        });
+        self.last_message_id = ids.max().map(|(_, id)| id.to_owned());
+        // One with nothing written in it stands where it was made.
+        let newest = self.last_message_id.as_deref();
+        self.date = newest
+            .or(Some(self.id.as_str()))
+            .and_then(snowflake::timestamp_secs_str)
+            .unwrap_or(0);
+        self.unread = self.topics.iter().any(|topic| topic.unread && !topic.muted);
+        self.mentions = self.topics.iter().map(|topic| topic.mentions).sum();
+    }
 }
 
 impl ClientStateCache {
@@ -896,6 +919,11 @@ impl ClientStateCache {
     ) {
         let forum = self.build_forum(guild);
         self.names.write().expect("names lock").hear_server(guild);
+        self.said
+            .extend(guild.last_messages.iter().filter_map(|message| {
+                let wire = WireMessage::deserialize(message).ok()?;
+                Some(message_from_wire(&wire, self_id, Some(&guild.id)))
+            }));
         let server = Server::of(guild, self_id, members);
         self.servers.insert(guild.id.clone(), server);
         for topic in &forum.topics {
@@ -1092,37 +1120,24 @@ impl ClientStateCache {
                 .then_with(|| a.name.cmp(&b.name))
         });
 
-        let newest_msg = topics
-            .iter()
-            .filter_map(|t| t.last_message_id.as_deref())
-            .filter_map(|id| snowflake::parse_id(id).ok().map(|n| (n, id)))
-            .max_by_key(|(n, _)| *n)
-            .map(|(_, id)| id.to_owned());
-        // One with nothing written in it stands where it was made.
-        let date = newest_msg
-            .as_deref()
-            .or(Some(guild.id.as_str()))
-            .and_then(snowflake::timestamp_secs_str)
-            .unwrap_or(0);
-        let unread = topics.iter().any(|t| t.unread && !t.muted);
-        let mentions = topics.iter().map(|t| t.mentions).sum();
-
-        ChatPreview {
+        let mut forum = ChatPreview {
             id: guild.id.clone(),
             title: guild.display_name(),
             kind: ChatKind::Forum,
-            last_message_id: newest_msg,
+            last_message_id: None,
             // Its topics have their own.
             last_read_message_id: None,
-            date,
-            unread,
-            mentions,
+            date: 0,
+            unread: false,
+            mentions: 0,
             muted: forum_muted,
             icon_url: forum_icon_url(&guild.id, guild.icon_hash()),
             recipient_ids: Vec::new(),
             owner_id: None,
             topics,
-        }
+        };
+        forum.sum_up();
+        forum
     }
 
     /// Whether a message counts as a mention of this account, as Discord's
@@ -1325,19 +1340,34 @@ impl ClientStateCache {
             .dialogs_and_groups
             .values()
             .filter(|chat| !self.requests.contains(&chat.id))
-            .chain(self.forums.values())
             .cloned()
+            .chain(self.forums.values().map(|forum| self.seen(forum)))
             .collect();
         chats.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| a.title.cmp(&b.title)));
         chats
     }
 
+    /// A server as this account sees it: a channel closed to it is not in
+    /// it, and never leaves it unread.
+    fn seen(&self, forum: &ChatPreview) -> ChatPreview {
+        let mut seen = forum.clone();
+        if let (Some(server), Some(own)) = (self.servers.get(&forum.id), &self.account) {
+            seen.topics.retain(|topic| server.sees(&own.id, &topic.id));
+            if seen.topics.len() < forum.topics.len() {
+                seen.sum_up();
+            }
+        }
+        seen
+    }
+
     /// The Topics of a Forum that are in its list.
     pub fn forum_topics(&self, forum_id: &str) -> Vec<Topic> {
-        self.forums
-            .get(forum_id)
-            .map(|f| f.topics.iter().filter(|t| t.listed).cloned().collect())
-            .unwrap_or_default()
+        let Some(forum) = self.forums.get(forum_id) else {
+            return Vec::new();
+        };
+        let mut topics = self.seen(forum).topics;
+        topics.retain(|topic| topic.listed);
+        topics
     }
 }
 

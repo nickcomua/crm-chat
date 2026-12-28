@@ -511,6 +511,8 @@ export const StoredFace = Schema.Struct({
   // the topic of its last message.
   forum: Schema.optional(Schema.Boolean),
   thread: Schema.optional(Schema.String),
+  // That topic's name, where its topics are not loaded.
+  threadName: Schema.optional(Schema.String),
   // The way its next message goes, and why nothing can be written in it
   // (carriage.ts).
   carriage: Schema.optional(Carriage),
@@ -560,6 +562,7 @@ export type ChatFace = {
   readonly newer?: 'Idle' | 'Loading' | undefined
   readonly forum?: boolean | undefined
   readonly thread?: string | undefined
+  readonly threadName?: string | undefined
   readonly carriage?: Carriage | undefined
   readonly closed?: Closed | undefined
   readonly badge?: Badge | undefined

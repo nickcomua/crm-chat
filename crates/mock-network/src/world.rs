@@ -1415,6 +1415,9 @@ impl State {
             can_delete_for_all: chat.kind == ChatKind::Dialog || chat.owner == who.user,
             forum: chat.forum,
             thread: last.and_then(|m| m.thread.clone()),
+            thread_name: last
+                .and_then(|m| m.thread.as_deref()?.strip_prefix('t')?.parse().ok())
+                .and_then(|topic: i32| chat.topics.get(&topic).cloned()),
             scheduled: chat
                 .messages
                 .iter()

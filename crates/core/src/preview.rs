@@ -39,7 +39,7 @@ pub struct ChatPreview {
     pub unread: i32,
     /// `unread` is only how many there are at least: the network does not
     /// say the number, and nobody counted to the end. The page shows "100+",
-    /// or for a 1 a mark without a number.
+    /// or for a 1 a dot.
     #[serde(rename = "unreadAtLeast", skip_serializing_if = "std::ops::Not::not")]
     pub unread_at_least: bool,
     pub receipt: Receipt,
@@ -92,6 +92,9 @@ pub struct ChatPreview {
     /// The forum topic of the last message (`Message::thread`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread: Option<String>,
+    /// That topic's name, for a row whose topics nobody has asked for yet.
+    #[serde(rename = "threadName", skip_serializing_if = "Option::is_none")]
+    pub thread_name: Option<String>,
     /// The chat has scheduled messages (TDLib's `has_scheduled_messages`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub scheduled: bool,

@@ -465,6 +465,7 @@ impl State {
             closed: None,
             sim: None,
             encrypted: false,
+            thread_name: None,
             unread_at_least: false,
             receipt: match mine {
                 false => core::Receipt::None,
