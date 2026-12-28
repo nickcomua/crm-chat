@@ -11,11 +11,17 @@ import { DEFAULT, eventually } from '../world.mjs'
 const PANE = '[role="dialog"][aria-label="Settings"] [data-settings-pane]'
 const PANEL = `${PANE} > :last-child`
 
-/** The panel's controls within a scrollbar's reach of the content's right edge. */
+/** The panel's controls within a scrollbar's reach of the content's right edge:
+ *  GTK's took the clicks on the last 20 px (measured, WebKitGTK 2.54.1). */
 const find = selector => {
   const panel = document.querySelector(selector)
-  // A page that fits is made too short for what it holds.
-  if (panel.scrollHeight <= panel.clientHeight + 1) panel.style.maxHeight = `${Math.round(panel.scrollHeight * 0.7)}px`
+  // A page that fits is made too short for what it holds. A panel says its own
+  // height where that is more than its content's, so it says the content's only
+  // while it has none.
+  if (panel.scrollHeight <= panel.clientHeight + 1) {
+    panel.style.maxHeight = '0px'
+    panel.style.maxHeight = `${Math.round(panel.scrollHeight * 0.7)}px`
+  }
   // Where the content ends: before a scrollbar that has room of its own.
   const edge = panel.getBoundingClientRect().left + panel.clientLeft + panel.clientWidth
   const controls = [...panel.querySelectorAll('button, a[href], input, select, textarea, label')]
@@ -49,7 +55,7 @@ const show = at => {
   window.edgeCheck.reached.length = 0
   const box = control.getBoundingClientRect()
   const name = control.getAttribute('aria-label') ?? control.closest('label')?.textContent ?? control.textContent
-  return { x: box.right - Math.min(6, box.width / 2), y: box.top + box.height / 2, name: `${control.tagName.toLowerCase()} "${name.trim().slice(0, 50)}"` }
+  return { x: box.right - Math.min(3, box.width / 2), y: box.top + box.height / 2, name: `${control.tagName.toLowerCase()} "${name.trim().slice(0, 50)}"` }
 }
 
 const took = at => {
