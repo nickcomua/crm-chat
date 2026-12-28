@@ -153,6 +153,10 @@ pub struct Member {
     /// and says of more only that there are more.
     #[serde(default)]
     pub counts_to: Option<i32>,
+    /// This user's chat list says that there is a newest message, and not
+    /// what it is, as Discord's does.
+    #[serde(default)]
+    pub wordless: bool,
     pub draft: String,
     /// What the user is doing in the chat, as the others see it.
     pub activity: Option<Activity>,
@@ -1374,6 +1378,8 @@ impl State {
             (date << 32) + chat.last_seq.max(1)
         };
         let (unread, unread_at_least) = Self::told_unread(chat, who, self.unread(chat, who, None));
+        let date = last.map_or(0, |m| m.date);
+        let last = last.filter(|_| !member.wordless);
         ChatPreview {
             id: Self::chat_id(who, &chat.key, None),
             text: last.map(Self::line_of).unwrap_or_default(),
@@ -1386,7 +1392,7 @@ impl State {
                 }
                 _ => None,
             },
-            date: last.map_or(0, |m| m.date),
+            date,
             unread,
             unread_at_least,
             receipt: match last {

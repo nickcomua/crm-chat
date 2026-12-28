@@ -79,6 +79,9 @@ pub struct ChatChange {
     /// The network counts the unread messages no further
     /// (`Member::counts_to`).
     pub counts_to: Option<i32>,
+    /// The network does not say what the newest message is
+    /// (`Member::wordless`).
+    pub wordless: Option<bool>,
     pub draft: Option<String>,
 }
 
@@ -339,6 +342,9 @@ impl MockPeer {
                 }
                 if change.counts_to.is_some() {
                     m.counts_to = change.counts_to;
+                }
+                if let Some(wordless) = change.wordless {
+                    m.wordless = wordless;
                 }
                 if let Some(draft) = change.draft {
                     m.draft = draft;
