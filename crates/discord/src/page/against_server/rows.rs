@@ -220,3 +220,95 @@ fn a_channel_closed_to_the_account_says_nothing_of_its_server() {
         let _ = tokio::fs::remove_dir_all(&root).await;
     });
 }
+
+fn dm(id: &str, last: &str) -> Value {
+    json!({ "id": id, "type": 1, "last_message_id": last,
+        "recipients": [{ "id": "2", "username": "ann", "discriminator": "0",
+            "global_name": null, "avatar": null }] })
+}
+
+/// From the top of the list, servers and direct chats alike, one request for
+/// a chat's words and its count, and no more than a few in a run.
+#[test]
+fn rows_and_counts_are_one_queue() {
+    block_on(async {
+        let root = saved_account("row-queue").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        // Newest first: a DM, a server, a DM, and so on. An id's date is in
+        // its upper bits.
+        let last = |at: u64| ((1_000 - at) << 40).to_string();
+        let (mut chats, mut servers, mut asked) = (Vec::new(), Vec::new(), Vec::new());
+        for at in 0..16_u64 {
+            let id = (100 + at).to_string();
+            let limit = if at % 2 == 0 {
+                chats.push(dm(&id, &last(at)));
+                100
+            } else {
+                let channels = json!([channel(&id, "general", &last(at))]);
+                servers.push(club(&(200 + at).to_string(), &channels));
+                50
+            };
+            let what = format!("GET /channels/{id}/messages?limit={limit}");
+            gateway.answer_to(&what, "200 OK", json!([from_ann(&id, &last(at))]));
+            asked.push(what);
+        }
+        *gateway.ready.lock().unwrap() = json!({
+            "private_channels": chats, "guilds": servers });
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        tokio::time::sleep(LONG).await;
+        let heard = || {
+            let requests = gateway.requests.lock().unwrap();
+            requests
+                .iter()
+                .map(|asked| asked.what.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(heard(), asked[..12]);
+        let first = row(&accounts, "dc-1:100").await;
+        assert_eq!((first.unread, first.unread_at_least), (1, false));
+        assert_eq!(first.text, last(0));
+        // The others show that there is something.
+        let left = row(&accounts, "dc-1:114").await;
+        assert_eq!((left.unread, left.unread_at_least), (1, true));
+        accounts.close().await;
+
+        // The next start goes on with what was left.
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        tokio::time::sleep(LONG).await;
+        assert_eq!(heard(), asked);
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
+/// Discord calls a chat unread whose newest message is deleted. It is looked
+/// at once, not at every event and every start.
+#[test]
+fn a_chat_with_nothing_new_in_it_is_looked_at_once() {
+    block_on(async {
+        let root = saved_account("row-nothing").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        *gateway.ready.lock().unwrap() = json!({
+            "private_channels": [dm("7", "905")],
+            "read_state": read(&[("7", "903")]),
+        });
+        let what = "GET /channels/7/messages?limit=100";
+        gateway.answer_to(what, "200 OK", json!([from_ann("7", "903")]));
+        for _ in 0..2 {
+            let accounts = gateway.accounts(&root, &now);
+            let rt = open(&accounts).await;
+            until(&rt, Connection::Ready).await;
+            for _ in 0..10 {
+                tokio::time::sleep(A_MOMENT).await;
+                assert_eq!(row(&accounts, "dc-1:7").await.id, "dc-1:7");
+            }
+            assert_eq!(gateway.histories(), 1);
+            accounts.close().await;
+        }
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
