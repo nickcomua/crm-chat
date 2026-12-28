@@ -133,7 +133,7 @@ import {
   openChatOf,
   threadStatus,
 } from './topics'
-import { rowPreview, topicListPane } from './topicsView'
+import { hasNew, rowPreview, topicListPane } from './topicsView'
 import { unreadDot, unreadLabel, unreadSaid } from './unreadBadge'
 import { RecordVideo, VIDEO_NOTE_LIMIT_S } from './videoRecorder'
 import { type RecordEvent, RecordVoice } from './voiceRecorder'
@@ -897,18 +897,19 @@ const chosenAttrs = (
 /**
  * What a row says where the words of its last message are not known. Not every
  * network tells them after a start: a chat is called empty only where nothing
- * hints at a message in it.
+ * hints at a message in it, and has no line only where that hint is weak (a
+ * chat that was cleared was read, too). A forum's row names the topic besides
+ * (`rowPreview`).
  */
 export const wordless = (face: Omit<StoredFace, 'id'>): string => {
-  if (face.unread > 0 || (face.mentions ?? 0) > 0) {
+  if (hasNew(face)) {
     return t('New messages')
+  }
+  if (face.time !== '' || (face.date ?? 0) > 0 || face.lines.length > 0) {
+    return t('Earlier messages')
   }
   const hinted =
     face.markedUnread === true ||
-    face.unreadAtLeast === true ||
-    face.time !== '' ||
-    (face.date ?? 0) > 0 ||
-    face.lines.length > 0 ||
     (face.readInbox ?? '') !== '' ||
     (face.readOutbox ?? '') !== ''
   return hinted ? '' : t('No messages yet')

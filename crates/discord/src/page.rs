@@ -268,7 +268,7 @@ struct AccountInner {
     /// also when the named one is deleted.
     read_upto: HashMap<String, u64>,
     /// How many more histories this run may read unasked (`rows`).
-    looks_left: usize,
+    looks_left: rows::Looks,
     /// They may begin: what came while the app was closed is here.
     may_look: bool,
     /// They are under way; and something was found since that needs one.
@@ -319,7 +319,7 @@ impl AccountInner {
             drafts,
             last_messages: HashMap::new(),
             read_upto: HashMap::new(),
-            looks_left: rows::MAX_LOOKS,
+            looks_left: rows::Looks::OF_A_RUN,
             may_look: false,
             looking: false,
             look_wanted: false,
@@ -806,6 +806,8 @@ struct AccountRuntime {
     retry_now: Arc<Notify>,
     /// Texts written while Discord cannot be reached.
     outbox: Arc<Outbox>,
+    /// When this account may look at chats unasked, of all of them.
+    turns: Arc<turns::Turns>,
 }
 
 impl AccountRuntime {
@@ -815,6 +817,7 @@ impl AccountRuntime {
         dir: PathBuf,
         clock: Clock,
         news: Arc<News>,
+        turns: Arc<turns::Turns>,
     ) -> Result<Arc<Self>, String> {
         let _ = tokio::fs::remove_dir_all(dir.join(PARTS_DIR)).await;
         let _ = tokio::fs::remove_dir_all(dir.join(OLD_CACHE_DIR)).await;
@@ -856,6 +859,7 @@ impl AccountRuntime {
             pacer,
             retry_now: Arc::new(Notify::new()),
             outbox: Arc::default(),
+            turns,
             title: session
                 .display_name
                 .filter(|name| !name.is_empty())
@@ -1092,10 +1096,12 @@ impl AccountRuntime {
             let weak = Arc::downgrade(self);
             let handle = tokio::spawn(async move {
                 let mut paused = std::pin::pin!(follow_asks(weak.clone(), asks, asked));
+                let mut mutes = std::pin::pin!(follow_mutes(weak.clone()));
                 loop {
                     let event = tokio::select! {
                         event = rx.recv() => event,
                         () = &mut paused => break,
+                        () = &mut mutes => break,
                     };
                     match event {
                         Ok(event) => {
@@ -1307,6 +1313,10 @@ impl AccountRuntime {
             // For who waits for it (`Client::press`).
             dmodel::LiveEvent::Interaction { .. } => {}
             dmodel::LiveEvent::Row { chat_id } => needs_preview_chat = Some((chat_id, None)),
+            dmodel::LiveEvent::TopicRow { chat_id, topic_id } => {
+                topic_changed = true;
+                needs_preview_chat = Some((chat_id, Some(topic_id)));
+            }
             dmodel::LiveEvent::Topic { chat_id, topic_id } => {
                 let topic = match self.client() {
                     Ok(client) => {
@@ -1655,7 +1665,7 @@ impl AccountRuntime {
                     | crate::Error::EdgeRefused { .. },
                 ) => {
                     // Nor is anything else asked behind the page.
-                    self.inner.lock().expect("discord account lock").looks_left = 0;
+                    self.inner.lock().expect("discord account lock").looks_left = rows::Looks::NONE;
                     break;
                 }
                 Err(_) => continue,
@@ -2043,6 +2053,37 @@ async fn rest_while_asked(rt: &std::sync::Weak<AccountRuntime>) {
             () = tokio::time::sleep(left.min(NAP)) => {}
             () = retry_now.notified() => {}
         }
+    }
+}
+
+/// How long a mute set meanwhile may go unseen by [`follow_mutes`].
+const MUTES_LOOK: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 60_000 });
+
+/// Shows what a mute was on as it ends: rows are only made when something
+/// happens, and nothing may. By this device's clock, and Discord is asked
+/// nothing. Ends with the account.
+async fn follow_mutes(rt: std::sync::Weak<AccountRuntime>) {
+    let mut seen = crate::quiet::now();
+    loop {
+        let Some(client) = rt.upgrade().and_then(|rt| rt.opened().map(Arc::clone).ok()) else {
+            return;
+        };
+        let now = crate::quiet::now();
+        let (ended, next) = {
+            let state = client.state().read().await;
+            (state.mutes_ended(seen, now), state.quiet.next_end(now))
+        };
+        drop(client);
+        seen = seen.max(now);
+        for event in ended {
+            let Some(rt) = rt.upgrade() else {
+                return;
+            };
+            rt.handle_gateway_event(event).await;
+        }
+        let left = next.map(|end| u64::try_from(end - now).unwrap_or_default());
+        let left = left.map_or(MUTES_LOOK, Duration::from_secs);
+        tokio::time::sleep(left.min(MUTES_LOOK)).await;
     }
 }
 
@@ -2525,8 +2566,9 @@ fn convert_preview(
         .as_deref()
         .map(|url| inner.register_file(url, &format!("avatar_{}.png", chat.id)));
     let last = inner.last_line(chat);
-    // A server's row says which channel its line is from.
-    let place = last_lines::newest_topic(chat).filter(|_| last.is_some());
+    // A server's row says which channel its newest message is in, also while
+    // its words are not known.
+    let place = last_lines::newest_topic(chat);
     let kind = map_chat_kind(chat.kind);
     let by = last
         .as_ref()
@@ -2899,6 +2941,8 @@ pub struct Accounts {
     pub(crate) ghosts: Ghosts,
     /// Counts what happened in any account (`Network::news`).
     pub(crate) news: Arc<News>,
+    /// The accounts look at chats unasked in turn.
+    turns: Arc<turns::Turns>,
 }
 
 /// Whether `id` can be an account id: it names the account's directory.
@@ -2958,7 +3002,14 @@ impl Accounts {
             adopting: tokio::sync::Mutex::new(()),
             ghosts: Ghosts::default(),
             news: Arc::default(),
+            turns: Arc::default(),
         }
+    }
+
+    /// The app left the screen, or came back: nothing is looked at unasked
+    /// while nobody sees it.
+    pub fn set_hidden(&self, hidden: bool) {
+        self.turns.set_hidden(hidden);
     }
 
     /// Ends every connection, a login under way included. `restore` opens
@@ -3035,6 +3086,7 @@ impl Accounts {
                 self.root.join(&id),
                 self.clock.clone(),
                 self.news.clone(),
+                self.turns.clone(),
             )
             .await
             {
@@ -3131,8 +3183,14 @@ impl Accounts {
         // A login anew takes an earlier refusal back.
         let _ = tokio::fs::remove_file(dir.join(LOGGED_OUT_FILE)).await;
         self.hide_as_told(id, &dir).await;
-        let rt =
-            AccountRuntime::open(id.to_owned(), dir, self.clock.clone(), self.news.clone()).await?;
+        let rt = AccountRuntime::open(
+            id.to_owned(),
+            dir,
+            self.clock.clone(),
+            self.news.clone(),
+            self.turns.clone(),
+        )
+        .await?;
         rt.pacer.reset();
         if !rt.try_connect(&self.connect).await {
             rt.keep_connecting(Arc::clone(&self.connect), self.first_wait);
@@ -3183,6 +3241,7 @@ impl Accounts {
                     dir.clone(),
                     self.clock.clone(),
                     self.news.clone(),
+                    self.turns.clone(),
                 )
                 .await?;
                 // What Discord wanted of the old login is not this one's.
@@ -3205,9 +3264,14 @@ impl Accounts {
         let (rt, error) = match taken {
             Ok(rt) => (rt, None),
             Err(error) => {
-                let rt =
-                    AccountRuntime::open(id.to_owned(), dir, self.clock.clone(), self.news.clone())
-                        .await?;
+                let rt = AccountRuntime::open(
+                    id.to_owned(),
+                    dir,
+                    self.clock.clone(),
+                    self.news.clone(),
+                    self.turns.clone(),
+                )
+                .await?;
                 rt.keep_connecting(Arc::clone(&self.connect), self.first_wait);
                 (rt, Some(error))
             }
@@ -4667,6 +4731,7 @@ mod members;
 mod rows;
 mod rules;
 mod servers;
+mod turns;
 
 #[cfg(test)]
 mod against_server;
@@ -4997,6 +5062,7 @@ mod tests {
                 root.join("dc-1"),
                 wall_clock(),
                 Arc::default(),
+                Arc::default(),
             )
             .await
             .expect("opens");
@@ -5076,6 +5142,7 @@ mod tests {
                 "dc-1".into(),
                 dir.clone(),
                 Arc::new(|| 1_000),
+                Arc::default(),
                 Arc::default(),
             )
             .await

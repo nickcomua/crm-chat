@@ -159,7 +159,9 @@ fn rows_are_looked_up_no_more_after_a_refusal() {
             // Nobody counted, and nobody knows the words.
             let row = row(&accounts, "dc-1:40").await;
             assert_eq!((row.unread, row.unread_at_least), (1, true));
-            assert_eq!((row.text.as_str(), row.thread_name), ("", None));
+            // Only where it is.
+            let place = row.thread_name.as_deref();
+            assert_eq!((row.text.as_str(), place), ("", Some("general")));
             accounts.close().await;
             let _ = tokio::fs::remove_dir_all(&root).await;
         }
@@ -227,59 +229,132 @@ fn dm(id: &str, last: &str) -> Value {
             "global_name": null, "avatar": null }] })
 }
 
+/// A list of `count` chats, all unread: a DM, a server, a DM, and so on, the
+/// newest first. Returns what a look at each asks for.
+fn many_chats(gateway: &Gateway, count: u64) -> Vec<String> {
+    let (mut chats, mut servers, mut asked) = (Vec::new(), Vec::new(), Vec::new());
+    for at in 0..count {
+        let (id, last) = ((100 + at).to_string(), newest_of(at));
+        let limit = if at % 2 == 0 {
+            chats.push(dm(&id, &last));
+            100
+        } else {
+            let channels = json!([channel(&id, "general", &last)]);
+            servers.push(club(&(200 + at).to_string(), &channels));
+            50
+        };
+        let what = format!("GET /channels/{id}/messages?limit={limit}");
+        gateway.answer_to(&what, "200 OK", json!([from_ann(&id, &last)]));
+        asked.push(what);
+    }
+    *gateway.ready.lock().unwrap() = json!({ "private_channels": chats, "guilds": servers });
+    asked
+}
+
+/// An id's date is in its upper bits.
+fn newest_of(at: u64) -> String {
+    ((1_000 - at) << 40).to_string()
+}
+
+/// When the `count`th history was asked for.
+async fn looked(gateway: &Gateway, count: usize) -> tokio::time::Instant {
+    for _ in 0..2_000 {
+        if gateway.histories() >= count {
+            return tokio::time::Instant::now();
+        }
+        tokio::time::sleep(SOON).await;
+    }
+    panic!("{} looks, not {count}", gateway.histories());
+}
+
 /// From the top of the list, servers and direct chats alike, one request for
-/// a chat's words and its count, and no more than a few in a run.
+/// a chat's words and its count: a few at once, some more slowly, and then no
+/// more in a run.
 #[test]
 fn rows_and_counts_are_one_queue() {
     block_on(async {
         let root = saved_account("row-queue").await;
         let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
-        // Newest first: a DM, a server, a DM, and so on. An id's date is in
-        // its upper bits.
-        let last = |at: u64| ((1_000 - at) << 40).to_string();
-        let (mut chats, mut servers, mut asked) = (Vec::new(), Vec::new(), Vec::new());
-        for at in 0..16_u64 {
-            let id = (100 + at).to_string();
-            let limit = if at % 2 == 0 {
-                chats.push(dm(&id, &last(at)));
-                100
-            } else {
-                let channels = json!([channel(&id, "general", &last(at))]);
-                servers.push(club(&(200 + at).to_string(), &channels));
-                50
-            };
-            let what = format!("GET /channels/{id}/messages?limit={limit}");
-            gateway.answer_to(&what, "200 OK", json!([from_ann(&id, &last(at))]));
-            asked.push(what);
-        }
-        *gateway.ready.lock().unwrap() = json!({
-            "private_channels": chats, "guilds": servers });
+        let asked = many_chats(&gateway, 24);
         let accounts = gateway.accounts(&root, &now);
         let rt = open(&accounts).await;
         until(&rt, Connection::Ready).await;
+        let mut before = looked(&gateway, 12).await;
+        let first = row(&accounts, "dc-1:100").await;
+        assert_eq!((first.unread, first.unread_at_least), (1, false));
+        assert_eq!(first.text, newest_of(0));
+        for count in 13..=18 {
+            let at = looked(&gateway, count).await;
+            assert!(at - before >= Duration::from_millis(250), "look {count}");
+            before = at;
+        }
         tokio::time::sleep(LONG).await;
         let heard = || {
             let requests = gateway.requests.lock().unwrap();
-            requests
-                .iter()
-                .map(|asked| asked.what.clone())
-                .collect::<Vec<_>>()
+            let requests = requests.iter().map(|asked| asked.what.clone());
+            requests.collect::<Vec<_>>()
         };
-        assert_eq!(heard(), asked[..12]);
-        let first = row(&accounts, "dc-1:100").await;
-        assert_eq!((first.unread, first.unread_at_least), (1, false));
-        assert_eq!(first.text, last(0));
-        // The others show that there is something.
-        let left = row(&accounts, "dc-1:114").await;
+        assert_eq!(heard(), asked[..18]);
+        // The others show that there is something, and where.
+        let left = row(&accounts, "dc-1:223").await;
         assert_eq!((left.unread, left.unread_at_least), (1, true));
+        assert_eq!(left.thread_name.as_deref(), Some("general"));
         accounts.close().await;
 
         // The next start goes on with what was left.
         let accounts = gateway.accounts(&root, &now);
         let rt = open(&accounts).await;
         until(&rt, Connection::Ready).await;
+        looked(&gateway, 24).await;
+        tokio::time::sleep(A_MOMENT).await;
+        let (mut heard, mut asked) = (heard(), asked);
+        heard.sort();
+        asked.sort();
+        assert_eq!(heard, asked);
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
+#[test]
+fn the_slow_looks_end_at_the_first_refusal() {
+    block_on(async {
+        let root = saved_account("row-slow-refused").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        let asked = many_chats(&gateway, 18);
+        let captcha = json!({ "captcha_key": ["captcha-required"],
+            "captcha_service": "hcaptcha", "captcha_sitekey": "k" });
+        gateway.answer_to(&asked[13], "400 Bad Request", captcha);
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        looked(&gateway, 14).await;
         tokio::time::sleep(LONG).await;
-        assert_eq!(heard(), asked);
+        assert_eq!(gateway.histories(), 14);
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
+#[test]
+fn nothing_is_looked_up_while_the_app_is_in_the_background() {
+    block_on(async {
+        let root = saved_account("row-hidden").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        many_chats(&gateway, 14);
+        let accounts = gateway.accounts(&root, &now);
+        accounts.set_hidden(true);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        tokio::time::sleep(LONG).await;
+        assert_eq!(gateway.histories(), 0);
+        accounts.set_hidden(false);
+        looked(&gateway, 13).await;
+        accounts.set_hidden(true);
+        tokio::time::sleep(LONG).await;
+        assert_eq!(gateway.histories(), 13);
+        accounts.set_hidden(false);
+        looked(&gateway, 14).await;
         accounts.close().await;
         let _ = tokio::fs::remove_dir_all(&root).await;
     });
@@ -309,6 +384,81 @@ fn a_chat_with_nothing_new_in_it_is_looked_at_once() {
             assert_eq!(gateway.histories(), 1);
             accounts.close().await;
         }
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
+/// Nothing else happens in them: the open page is told all the same.
+#[test]
+fn a_mute_for_a_time_ends_on_the_open_page() {
+    block_on(async {
+        let root = saved_account("row-mute").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        *gateway.ready.lock().unwrap() = json!({
+            "private_channels": [dm("7", "903")],
+            "guilds": [club("30", &json!([channel("31", "general", "500")])),
+                club("40", &json!([channel("41", "general", "500")]))],
+            "read_state": read(&[("7", "903"), ("31", "500"), ("41", "500")]),
+        });
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        let end = time::OffsetDateTime::now_utc() + time::Duration::seconds(3);
+        let end = end.format(&time::format_description::well_known::Rfc3339);
+        let muted = json!({ "muted": true, "mute_config": { "end_time": end.unwrap() } });
+        let of_channel = |id: &str| {
+            let mut rule = muted.clone();
+            rule["channel_id"] = json!(id);
+            json!([rule])
+        };
+        let mut server = muted.clone();
+        server["guild_id"] = json!("30");
+        for (at, settings) in [
+            server,
+            json!({ "guild_id": "40", "channel_overrides": of_channel("41") }),
+            json!({ "guild_id": null, "channel_overrides": of_channel("7") }),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let update = json!({ "op": 0, "s": 3 + at, "t": "USER_GUILD_SETTINGS_UPDATE",
+                "d": settings });
+            gateway.say.send(Some(update)).expect("connected");
+        }
+        // Only what the page was told: asking for the rows makes them anew.
+        let told = |id: &str| {
+            let inner = rt.inner.lock().expect("lock");
+            let mut events = inner.events.iter().rev();
+            events.find_map(|event| match event {
+                LiveEvent::Preview { preview } if preview.id == id => Some(preview.muted),
+                _ => None,
+            })
+        };
+        let channel_told = || {
+            let inner = rt.inner.lock().expect("lock");
+            let mut events = inner.events.iter().rev();
+            events.find_map(|event| match event {
+                LiveEvent::Topic { chat_id, state, .. } if chat_id == "dc-1:40" => {
+                    state.as_ref().map(|state| state.muted)
+                }
+                _ => None,
+            })
+        };
+        for wanted in [true, false] {
+            let all = || {
+                told("dc-1:30") == Some(wanted)
+                    && told("dc-1:7") == Some(wanted)
+                    && (wanted || channel_told() == Some(false))
+            };
+            for _ in 0..1_000 {
+                if all() {
+                    break;
+                }
+                tokio::time::sleep(SOON).await;
+            }
+            assert!(all(), "muted: {wanted}");
+        }
+        accounts.close().await;
         let _ = tokio::fs::remove_dir_all(&root).await;
     });
 }

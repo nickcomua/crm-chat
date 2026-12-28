@@ -2957,6 +2957,7 @@ export const words: Words = {
   'No messages here yet': 'Тут ще немає повідомлень',
   'No messages yet': 'Повідомлень ще немає',
   'New messages': 'Нові повідомлення',
+  'Earlier messages': 'Попередні повідомлення',
   'Scroll to newest messages': 'До найновіших повідомлень',
   'Loading newer messages…': 'Завантаження новіших повідомлень…',
 

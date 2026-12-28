@@ -365,6 +365,11 @@ pub enum LiveEvent {
     Row {
         chat_id: String,
     },
+    /// Something about a channel's row, and its server's, is.
+    TopicRow {
+        chat_id: String,
+        topic_id: String,
+    },
     /// A server's channel or thread is new, or called otherwise.
     Topic {
         chat_id: String,

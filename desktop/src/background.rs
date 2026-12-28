@@ -151,6 +151,17 @@ pub(crate) fn closing(app: &tauri::AppHandle) -> bool {
     true
 }
 
+/// The main window changed its size or its focus: a minimised one is out of
+/// sight too, where the system says so.
+#[cfg(desktop)]
+pub(crate) fn changed(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let gone = matches!(window.is_visible(), Ok(false));
+        let small = matches!(window.is_minimized(), Ok(true));
+        crate::discord::set_hidden(gone || small);
+    }
+}
+
 /// How long quitting waits for the page's videos.
 #[cfg(target_os = "linux")]
 const LEAVE_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
@@ -283,6 +294,7 @@ pub(crate) fn open(app: &tauri::AppHandle) {
 /// online, and nothing counts as read, while the window is hidden.
 #[cfg(desktop)]
 fn on_screen(window: &tauri::WebviewWindow, shown: bool) {
+    crate::discord::set_hidden(!shown);
     let _ = window.eval(format!(
         "document.dispatchEvent(new CustomEvent('crm:app', {{ detail: {shown} }}))"
     ));

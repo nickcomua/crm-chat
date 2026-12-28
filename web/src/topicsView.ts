@@ -505,6 +505,12 @@ export const commentsBar = (
  * A forum's chat row says which topic its newest message is in, as
  * Telegram does: the topic's name before the message, when it is known.
  */
+/** Whether something new is in a chat, counted or not. */
+export const hasNew = (
+  face: Pick<ChatFace, 'unread' | 'mentions' | 'unreadAtLeast'>,
+): boolean =>
+  face.unread > 0 || (face.mentions ?? 0) > 0 || face.unreadAtLeast === true
+
 export const rowPreview = (
   model: Model,
   chatId: string,
@@ -516,6 +522,16 @@ export const rowPreview = (
     face.forum === true
       ? (rowTopicName(model, chatId, face.thread) ?? face.threadName)
       : undefined
+  const named = (text: string) =>
+    h.span
+      .class(
+        'tg-row-topic font-medium text-tg-text group-[.chat-row-selected]/row:text-tg-selected-text',
+      )
+      .children(...emojiText(text, h))
+  // Its words are not known, and nothing is new: where it is, is all there is.
+  if (name !== undefined && face.preview === '' && !hasNew(face)) {
+    return [named(`# ${name}`)]
+  }
   const said = previewWithSpoilers(face, preview, h)
   // Some networks' own words name them already.
   const text =
@@ -533,17 +549,7 @@ export const rowPreview = (
             ),
           ...said,
         ]
-  return name === undefined
-    ? text
-    : [
-        h.span
-          .class(
-            'tg-row-topic font-medium text-tg-text group-[.chat-row-selected]/row:text-tg-selected-text',
-          )
-          .children(...emojiText(name, h)),
-        ' · ',
-        ...text,
-      ]
+  return name === undefined ? text : [named(name), ' · ', ...text]
 }
 
 /**
