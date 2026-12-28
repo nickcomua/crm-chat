@@ -665,12 +665,117 @@ pub(crate) mod tests {
         }
     }
 
+    /// Each record without what it says: its kind, whose it is and its fields
+    /// as hashes, and whether it is `other`'s.
+    fn marks<'a>(records: impl Iterator<Item = &'a [u8]>, other: Option<Uuid>) -> Vec<String> {
+        use sha2::{Digest, Sha256};
+        let hash = |bytes: &[u8]| {
+            let hash = Sha256::digest(bytes);
+            hash[..8]
+                .iter()
+                .map(|one| format!("{one:02x}"))
+                .collect::<String>()
+        };
+        let mut all: Vec<String> = records
+            .map(|bytes| {
+                let of = |kind| Some((kind, *wire::values(bytes, kind)?.first()?));
+                let (kind, inner) = (1..=30).find_map(of).unwrap_or_default();
+                let who = whose(bytes).map(|(_, who)| who);
+                let is = who.as_deref().zip(other).is_some_and(|(who, other)| {
+                    kind == 1 && who.get(1..) == Some(&other.as_bytes()[..])
+                });
+                let fields: String = (1..=60)
+                    .filter_map(|field| {
+                        let all = wire::values(inner, field)?;
+                        (!all.is_empty()).then(|| format!(" {field}:{}", hash(&all.concat())))
+                    })
+                    .collect();
+                format!("{kind} {} {is}{fields}", hash(&who.unwrap_or_default()))
+            })
+            .collect();
+        all.sort();
+        all
+    }
+
+    /// What is another between two looks, in kinds and numbers of fields.
+    fn told(before: &[String], now: &[String]) -> Vec<String> {
+        let name = |line: &String| line.splitn(4, ' ').take(3).collect::<Vec<_>>().join(" ");
+        let what = |line: &str| {
+            let mut parts = line.split(' ');
+            let kind = parts.next().unwrap_or_default().to_owned();
+            match parts.nth(1) {
+                Some("true") => format!("kind {kind}, the other test account's"),
+                _ => format!("kind {kind}, of something else"),
+            }
+        };
+        let fields = |line: &str| -> BTreeMap<u32, String> {
+            let parts = line.split(' ').skip(3);
+            let parts = parts.filter_map(|one| one.split_once(':'));
+            parts
+                .filter_map(|(field, hash)| Some((field.parse().ok()?, hash.to_owned())))
+                .collect()
+        };
+        let mut said = Vec::new();
+        let (mut gone, mut new) = (before.to_vec(), Vec::new());
+        for line in now {
+            match gone.iter().position(|one| one == line) {
+                Some(at) => drop(gone.remove(at)),
+                None => new.push(line),
+            }
+        }
+        for line in new {
+            let Some(at) = gone.iter().position(|one| name(one) == name(line)) else {
+                said.push(format!("new: {}", what(line)));
+                continue;
+            };
+            let (was, is) = (fields(&gone.remove(at)), fields(line));
+            let other: BTreeSet<u32> = was.keys().chain(is.keys()).copied().collect();
+            let other: Vec<u32> = other
+                .into_iter()
+                .filter(|field| was.get(field) != is.get(field))
+                .collect();
+            said.push(format!("changed: {}, fields {other:?}", what(line)));
+        }
+        said.extend(gone.iter().map(|line| format!("gone: {}", what(line))));
+        said
+    }
+
+    #[test]
+    fn two_looks_tell_what_changed_and_not_of_whom() {
+        let (ann, ben) = (Uuid::from_u128(2), Uuid::from_u128(3));
+        let person = |who: Uuid, whitelisted, note: &str| {
+            bytes(Record::Contact(ContactRecord {
+                aci_binary: who.as_bytes().to_vec(),
+                whitelisted,
+                note: note.into(),
+                ..Default::default()
+            }))
+        };
+        let look = |all: &[Vec<u8>]| marks(all.iter().map(Vec::as_slice), Some(ann));
+        let before = look(&[person(ann, false, "secret"), person(ben, true, "")]);
+        assert!(before.iter().all(|line| !line.contains("secret")));
+        assert!(told(&before, &before).is_empty());
+        let now = look(&[person(ben, true, ""), person(ann, true, "secret")]);
+        assert_eq!(
+            told(&before, &now),
+            ["changed: kind 1, the other test account's, fields [10]"]
+        );
+        let now = look(&[person(ann, false, "secret"), person(ben, true, "new")]);
+        assert!(told(&before, &now)[0].starts_with("changed: kind 1, of something else"));
+        assert_eq!(
+            told(&before, &look(&[person(ann, false, "secret")])),
+            ["gone: kind 1, of something else"]
+        );
+    }
+
     /// Looks at a real account's list and changes nothing of it: only what
     /// the device's login may read is asked for, and no connection for
     /// messages is made. Says numbers and rules, nothing of the account.
     /// `CRM_SIGNAL_CHECK_DIR` is the account's directory;
     /// `CRM_SIGNAL_CHECK_OTHER` that of another test account, to say whether
-    /// that is who has two records.
+    /// that is who has two records. `CRM_SIGNAL_CHECK_KEEP` is a new file for
+    /// what a later look compares with (`marks`), `CRM_SIGNAL_CHECK_BEFORE`
+    /// that of an earlier one.
     #[tokio::test]
     #[ignore = "asks Signal, with a real account"]
     async fn the_list_of_a_real_account() {
@@ -759,6 +864,23 @@ pub(crate) mod tests {
                     one.hidden
                 );
             }
+        }
+        let now = marks(open.iter().map(|(_, record)| record.as_slice()), other);
+        if let Ok(path) = std::env::var("CRM_SIGNAL_CHECK_BEFORE") {
+            let before = std::fs::read_to_string(path).expect("an earlier look");
+            let before: Vec<String> = before.lines().map(str::to_owned).collect();
+            println!(
+                "since the earlier look, {} things:",
+                told(&before, &now).len()
+            );
+            for one in told(&before, &now) {
+                println!("  {one}");
+            }
+        }
+        if let Ok(path) = std::env::var("CRM_SIGNAL_CHECK_KEEP") {
+            use std::io::Write;
+            let mut file = std::fs::File::create_new(path).expect("a new file");
+            file.write_all(now.join("\n").as_bytes()).expect("kept");
         }
         let mut people: BTreeMap<Vec<u8>, Vec<(usize, &[u8])>> = BTreeMap::new();
         for (id, record) in &open {
