@@ -766,8 +766,9 @@ account C (`third()`), all acting on one world. The crate documentation
   a video, a text) and C one, each for a day; B has posts (a photo, an
   album of three, a video, a text). Nothing A calls tells an author it
   looked: a story's id handed to a message call fails loudly, and the
-  peers' `story_views` says who was told (never A). `post_story`,
-  `add_post` and `add_photo` make more on the peer's side.
+  peers' `story_views` says who was told (never A). `post_story`
+  (`seconds` for one that runs out soon), `add_post` and `add_photo` make
+  more on the peer's side, and `take_down_stories` ends the peer's.
 
 ### The control port
 

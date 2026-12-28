@@ -265,6 +265,11 @@ impl Hub {
         self.emit(&mut self.state(), LiveEvent::Contacts);
     }
 
+    /// Who has stories changed ([`crm_chat_network::Stories`]).
+    pub fn stories_changed(&self) {
+        self.emit(&mut self.state(), LiveEvent::Stories);
+    }
+
     /// The account's note on a person is another one now
     /// ([`crate::Features::person_notes`]); "" for none.
     pub fn note_changed(&self, user: &str, text: &str) {

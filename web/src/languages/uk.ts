@@ -2937,6 +2937,7 @@ export const words: Words = {
     'Цей чат захищено наскрізним шифруванням. Попередніх повідомлень на цьому пристрої немає; нові з’являтимуться тут.',
   'No messages here yet': 'Тут ще немає повідомлень',
   'No messages yet': 'Повідомлень ще немає',
+  'New messages': 'Нові повідомлення',
   'Scroll to newest messages': 'До найновіших повідомлень',
   'Loading newer messages…': 'Завантаження новіших повідомлень…',
 
@@ -3102,7 +3103,7 @@ export const words: Words = {
   'View profile': 'Відкрити профіль',
   'The network does not say who this is.': 'Мережа не каже, хто це.',
   'The network does not say who {name} is, so there is no profile.':
-    'Мережа не каже, хто такий {name}, тож профілю немає.',
+    'Мережа не каже, хто це ({name}), тож профілю немає.',
   'The network tells no more about them.':
     'Більше мережа про цю людину не розповідає.',
 

@@ -200,6 +200,13 @@ pub trait Stories: MaybeSendSync {
     fn undoes_reactions(&self) -> bool {
         true
     }
+
+    /// The network tells of a story as it goes up or is taken down
+    /// (`storyNews`), as
+    /// [`LiveEvent::Stories`](crm_chat_core::LiveEvent::Stories).
+    fn tells_of_stories(&self) -> bool {
+        true
+    }
 }
 
 /// Stories of one's own (`postStories`). The ones up are among

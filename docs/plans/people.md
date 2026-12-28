@@ -52,7 +52,8 @@ page says what is to come of it, and who does what.
 | `ownPhotos` | `OwnPhotos` | set, add, change and delete the account's own photos and a group's or channel's |
 | `ownBio` | `OwnBio` | see and change the account's own bio; the network's length limit comes with it |
 | `groupMembers` | `GroupMembers` | who is in a group, a page at a time, with its owner and admins where the network says |
-| `stories` | `Stories` | stories, replies, reactions |
+| `stories` | `Stories` | stories, replies, reactions; `story_authors` says how new the newest is, which one was seen on another device (`seen`) and when the last runs out (`until`), 0 where the network does not say or tells itself |
+| `storyNews` | `Stories::tells_of_stories` | the network tells as stories come and go (`LiveEvent::Stories`), so rings follow at once |
 | `postStories` | `OwnStories` | a story of one's own: who may see it, putting it up, who saw it, taking it down |
 | `undoStoryReaction` | `Stories::undoes_reactions` | taking a reaction to a story back (Telegram, WhatsApp) |
 | `posts` | `Posts` | posts on a profile |

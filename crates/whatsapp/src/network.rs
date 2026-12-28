@@ -1755,6 +1755,7 @@ mod tests {
             "loginPairCode",
             "stickerPacks",
             "news",
+            "storyNews",
             "readReceipts",
             "deliveryReceipts",
             "groups",
