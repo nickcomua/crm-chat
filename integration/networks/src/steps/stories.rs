@@ -526,6 +526,8 @@ mod tests {
             person: Person::default(),
             count,
             newest,
+            until: 0,
+            seen: 0,
         };
         assert!(super::has_stories(&author(0, 1_798_000_000)));
         assert!(super::has_stories(&author(2, 1_798_000_000)));
