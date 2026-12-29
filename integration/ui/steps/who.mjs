@@ -159,13 +159,18 @@ export const whoSteps = [
     /^A opens the contact "([^"]*)" far down the list$/u,
     async (w, a) => {
       const row = await scrolledTo(w, a.text(0))
-      // Rows are measured as they are drawn: until it stands still.
-      await eventually(DEFAULT, async () => {
-        const was = w.notes.scrolled
-        w.notes.scrolled = await scrolled(w)
-        return was === w.notes.scrolled || { seen: w.notes.scrolled }
-      }, 'the list stands still')
-      if (w.notes.scrolled <= 0) throw new Error('the list does not scroll')
+      if ((await scrolled(w)) <= 0) throw new Error('the list does not scroll')
+      // Where the row is, not how far the list says it is scrolled: that
+      // changes as rows are measured, and the rows stay in their place.
+      await eventually(
+        DEFAULT,
+        async () => {
+          const was = w.notes.row?.top
+          w.notes.row = { name: a.text(0), top: await topOf(row) }
+          return was === w.notes.row.top || { seen: w.notes.row }
+        },
+        'the list stands still',
+      )
       await row.click()
       await contactPage(w).getByRole('heading', { name: a.text(0), exact: true }).waitFor({ timeout: DEFAULT })
     },
@@ -182,7 +187,16 @@ export const whoSteps = [
     /^the list of contacts is scrolled as it was$/u,
     async w => {
       await toList(w)
-      await eventually(DEFAULT, async () => Math.abs((await scrolled(w)) - w.notes.scrolled) < 3 || { seen: [await scrolled(w), w.notes.scrolled] }, 'it is where it was')
+      const { name, top } = w.notes.row
+      const row = contactsOf(w).getByRole('button', { name: new RegExp(`^${name}(,|$)`, 'u') }).first()
+      await eventually(
+        DEFAULT,
+        async () => {
+          const now = (await row.count()) === 0 ? undefined : await topOf(row)
+          return (now !== undefined && Math.abs(now - top) < 3) || { seen: [now, top] }
+        },
+        'its row is where it was',
+      )
     },
   ],
   [
@@ -232,6 +246,8 @@ export const whoSteps = [
 
 /** The list of Contacts, which draws only the rows in view. */
 const list = w => contactsOf(w).getByRole('list', { name: 'Contacts', exact: true })
+
+const topOf = row => row.evaluate(el => Math.round(el.getBoundingClientRect().top))
 
 /** How far it is scrolled. */
 const scrolled = w =>

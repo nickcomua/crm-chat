@@ -386,7 +386,7 @@ export const sharedOfAll = (model: Model, entry: Entry, h: H) => {
     [
       h.div
         .key('tabs')
-        .class('flex gap-1 px-2 pt-2')
+        .class('flex gap-1 p-2')
         .attrs({ role: 'tablist', 'aria-label': t('Photos, files and links') })
         .children(
           ...TABS.map(tab =>

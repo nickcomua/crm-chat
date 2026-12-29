@@ -9,8 +9,15 @@
 import * as Option from 'effect/Option'
 import { UiStruct } from 'effect/ui'
 
-import type { Book, Joined, Kept, Member, Whom } from './addressBookState'
-import { type StoredFace, emptyFace, fileKey } from './chatFace'
+import type {
+  Book,
+  Joined,
+  Kept,
+  Member,
+  SharedOfAll,
+  Whom,
+} from './addressBookState'
+import { type ChatLine, type StoredFace, emptyFace, fileKey } from './chatFace'
 import { draftOf } from './contactDraft'
 import type { Model } from './main'
 import type { Network } from './networks'
@@ -172,11 +179,79 @@ const face = (id: string, index: number): StoredFace => ({
   ...(index % 3 === 0 ? { photo: index } : {}),
 })
 
+/** What two chats of Ada have together, and the groups. */
+const sharedOfAda = (tab: SharedOfAll['tab']): SharedOfAll => {
+  const line = (id: number, more: Partial<ChatLine>): ChatLine => ({
+    id: String(id),
+    text: '',
+    mine: false,
+    time: '10:20',
+    date: 1_790_000_000 - id * 7_200,
+    ...more,
+  })
+  const media = (id: number, kind: 'photo' | 'video' | 'document') => ({
+    kind,
+    fileId: 500 + id,
+    width: 800,
+    height: 800,
+    duration: kind === 'video' ? 34 : 0,
+    name: kind === 'document' ? `Reading list ${id}.pdf` : '',
+    mime: kind === 'document' ? 'application/pdf' : 'image/jpeg',
+    size: 184_000 + id * 9_000,
+    caption: '',
+    secret: false,
+    spoiler: false,
+  })
+  const lines = (from: number, count: number): ReadonlyArray<ChatLine> =>
+    Array.from({ length: count }, (_, at) => {
+      const id = from + at * 2
+      return tab === 'media'
+        ? line(id, { media: media(id, 'photo') })
+        : tab === 'files'
+          ? line(id, { media: media(id, 'document') })
+          : line(id, {
+              text: `https://example.com/books/${id}`,
+              entities: [
+                {
+                  offset: 0,
+                  length: `https://example.com/books/${id}`.length,
+                  type: 'url',
+                },
+              ],
+            })
+    })
+  return {
+    tab,
+    chats: {
+      'telegram:0': { lines: lines(1, 6), next: 'more', status: 'Loaded' },
+      'signal:402': { lines: lines(2, 5), status: 'Loaded' },
+    },
+    groups: {
+      'telegram:0': [
+        { id: 'telegram:900', title: 'Book fair', kind: 'Group', members: 24 },
+        { id: 'telegram:901', title: 'Tea on Sunday', kind: 'Group' },
+      ],
+      'discord:401': [
+        { id: 'discord:902', title: 'Winter reads', kind: 'Group', members: 7 },
+      ],
+    },
+    allGroups: false,
+  }
+}
+
 const shown = (screen: string): Partial<Model['addressBook']> => {
   const ada: Whom = { person: 'p1' }
   switch (screen) {
     case 'contacts-page':
       return { open: true, shown: Option.some(ada) }
+    case 'contacts-media':
+      return { open: true, shown: Option.some(ada), shared: sharedOfAda('media') }
+    case 'contacts-files':
+      return { open: true, shown: Option.some(ada), shared: sharedOfAda('files') }
+    case 'contacts-links':
+      return { open: true, shown: Option.some(ada), shared: sharedOfAda('links') }
+    case 'contacts-export':
+      return { exporting: true }
     case 'contacts-few':
       return {
         open: true,
@@ -277,6 +352,15 @@ export const contactsPreview = (
     faces: () => faces,
     files: files => ({
       ...files,
+      ...Object.fromEntries(
+        ['telegram', 'signal'].flatMap(account =>
+          Array.from(
+            { length: 14 },
+            (_, id) =>
+              [fileKey(account, 500 + id), picture(id * 3 + 1)] as const,
+          ),
+        ),
+      ),
       ...Object.fromEntries(
         faces.flatMap(({ id, photo }) =>
           photo === undefined

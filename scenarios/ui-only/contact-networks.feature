@@ -1,0 +1,32 @@
+# Two networks in one app, B on both with one number
+# (integration/ui/steps/sharing.mjs).
+Feature: One person on two networks
+  Somebody who has the same number on two networks is one contact, until A
+  says otherwise. Their profile on one leads to the other
+  (docs/plans/contacts.md).
+
+  Background:
+    Given A has a chat with B
+    And A also has a chat with B on another network
+    And A is online
+
+  Scenario: The profile leads to the other account
+    Then the contact "B" has 2 accounts
+    When A opens the contact "B"
+    And A presses B's account on the contact page
+    Then the profile of B shows
+    When A presses the other account in the profile
+    Then the profile of B shows on the other network
+
+  Scenario: Taken apart, both are listed, each on its network
+    When A disconnects an account from the contact "B"
+    Then the Contacts list has "B" 2 times
+    When A shows only the contacts of the other network
+    Then the Contacts list has "B" 1 times
+    When A restarts the app
+    And A opens Contacts
+    Then the Contacts list has "B" 2 times
+
+  Scenario: One name for both chats
+    When A names the contact "B" "Uncle Bob"
+    Then the chats with B on both networks are listed as "Uncle Bob"

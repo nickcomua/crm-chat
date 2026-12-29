@@ -21,7 +21,7 @@ const vcf = cards =>
   cards.map(([name, phone]) => `BEGIN:VCARD\r\nVERSION:3.0\r\nFN:${name}\r\nTEL;TYPE=CELL:${phone}\r\nEND:VCARD\r\n`).join('')
 
 /** Settings, open on its Contacts page. */
-const contactsTab = async w => {
+export const contactsTab = async w => {
   const settings = w.page.getByRole('dialog', { name: 'Settings', exact: true })
   if ((await settings.count()) === 0) {
     await closePanel(w)
@@ -32,7 +32,7 @@ const contactsTab = async w => {
   return settingsPage(settings, 'Contacts')
 }
 
-const closeSettings = async w => {
+export const closeSettings = async w => {
   const settings = w.page.getByRole('dialog', { name: 'Settings', exact: true })
   if ((await settings.count()) === 0) return
   await settings.getByRole('button', { name: 'Close settings', exact: true }).click()
@@ -62,7 +62,7 @@ export const toList = async w => {
   if ((await back.count()) > 0 && (await back.first().isVisible())) await back.first().click()
 }
 
-const closePanel = async w => {
+export const closePanel = async w => {
   const panel = contactsOf(w)
   if ((await panel.count()) === 0) return
   await toList(w)
@@ -121,10 +121,10 @@ const setPhoneBook = async (w, on) => {
 }
 
 /** The list draws only what is in view: a search brings somebody there. */
-const searchFor = (w, text) => contactsOf(w).getByRole('searchbox', { name: 'Search contacts', exact: true }).fill(text)
+export const searchFor = (w, text) => contactsOf(w).getByRole('searchbox', { name: 'Search contacts', exact: true }).fill(text)
 
 /** The names of the accounts on the open contact's page. */
-const accountNames = w =>
+export const accountNames = w =>
   contactPage(w)
     .getByRole('list', { name: 'Accounts', exact: true })
     .locator('[data-who]')

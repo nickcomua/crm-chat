@@ -51,7 +51,7 @@ Ids that were missing were added in the crates: the author of a quoted message
 | Members of a group in its profile | their chat | their profile, which has "Message" |
 | Members, admins and join requests in a group's settings, and its log | nothing | their profile |
 | People found, friends, requests to be friends | nothing | their profile |
-| Contacts of the device; suggestions to join | nothing | the profile on the first network they are on; one found on no network has no profile, and is plain |
+| Somebody in Contacts, or a possible match | nothing | their contact page (contacts.md); each account there leads to its profile |
 | Message requests | nothing | the profile, before answering |
 | Blocked people; people named in a privacy setting | nothing | their profile |
 | Author of a story; who saw one's own story | nothing | their profile |
@@ -68,7 +68,7 @@ Where the row itself does something else (*):
 | A reply's quote | goes to the message quoted | in the message's menu, "Profile of …" |
 | Choosing people or chats: forwarding, a new group, naming someone, search by sender, offered mentions | picks them | not offered: a press there must do one thing |
 | Groups in common, similar channels, a community's groups | opens that chat | on its header |
-| "Also on …" and a contact's networks | opens the chat on the network named | on its header |
+| The row of a person's other accounts in a profile | shows the profile there, in place | the same |
 | A post's signature | – | the network sends a name and no id |
 | "B is typing", the player's bar, notifications | belong to the chat | on the chat's header |
 
@@ -191,7 +191,7 @@ Asked on 2026-12-28, and yes to all four:
   (Telegram, WhatsApp, Signal), asked once for each account as the panel
   opens. Listing them looks up no number. Google Messages' list is the phone's, which
   has a switch in Settings → Contacts, so it shows only with that on. A press
-  opens the chat, and the search looks through everyone. Whom Telegram or
+  opens the contact's page, and the search looks through everyone. Whom Telegram or
   Discord calls a bot is left out (a row's `bot`); the other networks'
   clients here do not say it.
 

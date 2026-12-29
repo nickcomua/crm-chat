@@ -185,9 +185,11 @@ const choiceRow = (
         .class('min-w-0 flex-1')
         .children(
           h.span
-            .class('block truncate text-[16px] font-medium')
+            .class('block truncate text-[16px] leading-6 font-medium')
             .children(...emojiText(line.name, h)),
-          h.span.class(`block truncate ${TYPE.detail}`).children(line.more),
+          h.span
+            .class(`block truncate leading-5 ${TYPE.detail}`)
+            .children(line.more),
         ),
       line.sign,
     )
@@ -323,7 +325,7 @@ export const connectDialog = (model: Model, h: H) => {
                                       line._tag === 'Heading'
                                         ? h.div
                                             .class(
-                                              `px-3 pt-3 pb-1 ${TYPE.heading} text-tg-muted`,
+                                              `flex h-9 items-end px-3 pb-1 ${TYPE.heading} text-tg-muted`,
                                             )
                                             .children(line.text)
                                         : choiceRow(

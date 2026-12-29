@@ -142,6 +142,11 @@ const nth = (locator: Locator.Locator, index: number): Locator.Locator =>
 
 const quiet = Message.CompletedQuietly()
 
+/** Their media could not be read. */
+const unanswered = Message.ContactShared({
+  event: SharedEvent.Failed({ chatId: 't:1', tab: 'media' }),
+})
+
 /** Somebody's page has answers for what their chats have. */
 const nothingShared = {
   shared: {
@@ -368,7 +373,7 @@ test('a contact page has every account; one comes off, another is looked for', (
       .click(HtmlLocator.role('button', { name: 'Ann, Telegram, WhatsApp' }))
       .expect(HtmlLocator.role('region', { name: 'Contact' }))
       .toHaveText(/Ann W/)
-    s.resolve(LoadOfAll, quiet)
+    s.resolve(LoadOfAll, unanswered)
       .resolve(LoadGroupsInCommon, quiet)
       .click(HtmlLocator.role('button', { name: 'Disconnect WhatsApp' }))
     expect(pendingArgs(s, 'CallPeople')).toMatchObject([
@@ -558,7 +563,7 @@ test('a note is kept at a pause and when its page is left', () => {
     )
     // Written on meanwhile: what is in the field stays.
     s.send(Message.OpenedContact({ who: { person: 'p1' } }))
-      .resolve(LoadOfAll, quiet)
+      .resolve(LoadOfAll, unanswered)
       .resolve(LoadGroupsInCommon, quiet)
       .send(Message.UpdatedContactNote({ value: 'Likes tea a lot' }))
       .send(
@@ -1056,7 +1061,7 @@ test('the page of somebody asks each of their chats, and more of the one that is
     // An answer for a tab that was left is dropped.
     s.send(Message.ContactShared({ event: SharedEvent.Tab({ tab: 'files' }) }))
       .resolve(LoadOfAll, got('t:1', [photo('t9', 9)]))
-      .resolve(LoadOfAll, quiet)
+      .resolve(LoadOfAll, unanswered)
     expect(mergedShared(s.model.addressBook.shared.chats).lines).toEqual([])
   }).pipe(Effect.scoped, Effect.runSync)
 })

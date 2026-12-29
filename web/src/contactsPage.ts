@@ -158,12 +158,12 @@ const nameAndMore = (entry: Entry, more: string, h: H) =>
     .class('min-w-0 flex-1')
     .children(
       h.span
-        .class('block truncate text-[16px] font-medium')
+        .class('block truncate text-[16px] leading-6 font-medium')
         .children(...emojiText(entry.name, h)),
       more === ''
         ? null
         : h.span
-            .class('block truncate text-[14px] opacity-70')
+            .class('block truncate text-[14px] leading-5 opacity-70')
             .children(...emojiText(more, h)),
     )
 
@@ -193,7 +193,7 @@ const entryRow = (model: Model, entry: Entry, chosen: boolean, h: H) =>
 
 const letterRow = (letter: string, h: H) =>
   h.div
-    .class(`px-4 pt-3 pb-1 ${TYPE.heading} ${TYPE.accent}`)
+    .class(`flex h-9 items-end px-4 pb-1 ${TYPE.heading} ${TYPE.accent}`)
     .attr('role', 'presentation')
     .children(letter)
 
@@ -231,6 +231,8 @@ const letterRail = (rows: ReadonlyArray<Row>, h: H) => {
         )
 }
 
+// As tall as they are drawn: rows that turn out taller than the list took them
+// for would move it when it comes back.
 const LETTER_HEIGHT = 36
 const ROW_HEIGHT = 60
 

@@ -9032,6 +9032,8 @@ const appView = (h: Html.H<Message>, model: Model) =>
         : showLogin(model)
           ? loginScreen(model, h)
           : chatShell(model, h),
+      // Under the viewers: a picture or a story of somebody opens from it.
+      model.starting || showLogin(model) ? null : contactsPage(model, h),
       model.starting || showLogin(model)
         ? null
         : StoriesView.storyViewer(model, h),
@@ -9095,7 +9097,6 @@ const appView = (h: Html.H<Message>, model: Model) =>
             Scheduling.scheduledList(model, h),
             Scheduling.schedulePicker(model, h),
             Later.laterList(model, h),
-            contactsPage(model, h),
             connectDialog(model, h),
             contactDialog(model, h),
             ContactShared.exportQuestion(model, h),
