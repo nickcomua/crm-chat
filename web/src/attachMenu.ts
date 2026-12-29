@@ -35,6 +35,7 @@ import type { Model } from './main'
 import { MENU, MENU_ITEM, menuLabel } from './menuParts'
 import { Message } from './message'
 import { canHere } from './networks'
+import { photoAppItems } from './photoApps'
 import { locationIcon, openLocationPicker } from './placesView'
 import { canCreatePoll, pollIcon, pollUpdates } from './pollView'
 import { english, t } from './words'
@@ -239,8 +240,17 @@ export const attachButton = (model: Model, chat: Chat, h: Html.H<Message>) => {
           )
           .attrs({ role: 'menu', 'aria-label': t('Attach menu') })
           .children(
-            ...attachEntries(model, chat).map(({ key, entry }) =>
-              menuEntry(key, entry, h),
+            ...attachEntries(model, chat).flatMap(({ key, entry }) =>
+              key === 'photo'
+                ? [
+                    menuEntry(key, entry, h),
+                    ...photoAppItems(
+                      model,
+                      { _tag: 'Message', chatId: chat.id },
+                      h,
+                    ),
+                  ]
+                : [menuEntry(key, entry, h)],
             ),
           )
       : null,

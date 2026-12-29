@@ -88,6 +88,7 @@ import {
   takesStickers,
 } from './networks'
 import { silentLoop } from './onScreenVideo'
+import { photoAppItems } from './photoApps'
 import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
 import { QUICK_REACTIONS } from './reactions'
 import { isUnread, shownFace } from './readHere'
@@ -460,6 +461,11 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
                     ),
                 )
             : null,
+          ...(loaded?.canReplace === true &&
+          line.deleted !== true &&
+          line.media?.kind !== 'document'
+            ? photoAppItems(model, { _tag: 'Replace', chatId, messageId }, h)
+            : []),
           loaded?.canSeeReaders === true && line.deleted !== true
             ? item(
                 readIcon(h),

@@ -30,6 +30,7 @@ import {
   networkOfChat,
   selectedNetwork,
 } from './networks'
+import { photoAppIcons } from './photoApps'
 import {
   EXPLANATION_MAX,
   type Poll,
@@ -1163,6 +1164,14 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
                     Message.UpdatedPollAbout({ value }),
                   ),
                 photoPick(t('Picture for the poll'), -1, draft.photo, h),
+                ...(draft.photo === undefined
+                  ? photoAppIcons(
+                      model,
+                      { _tag: 'Poll', index: -1 },
+                      t('Picture for the poll'),
+                      h,
+                    )
+                  : []),
               )
           : null,
         h.div
@@ -1211,6 +1220,16 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
                       h,
                     )
                   : null,
+                ...(pictures &&
+                option.trim() !== '' &&
+                (draft.photos[index] ?? null) === null
+                  ? photoAppIcons(
+                      model,
+                      { _tag: 'Poll', index },
+                      t('Picture for option {number}', { number: index + 1 }),
+                      h,
+                    )
+                  : []),
                 draft.options.length > 2 && option.trim() !== ''
                   ? h.button
                       .class(

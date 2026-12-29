@@ -36,6 +36,7 @@ import { runForumSteps, runForumUiSteps } from './run-forums.mjs'
 import { sendingSteps } from './sending.mjs'
 import { serviceLineSteps, serviceLineUiSteps } from './service-lines.mjs'
 import { shared } from './shared.mjs'
+import { shareInSteps } from './share-in.mjs'
 import { sharing } from './sharing.mjs'
 import { noticeSteps } from './notices.mjs'
 import { shortcutSteps } from './shortcuts.mjs'
@@ -105,7 +106,7 @@ const make = (sentence, run, origin) => ({
 /** Every binding, shared first. */
 export const bindings = [
   ...[...shared, ...stories, ...ownStories, ...ownPhotoSteps, ...bioSteps, ...settingsSteps, ...rightsSteps, ...chatViewSteps, ...foundSteps, ...communitySteps, ...quickReplySteps, ...roomSteps, ...runForumSteps, ...sendingSteps, ...serviceLineSteps, ...speechSteps, ...pairCodeSteps].map(([sentence, run]) => make(sentence, run, 'shared')),
-  ...[...uiOnly, ...chatViewUi, ...ownStoriesUi, ...bioUiSteps, ...serviceLineUiSteps, ...roomUiSteps, ...runForumUiSteps, ...settingsUiSteps, ...ownAppSteps, ...laterSteps, ...extrasSteps, ...edgeSteps, ...olderSteps, ...mistakeSteps, ...pictureSteps, ...offersSteps, ...contactSteps, ...choiceSteps, ...sharing, ...googleMessages, ...carrier, ...sims, ...firstLogin, ...pasting, ...heavySteps, ...chatListSteps, ...shortcutSteps, ...unreadCountSteps, ...ghostReadSteps, ...noticeSteps, ...speechUi, ...editorSteps, ...whoSteps, ...storyPlaceSteps].map(([sentence, run]) => make(sentence, run, 'ui-only')),
+  ...[...uiOnly, ...chatViewUi, ...ownStoriesUi, ...bioUiSteps, ...serviceLineUiSteps, ...roomUiSteps, ...runForumUiSteps, ...settingsUiSteps, ...ownAppSteps, ...laterSteps, ...extrasSteps, ...edgeSteps, ...olderSteps, ...mistakeSteps, ...pictureSteps, ...offersSteps, ...contactSteps, ...choiceSteps, ...sharing, ...shareInSteps, ...googleMessages, ...carrier, ...sims, ...firstLogin, ...pasting, ...heavySteps, ...chatListSteps, ...shortcutSteps, ...unreadCountSteps, ...ghostReadSteps, ...noticeSteps, ...speechUi, ...editorSteps, ...whoSteps, ...storyPlaceSteps].map(([sentence, run]) => make(sentence, run, 'ui-only')),
 ]
 
 /** The bindings a step's text matches. */

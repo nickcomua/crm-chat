@@ -68,6 +68,7 @@ import {
   settingsPage,
 } from './settingsParts'
 import type { SettingsTab } from './settingsSchema'
+import { shareChatsSetting } from './shareTargets'
 import { shortcutsSettings } from './shortcutsView'
 import { speechSettings } from './speechView'
 import { storyBarSetting } from './storyPlaces'
@@ -267,6 +268,7 @@ const chatsPage = (model: Model, h: H) =>
       quickReactionSetting(model, h),
       onePerPersonSetting(model, h),
       storyBarSetting(model, h),
+      shareChatsSetting(model, h),
     ],
     h,
   )
@@ -454,6 +456,7 @@ const ownSettings = (model: Model): ReadonlyArray<Found> => {
       ...(accountsWith(model, 'stories').length === 0
         ? []
         : [t('Stories above the chat list')]),
+      ...(model.androidApp ? [t('Chats in the share menu')] : []),
     ],
     Data: [
       t('Loading by itself'),

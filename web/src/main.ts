@@ -112,6 +112,7 @@ import * as Gifs from './gifs'
 import { GifPanel } from './gifsSchema'
 import { historyFailed, withoutHistory } from './historyFailure'
 import { moonIcon, sunIcon } from './icons'
+import { cameIn } from './incoming'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
 import { knownUpdates } from './knownPeople'
@@ -204,6 +205,8 @@ import { hasPaste, isPasting } from './pasteLogin'
 import * as People from './people'
 import { PeopleState, noPeople } from './people'
 import * as PeopleView from './peopleView'
+import * as PhotoAppsView from './photoApps'
+import { PhotoApps, Picked, noPhotoApps } from './photoAppsSchema'
 import * as Pictures from './pictures'
 import * as Pins from './pins'
 import { PinsState, initialPins } from './pinsSchema'
@@ -239,6 +242,8 @@ import { SettingsTab } from './settingsSchema'
 import * as SettingsView from './settingsView'
 import * as ShareIn from './shareIn'
 import { Shared } from './shareInSchema'
+import * as ShareTargets from './shareTargets'
+import { ShareChats } from './shareTargetsSchema'
 import { chatShell, loadingShell } from './shellView'
 import * as Shortcuts from './shortcutActions'
 import { ShortcutCapture, ShortcutSettings } from './shortcuts'
@@ -378,6 +383,9 @@ export const Settings = Schema.Struct({
   // The bar with everyone's stories above the chat list; off unless turned
   // on (storyPlaces.ts).
   storyBar: Schema.optional(Schema.Boolean),
+  // The chats in Android's share menu; the recent ones unless changed
+  // (shareTargets.ts).
+  shareChats: Schema.optional(ShareChats),
   // What a chat loads before a tap (autoLoad.ts).
   autoLoad: Schema.optional(AutoLoad),
 })
@@ -581,6 +589,12 @@ export const Model = Schema.Struct({
   chatLooks: ChatLooks,
   // What another app shared, until a chat is picked (shareIn.ts).
   shared: Schema.Option(Shared),
+  // The phone's photo apps, and what was picked in one while it is read
+  // (photoApps.ts).
+  photoApps: PhotoApps,
+  pickedIn: Schema.Option(Picked),
+  // What is searched for while chats are chosen for the share menu.
+  shareChatsQuery: Schema.Option(Schema.String),
   // The chat being saved to files (export.ts).
   exporting: Schema.Option(ExportPanel),
   // The PIN over the app (appLock.ts).
@@ -2715,23 +2729,43 @@ const sendFiles = (
   files: ReadonlyArray<File>,
   caption: string,
   how: SendHow = plainHow,
+): Component.Step<Model, Message, never> =>
+  toSent(
+    filesOut(
+      $.evolve({ draft: '', error: '', reply: Option.none() }),
+      chatId,
+      files,
+      caption,
+      how,
+      Replying.replyArgs($.model, chatId),
+    ),
+    chatId,
+  )
+
+/** The same to any chat, open or not. */
+const filesOut = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+  files: ReadonlyArray<File>,
+  caption: string,
+  how: SendHow = plainHow,
+  answered: ReturnType<typeof Replying.replyArgs> = {},
 ): Component.Step<Model, Message, never> => {
   const { model } = $
-  const answered = Replying.replyArgs(model, chatId)
-  const accountId = model.selectedAccountId
+  const accountId = accountIdOf(model, chatId)
   batches += 1
   const batch = String(batches)
   // As a file: whatever it is, its bytes go as they are.
   const kindOf = (file: File) => (how.asFile ? 'document' : kindForFile(file))
   const parts = batchesOf(files, {
     // What goes away after a look goes alone: no album does.
-    albums: canHere(model, 'albums') && how.timer === '',
+    albums: canInChat(model, chatId, 'albums') && how.timer === '',
     visual: file => {
       const kind = kindOf(file)
       return kind === 'photo' || kind === 'video'
     },
   })
-  const sent = parts.reduce<Component.Step<Model, Message, never>>(
+  return parts.reduce<Component.Step<Model, Message, never>>(
     (step, part, index) => {
       const first = {
         accountId,
@@ -2751,9 +2785,8 @@ const sendFiles = (
             ...(how.timer === '' ? {} : { timer: how.timer }),
           })
     },
-    $.evolve({ draft: '', error: '', reply: Option.none() }),
+    $,
   )
-  return toSent(sent, chatId)
 }
 
 /** Shows picked files with a caption before they go (sendPreviewView.ts). */
@@ -2809,6 +2842,15 @@ const previewFiles = (
           files: taken,
         }),
       )
+}
+
+/** What sharing into the app needs of the page (shareIn.ts). */
+const shareSteps: ShareIn.ShareSteps = {
+  openChat: (step, chatId) => openChatStep(step, chatId),
+  previewFiles: (step, files) => previewFiles(step, files),
+  sendText: (step, chatId, text) => sendText(step, chatId, text, undefined),
+  sendFiles: (step, chatId, files, caption) =>
+    filesOut(step, chatId, files, caption),
 }
 
 /** Where the player reads a track: a message's file, or the library's. */
@@ -5134,8 +5176,27 @@ export const update = AppDef.update({
   AnsweredLock: readsOnUnlock(Lock.appLockUpdates.AnsweredLock),
   AnsweredFingerprint: readsOnUnlock(Lock.appLockUpdates.AnsweredFingerprint),
   ...Export.exportUpdates,
-  ...ShareIn.shareInUpdates({ openChat: openChatStep, previewFiles }),
+  ...ShareIn.shareInUpdates(shareSteps),
+  ...PhotoAppsView.photoAppUpdates({ openChat: openChatStep }),
+  GotIncoming: ($, came) => {
+    const shared = Option.filter(
+      $.model.shared,
+      ({ incoming }) => incoming.id === came.id,
+    )
+    const picked = Option.filter(
+      $.model.pickedIn,
+      ({ incoming }) => incoming.id === came.id,
+    )
+    return Option.isSome(shared)
+      ? ShareIn.sharedCameIn($, cameIn(shared.value.incoming, came), shareSteps)
+      : Option.isSome(picked)
+        ? PhotoAppsView.pickedCameIn($, cameIn(picked.value.incoming, came), {
+            openChat: openChatStep,
+          })
+        : $
+  },
   ...lookUpdates({ storeSettings }),
+  ...ShareTargets.shareTargetUpdates({ storeSettings }),
   ...languageUpdates({ storeSettings }),
   // What goes through the phone's carrier (carriage.ts).
   ...Carriage.carriageUpdates,
@@ -6697,7 +6758,6 @@ export const update = AppDef.update({
           )
           // A notification that started the app opens its chat.
           .run(Commands.TakeNotifiedChat.make())
-          .pipe(ShareIn.askShared)
           .pipe(step => registerPush(step, accounts))
           // A restored account's message requests are asked for too.
           .pipe(Join.startRequests)
@@ -8469,6 +8529,9 @@ export const initialModel: Model = {
   crashReport: '',
   exporting: Option.none(),
   shared: Option.none(),
+  photoApps: noPhotoApps,
+  pickedIn: Option.none(),
+  shareChatsQuery: Option.none(),
   wallpaper: '',
   chatLooks: { themes: {}, ofChat: {} },
   appLock: Lock.noLock,
@@ -8701,8 +8764,14 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(bioBack)) {
     return bioBack
   }
+  if (Option.isSome(model.pickedIn)) {
+    return Option.some(Message.ClosedPicked())
+  }
   if (Option.isSome(model.shared)) {
     return Option.some(Message.ClosedShared())
+  }
+  if (Option.isSome(model.shareChatsQuery)) {
+    return Option.some(Message.ClosedShareChats())
   }
   if (Option.isSome(model.exporting)) {
     return Option.some(Message.ClosedExport())
@@ -8963,7 +9032,9 @@ const appView = (h: Html.H<Message>, model: Model) =>
             Effects.effectOverlay(model, h),
             ChatKeys.chatKeyDialog(model, h),
             Export.exportDialog(model, h),
+            ShareTargets.shareChatsDialog(model, h),
             ShareIn.sharedDialog(model, h),
+            PhotoAppsView.pickedDialog(model, h),
             Overlays.firstLoadDialog(model, h),
             Details.detailsDialog(model, h),
             deletedPanel(model, h),
@@ -9321,6 +9392,22 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...Stories.storyEndSubscriptions(model),
     ...noticeSubscription(model),
     ...errorSubscription(model),
+    // Files pasted or dropped with no chat open: which one they go to is
+    // asked (shareIn.ts).
+    ...(Option.isNone(model.maybeOpenChatId) &&
+    !model.starting &&
+    !showLogin(model) &&
+    !model.settingsOpen &&
+    Option.isNone(model.accountPanel) &&
+    Option.isNone(backMessage(model))
+      ? [
+          Subscription.make('files-in', 'none', () =>
+            Stream.map(filesIn(document), files =>
+              Message.DroppedFiles({ files }),
+            ),
+          ),
+        ]
+      : []),
     // Files pasted or dropped into the open chat (filesIn.ts); a dialog over
     // it takes none.
     ...(Option.isSome(model.maybeOpenChatId) &&
@@ -9364,7 +9451,20 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
             ShareIn.SHARED_EVENT,
             Message.SharedIn(),
           ),
+          HtmlSubscription.onCustomEvent(
+            PhotoAppsView.PICKED_EVENT,
+            Message.PickedIn(),
+          ),
         ]),
+    ...ShareIn.shareInSubscriptions(
+      !model.starting && !showLogin(model),
+      model,
+    ),
+    ...ShareTargets.shareTargetSubscriptions(model),
+    ...PhotoAppsView.photoAppSubscriptions(
+      !model.starting && !showLogin(model),
+      model,
+    ),
     ...networkChanges(model),
     Pictures.brokenPictures,
     mobileDataSubscription,

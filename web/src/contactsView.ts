@@ -185,6 +185,25 @@ export const openContactPicker = ($: Step): Step =>
     },
   })
 
+/** A contact that came with a share, to be sent to the chat or not. */
+export const chosenContact = (
+  $: Step,
+  chatId: string,
+  contact: Contact,
+): Step =>
+  $.evolve({
+    places: places => ({
+      ...places,
+      contacts: Option.some({
+        chatId,
+        contacts: Option.some([]),
+        query: '',
+        chosen: Option.some(contact),
+        error: '',
+      }),
+    }),
+  })
+
 /** The contact messages' handlers, spread into `main.ts`'s update. */
 export const contactUpdates = ({ openChat }: ContactSteps) => ({
   LoadedContacts: ($: Step, { chatId, contacts }: Of<'LoadedContacts'>): Step =>

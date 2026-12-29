@@ -45,6 +45,8 @@ mod messenger_login;
 mod mock;
 mod networks;
 mod notifier;
+#[cfg(target_os = "linux")]
+mod opened;
 mod paste_login;
 mod push;
 mod share;
@@ -1569,12 +1571,22 @@ pub use google_check::self_test as google_self_test;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // One app per data directory: a second start shows the first one.
+    // The files either is started with wait for the page (opened.rs).
     #[cfg(target_os = "linux")]
-    if let Some(data) = data_dir() {
-        if !tauri::async_runtime::block_on(bus::alone(&data)) {
-            return;
+    {
+        let files = opened::arguments(
+            std::env::args_os()
+                .skip(1)
+                .filter_map(|arg| arg.into_string().ok()),
+            &std::env::current_dir().unwrap_or_default(),
+        );
+        if let Some(data) = data_dir() {
+            if !tauri::async_runtime::block_on(bus::alone(&data, &files)) {
+                return;
+            }
+            crash::start(&data);
         }
-        crash::start(&data);
+        opened::add(files);
     }
     let builder = tauri::Builder::default();
     #[cfg(target_os = "linux")]
@@ -1688,6 +1700,10 @@ pub fn run() {
             #[cfg(desktop)]
             notifying::desktop_waiting,
             background::desktop_window,
+            #[cfg(target_os = "linux")]
+            opened::opened_files,
+            #[cfg(target_os = "linux")]
+            opened::read_opened_file,
             #[cfg(desktop)]
             app_lock::desktop_lock_state,
             language::desktop_language,

@@ -2,4 +2,6 @@
     <string name="app_name">"crm-chat"</string>
     <string name="main_activity_title">"crm-chat"</string>
     <string name="use_pin">"Use PIN"</string>
+    <!-- In the menu over a text selected in another app. -->
+    <string name="share_selected">Send in CRM chat</string>
 </resources>

@@ -9,6 +9,7 @@ import { COLOURS, TEXT_SIZES, WALLPAPERS, lookOf } from './look'
 import type { Look } from './lookSchema'
 import type { Model } from './main'
 import { Message } from './message'
+import { photoAppButtons } from './photoApps'
 import {
   SHAPE,
   TYPE,
@@ -251,6 +252,7 @@ export const lookSettings = (model: Model, h: H) => {
                   Message.ChoseWallpaperPicture({ files }),
                 ),
             ),
+          photoAppButtons(model, { _tag: 'Wallpaper' }, h),
         ],
         h,
       ),

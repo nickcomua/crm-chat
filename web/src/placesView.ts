@@ -271,6 +271,35 @@ export const openLocationPicker = ($: Step): Step =>
       }),
   })
 
+/** A place that came with a share, on the map to be sent or not. */
+export const pickedLocation = (
+  $: Step,
+  chatId: string,
+  {
+    title,
+    ...point
+  }: {
+    readonly latitude: number
+    readonly longitude: number
+    readonly title: string
+  },
+): Step =>
+  $.evolve({
+    places: places => ({
+      ...places,
+      picker: Option.some({
+        chatId,
+        point: Option.some(point),
+        here: Option.none(),
+        flights: 0,
+        locating: false,
+        title,
+        choosing: false,
+        error: '',
+      }),
+    }),
+  })
+
 /** Whether the chat's network shares live locations. */
 const sharesLive = (model: Model, chatId: string): boolean =>
   canInChat(model, chatId, 'liveLocations')

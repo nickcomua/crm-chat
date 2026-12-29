@@ -1,164 +1,138 @@
 package app.crmchat.android
 
-import android.content.ContentResolver
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.provider.OpenableColumns
-import android.util.Base64
-import android.util.Log
+import android.text.Html
+import android.text.Spanned
+import android.text.style.CharacterStyle
+import android.text.style.ParagraphStyle
 import androidx.core.content.IntentCompat
-import java.io.IOException
-import java.io.InputStream
-import org.json.JSONArray
+import androidx.core.content.pm.ShortcutManagerCompat
 import org.json.JSONObject
 
 /**
- * What another app shares into this one (web/src/shareIn.ts): a text, or
- * files. It waits here until the page asks, and the page asks the person
- * which chat it is for: nothing is sent by itself.
+ * What another app shares into this one (web/src/shareIn.ts): a text, files,
+ * or both, or a text selected there. It waits in [Incoming] until the page
+ * asks, and the page asks the person: nothing is sent by itself.
  */
 object ShareIn {
-  private const val LOG_TAG = "CrmChatShare"
-  private const val CHUNK = 768 * 1024
-  private const val MOST_FILES = 30
-
-  private var text = ""
-  private var files: List<Uri> = emptyList()
-  private var waiting = false
-  private var open: Pair<Int, InputStream>? = null
-
-  /** Takes a share; false for any other intent. */
-  @Synchronized
-  fun note(context: Context, intent: Intent?): Boolean {
-    if (intent == null) {
+  /** Takes a share; false for any other intent. `again`: this one was taken
+   *  before, by a process Android has since ended. */
+  fun note(context: Context, intent: Intent?, again: Boolean = false): Boolean {
+    if (intent == null || !isShare(intent)) {
       return false
     }
-    val uris =
-      when (intent.action) {
-        Intent.ACTION_SEND ->
-          listOfNotNull(
-            IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java),
-          )
-        Intent.ACTION_SEND_MULTIPLE ->
-          IntentCompat
-            .getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-            .orEmpty()
-        else -> return false
-      }
     // Opened from the list of recent apps: the same share, a second time.
-    if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) {
+    if (!again && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) {
       return false
     }
-    close()
-    text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
-    files = uris.filter { foreign(context, it) }.take(MOST_FILES)
-    waiting = text.isNotEmpty() || files.isNotEmpty()
-    return waiting
-  }
-
-  /**
-   * Only what another app gives out. A `file:` address, or one of this
-   * app's own provider, could name this app's own files: another app would
-   * have the person send their sessions away.
-   */
-  private fun foreign(context: Context, uri: Uri): Boolean {
-    val host = uri.authority.orEmpty().substringAfterLast('@')
-    return uri.scheme == ContentResolver.SCHEME_CONTENT &&
-      host.isNotEmpty() &&
-      host != context.packageName &&
-      !host.startsWith("${context.packageName}.")
-  }
-
-  /** The share as JSON, once; "" when there is none. */
-  @Synchronized
-  fun take(context: Context): String {
-    if (!waiting) {
-      return ""
-    }
-    waiting = false
-    val list = JSONArray()
-    for (uri in files) {
-      list.put(describe(context, uri))
-    }
-    return JSONObject().put("text", text).put("files", list).toString()
-  }
-
-  private fun describe(context: Context, uri: Uri): JSONObject {
-    var name = ""
-    try {
-      context.contentResolver
-        .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-        ?.use { row ->
-          if (row.moveToFirst()) {
-            name = row.getString(0).orEmpty()
-          }
-        }
-    } catch (error: RuntimeException) {
-      Log.w(LOG_TAG, "no name: ${error.javaClass.simpleName}")
-    }
-    val mime =
+    val batch =
       try {
-        context.contentResolver.getType(uri)
+        read(context, intent)
       } catch (error: RuntimeException) {
+        // Another app's parcel: anything may be in it.
         null
-      }
-    return JSONObject()
-      .put("name", name.ifEmpty { "file" })
-      .put("mime", mime ?: "application/octet-stream")
+      } ?: return false
+    Incoming.add(batch)
+    return true
   }
 
-  /**
-   * The next part of a file, base64; "" at its end, "!" when it cannot be
-   * read. The page reads one file after the other, each from its start.
-   */
-  @Synchronized
-  fun read(context: Context, index: Int): String {
-    val uri = files.getOrNull(index) ?: return "!"
-    return try {
-      val stream =
-        open?.takeIf { it.first == index }?.second
-          ?: run {
-            close()
-            val fresh = context.contentResolver.openInputStream(uri) ?: return "!"
-            open = index to fresh
-            fresh
-          }
-      val part = ByteArray(CHUNK)
-      var length = 0
-      while (length < CHUNK) {
-        val read = stream.read(part, length, CHUNK - length)
-        if (read < 0) {
-          break
-        }
-        length += read
-      }
-      if (length == 0) {
-        close()
-        ""
-      } else {
-        Base64.encodeToString(part, 0, length, Base64.NO_WRAP)
-      }
-    } catch (error: IOException) {
-      failed(error)
-    } catch (error: RuntimeException) {
-      // The other app's provider: gone, or no longer lets this app in.
-      failed(error)
+  fun isShare(intent: Intent): Boolean =
+    intent.action == Intent.ACTION_SEND ||
+      intent.action == Intent.ACTION_SEND_MULTIPLE ||
+      intent.action == Intent.ACTION_PROCESS_TEXT
+
+  private fun read(context: Context, intent: Intent): Incoming.Batch? {
+    val clip = intent.clipData
+    val items = (0 until (clip?.itemCount ?: 0)).mapNotNull { clip?.getItemAt(it) }
+    val written = writtenIn(intent)
+    val text = ShareRules.text(written.map { it.toString() }, clipTexts(items))
+    val html =
+      intent.getStringExtra(Intent.EXTRA_HTML_TEXT)
+        ?: written.singleOrNull()?.let(::styled)
+        ?: items.firstNotNullOfOrNull { it.htmlText }
+        ?: ""
+    val streams = streamsOf(intent)
+    val all =
+      ShareRules.files(
+        streams,
+        items.mapNotNull { it.uri },
+        text = text.isNotEmpty() || html.isNotEmpty(),
+        textType = intent.type?.startsWith("text/") == true,
+      )
+    val own = context.packageName
+    val files = all.files.filter { ShareRules.foreign(it.scheme, it.authority, own) }
+    val picture = all.picture?.takeIf {
+      ShareRules.foreign(it.scheme, it.authority, own) && isPicture(context, it)
+    }
+    val refused = all.files.size - files.size
+    if (text.isEmpty() && html.isEmpty() && files.isEmpty() && refused == 0) {
+      return null
+    }
+    val about =
+      JSONObject()
+        .put("text", text)
+        .put("html", html)
+        .put("title", titleOf(intent))
+        .put("chat", chatOf(context, intent))
+        // The last of the files is then the link's picture.
+        .put("picture", picture != null)
+        .put("over", all.over)
+        .put("refused", refused)
+    return Incoming.Batch(Incoming.SHARE, files + listOfNotNull(picture), about)
+  }
+
+  private fun titleOf(intent: Intent): String =
+    (intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)
+      ?: intent.getCharSequenceExtra(Intent.EXTRA_TITLE))?.toString()?.trim().orEmpty()
+
+  /** The chat picked in the share sheet itself (ShareTargets.kt). */
+  private fun chatOf(context: Context, intent: Intent): String =
+    intent.getStringExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID)
+      ?.let { ShareTargets.chatOf(context, it) }
+      .orEmpty()
+
+  private fun writtenIn(intent: Intent): List<CharSequence> {
+    if (intent.action == Intent.ACTION_PROCESS_TEXT) {
+      return listOfNotNull(intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT))
+    }
+    return intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.let { listOf(it) }
+      ?: intent.getCharSequenceArrayListExtra(Intent.EXTRA_TEXT).orEmpty().filterNotNull()
+  }
+
+  private fun clipTexts(items: List<ClipData.Item>): List<String> =
+    items.mapNotNull { item -> item.text?.toString() ?: item.intent?.dataString }
+
+  /** A text with looks of its own, as HTML; none for a plain one. */
+  private fun styled(text: CharSequence): String? {
+    val spans = (text as? Spanned) ?: return null
+    val looks =
+      spans.getSpans(0, spans.length, CharacterStyle::class.java).size +
+        spans.getSpans(0, spans.length, ParagraphStyle::class.java).size
+    return if (looks == 0) null else Html.toHtml(spans, Html.TO_HTML_PARAGRAPH_LINES_CONSECUTIVE)
+  }
+
+  /** One or several, whichever the action promised. */
+  private fun streamsOf(intent: Intent): List<Uri> {
+    val several =
+      if (intent.action == Intent.ACTION_SEND_MULTIPLE) list(intent) else emptyList()
+    return several.ifEmpty {
+      listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+        .ifEmpty { list(intent) }
     }
   }
 
-  private fun failed(error: Exception): String {
-    Log.w(LOG_TAG, "not read: ${error.javaClass.simpleName}")
-    close()
-    return "!"
-  }
+  private fun list(intent: Intent): List<Uri> =
+    IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+      .orEmpty()
+      .filterNotNull()
 
-  private fun close() {
+  private fun isPicture(context: Context, uri: Uri): Boolean =
     try {
-      open?.second?.close()
-    } catch (error: IOException) {
-      // Nothing more is read from it.
+      context.contentResolver.getType(uri)?.startsWith("image/") == true
+    } catch (error: RuntimeException) {
+      false
     }
-    open = null
-  }
 }

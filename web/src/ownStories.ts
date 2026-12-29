@@ -19,6 +19,7 @@ import { accountName, accountsWith } from './accountManager'
 import { DIALOG } from './dialogParts'
 import type { Model } from './main'
 import { Message } from './message'
+import { photoAppButtons } from './photoApps'
 import { emojiText } from './richText'
 import { LoadStoryAuthors } from './stories'
 import { StoryAudience, type StoryDraft } from './storySchema'
@@ -317,6 +318,14 @@ export const storyDraftDialog = (model: Model, h: Html.H<Message>) => {
           .disabled(draft.status === 'Posting')
           .on('input', ({ value }) => Message.UpdatedStoryText({ value })),
         fileRow(draft, draft.status === 'Posting', h),
+        draft.file === undefined
+          ? photoAppButtons(
+              model,
+              { _tag: 'Story' },
+              h,
+              draft.status === 'Posting',
+            )
+          : null,
         h.div
           .class('mb-1 text-[14px] font-semibold text-tg-muted')
           .children(t('Who sees it')),

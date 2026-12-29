@@ -35,6 +35,17 @@ impl Running {
             crate::background::open(app);
         }
     }
+
+    /// The files the second start was given (opened.rs).
+    fn open_files(&self, files: Vec<String>) {
+        let any = crate::opened::add(files);
+        if let Some(app) = APP.get() {
+            crate::background::open(app);
+            if any {
+                crate::opened::tell(app);
+            }
+        }
+    }
 }
 
 /// The name an app on `data` holds: test runs and a second user's data
@@ -51,16 +62,16 @@ fn name_for(data: &Path) -> String {
 }
 
 /// Whether this process may use `data`. When another one does, its window
-/// is brought up instead.
-pub(crate) async fn alone(data: &Path) -> bool {
-    match tokio::time::timeout(START_LIMIT, claim(data)).await {
+/// is brought up instead, with the `files` this one was given.
+pub(crate) async fn alone(data: &Path, files: &[String]) -> bool {
+    match tokio::time::timeout(START_LIMIT, claim(data, files)).await {
         Ok(Ok(alone)) => alone,
         // No bus, or one that does not answer: as before there was a check.
         Ok(Err(_)) | Err(_) => true,
     }
 }
 
-async fn claim(data: &Path) -> zbus::Result<bool> {
+async fn claim(data: &Path, files: &[String]) -> zbus::Result<bool> {
     let bus = Connection::session().await?;
     bus.object_server().at(OBJECT, Running).await?;
     let name = name_for(data);
@@ -73,6 +84,21 @@ async fn claim(data: &Path) -> zbus::Result<bool> {
         Err(error) => return Err(error),
     };
     if taken {
+        if !files.is_empty() {
+            let given = bus
+                .call_method(
+                    Some(name.as_str()),
+                    OBJECT,
+                    Some("app.crmchat.desktop.Running"),
+                    "OpenFiles",
+                    &(files,),
+                )
+                .await;
+            // One of an earlier version takes no files, and only opens.
+            if given.is_ok() {
+                return Ok(false);
+            }
+        }
         bus.call_method(
             Some(name.as_str()),
             OBJECT,

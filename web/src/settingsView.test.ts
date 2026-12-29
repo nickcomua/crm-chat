@@ -94,6 +94,7 @@ const places: ReadonlyArray<
   [base, 'Appearance', 'radiogroup', 'Background'],
   [base, 'Chats', 'switch', 'One row per person'],
   [stories, 'Chats', 'switch', 'Stories above the chat list'],
+  [android, 'Chats', 'combobox', 'Chats in the share menu'],
   [base, 'Data', 'combobox', 'Photos'],
   [base, 'Data', 'combobox', 'GIFs'],
   [base, 'Data', 'switch', 'Download all chats in the background'],

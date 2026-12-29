@@ -23,6 +23,7 @@ import type { Model } from './main'
 import { Message } from './message'
 import { accountOfChat, can, canInChat } from './networks'
 import { OwnPhotoChange, type OwnPhotosPanel } from './ownPhotosSchema'
+import { photoAppButtons } from './photoApps'
 import { TdMessage, accountCall, desktopFailure, lineFrom } from './telegram'
 import { readBase64 } from './upload'
 import { t } from './words'
@@ -453,6 +454,7 @@ export const ownPhotosDialog = (model: Model, h: Html.H<Message>) => {
         none || panel.status === 'Loading'
           ? null
           : adder(`${buttonClass} self-start text-tg-primary`),
+        photoAppButtons(model, { _tag: 'OwnPhoto' }, h, busy),
         panel.note === ''
           ? null
           : h.p

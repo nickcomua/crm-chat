@@ -114,7 +114,7 @@ pub fn self_test(data: std::path::PathBuf, how: crm_chat_gmessages::Try) -> Stri
 
     const NOT_RUN: &str = "FAIL code=none stage=no-window";
     // Two browsers in one profile would spoil it.
-    if !tauri::async_runtime::block_on(crate::bus::alone(&data)) {
+    if !tauri::async_runtime::block_on(crate::bus::alone(&data, &[])) {
         return "FAIL code=none stage=the-app-is-open".to_owned();
     }
     let root = data.join(crate::kit_networks::GOOGLE_MESSAGES);

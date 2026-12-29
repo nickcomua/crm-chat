@@ -40,6 +40,12 @@
     <!-- FcmTokens.kt binds to Play Services' registration service. -->
     <queries>
         <package android:name="com.google.android.gms" />
+        <!-- The gallery apps a photo can be picked in (PhotoApps.kt). -->
+        <intent>
+            <action android:name="android.intent.action.GET_CONTENT" />
+            <category android:name="android.intent.category.OPENABLE" />
+            <data android:mimeType="image/*" />
+        </intent>
     </queries>
     <uses-feature android:name="android.hardware.location" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
@@ -90,6 +96,16 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
             </intent-filter>
+            <!-- A text selected in another app: in the menu over it. -->
+            <intent-filter android:label="@string/share_selected">
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <!-- Chats in the share sheet itself (ShareTargets.kt). -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- What the UnifiedPush distributor (Sunup) sends: addresses and
