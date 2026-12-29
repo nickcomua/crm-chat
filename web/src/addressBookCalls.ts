@@ -8,7 +8,14 @@
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
-import { Book, Card, type Member, type PeopleRequest } from './addressBookState'
+import {
+  Book,
+  Card,
+  type Member,
+  type PeopleRequest,
+  type PhoneChange,
+  PhoneSaved,
+} from './addressBookState'
 import type { StoredFace } from './chatFace'
 import { accountCall, decodeFace, invoke } from './telegram'
 
@@ -104,7 +111,10 @@ export const phoneAnswer = (
 ): Option.Option<typeof PhoneAnswer.Type> =>
   Schema.decodeUnknownOption(PhoneAnswer)(detail)
 
-const bridgeCall = (name: string): boolean => {
+const bridgeCall = (
+  name: string,
+  ...args: ReadonlyArray<string>
+): boolean => {
   const bridge: unknown = Reflect.get(globalThis, 'CrmAndroid')
   if (typeof bridge !== 'object' || bridge === null) {
     return false
@@ -113,19 +123,21 @@ const bridgeCall = (name: string): boolean => {
   if (typeof call !== 'function') {
     return false
   }
-  Reflect.apply(call, bridge, [])
+  Reflect.apply(call, bridge, args)
   return true
 }
 
-/** Whether this shell can read the phone's address book. */
-export const hasPhoneBook = (): boolean => {
+const bridgeHas = (name: string): boolean => {
   const bridge: unknown = Reflect.get(globalThis, 'CrmAndroid')
   return (
     typeof bridge === 'object' &&
     bridge !== null &&
-    typeof Reflect.get(bridge, 'importPhoneContacts') === 'function'
+    typeof Reflect.get(bridge, name) === 'function'
   )
 }
+
+/** Whether this shell can read the phone's address book. */
+export const hasPhoneBook = (): boolean => bridgeHas('importPhoneContacts')
 
 /** "Import phone contacts": Android asks for the permission first. */
 export const importPhoneContacts = (): boolean =>
@@ -133,3 +145,23 @@ export const importPhoneContacts = (): boolean =>
 
 /** The address book again, if the app may still read it; never asks. */
 export const refreshPhoneContacts = (): boolean => bridgeCall('phoneContacts')
+
+// Writing to it (docs/plans/contacts.md, "Writing to the phone: the call").
+
+/** How the Android app answers a change. */
+export const PHONE_SAVED_EVENT = 'crm:phone-contact'
+
+/** The event's detail, or none when it is not one. */
+export const phoneSaved = (detail: unknown): Option.Option<PhoneSaved> =>
+  Schema.decodeUnknownOption(PhoneSaved)(detail)
+
+/** Whether this shell can write to the phone's address book. */
+export const writesPhoneBook = (): boolean => bridgeHas('savePhoneContact')
+
+/** Asks for a change; the answer is `PHONE_SAVED_EVENT` with `id`. */
+export const savePhoneContact = (id: string, change: PhoneChange): boolean =>
+  bridgeCall('savePhoneContact', id, JSON.stringify(change))
+
+/** Deletes one, after a question of its own; answered in the same way. */
+export const deletePhoneContact = (id: string, key: string): boolean =>
+  bridgeCall('deletePhoneContact', id, key)

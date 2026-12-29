@@ -72,3 +72,60 @@ could not be connected to a chat, and the panel was four lists in one window.
    (`Contacts` in Kotlin), and names in notifications.
 4. Scenarios on the mock for each choice above, on the web, the phone's width
    and the desktop.
+
+## Writing to the phone: the call
+
+The page (`web/src/addressBookCalls.ts`) and the Android app agree on this.
+
+**Reading**: `crm:phone-contacts` with `{ allowed, cards }`, as before. A card
+has, besides `name`, `phones` and `emails`:
+
+- `key`: Android's `LOOKUP_KEY` of the contact, by which it is written to;
+- `contact`: its `CONTACT_ID`, a number. The app here knows a contact again by
+  its key, else by this number: a contact that is on the phone alone gets
+  another key when it is renamed in the phone's own app.
+
+**Writing**: `CrmAndroid.savePhoneContact(id: String, change: String)`. `id` is
+the page's and comes back. `change` is JSON:
+
+```json
+{
+  "key": "2045i5f3a",
+  "name": "Jane Example",
+  "phones": [
+    { "from": "+1 555 0102", "to": "+1 555 0103" },
+    { "to": "+1 555 0101" }
+  ],
+  "emails": [{ "from": "old@example.com" }]
+}
+```
+
+- `key` is `""` for a new contact. The page makes one only with a name and at
+  least one number or address, as the import reads no others.
+- What did not change is left out: `name`, `phones`, `emails`, each by itself.
+- `from` and `to`: changed, its label (mobile, home) stays. `to` alone: added,
+  and not twice. `from` alone: taken off that contact. `from` is as the card
+  had it; the phone's side also knows it with other spaces.
+- An empty name is not written.
+
+**Deleting**: `CrmAndroid.deletePhoneContact(id: String, key: String)`, after a
+question of its own, and never by the call above.
+
+**The answer**, one for each call, is the event `crm:phone-contact`:
+
+```json
+{ "id": "7", "state": "saved", "key": "2045i5f3b" }
+```
+
+| `state` | when |
+| --- | --- |
+| `saved` | all of it is written (or deleted); `key` is the contact's as it is now, for a new one too |
+| `notAllowed` | the person said no, or Contact Scopes are on: the app is then told that it may write, and all writing is blocked |
+| `gone` | no such contact, or one that Android does not show to this app: the page does not call it deleted, and drops nobody |
+| `failed` | anything else, a value of another app's read-only entry too |
+
+A change is written whole or not at all. Android asks for writing at the first
+call, and the answer comes after the person's. After `saved` the contacts come
+again by themselves (`crm:phone-contacts`, some 2 s later). A shell without
+these methods cannot write: the change is kept here and the page says so.
+Nothing of it is logged but `id` and `state`.

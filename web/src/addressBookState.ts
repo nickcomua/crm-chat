@@ -20,8 +20,35 @@ export const Card = Schema.Struct({
   name: Schema.String,
   phones: Schema.optional(Schema.Array(Schema.String)),
   emails: Schema.optional(Schema.Array(Schema.String)),
+  // Of the phone's own: by what Android finds it again (PhoneContacts.kt).
+  key: Schema.optional(Schema.String),
+  contact: Schema.optional(Schema.Number),
 })
 export type Card = typeof Card.Type
+
+/** `from` and `to`: changed; `to` alone: added; `from` alone: taken off. */
+const ValueChange = Schema.Struct({
+  from: Schema.optional(Schema.String),
+  to: Schema.optional(Schema.String),
+})
+export type ValueChange = typeof ValueChange.Type
+
+/** What of a phone's contact changed, and only that; `key` '': a new one. */
+export const PhoneChange = Schema.Struct({
+  key: Schema.String,
+  name: Schema.optional(Schema.String),
+  phones: Schema.optional(Schema.Array(ValueChange)),
+  emails: Schema.optional(Schema.Array(ValueChange)),
+})
+export type PhoneChange = typeof PhoneChange.Type
+
+/** What became of it (docs/plans/contacts.md, "Writing to the phone"). */
+export const PhoneSaved = Schema.Struct({
+  id: Schema.String,
+  state: Schema.Literals(['saved', 'notAllowed', 'gone', 'failed']),
+  key: Schema.optional(Schema.String),
+})
+export type PhoneSaved = typeof PhoneSaved.Type
 
 export const Source = Schema.Literals(['phone', 'account', 'file'])
 export type Source = typeof Source.Type
