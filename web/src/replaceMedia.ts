@@ -11,7 +11,8 @@ import { ChatLine, type StoredFace } from './chatFace'
 import type { Model } from './main'
 import { Message } from './message'
 import { accountIdOf } from './networks'
-import { desktopFailure, lineFrom, replaceMedia } from './telegram'
+import { notSent } from './pictureFailure'
+import { desktopFailure, kindForFile, lineFrom, replaceMedia } from './telegram'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -31,12 +32,16 @@ export const ReplaceMedia = Command.make(
       Effect.match({
         onSuccess: message =>
           Message.ReplacedMedia({ chatId, line: lineFrom(message) }),
-        onFailure: error =>
-          Message.FailedReplaceMedia({
+        onFailure: error => {
+          if (kindForFile(file) === 'photo') {
+            notSent(accountId, error)
+          }
+          return Message.FailedReplaceMedia({
             chatId,
             messageId: before.id ?? '',
             error: desktopFailure(error.cause),
-          }),
+          })
+        },
       }),
     ),
 )

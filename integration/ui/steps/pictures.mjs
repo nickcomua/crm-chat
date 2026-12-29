@@ -1,6 +1,8 @@
 // The sentences of scenarios/ui-only/photos-stay.feature: pictures that fail
 // and come after all (web/src/pictures.ts).
 import { DEFAULT, eventually, stays } from '../world.mjs'
+import { closeSettings, settingsPage } from '../../settings-pages.mjs'
+import { openSettings } from './shared.mjs'
 
 /** The first bytes of an HEIC picture, which no web view here draws. */
 const HEIC = Buffer.from('\0\0\0\u0018ftypheic\0\0\0\0mif1heic made up', 'latin1').toString('base64')
@@ -26,7 +28,30 @@ const drawn = (w, mine) =>
 
 const loadAgain = w => bubble(w, false).locator('.tg-load-again')
 
+/** The list of failures as the settings copy it, once it has `told`. */
+const listed = async (w, told) => {
+  const settings = await settingsPage(await openSettings(w), 'Data')
+  // A driven browser may have no clipboard to read: what the page puts there
+  // is kept instead.
+  await w.page.evaluate(() => {
+    globalThis.copiedText = ''
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async text => void (globalThis.copiedText = text) },
+    })
+  })
+  await settings.getByRole('button', { name: 'Copy the report about pictures', exact: true }).click()
+  await eventually(DEFAULT, async () => {
+    const seen = await w.page.evaluate(() => globalThis.copiedText)
+    // When, the network, and nothing else but what is told.
+    return new RegExp(`^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d, [a-z]+, ${told}$`, 'u').test(seen) || { seen }
+  }, 'the list of failures copied')
+  await closeSettings(w.page)
+}
+
 export const pictureSteps = [
+  [/^the settings tell that a picture was refused and came again$/u, async w => listed(w, 'picture, refused, failed 1x, came again')],
+  [/^the settings tell that a photo was not sent$/u, async w => listed(w, 'sending, other, failed 1x, given up')],
   [/^each picture's first request meets (.*)$/u, async (w, a) => w.world('file_fault', { times: 1, ...FAULTS[a.text(0)] })],
   [/^every picture's request meets (.*)$/u, async (w, a) => w.world('file_fault', { times: 1000, ...FAULTS[a.text(0)] })],
   [/^the network gives its pictures again$/u, async w => w.world('file_fault', { times: 0 })],

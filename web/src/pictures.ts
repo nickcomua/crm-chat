@@ -15,6 +15,7 @@
  * the file fetched anew.
  */
 import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
 import * as Queue from 'effect/Queue'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
@@ -25,7 +26,10 @@ import { fileKey } from './chatFace'
 import { diag } from './diag'
 import type { Model } from './main'
 import { Message } from './message'
+import { accountIdOf } from './networks'
 import { isPicked } from './outgoing'
+import { notSent, whyOf } from './pictureFailure'
+import { cameAgain, keepFailure } from './pictureLog'
 import { diskUrl, fileUrl, networkOf, releaseUrl } from './telegram'
 
 type Step = Component.Step<Model, Message, never>
@@ -59,40 +63,6 @@ export const FailedPicture = Schema.Struct({
   at: Schema.Number,
 })
 type FailedPicture = typeof FailedPicture.Type
-
-/**
- * What a failure is, for the log and for what is done about it. An error's
- * own text may hold an address: it is never kept or shown.
- */
-type Why =
-  | 'offline'
-  | 'slow'
-  | 'refused'
-  | 'missing'
-  | 'too large'
-  | 'too often'
-  | 'not readable'
-  | 'not decoded'
-  | 'other'
-
-export const whyOf = (error: unknown): Why => {
-  const cause = error instanceof Error ? (error.cause ?? error) : error
-  // Numbers in an address say nothing.
-  const text = String(cause).replaceAll(/https?:\S+/gu, '')
-  return /timed? ?out|too slow/iu.test(text)
-    ? 'slow'
-    : /connect|offline|dns|network is|unreachable|sending request/iu.test(text)
-      ? 'offline'
-      : /429|FLOOD|too many/iu.test(text)
-        ? 'too often'
-        : /\b(401|403|410)\b|forbidden|expired/iu.test(text)
-          ? 'refused'
-          : /\b404\b|NOT_FOUND|no file|NOT_DOWNLOADED/iu.test(text)
-            ? 'missing'
-            : /TOO_LARGE/u.test(text)
-              ? 'too large'
-              : 'other'
-}
 
 /** The formats some web view cannot draw, by a file's first bytes. */
 export const formatOf = (bytes: Uint8Array): string => {
@@ -144,10 +114,18 @@ export const pictureUrl = (
   return Promise.race([coming, late]).finally(() => clearTimeout(timer))
 }
 
-/** One line for the log: a kind of failure and the network, no names. */
-export const note = (key: string, why: string, what: string): void => {
-  const network = networkOf(parsed(key)?.accountId ?? '')
-  diag(`picture failed: ${why}, ${network}, ${what}`)
+/** For the log and the list of failures (pictureLog.ts): a kind of failure
+ *  and the network, no names. `after` is the pause before the next try. */
+export const note = (key: string, why: string, after?: number): void => {
+  const { accountId, fileId } = parsed(key) ?? { accountId: '', fileId: 0 }
+  const next = after === undefined ? 'given up' : `again in ${after / 1000} s`
+  diag(`picture failed: ${why}, ${networkOf(accountId)}, ${next}`)
+  keepFailure(key, {
+    accountId,
+    what: isPicked(fileId) ? 'own preview' : 'picture',
+    why,
+    end: after === undefined ? 'given up' : 'trying',
+  })
 }
 
 /** Waits, but not past the moment the network or the app comes back. */
@@ -187,7 +165,7 @@ export const LoadAgain = Command.make(
     Effect.promise(async () => {
       const file = parsed(key)
       if (why !== '') {
-        note(key, why, `again in ${after / 1000} s`)
+        note(key, why, after)
       }
       if (after > 0) {
         await pause(after)
@@ -200,6 +178,7 @@ export const LoadAgain = Command.make(
         const url = disk
           ? await diskUrl(accountId, fileId, mime)
           : await pictureUrl(accountId, fileId, mime)
+        cameAgain(key)
         return Message.LoadedFile({ key, url })
       } catch (error) {
         return Message.FailedFile({
@@ -218,7 +197,48 @@ export const NotePicture = Command.make(
   { args: { key: Schema.String, why: Schema.String } },
   ({ key, why }) =>
     Effect.sync(() => {
-      note(key, why, 'given up')
+      note(key, why)
+      return Message.CompletedQuietly()
+    }),
+)
+
+/** Says that the network refused a photo it had taken for sending. */
+export const NoteUnsent = Command.make(
+  'NoteUnsent',
+  { args: { accountId: Schema.String, error: Schema.String } },
+  ({ accountId, error }) =>
+    Effect.sync(() => {
+      notSent(accountId, error)
+      return Message.CompletedQuietly()
+    }),
+)
+
+/** The file behind an object URL, and why it cannot be drawn. */
+const lookAt = async (url: string) => {
+  const blob = await fetch(url).then(
+    answer => answer.blob(),
+    () => undefined,
+  )
+  const head = await blob
+    ?.slice(0, 16)
+    .arrayBuffer()
+    .catch(() => undefined)
+  return {
+    mime: blob?.type,
+    why:
+      head === undefined
+        ? 'not readable'
+        : `not decoded (${formatOf(new Uint8Array(head))})`,
+  }
+}
+
+/** Says why a photo picked here cannot be drawn: it has no other copy. */
+export const LookAtPicked = Command.make(
+  'LookAtPicked',
+  { args: { key: Schema.String, url: Schema.String } },
+  ({ key, url }) =>
+    Effect.promise(async () => {
+      note(key, (await lookAt(url)).why)
       return Message.CompletedQuietly()
     }),
 )
@@ -231,27 +251,14 @@ export const LookAtBroken = Command.make(
     Effect.promise(async () => {
       // An object URL's file can be read again. One of the app's own
       // protocol cannot, by the page's rules: the client is asked anew.
-      const blob = url.startsWith('blob:')
-        ? await fetch(url).then(
-            answer => answer.blob(),
-            () => undefined,
-          )
-        : undefined
-      const head =
-        blob === undefined
-          ? undefined
-          : await blob
-              .slice(0, 16)
-              .arrayBuffer()
-              .catch(() => undefined)
+      const { mime, why } = url.startsWith('blob:')
+        ? await lookAt(url)
+        : { mime: undefined, why: 'not readable' }
       releaseUrl(url)
       return Message.FailedFile({
         key,
-        mime: blob?.type || 'image/jpeg',
-        why:
-          head === undefined
-            ? 'not readable'
-            : `not decoded (${formatOf(new Uint8Array(head))})`,
+        mime: mime || 'image/jpeg',
+        why,
         at: Date.now(),
       })
     }),
@@ -386,15 +393,32 @@ export const pictureUpdates = {
     // share an address once the network's message took the other's place.
     const own = keys.filter(key => isPicked(parsed(key)?.fileId ?? 0))
     const theirs = keys.filter(key => !own.includes(key))
-    return keys.length === 0
-      ? $
-      : $.evolve({
-          files: files => ({
-            ...files,
-            ...Object.fromEntries(own.map(key => [key, 'failed'])),
-            ...Object.fromEntries(theirs.map(key => [key, ''])),
-          }),
-        }).run(...theirs.map(key => LookAtBroken.make({ key, url })))
+    if (keys.length === 0) {
+      // Or it was picked and is not sent yet (sendPreviewView.ts).
+      const preview = Option.getOrUndefined($.model.sendPreview)
+      return preview?.items.some(item => item.url === url) === true
+        ? $.run(
+            LookAtPicked.make({
+              key: fileKey(
+                accountIdOf($.model, preview.chatId),
+                Number.MIN_SAFE_INTEGER,
+              ),
+              url,
+            }),
+          )
+        : $
+    }
+    const looked =
+      theirs.length === 0
+        ? own.slice(0, 1).map(key => LookAtPicked.make({ key, url }))
+        : []
+    return $.evolve({
+      files: files => ({
+        ...files,
+        ...Object.fromEntries(own.map(key => [key, 'failed'])),
+        ...Object.fromEntries(theirs.map(key => [key, ''])),
+      }),
+    }).run(...theirs.map(key => LookAtBroken.make({ key, url })), ...looked)
   },
   SawFailedPicture: ($: Step, { key, at }: Of<'SawFailedPicture'>): Step => {
     const known = $.model.pictures[key]

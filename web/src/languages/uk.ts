@@ -3099,6 +3099,12 @@ export const words: Words = {
     'Звіт є лише на цьому пристрої. У ньому названо місця в програмі і нічого з ваших чатів.',
   'Copy the report': 'Копіювати звіт',
 
+  // pictureLog
+  'Pictures that failed: {count}': 'Помилки із зображеннями: {count}',
+  'The list is on this device only. It has the time, the kind of failure and the network, nothing from your chats.':
+    'Список є лише на цьому пристрої. У ньому час, вид помилки й мережа, і нічого з ваших чатів.',
+  'Copy the report about pictures': 'Копіювати звіт про зображення',
+
   // outgoing
   'The app closed before it was sent':
     'Програму закрито, перш ніж це було надіслано',

@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
 import { UiStruct } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
@@ -6,15 +7,17 @@ import { expect, test } from 'vitest'
 // First: the page's modules import each other, and this one starts them all.
 import './main'
 import { App, LoadFile, Message, type Model, initialModel } from './main'
+import { whyOf } from './pictureFailure'
 import {
   LoadAgain,
   LookAtBroken,
+  LookAtPicked,
   NotePicture,
   PAUSES,
   formatOf,
   note,
-  whyOf,
 } from './pictures'
+import { plainHow } from './sendHow'
 
 const KEY = 'a:7'
 const T = 1_000_000
@@ -193,9 +196,34 @@ test("the app's log has the kind of failure and the network only", () => {
   Reflect.set(globalThis, 'CrmAndroid', {
     log: (line: unknown) => lines.push(line),
   })
-  note('someone:7', 'refused', 'again in 2 s')
+  note('someone:7', 'refused', 2_000)
   Reflect.deleteProperty(globalThis, 'CrmAndroid')
   expect(lines).toEqual([
     'crm-chat: page picture failed: refused, telegram, again in 2 s',
   ])
+})
+
+test('a picked photo that cannot be drawn before it is sent is told of', () => {
+  Effect.gen(function* () {
+    const s = yield* make()
+    s.given(
+      UiStruct.evolve(signedIn, {
+        sendPreview: Option.some({
+          chatId: 'a:1',
+          items: [
+            {
+              key: 1,
+              file: new File(['x'], 'photo.jpg', { type: 'image/jpeg' }),
+              kind: 'picture' as const,
+              url: 'blob:picked',
+            },
+          ],
+          caption: '',
+          how: plainHow,
+        }),
+      }),
+    )
+      .send(Message.BrokenPicture({ url: 'blob:picked' }))
+      .resolve(LookAtPicked, Message.CompletedQuietly())
+  }).pipe(Effect.scoped, Effect.runSync)
 })
