@@ -29,6 +29,7 @@ import {
 import type { Model } from './main'
 import { Message } from './message'
 import { storyAccounts } from './ownStories'
+import { isGivenUp, loadAgain, watchFailed } from './pictures'
 import { emojiText } from './richText'
 import { SIDE_SCROLL } from './sideScroll'
 import {
@@ -200,7 +201,12 @@ export const StoryGestures = Mount.makeStream(
           }
         }
         const down = (event: PointerEvent) => {
-          if (event.button !== 0) {
+          if (
+            event.button !== 0 ||
+            // "Tap to load again" is a tap of its own.
+            (event.target instanceof Element &&
+              event.target.closest('button') !== null)
+          ) {
             return
           }
           start = { x: event.clientX, y: event.clientY }
@@ -303,7 +309,23 @@ const storyContent = (
         .class('tg-story-media block max-h-full max-w-full object-contain')
         .attrs({ src: full, autoplay: '', playsinline: '' })
     : (media.kind === 'photo' ? full : still) === undefined
-      ? h.span.class('text-[14px] opacity-70').children(t('Loading…'))
+      ? isGivenUp(model, accountId, media.fileId)
+        ? h.span
+            .key('load-again')
+            .class('flex')
+            .onMount(watchFailed(accountId, media.fileId))
+            .children(
+              loadAgain(
+                t('Tap to load again'),
+                Message.ClickedLoadAgain({
+                  accountId,
+                  fileId: media.fileId,
+                  mime: media.mime,
+                }),
+                h,
+              ),
+            )
+        : h.span.class('text-[14px] opacity-70').children(t('Loading…'))
       : h.img
           .class('tg-story-media block max-h-full max-w-full object-contain')
           .attrs({

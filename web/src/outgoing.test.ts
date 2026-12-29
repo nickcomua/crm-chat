@@ -24,6 +24,7 @@ import {
   withOutgoing,
 } from './outgoing'
 import { forget, keepSend } from './outgoingKept'
+import { LoadAgain, LookAtBroken } from './pictures'
 import { LoadSpeech } from './speechUpdates'
 import type * as Telegram from './telegram'
 import { rowsOf } from './threadView'
@@ -768,5 +769,52 @@ test("one chat's sent message hides no message of another with its number", () =
     )
     s.resolve(MarkRead, quiet)
     expect(shown(s.model).map(line => line.id)).toEqual(['1'])
+  })
+})
+
+test("a photo sent shows its copy, and the network's own once that is gone", () => {
+  story(s => {
+    s.given(on('whatsapp'))
+      .send(picked([picture]))
+      .send(Message.ClickedSendFiles())
+      .keepPending(SendMedia)
+    const line = shown(s.model)[0]
+    const own = `me:${String(line?.media?.fileId)}`
+    const was = s.model.files[own] ?? ''
+    expect(was).toMatch(/^blob:/)
+    s.resolve(
+      SendMedia,
+      Message.SentMessage({
+        id: chat,
+        line: theirs('m1', 'photo'),
+        localUrl: was,
+        sending: keyOf(s.model),
+      }),
+    )
+    const network = `me:${String(shown(s.model)[0]?.media?.fileId)}`
+    expect(s.model.files[network]).toBe(was)
+    // The small copy is ready only now: it takes the picked file's place.
+    s.resolve(
+      LookAtOutgoing,
+      Message.SawOutgoing({
+        id: line?.id ?? '',
+        picture: { was, now: 'blob:copy' },
+      }),
+    )
+    expect(s.model.files[network]).toBe('blob:copy')
+    // The web view cannot draw it: the network's file is fetched.
+    s.send(Message.BrokenPicture({ url: 'blob:copy' }))
+    expect(s.model.files[own]).toBe('failed')
+    expect(s.model.files[network]).toBe('')
+    s.resolve(
+      LookAtBroken,
+      Message.FailedFile({
+        key: network,
+        mime: 'image/jpeg',
+        why: 'not readable',
+        at: 1,
+      }),
+    ).resolve(LoadAgain, Message.LoadedFile({ key: network, url: 'blob:new' }))
+    expect(s.model.files[network]).toBe('blob:new')
   })
 })

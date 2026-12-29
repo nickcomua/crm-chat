@@ -156,7 +156,7 @@ import {
   mediaEditorDialog,
   mediaEditorUpdates,
 } from './mediaEditorView'
-import { urlOf } from './mediaFacts'
+import { shownUrlOf } from './mediaFacts'
 import { mediaViewer, viewerItems } from './mediaView'
 import { AudioTrack, Message, Secret } from './message'
 import {
@@ -204,6 +204,7 @@ import { hasPaste, isPasting } from './pasteLogin'
 import * as People from './people'
 import { PeopleState, noPeople } from './people'
 import * as PeopleView from './peopleView'
+import * as Pictures from './pictures'
 import * as Pins from './pins'
 import { PinsState, initialPins } from './pinsSchema'
 import { PlacesState, initialPlaces } from './places'
@@ -267,7 +268,6 @@ import {
   beginLogin,
   beginNetworkLogin,
   desktopFailure,
-  fileUrl,
   savableUrl,
   inApp,
   kindForFile,
@@ -516,6 +516,8 @@ export const Model = Schema.Struct({
   // Object URLs of downloaded files, by `account:fileId`; '' while loading,
   // 'failed' when the download failed.
   files: Schema.Record(Schema.String, Schema.String),
+  // The pictures among them that failed lately (pictures.ts).
+  pictures: Schema.Record(Schema.String, Pictures.FailedPicture),
   // Running self-destruct timers: when each ends, ms since the epoch.
   countdowns: Schema.Record(Schema.String, Schema.Number),
   // The clock for those timers, advanced each second while one runs.
@@ -1506,7 +1508,7 @@ export const SendMedia = Command.make(
           line: lineFrom(message),
           // What the user picked goes on showing, as in Telegram, instead of
           // an empty box until the upload ends.
-          ...(Commands.isVisual(kind) ? { localUrl: urlOf(file) } : {}),
+          ...(Commands.isVisual(kind) ? { localUrl: shownUrlOf(file) } : {}),
           sending,
         }),
       ),
@@ -1534,10 +1536,16 @@ export const LoadFile = Command.make(
     },
   },
   ({ accountId, fileId, mime, key }) =>
-    Effect.tryPromise(() => fileUrl(accountId, fileId, mime)).pipe(
+    Effect.tryPromise(() => Pictures.pictureUrl(accountId, fileId, mime)).pipe(
       Effect.match({
         onSuccess: url => Message.LoadedFile({ key, url }),
-        onFailure: () => Message.FailedFile({ key }),
+        onFailure: error =>
+          Message.FailedFile({
+            key,
+            mime,
+            why: Pictures.whyOf(error),
+            at: Date.now(),
+          }),
       }),
     ),
 )
@@ -2215,7 +2223,8 @@ export const loadPeople = (
 
 /**
  * Loads files a tap asks for: as `loadFiles`, but one whose download
- * failed before is tried again (the page never retries one by itself).
+ * failed before is tried again (by itself the page retries only pictures,
+ * pictures.ts).
  */
 const retryFiles = (
   $: Component.Step<Model, Message, never>,
@@ -2230,7 +2239,7 @@ const retryFiles = (
   return loadFiles(
     failed.size === 0
       ? $
-      : $.evolve({
+      : Pictures.forgotten($, [...failed]).evolve({
           files: files =>
             Object.fromEntries(
               Object.entries(files).filter(([key]) => !failed.has(key)),
@@ -3577,7 +3586,10 @@ const applyLive = (
         connection: connection => ({ ...connection, [accountId]: event.state }),
       })
       return event.state === 'Ready'
-        ? AddressBook.readAccountBook(retryReads(next, accountId), accountId)
+        ? Pictures.comeBack(
+            AddressBook.readAccountBook(retryReads(next, accountId), accountId),
+            accountId,
+          )
         : next
     }
     case 'Contacts':
@@ -5749,8 +5761,16 @@ export const update = AppDef.update({
           })
           .run(...waiting.map(save => SaveFile.make({ url, name: save.name })))
   },
-  FailedFile: ($, { key }) => {
-    const next = $.evolve({
+  ...Pictures.pictureUpdates,
+  ClickedLoadAgain: ($, { accountId, fileId, mime }) =>
+    retryFiles($, accountId, [{ fileId, mime }]),
+  FailedFile: ($, failed) => {
+    const { key } = failed
+    const picture = Pictures.failedPicture($, failed)
+    if (picture?.again === true) {
+      return picture.step
+    }
+    const next = (picture?.step ?? $).evolve({
       files: files => ({ ...files, [key]: 'failed' }),
       playFiles: state => ({
         ...state,
@@ -8171,14 +8191,17 @@ export const update = AppDef.update({
       onNone: () => false,
       onSome: since => visible && at - since >= AWAY_FOR,
     })
-    return away ? next.run(...reconnect(model)) : next
+    return away ? Pictures.comeBack(next.run(...reconnect(model))) : next
   },
   ChangedConnectivity: ($, { online }) => {
     const { model } = $
     const next = $.evolve({ browserOnline: online })
-    return online && !model.browserOnline ? next.run(...reconnect(model)) : next
+    return online && !model.browserOnline
+      ? Pictures.comeBack(next.run(...reconnect(model)))
+      : next
   },
-  ChangedNetwork: $ => $.evolve({}).run(...reconnect($.model)),
+  ChangedNetwork: $ =>
+    Pictures.comeBack($.evolve({}).run(...reconnect($.model))),
   DismissedNotice: $ => $.evolve({ notice: '', undo: Option.none() }),
   DismissedError: $ => $.evolve({ error: '' }),
   ClickedActionPage: ($, { accountId }) => {
@@ -8323,6 +8346,7 @@ export const initialModel: Model = {
   fixturePreview: false,
   starting: false,
   files: {},
+  pictures: {},
   countdowns: {},
   now: 0,
   viewer: Option.none(),
@@ -9247,6 +9271,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
           ),
         ]),
     ...networkChanges(model),
+    Pictures.brokenPictures,
     mobileDataSubscription,
     ...lookSubscriptions(model),
     ...Export.exportSubscriptions(model),

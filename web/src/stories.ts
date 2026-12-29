@@ -17,7 +17,7 @@ import { Command, type Component, Subscription } from 'effect/ui'
 
 import { accountsWith } from './accountManager'
 import { plainForward } from './across'
-import { type ChatLine, Sender } from './chatFace'
+import { type ChatLine, Sender, fileKey } from './chatFace'
 import type { Model } from './main'
 import { Message } from './message'
 import { accountOfChat, can } from './networks'
@@ -586,6 +586,19 @@ const filesOf = (lines: ReadonlyArray<ChatLine>) =>
     ]
   })
 
+/** Whether the story shown is a photo that is not here: its time waits, for
+ *  it to come or for a tap to load it again. */
+const isLate = (model: Model): boolean => {
+  const viewer = Option.getOrUndefined(model.stories.viewer)
+  const place = viewer === undefined ? undefined : current(viewer)
+  const media = viewer?.stories[viewer.index]?.line.media
+  if (place === undefined || media?.kind !== 'photo') {
+    return false
+  }
+  const url = model.files[fileKey(place.accountId, media.fileId)]
+  return url === '' || url === 'failed'
+}
+
 /**
  * Shows the viewer's story: noted as watched on this device (only), its
  * file loading, its time running.
@@ -820,7 +833,9 @@ export const storyUpdates = (steps: StorySteps) => ({
       onSome: viewer =>
         viewer.timer !== timer || waits(viewer) || viewer.status !== 'Loaded'
           ? $
-          : stepStory($, 1, steps),
+          : isLate($.model)
+            ? show($, steps)
+            : stepStory($, 1, steps),
     }),
   ClosedStories: ($: Step): Step => close($),
   UpdatedStoryReply: ($: Step, { value }: Of<'UpdatedStoryReply'>): Step => {

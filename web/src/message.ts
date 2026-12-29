@@ -393,7 +393,23 @@ export const Message = UiSchema.TaggedEnum({
   // An avatar whose photo is not here yet came on the screen (mediaView.ts).
   ShownAvatar: { accountId: Schema.String, fileId: Schema.Number },
   LoadedFile: { key: Schema.String, url: Schema.String },
-  FailedFile: { key: Schema.String },
+  // With a `mime`, a file the page loads by itself: a picture is tried again
+  // (pictures.ts). `why` is a kind of failure, never an error's own text.
+  FailedFile: {
+    key: Schema.String,
+    mime: Schema.optional(Schema.String),
+    why: Schema.optional(Schema.String),
+    at: Schema.optional(Schema.Number),
+  },
+  // The web view could not draw the picture at an address.
+  BrokenPicture: { url: Schema.String },
+  // The place of a picture that was given up is on the screen.
+  SawFailedPicture: { key: Schema.String, at: Schema.Number },
+  ClickedLoadAgain: {
+    accountId: Schema.String,
+    fileId: Schema.Number,
+    mime: Schema.String,
+  },
   ClickedMedia: { fileId: Schema.Number, mime: Schema.String },
   ClickedOpenSecret: { chatId: Schema.String, messageId: Schema.String },
   // A message Telegram refused: send it again, or give it up.
@@ -481,6 +497,10 @@ export const Message = UiSchema.TaggedEnum({
       }),
     ),
     still: Schema.optional(Schema.String),
+    // A picture's copy to show in place of the picked file.
+    picture: Schema.optional(
+      Schema.Struct({ was: Schema.String, now: Schema.String }),
+    ),
   },
   FailedSend: {
     id: Schema.String,

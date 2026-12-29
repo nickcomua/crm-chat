@@ -2774,6 +2774,9 @@ export const words: Words = {
   'Video messages cannot be recorded here':
     'Тут не можна записувати відеоповідомлення',
   'Could not download the file.': 'Не вдалося завантажити файл.',
+  'This picture cannot be shown here. Tap to save it':
+    'Цей знімок не можна показати тут. Торкніться, щоб зберегти його',
+  'Tap to load again': 'Торкніться, щоб завантажити знову',
   'Ghost mode is on: turn it off here to open this in Telegram':
     'Увімкнено режим привида: вимкніть його тут, щоб відкрити це в Telegram',
   'Could not open the saved {networks} accounts. Restart the app to try again.':

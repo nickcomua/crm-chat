@@ -2326,6 +2326,47 @@ mod tests {
         vec![core::LiveEvent::Connection { state }]
     }
 
+    /// A photo that is on the disk needs no connection; one that is not does.
+    #[tokio::test]
+    async fn a_photo_downloaded_before_shows_without_a_connection() {
+        let root = root();
+        let (accounts, live) = open(&root).await;
+        let mut image = whatsapp_rust::waproto::whatsapp::message::ImageMessage::default();
+        image.mimetype = Some("image/jpeg".into());
+        image.file_length = Some(5);
+        let mut body = whatsapp_rust::waproto::whatsapp::Message::default();
+        body.image_message = whatsapp_rust::waproto::protobuf::MessageField::some(image);
+        let store = &live.whatsapp.inner.store;
+        let stored = store.write(|db| {
+            for id in ["here", "not"] {
+                db.insert_message(&MessageRow {
+                    chat: SAM.into(),
+                    id: id.into(),
+                    sender: String::new(),
+                    from_me: false,
+                    ts: 1_700_000_000,
+                    receipt: model::Receipt::None,
+                    edited_text: None,
+                    deleted: false,
+                    server_id: None,
+                    body: crate::codec::message_to_vec(&body),
+                })?;
+            }
+            Ok(())
+        });
+        stored.expect("messages");
+        let files = root.join("a").join(FILES);
+        std::fs::create_dir_all(&files).expect("a folder");
+        std::fs::write(files.join("here.jpg"), b"photo").expect("a photo");
+        let path = live.whatsapp.download(SAM, "here", &files).await;
+        assert_eq!(path.expect("the photo"), files.join("here.jpg"));
+        let none = live.whatsapp.download(SAM, "not", &files).await;
+        assert!(matches!(none, Err(crate::Error::NotLoggedIn)), "{none:?}");
+        accounts.close().await;
+        drop(live);
+        std::fs::remove_dir_all(root).expect("cleans up");
+    }
+
     /// Whatever tells the other side something waits for the account first,
     /// and is over once ghost mode comes on; without that each goes on to
     /// WhatsApp, which is not connected here.

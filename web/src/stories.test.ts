@@ -13,6 +13,7 @@ import { EmojiField } from './emojiField'
 import { ForwardAcross, WatchForward } from './forward'
 import { SwipeGestures } from './gestures'
 import { App, LoadFile, Message, type Model, initialModel } from './main'
+import { WatchFailed } from './pictures'
 import {
   LoadPosts,
   LoadProfilePhotos,
@@ -163,6 +164,15 @@ test('a person’s stories play on, and only this device notes them watched', ()
     expect(pending(s)).not.toContain('ReplyToStory')
     expect(pending(s)).not.toContain('ReactToStory')
     drain(s)
+    // Its photo is not here yet: it waits for that.
+    const files = s.model.files
+    const late = Object.keys(files).map(key => [key, ''])
+    s.given({ ...s.model, files: Object.fromEntries(late) }).send(
+      Message.EndedStoryTime({ timer: viewer().timer }),
+    )
+    expect(viewer().index).toBe(0)
+    drain(s)
+    s.given({ ...s.model, files })
     // Its time ends: the next one.
     s.send(Message.EndedStoryTime({ timer: viewer().timer }))
     expect(viewer().index).toBe(1)
@@ -498,8 +508,11 @@ test('a post whose picture has not loaded opens with its words', () => {
       .click(HtmlLocator.role('button', { name: 'Post: a photo post' }))
       .expectMount(ZoomPhoto({ id: 'p5' }))
       .resolve(LoadFile, Message.LoadedFile({ key: 'a:5', url: 'failed' }))
+      .expectMount(WatchFailed({ key: 'a:5' }))
       .expect(viewerDialog)
       .toHaveText(/a photo post/)
+      .expect(HtmlLocator.role('button', { name: 'Tap to load again' }))
+      .toExist()
       .click(HtmlLocator.role('button', { name: 'Send to chat' }))
       .expect(HtmlLocator.role('dialog', { name: 'Forward to' }))
       .toExist()

@@ -1022,3 +1022,89 @@ async fn a_file_that_comes_late_does_not_bring_a_removed_account_back() {
     assert!(!root.join("acc").exists(), "the account came back");
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// A server of files: an address with `old` in it has expired.
+fn signed_files() -> String {
+    use std::io::{Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let address = listener.local_addr().expect("an address");
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.expect("a request");
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte).expect("a request");
+                head.push(byte[0]);
+            }
+            let old = String::from_utf8_lossy(&head).contains("sig=old");
+            let answer: &[u8] = if old {
+                b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            } else {
+                b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\nphoto"
+            };
+            let _ = stream.write_all(answer);
+        }
+    });
+    format!("http://{address}")
+}
+
+/// Instagram signs its files' addresses for a while. One that expired is
+/// read again from the chat, however far back the message is, and brings
+/// new ones for the other files on the way.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_photo_whose_address_expired_comes_from_a_new_one() {
+    let (root, server) = (root(), Instagram::with_chats(1).await);
+    logged_in(&root);
+    let cdn = signed_files();
+    let photo = |name: &str| {
+        let mut photo = crate::fake::chats::photo(name);
+        photo["content"]["attachments"][0]["attachment_cdn_url"] =
+            serde_json::json!(format!("{cdn}/{name}.jpg?sig=new"));
+        photo
+    };
+    let id = |made: serde_json::Value| made["message_id"].as_str().expect("an id").to_owned();
+    let first = id(server.message("1000", "51000", photo("first")));
+    for _ in 0..60 {
+        server.say("1000", "more", false);
+    }
+    let last = id(server.message("1000", "51000", photo("last")));
+    let accounts = accounts(&root, &server);
+    accounts.restore().await.unwrap();
+    ready(&accounts).await;
+    let live = accounts.live("acc").await.unwrap();
+    let file = |name: &str, message_id: &str| {
+        let file = super::File {
+            key: format!("{message_id}#0"),
+            url: format!("{cdn}/{name}.jpg?sig=old"),
+            from: Some(super::MediaAt {
+                chat_id: "1000".into(),
+                message_id: message_id.into(),
+                index: 0,
+                preview: false,
+                share: false,
+            }),
+        };
+        lock(&live.files).id(file).unwrap()
+    };
+    let (first, last) = (file("first", &first), file("last", &last));
+    // One of no message there: the chat is read for it once, not each time.
+    let gone = file("gone", "mid.none");
+    for _ in 0..2 {
+        assert!(accounts.file_path("acc", gone).await.is_err());
+    }
+    let asked = server.asked();
+    let read = asked
+        .iter()
+        .filter(|name| **name == crate::api::MESSAGES.name);
+    assert_eq!(read.count(), 1, "{asked:?}");
+    // Reading it renewed the others.
+    let path = accounts.file_path("acc", first).await.unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), b"photo");
+    assert_eq!(
+        lock(&live.files).get(last).unwrap().url,
+        format!("{cdn}/last.jpg?sig=new")
+    );
+    accounts.close().await;
+    std::fs::remove_dir_all(root).unwrap();
+}

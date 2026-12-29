@@ -271,11 +271,39 @@ pub(crate) fn document(document: &types::Document, caption: &types::FormattedTex
     )
 }
 
-/// Downloads a file (if TDLib does not have it yet) and returns its bytes.
-pub async fn download(file_id: i32, client_id: i32) -> Result<Vec<u8>, String> {
-    let enums::File::File(file) = functions::download_file(file_id, 16, 0, 0, true, client_id)
+/// A file as TDLib has it, downloaded. TDLib goes on naming its own copy when
+/// something else took it from the disk (the system freeing space): it is
+/// told to forget that one, and downloads the file anew.
+async fn whole(file_id: i32, client_id: i32) -> Result<types::File, String> {
+    let download = async || {
+        let answer = functions::download_file(file_id, 16, 0, 0, true, client_id).await;
+        let enums::File::File(file) = answer.map_err(super::public_error)?;
+        Ok::<_, String>(file)
+    };
+    let file = download().await?;
+    let local = &file.local;
+    if !local.is_downloading_completed || local.path.is_empty() {
+        return Ok(file);
+    }
+    let path = local.path.clone();
+    if !crate::rt::blocking(move || taken(&path)).await {
+        return Ok(file);
+    }
+    functions::delete_file(file_id, client_id)
         .await
         .map_err(super::public_error)?;
+    download().await
+}
+
+/// Whether nothing is at `path` any more; not that it cannot be looked at.
+fn taken(path: &str) -> bool {
+    let found = std::fs::metadata(path);
+    found.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// Downloads a file (if TDLib does not have it yet) and returns its bytes.
+pub async fn download(file_id: i32, client_id: i32) -> Result<Vec<u8>, String> {
+    let file = whole(file_id, client_id).await?;
     if file_size(&file) > MAX_FILE_BYTES {
         return Err("FILE_TOO_LARGE".into());
     }
@@ -292,9 +320,7 @@ pub async fn download(file_id: i32, client_id: i32) -> Result<Vec<u8>, String> {
 /// where TDLib keeps it. The browser page reads a big file from there itself
 /// (it is in the Origin Private File System), not through `download`.
 pub async fn local_path(file_id: i32, client_id: i32) -> Result<String, String> {
-    let enums::File::File(file) = functions::download_file(file_id, 16, 0, 0, true, client_id)
-        .await
-        .map_err(super::public_error)?;
+    let file = whole(file_id, client_id).await?;
     if !file.local.is_downloading_completed || file.local.path.is_empty() {
         return Err("FILE_NOT_DOWNLOADED".into());
     }
@@ -665,6 +691,17 @@ mod tests {
         assert_eq!(base64_encode(b"fo"), "Zm8=");
         assert_eq!(base64_decode("Zm8"), Some(b"fo".to_vec()));
         assert_eq!(base64_decode("Z!=="), None);
+    }
+
+    #[test]
+    fn a_copy_is_taken_only_when_nothing_is_there() {
+        let name = format!("crm-chat-taken-{}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let named = path.to_string_lossy().into_owned();
+        assert!(taken(&named));
+        std::fs::write(&path, b"photo").expect("written");
+        assert!(!taken(&named));
+        std::fs::remove_file(&path).expect("removed");
     }
 
     #[tokio::test]

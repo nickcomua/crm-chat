@@ -335,6 +335,19 @@ impl Messenger {
                         let contact = vec![(0, json!(77)), (9, json!("Carl"))];
                         rows = program(&[("deleteThenInsertContact", 44, contact)]);
                     }
+                    if task["label"] == "228" {
+                        // The first message's photo, at a new address each time.
+                        let asked = self.world().asked.len();
+                        let photo = vec![
+                            (3, json!(format!("https://cdn.example/p.jpg?sig={asked}"))),
+                            (6, json!("image/jpeg")),
+                            (23, json!(0)),
+                            (27, json!(3)),
+                            (29, json!(2)),
+                            (32, json!("mid.0")),
+                        ];
+                        rows = program(&[("insertBlobAttachment", 40, photo)]);
+                    }
                 }
                 Some(Some((number, rows)))
             }
@@ -711,6 +724,21 @@ async fn chat_actions_are_the_web_clients_tasks() {
     );
     tokio::time::sleep(Duration::from_millis(100)).await;
     server.asked();
+
+    // Its file's address expires: each time it is asked for, there is one
+    // file, at the newest address.
+    for sig in 1..=2 {
+        let message = mailbox.asked_anew("mid.0").await.expect("the message");
+        let [media] = &message.media[..] else {
+            panic!("one file: {:?}", message.media);
+        };
+        let url = format!("https://cdn.example/p.jpg?sig={sig}");
+        assert_eq!(media.source, crate::MediaSource::Url { url });
+    }
+    assert!(mailbox.asked_anew("mid.none").await.is_none());
+    let asked = server.asked();
+    assert!(asked.iter().all(|task| task.starts_with("task 228 mrq.3 ")));
+    assert_eq!(asked.len(), 2);
 
     mailbox
         .remove_thread(3, Remove::Archive)

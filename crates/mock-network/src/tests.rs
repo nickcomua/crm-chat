@@ -1755,3 +1755,37 @@ async fn a_refused_change_changes_nothing() {
         .await
         .expect("ok");
 }
+
+#[tokio::test]
+async fn a_files_first_requests_can_go_wrong() {
+    let network = online("file-fault").await;
+    let spec = crate::peer::MediaSpec {
+        kind: Some(MediaKind::Photo),
+        ..Default::default()
+    };
+    let peer = network.peer_b();
+    peer.send_spec(&Place::Direct, &spec).expect("sent");
+    let history = network.messages(A, DIRECT, None).await.expect("history");
+    let photo = history.iter().find_map(|m| m.media.as_ref());
+    let photo = photo.expect("a photo").file_id;
+    let good = network.file(A, photo).await.expect("the photo");
+    let fault = |error: Option<&str>| {
+        let error = error.map(str::to_owned);
+        let set = network.write(|state| {
+            state.rt.file_fault = Some(crate::world::FileFault {
+                times: 1,
+                error,
+                asked: std::collections::HashMap::new(),
+            });
+            Ok(())
+        });
+        set.expect("set");
+    };
+    fault(Some("media answered 403"));
+    let refused = network.file(A, photo).await.expect_err("refused");
+    assert_eq!(refused.to_string(), "media answered 403");
+    assert_eq!(network.file(A, photo).await.expect("again"), good);
+    fault(None);
+    assert_ne!(network.file(A, photo).await.expect("broken"), good);
+    assert_eq!(network.file(A, photo).await.expect("again"), good);
+}

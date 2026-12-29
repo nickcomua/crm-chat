@@ -36,6 +36,13 @@ import { accountOfChat, ofAccount } from './networks'
 import { silentLoop } from './onScreenVideo'
 import { isPicked, withOutgoing } from './outgoing'
 import {
+  LOAD_AGAIN,
+  cannotDraw,
+  isGivenUp,
+  loadAgain,
+  watchFailed,
+} from './pictures'
+import {
   doesNotSound,
   isLookedAt,
   isOther,
@@ -118,13 +125,16 @@ export const avatar = (
   return (
     face.photo === undefined ||
     accountId === undefined ||
-    fileKey(accountId, face.photo) in model.files
+    (fileKey(accountId, face.photo) in model.files &&
+      !isGivenUp(model, accountId, face.photo))
       ? round
-      : round.onMount(
-          ShowAvatar({ accountId, fileId: face.photo }).pipe(
-            Mount.map(wanted => Message.ShownAvatar(wanted)),
-          ),
-        )
+      : isGivenUp(model, accountId, face.photo)
+        ? round.onMount(watchFailed(accountId, face.photo))
+        : round.onMount(
+            ShowAvatar({ accountId, fileId: face.photo }).pipe(
+              Mount.map(wanted => Message.ShownAvatar(wanted)),
+            ),
+          )
   ).children(
     // Saved Messages shows a bookmark, never one's own photo, as in Telegram.
     chat.kind === 'Saved'
@@ -489,6 +499,50 @@ export const gridPicture = (
     : stillImage(image, blurred, '', 'cover', h)
 }
 
+/** The file of a photo that was given up: its own, or the small one it shows
+ *  where the photo itself waits for a tap. */
+const givenUpFile = (model: Model, media: Media): number | undefined =>
+  media.kind !== 'photo' || isPicked(media.fileId)
+    ? undefined
+    : failed(model, media.fileId)
+      ? media.fileId
+      : media.thumbFileId !== undefined &&
+          loaded(model, media.fileId) === undefined &&
+          !loading(model, media.fileId) &&
+          failed(model, media.thumbFileId)
+        ? media.thumbFileId
+        : undefined
+
+/** What a photo that was given up says, and what a tap on it does. */
+const givenUpPhoto = (
+  model: Model,
+  media: Media,
+  messageId: string,
+): { fileId: number; words: string; tap: Message } | undefined => {
+  const fileId = givenUpFile(model, media)
+  const accountId = model.selectedAccountId
+  return fileId === undefined
+    ? undefined
+    : cannotDraw(model, accountId, fileId)
+      ? {
+          fileId,
+          words: t('This picture cannot be shown here. Tap to save it'),
+          tap: Message.ClickedSaveFile({
+            fileId: media.fileId,
+            name: media.name || `photo-${messageId}.jpg`,
+          }),
+        }
+      : {
+          fileId,
+          words: t('Tap to load again'),
+          tap: Message.ClickedLoadAgain({
+            accountId,
+            fileId,
+            mime: 'image/jpeg',
+          }),
+        }
+}
+
 /** Photo, video and GIF: edge to edge in the bubble; a click opens the viewer. */
 const visual = (
   model: Model,
@@ -501,6 +555,7 @@ const visual = (
 ) => {
   const { full, image, blurred } = stillOf(model, media)
   const messageId = line.id ?? ''
+  const givenUp = givenUpPhoto(model, media, messageId)
   // A GIF still on its way up is a GIF file; Telegram's copy is an MP4.
   const shown =
     media.kind === 'animation' &&
@@ -539,11 +594,25 @@ const visual = (
               ? t('Play video')
               : media.kind === 'animation'
                 ? t('Open GIF')
-                : t('Open photo'),
+                : givenUp === undefined
+                  ? t('Open photo')
+                  : givenUp.words,
         })
-        .on('click', Message.ClickedViewMedia({ chatId, messageId }))
+        .on(
+          'click',
+          givenUp === undefined
+            ? Message.ClickedViewMedia({ chatId, messageId })
+            : givenUp.tap,
+        )
         .children(
           shown,
+          givenUp === undefined
+            ? null
+            : h.div
+                .key('load-again')
+                .class(CENTER)
+                .onMount(watchFailed(model.selectedAccountId, givenUp.fileId))
+                .children(h.span.class(LOAD_AGAIN).children(givenUp.words)),
           line.sending === true
             ? h.div
                 .class(CENTER)
@@ -1540,17 +1609,19 @@ export const mediaViewer = (whole: Model, h: Html.H<Message>) => {
     media.kind === 'videoNote'
       ? roundViewer(model, chatId, line, media, h)
       : media.kind === 'photo'
-        ? h.img
-            .class(
-              full === undefined && blurred
-                ? `${VIEWER_MEDIA} object-contain ${BLUR}`
-                : `${VIEWER_MEDIA} object-contain`,
-            )
-            .attrs({
-              src: full ?? image ?? '',
-              alt: media.caption || t('Photo'),
-              draggable: 'false',
-            })
+        ? (full ?? image) === undefined
+          ? null
+          : h.img
+              .class(
+                full === undefined && blurred
+                  ? `${VIEWER_MEDIA} object-contain ${BLUR}`
+                  : `${VIEWER_MEDIA} object-contain`,
+              )
+              .attrs({
+                src: full ?? image ?? '',
+                alt: media.caption || t('Photo'),
+                draggable: 'false',
+              })
         : full !== undefined
           ? media.kind === 'animation' && media.mime === 'image/gif'
             ? // No <video> but WebKitGTK's plays a GIF file.
@@ -1629,6 +1700,7 @@ export const mediaViewer = (whole: Model, h: Html.H<Message>) => {
                 })
   // It could not be loaded: the same words as for one the player cannot play.
   const unloaded = media.kind !== 'photo' && failed(model, fileId)
+  const givenUp = givenUpPhoto(model, { ...media, fileId }, messageId)
   const plainStage = h.div.class(
     'tg-viewer-stage relative z-1 flex max-h-(--tg-viewer-h) max-w-(--tg-viewer-w) items-center justify-center overflow-hidden',
   )
@@ -1714,6 +1786,17 @@ export const mediaViewer = (whole: Model, h: Html.H<Message>) => {
           ? h.div.class(CENTER).children(transfer(model, fileId, 'viewer', h))
           : null,
       ),
+      givenUp === undefined
+        ? null
+        : h.div
+            .key('load-again')
+            .class(`${CENTER} pointer-events-none z-2`)
+            .onMount(watchFailed(model.selectedAccountId, givenUp.fileId))
+            .children(
+              h.span
+                .class('pointer-events-auto flex')
+                .children(loadAgain(givenUp.words, givenUp.tap, h)),
+            ),
       unloaded
         ? h.div
             .class(`${NOTE} z-2`)

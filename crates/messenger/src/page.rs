@@ -222,6 +222,8 @@ struct Live {
     own: Mutex<HashSet<String>>,
     /// The media the page has seen, by file id (its index here).
     files: Mutex<Vec<(String, Media)>>,
+    /// Held while Messenger is asked for a file's new address.
+    renewing: tokio::sync::Mutex<()>,
     /// Each message's reactions, by sender, as last seen.
     reactions: Mutex<HashMap<String, Vec<crate::Reaction>>>,
     /// Per chat (Messenger's id): up to when the other side has read, in
@@ -528,6 +530,7 @@ impl Live {
             pump: Mutex::new(None),
             own: Mutex::default(),
             files: Mutex::new(Vec::new()),
+            renewing: tokio::sync::Mutex::default(),
             reactions: Mutex::new(HashMap::new()),
             read: Mutex::new(HashMap::new()),
             times: Mutex::new(HashMap::new()),
@@ -707,6 +710,33 @@ impl Live {
             }
         };
         i32::try_from(at).map_err(|_| "too many files".to_owned())
+    }
+
+    /// The file numbered `file_id` with a newer address than `media` has, if
+    /// Messenger gives one. One at a time: one answer renews many.
+    async fn fresh_media(
+        &self,
+        client: &Client,
+        file_id: i32,
+        key: &str,
+        media: &Media,
+    ) -> Option<Media> {
+        let at = usize::try_from(file_id).ok()?;
+        let _one = self.renewing.lock().await;
+        let known = lock(&self.files).get(at).map(|(_, media)| media.clone())?;
+        if known.source != media.source {
+            return Some(known);
+        }
+        // A person's picture has no message to ask for.
+        let message = key.strip_suffix("#0")?;
+        if message.starts_with("picture:") {
+            return None;
+        }
+        let fresh = client.fresh_media(message, &media.source).await?;
+        if let Some(file) = lock(&self.files).get_mut(at) {
+            file.1 = fresh.clone();
+        }
+        Some(fresh)
     }
 
     /// Holds a file number for a message that has no id yet, under a name
@@ -2309,7 +2339,17 @@ impl Accounts {
             let report = live.reporting(file_id, false);
             let client = live.client()?;
             let coming = async {
-                let bytes = client.download(&media, &report).await;
+                let bytes = match client.download(&media, &report).await {
+                    // Its address expired: Messenger signs them for a while.
+                    Err(status @ Error::Status { .. }) => {
+                        let fresh = live.fresh_media(&client, file_id, &key, &media).await;
+                        match fresh {
+                            Some(fresh) => client.download(&fresh, &report).await,
+                            None => Err(status),
+                        }
+                    }
+                    bytes => bytes,
+                };
                 bytes.map_err(|error| error.to_string())
             };
             self.keep_file(id, &path, coming).await?;

@@ -1563,6 +1563,8 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Opens it in Telegram, which starts its self-destruct timer | Відкриває це в Telegram, і там запускається таймер самознищення |
 | 🔥 Open · {seconds}s timer | 🔥 Відкрити · таймер {seconds} с |
 | 🔥 Open · view once | 🔥 Відкрити · один перегляд |
+| This picture cannot be shown here. Tap to save it | Цей знімок не можна показати тут. Торкніться, щоб зберегти його |
+| Tap to load again | Торкніться, щоб завантажити знову |
 | Play video | Відтворити відео |
 | Open GIF | Відкрити GIF |
 | Open photo | Відкрити фото |
