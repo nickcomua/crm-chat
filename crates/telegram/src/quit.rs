@@ -1,8 +1,16 @@
-//! Quitting while TDLib runs. At exit TDLib's C++ statics are destroyed, and
-//! the program crashes when the receive thread, which belongs to this crate,
-//! is still in `td_receive`, or when a client is still open (TDLib then
-//! destroys a scheduler whose thread still runs). So a hook that runs before
-//! them has the receive thread close every client and end.
+//! Quitting while TDLib runs. At exit its C++ statics are destroyed, and TDLib
+//! aborts the program, mostly without a word, when a client is still open, when
+//! the receive thread, which belongs to this crate, is still in `td_receive`,
+//! or when a request comes after that.
+//!
+//! So whoever quits calls `end` first, before `exit`: requests go nowhere from
+//! then on, and the receive thread closes every client and ends.
+//!
+//! For a program that just exits there is a hook. It is only the second best:
+//! TDLib makes some statics when a client first needs them, and what is made
+//! after the hook is registered is destroyed before the hook runs, under the
+//! clients it is about to close. So it is registered again with each client
+//! that starts.
 
 use std::collections::HashSet;
 use std::os::raw::c_int;
@@ -18,6 +26,8 @@ use tdlib_rs::enums::{AuthorizationState, Update};
 const LIMIT: Duration = Duration::from_secs(3);
 
 static QUITTING: AtomicBool = AtomicBool::new(false);
+/// Whether the receive thread closed every client.
+static ALL_CLOSED: AtomicBool = AtomicBool::new(false);
 static RECEIVER: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 
 unsafe extern "C" {
@@ -30,9 +40,13 @@ pub(crate) fn prepare() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         tdlib_rs::wake_receive();
-        // Without the hook, quitting is as it was.
-        let _ = unsafe { atexit(end_receiver) };
+        hook();
     });
+}
+
+/// Without the hook, quitting is as it was.
+fn hook() {
+    let _ = unsafe { atexit(at_exit) };
 }
 
 pub(crate) fn keep(receiver: JoinHandle<()>) {
@@ -45,38 +59,43 @@ pub(crate) fn quitting() -> bool {
     QUITTING.load(Ordering::SeqCst)
 }
 
-/// The clients TDLib has open, as the receive thread sees them: each one's
-/// first update is about its login.
+/// The clients as the receive thread sees them. One that is not among the
+/// closed may be open, also when it said nothing yet.
 #[derive(Default)]
-pub(crate) struct Open(HashSet<i32>);
+pub(crate) struct Clients {
+    started: HashSet<i32>,
+    closed: HashSet<i32>,
+}
 
-impl Open {
+impl Clients {
     pub(crate) fn see(&mut self, (update, client_id): &(Update, i32)) {
-        match update {
-            Update::AuthorizationState(state)
-                if matches!(state.authorization_state, AuthorizationState::Closed) =>
-            {
-                self.0.remove(client_id);
-            }
-            _ => {
-                self.0.insert(*client_id);
+        if self.started.insert(*client_id) {
+            hook();
+        }
+        if let Update::AuthorizationState(state) = update {
+            if matches!(state.authorization_state, AuthorizationState::Closed) {
+                self.closed.insert(*client_id);
             }
         }
     }
 
-    /// Closes them. What TDLib still says goes nowhere: to the rest of the
-    /// app a closed client would look like a logout, and a request that is
+    /// Closes all that may be open. What TDLib still says goes nowhere: to the rest of
+    /// the app a closed client would look like a logout, and a request that is
     /// cut off like a failed one.
-    pub(crate) fn close(mut self) {
-        for client_id in &self.0 {
+    pub(crate) fn close(self) {
+        let mut open: HashSet<i32> = (1..=tdlib_rs::newest_client())
+            .filter(|client_id| !self.closed.contains(client_id))
+            .collect();
+        for client_id in &open {
             tdlib_rs::send_close(*client_id);
         }
         let begun = Instant::now();
-        while !self.0.is_empty() && begun.elapsed() < LIMIT {
+        while !open.is_empty() && begun.elapsed() < LIMIT {
             if let Some(client_id) = tdlib_rs::receive_payload(0.1).as_deref().and_then(closed) {
-                self.0.remove(&client_id);
+                open.remove(&client_id);
             }
         }
+        ALL_CLOSED.store(open.is_empty(), Ordering::SeqCst);
     }
 }
 
@@ -89,20 +108,28 @@ fn closed(payload: &str) -> Option<i32> {
     i32::try_from(update["@client_id"].as_i64()?).ok()
 }
 
-extern "C" fn end_receiver() {
+extern "C" fn at_exit() {
+    end();
+}
+
+/// Ends TDLib in this program for good; to be called before `exit`. False when
+/// a client did not close in time: then `exit` is not safe.
+pub fn end() -> bool {
     QUITTING.store(true, Ordering::SeqCst);
+    tdlib_rs::shut();
     let Some(receiver) = RECEIVER.lock().ok().and_then(|mut slot| slot.take()) else {
-        return;
+        return ALL_CLOSED.load(Ordering::SeqCst) || tdlib_rs::newest_client() == 0;
     };
     tdlib_rs::wake_receive();
     let begun = Instant::now();
+    // Its own limit for the clients ends first.
     while !receiver.is_finished() {
-        if begun.elapsed() > LIMIT {
-            return;
+        if begun.elapsed() > LIMIT + Duration::from_millis(500) {
+            return false;
         }
         std::thread::sleep(Duration::from_millis(1));
     }
-    let _ = receiver.join();
+    receiver.join().is_ok() && ALL_CLOSED.load(Ordering::SeqCst)
 }
 
 #[cfg(test)]

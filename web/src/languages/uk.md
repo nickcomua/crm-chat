@@ -2723,6 +2723,14 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Slow mode is on: one message at a time | Увімкнено повільний режим: по одному повідомленню |
 | Slow mode: the next message can go in {time} | Повільний режим: наступне повідомлення можна надіслати через {time} |
 
+## crash
+
+| English | Ukrainian |
+| --- | --- |
+| The app closed unexpectedly | Програма несподівано закрилася |
+| The report is on this device only. It names places in the app, nothing from your chats. | Звіт є лише на цьому пристрої. У ньому названо місця в програмі і нічого з ваших чатів. |
+| Copy the report | Копіювати звіт |
+
 ## deleteChat
 
 | English | Ukrainian |

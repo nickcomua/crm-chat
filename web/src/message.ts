@@ -30,6 +30,7 @@ import { chatKeyMessages } from './chatKeySchema'
 import { cloneMessages } from './cloneLoginSchema'
 import { emojiPackMessages } from './emojiPacksSchema'
 import { exportMessages } from './exportSchema'
+import { crashMessages } from './crashSchema'
 import { extrasMessages } from './extrasSchema'
 import { finderMessages } from './finderSchema'
 import { formattingMessages } from './formattingSchema'
@@ -191,6 +192,8 @@ export const Message = UiSchema.TaggedEnum({
   ...languageMessages,
   // The PIN over the app (appLock.ts).
   ...appLockMessages,
+  // The last crash's report (crash.ts).
+  ...crashMessages,
   // What loads by itself (autoLoad.ts).
   ...autoLoadMessages,
   // A chat's encryption (chatKeySchema.ts).

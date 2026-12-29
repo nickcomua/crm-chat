@@ -15,6 +15,7 @@ mod background;
 #[cfg(target_os = "linux")]
 mod bus;
 mod contract;
+mod crash;
 mod discord;
 mod dispatch;
 mod export;
@@ -1573,6 +1574,7 @@ pub fn run() {
         if !tauri::async_runtime::block_on(bus::alone(&data)) {
             return;
         }
+        crash::start(&data);
     }
     let builder = tauri::Builder::default();
     #[cfg(target_os = "linux")]
@@ -1610,6 +1612,7 @@ pub fn run() {
         // (dispatch.rs).
         .setup(|app| {
             if let Ok(data) = app.path().app_data_dir() {
+                crash::start(&data);
                 language::start(&data);
             }
             google_check::start(app.handle());
@@ -1688,6 +1691,7 @@ pub fn run() {
             #[cfg(desktop)]
             app_lock::desktop_lock_state,
             language::desktop_language,
+            crash::crash_report,
             linkmedia::link_media_sites,
             linkmedia::telegram_link_media,
             songs::song_link_details,
@@ -1814,6 +1818,16 @@ pub fn run() {
                     for network in registry.all() {
                         tauri::async_runtime::block_on(network.close());
                     }
+                }
+                // TDLib does not live through exit(), which destroys what it
+                // uses: it aborted the app there (docs/plans/crash-reports.md).
+                let ended = crm_chat_telegram::quit::end();
+                // Android means its apps to be killed, not to exit: other
+                // threads, Java's too, run on. So neither there, nor with
+                // TDLib still open, is anything destroyed.
+                #[cfg(any(target_os = "linux", target_os = "android"))]
+                if cfg!(target_os = "android") || !ended {
+                    unsafe { libc::_exit(0) };
                 }
             }
         });
