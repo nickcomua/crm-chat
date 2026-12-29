@@ -1044,7 +1044,9 @@ not is a need: `@needs:wideScreen` (the chat list beside an open chat) and
 mock does not pose as it). `@needs:noSchedule`
 is for "Send later": an app, on a network that schedules nothing itself.
 `@needs:noStreaming` is for a video downloaded whole before it plays: a network
-without `streaming`.
+without `streaming`. `@needs:scriptedPage` is for steps that stand in for the
+Android app's bridge before the page loads: the test's own browser (`web`,
+`web-phone`).
 
 ## UI-only steps
 

@@ -163,6 +163,13 @@ if (['web-phone', 'chrome-android', 'android'].includes(shell)) {
   has.add('wideScreen')
   has.add('keyboard')
 }
+// Steps that stand in for Android's app give the page its bridge before the
+// page's own scripts run (steps/share-in.mjs): the test's own browser only.
+if (['web', 'web-phone'].includes(shell)) {
+  has.add('scriptedPage')
+} else {
+  missing.set('scriptedPage', `the ${shell} shell takes no script ahead of its page`)
+}
 for (const name of missing.keys()) has.delete(name)
 
 // 3. The scenarios, with why each is skipped, if it is.
