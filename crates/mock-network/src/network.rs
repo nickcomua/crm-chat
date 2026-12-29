@@ -535,6 +535,23 @@ impl MockNetwork {
         (total >= PROGRESS_FROM).then_some(total)
     }
 
+    /// What the network answers instead of the file while
+    /// `State::rt.file_fault` says so: an error, or a file of broken bytes.
+    fn faulty(state: &mut State, file_id: i32) -> Result<Option<String>> {
+        let Some(fault) = state.rt.file_fault.as_mut() else {
+            return Ok(None);
+        };
+        if !fault.strikes(file_id) {
+            return Ok(None);
+        }
+        if let Some(error) = &fault.error {
+            return Err(bad(error.clone()));
+        }
+        let path = state.root.join("files").join("broken");
+        std::fs::write(&path, b"no picture").map_err(|e| bad(e.to_string()))?;
+        Ok(Some(path.to_string_lossy().into_owned()))
+    }
+
     /// Downloads a file to account `id`: a big one over time, with
     /// progress, unless this device has it whole already. Answers its path.
     async fn download(&self, id: &str, file_id: i32) -> Result<String> {
@@ -555,6 +572,9 @@ impl MockNetwork {
             state.comes_back(id, file_id);
             Ok(())
         })?;
+        if let Some(broken) = self.write(|state| Self::faulty(state, file_id))? {
+            return Ok(broken);
+        }
         if let Some(total) = big {
             self.transfer(id, file_id, total, false).await;
             self.write(|state| {

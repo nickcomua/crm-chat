@@ -231,6 +231,70 @@ const read = (file: File): Facts => {
       : { size: Promise.resolve(NO_SIZE), still }
 }
 
+// A photo's copy in the page is at most about this long; one with a file no
+// bigger than this is taken as it is.
+const SHOWN_SIDE = 2_048
+const SHOWN_BYTES = 3 * 1024 * 1024
+const MOVING_BYTES = 20 * 1024 * 1024
+
+/**
+ * A picked picture as the page goes on showing it: in memory, no larger than
+ * a screen. The file itself may be out of reach later (Android lends a photo
+ * from its gallery for a while, and the camera's file is removed), and a
+ * camera's original takes a hundred megabytes and more to draw.
+ */
+const shownCopy = async (file: File): Promise<Blob | undefined> => {
+  const itself = async () =>
+    new Blob([await file.arrayBuffer()], { type: file.type })
+  if (/^image\/(gif|svg)/u.test(file.type)) {
+    return file.size <= MOVING_BYTES ? itself() : undefined
+  }
+  const image = new Image()
+  image.src = urlOf(file)
+  await image.decode()
+  const { naturalWidth, naturalHeight } = image
+  const scale = Math.min(
+    1,
+    SHOWN_SIDE / Math.max(naturalWidth, naturalHeight, 1),
+  )
+  if (scale > 0.7 && file.size <= SHOWN_BYTES) {
+    return itself()
+  }
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(naturalWidth * scale))
+  canvas.height = Math.max(1, Math.round(naturalHeight * scale))
+  const pen = canvas.getContext('2d')
+  if (pen === null) {
+    return undefined
+  }
+  pen.drawImage(image, 0, 0, canvas.width, canvas.height)
+  const type = file.type === 'image/jpeg' ? file.type : 'image/png'
+  return new Promise(resolve => {
+    canvas.toBlob(blob => resolve(blob ?? undefined), type, 0.9)
+  })
+}
+
+const shown = new WeakMap<File, string>()
+
+/** Makes a picked picture's copy to show; its address and the file's own. */
+export const keepShown = async (
+  file: File,
+): Promise<{ readonly was: string; readonly now: string } | undefined> => {
+  if (!file.type.startsWith('image/')) {
+    return undefined
+  }
+  const copy = await shownCopy(file).catch(() => undefined)
+  if (copy === undefined) {
+    return undefined
+  }
+  const now = shown.get(file) ?? urlOf(copy)
+  shown.set(file, now)
+  return { was: urlOf(file), now }
+}
+
+/** What the page shows a picked file from: its copy, once there is one. */
+export const shownUrlOf = (file: File): string => shown.get(file) ?? urlOf(file)
+
 const facts = new WeakMap<File, Facts>()
 
 export const factsOf = (file: File): Facts => {

@@ -25,7 +25,7 @@ import { Command, type Component } from 'effect/ui'
 import { ChatLine, type Media, MediaKind, clockTime, fileKey } from './chatFace'
 import { SendAlbum, isVisual } from './commands'
 import { type Model, SendMedia, lineIn } from './main'
-import { factsOf, urlOf } from './mediaFacts'
+import { factsOf, keepShown, shownUrlOf, urlOf } from './mediaFacts'
 import { Message } from './message'
 import { movedRow } from './messageRows'
 import * as Kept from './outgoingKept'
@@ -74,8 +74,15 @@ export const LookAtOutgoing = Command.make(
         facts.size,
         undefined,
       )
+      const picture = await withinAfter(
+        Promise.resolve(),
+        LOOK_MS,
+        keepShown(file),
+        undefined,
+      )
       return Message.SawOutgoing({
         id,
+        ...(picture === undefined ? {} : { picture }),
         ...(size === undefined ? {} : { size }),
         ...(still === undefined ? {} : { still: urlOf(still.blob) }),
       })
@@ -182,7 +189,7 @@ const shownAtOnce = (
   }
   return {
     ...(isVisual(picked.kind) && picked.file.type.startsWith('image/')
-      ? { [fileKey(accountId, media.fileId)]: urlOf(picked.file) }
+      ? { [fileKey(accountId, media.fileId)]: shownUrlOf(picked.file) }
       : {}),
     ...(picked.still === undefined || media.thumbFileId === undefined
       ? {}
@@ -377,6 +384,7 @@ const withPictures = (
     files: files => ({
       ...files,
       ...(picture === undefined ||
+      !hasAddress(picture) ||
       !takesPicked(files[fileKey(accountId, media.fileId)], media)
         ? {}
         : { [fileKey(accountId, media.fileId)]: picture }),
@@ -747,8 +755,25 @@ export const turnedUp = (
 export const outgoingHandlers = () => ({
   SawOutgoing: (
     $: Step,
-    { id, size, still }: Extract<Message, { _tag: 'SawOutgoing' }>,
+    message: Extract<Message, { _tag: 'SawOutgoing' }>,
   ): Step => {
+    const { id, size, still, picture } = message
+    if (picture !== undefined) {
+      // The network's message may show the picked file already.
+      const { picture: _picture, ...rest } = message
+      return outgoingHandlers().SawOutgoing(
+        $.evolve({
+          files: files =>
+            Object.fromEntries(
+              Object.entries(files).map(([key, url]) => [
+                key,
+                url === picture.was ? picture.now : url,
+              ]),
+            ),
+        }),
+        rest,
+      )
+    }
     const sending = owner($.model, id)
     const media = sending?.lines.find(line => line.id === id)?.media
     if (sending === undefined || media === undefined) {

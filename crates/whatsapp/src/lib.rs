@@ -1301,7 +1301,6 @@ impl WhatsApp {
         dir: &Path,
         progress: impl Fn(u64, u64) + Send + 'static,
     ) -> Result<PathBuf, Error> {
-        let client = self.ready_client().await?;
         let body = if chat_id == stickers::CHAT {
             self.inner
                 .store
@@ -1350,6 +1349,8 @@ impl WhatsApp {
             self.unpack_sticker(message_id, dir, &path).await?;
             return Ok(path);
         }
+        // Only now: what is here already needs no connection.
+        let client = self.ready_client().await?;
         make_folder(dir)?;
         let partial = path.with_extension("part");
         let file = std::fs::File::create(&partial).map_err(|error| io_error(&partial, error))?;

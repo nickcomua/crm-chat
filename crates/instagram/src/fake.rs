@@ -125,15 +125,19 @@ impl Thread {
         self.node_in(lines, "INBOX")
     }
 
-    /// The thread as a query answers it, in `folder`.
-    fn node_in(&self, lines: usize, folder: &str) -> Value {
-        let edges: Vec<Value> = self
-            .lines
-            .iter()
-            .rev()
-            .take(lines)
+    /// A page of `count` messages, newest first, after `skipped` newer ones.
+    fn slide(&self, skipped: usize, count: usize) -> Value {
+        let lines = self.lines.iter().rev().skip(skipped).take(count);
+        let edges: Vec<Value> = lines
             .map(|line| json!({"node": self.message(line)}))
             .collect();
+        let end = skipped + edges.len();
+        json!({"edges": edges, "page_info": {
+            "has_next_page": end < self.lines.len(), "end_cursor": end.to_string()}})
+    }
+
+    /// The thread as a query answers it, in `folder`.
+    fn node_in(&self, lines: usize, folder: &str) -> Value {
         let mut node = json!({"as_ig_direct_thread": {
             "thread_fbid": self.id, "thread_id": format!("legacy-{}", self.id),
             "last_activity_timestamp_ms": self.at_ms().to_string(),
@@ -142,7 +146,7 @@ impl Thread {
                 "full_name": self.name(),
                 "interop_messaging_user_fbid": format!("7{}", self.id)}],
             "viewer": {"id": ME, "interop_messaging_user_fbid": MY_INTEROP},
-            "slide_messages": {"edges": edges, "page_info": null},
+            "slide_messages": self.slide(0, lines),
             "slide_read_receipts": [{"participant_fbid": MY_INTEROP,
                 "watermark_timestamp_ms": self.read_ms.to_string()}],
         }});
@@ -626,6 +630,13 @@ impl Instagram {
         } else if name == crate::api::INBOX_PAGE.name {
             let after = variables["cursor"].as_str().and_then(|c| c.parse().ok());
             json!({"fetch__SlideMailbox": {"threads_by_folder": list(after)}})
+        } else if name == crate::api::MESSAGES.name {
+            let chat = variables["id"].as_str().unwrap_or_default();
+            let after = variables["after"].as_str().and_then(|c| c.parse().ok());
+            let first = variables["first"].as_u64().unwrap_or(1) as usize;
+            let thread = world.threads.iter().find(|thread| thread.id == chat);
+            let lines = thread.map(|thread| thread.slide(after.unwrap_or(0), first));
+            json!({"fetch__SlideThread": {"as_ig_direct_thread": {"slide_messages": lines}}})
         } else if name != crate::api::THREAD.name {
             world.calls.push((name.clone(), variables.clone()));
             let answer = world.theme_call(&name, &variables);

@@ -76,6 +76,11 @@ const STABLE: Duration = Duration::from_secs(60);
 const CHAT_PAGE: u32 = 50;
 const CHAT_PAGES: usize = 10;
 const HISTORY_LIMIT: u32 = 40;
+/// How many pages of a chat are read for a file's new address.
+const RENEW_PAGES: usize = 5;
+/// How long a chat that did not have the file's message so far back is not
+/// read for it again, however many of its files are asked for.
+const RENEW_REST: Duration = Duration::from_secs(600);
 const OLDER_PAGE: u32 = 60;
 /// How many message requests are listed, as the web client's requests
 /// folder loads them.
@@ -411,6 +416,19 @@ impl Files {
         i32::try_from(at).map_err(|_| "too many files".to_owned())
     }
 
+    /// The files of these messages have the addresses that came with them.
+    fn renew(&mut self, messages: &[Message]) {
+        let messages: HashMap<&str, &Message> =
+            messages.iter().map(|m| (m.id.as_str(), m)).collect();
+        for file in &mut self.list {
+            let from = file.from.as_ref();
+            let url = from.and_then(|at| url_at(messages.get(at.message_id.as_str())?, at));
+            if let Some(url) = url {
+                file.url = url;
+            }
+        }
+    }
+
     fn get(&self, file_id: i32) -> Option<File> {
         usize::try_from(file_id)
             .ok()
@@ -448,6 +466,9 @@ struct Live {
     pacer: Pacer,
     pump: Mutex<Option<tokio::task::JoinHandle<()>>>,
     files: Mutex<Files>,
+    /// Held while the files' new addresses are read.
+    /// The chats read in vain for one, and when.
+    renewing: tokio::sync::Mutex<HashMap<String, Instant>>,
     /// Each message's reactions, as last seen, by message id.
     reactions: Mutex<HashMap<String, Vec<Reaction>>>,
     /// When each message the page has seen was sent (Unix seconds).
@@ -896,6 +917,7 @@ impl Live {
             trouble: Mutex::default(),
             pump: Mutex::new(None),
             files: Mutex::new(Files::default()),
+            renewing: tokio::sync::Mutex::default(),
             reactions: Mutex::new(HashMap::new()),
             times: Mutex::new(HashMap::new()),
             mine: Mutex::default(),
@@ -2735,20 +2757,14 @@ impl Accounts {
         let client = live.client()?;
         let bytes = match client.download(&file.url).await {
             Ok(bytes) => bytes,
-            Err(first) => {
-                let fresh = match &file.from {
-                    Some(from) => fresh_url(&client, from).await,
-                    None => None,
-                };
-                let Some(url) = fresh.filter(|url| *url != file.url) else {
-                    return Err(first.to_string());
-                };
-                lock(&live.files).id(File {
-                    url: url.clone(),
-                    ..file.clone()
-                })?;
-                client.download(&url).await.map_err(shown)?
+            // Its address expired. Without a network there is nothing to renew.
+            Err(first @ Error::Status { .. }) => {
+                match live.renewed(&client, file_id, &file).await {
+                    Some(url) => client.download(&url).await.map_err(shown)?,
+                    None => return Err(first.to_string()),
+                }
             }
+            Err(first) => return Err(first.to_string()),
         };
         crm_chat_network::whole::make_inside(&live.dir, &dir).map_err(|error| error.to_string())?;
         // Whole or not at all: what is at `path` is served as it is.
@@ -3000,24 +3016,55 @@ impl Live {
     }
 }
 
-/// A media's current URL, read from its chat's newest messages.
-async fn fresh_url(client: &Client, from: &MediaAt) -> Option<String> {
-    let page = client
-        .history(&from.chat_id, None, HISTORY_LIMIT)
-        .await
-        .ok()?;
-    let message = page
-        .messages
-        .into_iter()
-        .find(|m| m.id == from.message_id)?;
-    if from.share {
-        return message.share?.picture;
+impl Live {
+    /// The address of `file` once `file.url` has expired: Instagram signs
+    /// them for a while. The chat is read again, back to the file's message,
+    /// which renews every other file on the way; so one at a time.
+    async fn renewed(&self, client: &Client, file_id: i32, file: &File) -> Option<String> {
+        let from = file.from.as_ref()?;
+        let mut in_vain = self.renewing.lock().await;
+        let newer = || {
+            let now = lock(&self.files).get(file_id)?.url;
+            (now != file.url).then_some(now)
+        };
+        if let Some(url) = newer() {
+            return Some(url);
+        }
+        // A chat read back in vain has no message older than that either.
+        if in_vain
+            .get(&from.chat_id)
+            .is_some_and(|at| at.elapsed() < RENEW_REST)
+        {
+            return None;
+        }
+        let mut cursor = None;
+        for _ in 0..RENEW_PAGES {
+            let page = client.history(&from.chat_id, cursor.as_deref(), HISTORY_LIMIT);
+            let page = page.await.ok()?;
+            lock(&self.files).renew(&page.messages);
+            if page.messages.iter().any(|m| m.id == from.message_id) {
+                return newer();
+            }
+            cursor = page.cursor;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        in_vain.insert(from.chat_id.clone(), Instant::now());
+        newer()
     }
-    let media = message.media.into_iter().nth(from.index)?;
+}
+
+/// The URL of the file at `from`, a place in this message.
+fn url_at(message: &Message, from: &MediaAt) -> Option<String> {
+    if from.share {
+        return message.share.as_ref()?.picture.clone();
+    }
+    let media = message.media.get(from.index)?;
     if from.preview {
-        media.preview
+        media.preview.clone()
     } else {
-        Some(media.url)
+        Some(media.url.clone())
     }
 }
 

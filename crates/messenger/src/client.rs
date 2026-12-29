@@ -731,6 +731,19 @@ impl Client {
             .await
     }
 
+    /// The file of a mailbox message with an address other than `expired`:
+    /// the one an answer brought meanwhile, or the one the server gives now.
+    pub async fn fresh_media(&self, message_id: &str, expired: &MediaSource) -> Option<Media> {
+        let fresh = |message: Option<Message>| {
+            let media = message?.media.into_iter().next()?;
+            (media.source != *expired).then_some(media)
+        };
+        if let Some(media) = fresh(self.mailbox.message(message_id)) {
+            return Some(media);
+        }
+        fresh(self.mailbox.asked_anew(message_id).await)
+    }
+
     /// The bytes of a message's file; `report` is told how far they are.
     pub async fn download(&self, media: &Media, report: &Report) -> Result<Vec<u8>, Error> {
         match &media.source {

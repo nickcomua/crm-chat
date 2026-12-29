@@ -778,6 +778,29 @@ pub struct Runtime {
     pub refused: VecDeque<(String, String)>,
     /// How much `crate::heavy`'s traffic came so far.
     pub traffic: usize,
+    /// What goes wrong with the files A's device asks for.
+    pub file_fault: Option<FileFault>,
+}
+
+/// Each file's first requests go wrong: the network answers an error, or
+/// bytes that are no file at all.
+#[derive(Debug)]
+pub struct FileFault {
+    /// How many requests of each file.
+    pub times: usize,
+    /// The error the network answers; none: it answers broken bytes.
+    pub error: Option<String>,
+    /// The requests so far, by file.
+    pub asked: HashMap<i32, usize>,
+}
+
+impl FileFault {
+    /// Whether this request of `file_id` goes wrong too.
+    pub fn strikes(&mut self, file_id: i32) -> bool {
+        let asked = self.asked.entry(file_id).or_default();
+        *asked += 1;
+        *asked <= self.times
+    }
 }
 
 /// Who looks: a user, and for A the session (this device) if any.

@@ -437,6 +437,33 @@ impl Mailbox {
         unreachable!("the loop returns on its last attempt")
     }
 
+    /// The message as the server has it now: the addresses of its files
+    /// expire, and an answer brings new ones for the messages around it too.
+    pub async fn asked_anew(&self, message_id: &str) -> Option<Message> {
+        let (thread_key, at, by) = {
+            let inner = self.lock();
+            let (thread_key, messages, key) = inner.messages.iter().find_map(|(thread, all)| {
+                let key = all.keys().find(|(_, id)| id == message_id)?;
+                Some((*thread, all, key.clone()))
+            })?;
+            // The server answers what is before a message: the next one
+            // here, or a moment after the newest.
+            let after = (
+                std::ops::Bound::Excluded(key.clone()),
+                std::ops::Bound::Unbounded,
+            );
+            let next = messages.range(after).next().map(|(next, _)| next.clone());
+            let (at, by) = next.unwrap_or((key.0 + 1, key.1));
+            (thread_key, at, by)
+        };
+        let notified = self.changed.notified();
+        self.fetch_before(thread_key, at, &by);
+        let _ = tokio::time::timeout(Duration::from_secs(15), notified).await;
+        // Let the rest of the answer arrive.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        self.message(message_id)
+    }
+
     fn fetch_before(&self, thread_key: i64, timestamp_ms: i64, message_id: &str) {
         let bytes = {
             let mut inner = self.lock();

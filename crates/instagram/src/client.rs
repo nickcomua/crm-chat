@@ -1305,7 +1305,10 @@ impl Client {
         let url = Url::parse(url).map_err(|e| Error::Protocol(format!("bad media URL: {e}")))?;
         let response = self.http.get(url, Fetch::Media).await?;
         if !(200..300).contains(&response.status) {
-            return Err(Error::Http(format!("media answered {}", response.status)));
+            return Err(Error::Status {
+                what: "media".into(),
+                status: response.status,
+            });
         }
         Ok(response.body)
     }

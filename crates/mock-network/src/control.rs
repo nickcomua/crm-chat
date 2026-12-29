@@ -521,6 +521,21 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
             })?;
             json!({})
         }
+        // Each file's first `times` requests go wrong; 0: none any more.
+        "file_fault" => {
+            let times: usize = arg(&body, "times")?;
+            let broken: bool = arg_or(&body, "broken", false)?;
+            let error: String = arg_or(&body, "error", "The network said no".to_owned())?;
+            network.write(|state| {
+                state.rt.file_fault = (times > 0).then(|| crate::world::FileFault {
+                    times,
+                    error: (!broken).then_some(error),
+                    asked: std::collections::HashMap::new(),
+                });
+                Ok(())
+            })?;
+            json!({})
+        }
         "protect" => {
             let place = place(&body, "chat")?;
             let on: bool = arg_or(&body, "on", true)?;

@@ -194,3 +194,36 @@ Asked on 2026-12-28, and yes to all four:
   opens the chat, and the search looks through everyone. Whom Telegram or
   Discord calls a bot is left out (a row's `bot`); the other networks'
   clients here do not say it.
+
+## Pictures stay (2026-12-29)
+
+A picture could end as the web view's broken icon, or as an empty box, until
+the app was started again. `web/src/pictures.ts` mends that for every picture:
+
+- **A request that failed was final.** Now it is made again after 2, 8 and 30
+  seconds (after 2 and 8 where the network refused or has no such file), at
+  once when the network or the app comes back, once more when the account
+  connects, and when the picture comes back on the screen after a rest. A
+  request without an answer for two minutes counts as failed.
+- **Nothing listened to a picture that could not be drawn**: its file gone,
+  its bytes damaged, memory short. One listener on the document hears every
+  `<img>`, hides the icon and has the file fetched anew, in the apps from the
+  copy on the disk (`tdfile:`) rather than the page's memory.
+- **A photo just sent was shown from the picked file for good**, also in the
+  network's message. The page now shows a copy of its own in memory, about 2048
+  pixels at most, and falls back to the network's file.
+- **The networks' clients.** Messenger asks for the message again when a file's
+  address has expired. Instagram reads back up to 200 messages for it, not 40,
+  one reading for all files, and rests 10 minutes after one in vain. WhatsApp
+  gives a downloaded file without a connection. Telegram downloads a file again
+  whose copy went from the disk.
+- **A story's time ran while its photo was still coming**, and the viewer went
+  on without showing it. Its time waits for the photo now.
+
+Only a photo that is still not here says "Tap to load again"; its blurred
+preview stays under it. HEIC and AVIF where the web view knows neither say that
+they cannot be shown here, and a tap saves them. The Android app's log has a
+line for each failure: its kind and the network, nothing else.
+
+Scenarios: `scenarios/ui-only/photos-stay.feature`, with the mock's
+`file_fault`.

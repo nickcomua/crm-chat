@@ -460,3 +460,10 @@
   background: color-mix(in srgb, currentColor 18%, transparent);
   user-select: none;
 }
+
+/* A picture that could not be drawn: pictures.ts has it fetched again, and
+ * no web view shows its broken-picture icon meanwhile. */
+img[data-broken],
+img[src=''] {
+  visibility: hidden;
+}

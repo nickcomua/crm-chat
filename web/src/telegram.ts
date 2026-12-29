@@ -1627,6 +1627,41 @@ export const fileHead = async (
   }
 }
 
+// The object URLs made of files' bytes here, each for one file.
+const madeUrls = new Set<string>()
+
+const madeUrl = (blob: Blob): string => {
+  const url = URL.createObjectURL(blob)
+  madeUrls.add(url)
+  return url
+}
+
+/** Lets go of a file's address that nothing shows any more, if it was made
+ *  here: its bytes stay in memory for as long as it stands. */
+export const releaseUrl = (url: string): void => {
+  if (madeUrls.delete(url)) {
+    URL.revokeObjectURL(url)
+  }
+}
+
+/**
+ * A picture's address at the app's own copy on the disk, where there is an
+ * app: nothing of it is kept in the page's memory.
+ */
+export const diskUrl = async (
+  id: string,
+  fileId: number,
+  mime: string,
+): Promise<string> => {
+  const url = appFileUrl(id, fileId, mime)
+  if (url === undefined) {
+    return fileUrl(id, fileId, mime)
+  }
+  // Downloaded first, so that what fails says why.
+  await accountCall(id, 'file_path', { fileId })
+  return url
+}
+
 /** An address the page can show or play a file from. */
 export const fileUrl = async (
   id: string,
@@ -1645,7 +1680,7 @@ export const fileBytesUrl = async (
     try {
       const path = await accountCall(id, 'file_path', { fileId })
       if (typeof path === 'string') {
-        return URL.createObjectURL(await opfsFile(path, mime))
+        return madeUrl(await opfsFile(path, mime))
       }
     } catch {
       // Below: the bytes through the client, up to its size limit.
@@ -1675,7 +1710,7 @@ export const fileBytesUrl = async (
   for (let index = 0; index < binary.length; index += 1) {
     bytes[index] = binary.charCodeAt(index)
   }
-  return URL.createObjectURL(new Blob([bytes], { type: mime }))
+  return madeUrl(new Blob([bytes], { type: mime }))
 }
 
 // The Android app's answer to a save (MainActivity.kt's `saveLater`).
