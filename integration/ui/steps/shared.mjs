@@ -336,6 +336,18 @@ const switchIn = async (w, page, label, on) => {
 }
 
 /**
+ * Ghost mode in Settings, and until the app itself goes by it: the page tells
+ * it a moment after the switch shows, and a step here comes sooner than a hand.
+ */
+const ghostEverywhere = async (w, on) => {
+  await switchIn(w, 'Privacy', 'Ghost mode', on)
+  await eventually(DEFAULT, async () => {
+    const { a } = (await w.world('state')).world.sessions
+    return a === undefined || a.hidden === on || { seen: a.hidden }
+  }, 'the app goes by the ghost mode switch')
+}
+
+/**
  * Does something in a chat's menu. A chat not open before is closed again:
  * open, it would read what B sends next.
  */
@@ -921,8 +933,8 @@ export const shared = [
   ['A deletes the scheduled {text}', async (w, a) => scheduledAction(w, a.text(0), 'Delete')],
   ['A adds the sticker pack {text}', async (w, a) => stickerPack(w, a.text(0), true)],
   ['A removes the sticker pack {text}', async (w, a) => stickerPack(w, a.text(0), false)],
-  ['A turns ghost mode on', async w => switchIn(w, 'Privacy', 'Ghost mode', true)],
-  ['A turns ghost mode off', async w => switchIn(w, 'Privacy', 'Ghost mode', false)],
+  ['A turns ghost mode on', async w => ghostEverywhere(w, true)],
+  ['A turns ghost mode off', async w => ghostEverywhere(w, false)],
   ['A always uses ghost mode with B', async w => ghostWithB(w, true)],
   ['A never uses ghost mode with B', async w => ghostWithB(w, false)],
   ['A turns ghost mode on in {chat}', async (w, a) => ghostHere(w, a.chat(0), true)],
