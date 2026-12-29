@@ -1,5 +1,7 @@
 # Two networks in one app, B on both with one number
 # (integration/ui/steps/sharing.mjs).
+# Discord tells no numbers, so nothing makes the two one there.
+@needs:matchContacts
 Feature: One person on two networks
   Somebody who has the same number on two networks is one contact, until A
   says otherwise. Their profile on one leads to the other
