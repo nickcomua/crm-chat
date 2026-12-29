@@ -2562,10 +2562,7 @@ const readWhole = (
       faces.map(face =>
         face.id === chatId ? { ...face, unread: 0, markedUnread: false } : face,
       ),
-    readHere: reads => {
-      const { [chatId]: _was, ...rest } = reads
-      return rest
-    },
+    readHere: () => ReadHere.readNow($.model, chatId, 'row'),
   }).run(MarkRead.make({ accountId, chatId, messageIds: [], quiet: true }))
 
 /**
@@ -4670,12 +4667,10 @@ const changeListed = (
         ? readInGhost($, chatId)
         : changeChat(
             $.evolve({
-              readHere: reads => {
-                const { [chatId]: _was, ...rest } = reads
-                return change === 'Read'
-                  ? rest
-                  : ReadHere.unreadAgain(reads, chatId)
-              },
+              readHere: reads =>
+                change === 'Read'
+                  ? ReadHere.readNow($.model, chatId, 'row')
+                  : ReadHere.unreadAgain(reads, chatId),
               unreadAgain: chats => [
                 ...chats.filter(id => id !== chatId),
                 ...(change === 'Unread' && chatId in $.model.readHere

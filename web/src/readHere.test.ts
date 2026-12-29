@@ -348,3 +348,28 @@ test('what was read here is kept over a restart, until the network says otherwis
     vi.unstubAllGlobals()
   }
 })
+
+test('marked read, the number does not come back while the network is told', () => {
+  const server = face(66, { date: 100, forum: true, unreadAtLeast: true })
+  for (const [mode, from] of [
+    ['ghost mode', ghostOn(list('discord', 'Ready', server))],
+    ['no ghost mode', list('discord', 'Ready', server)],
+  ] as const) {
+    const pressed = after(from, read).model
+    expect(shown(pressed), mode).toBe(0)
+    // News of the row on the way, with the count as it was.
+    const old = { date: 100, forum: true, unreadAtLeast: true }
+    const between = after(pressed, live(counts(66, old))).model
+    expect(shownFace(between, CHAT), mode).toMatchObject({
+      unread: 0,
+      unreadAtLeast: false,
+    })
+    // Something new meanwhile does show.
+    const newer = after(pressed, live(counts(67, { ...old, date: 200 }))).model
+    expect(shown(newer), mode).toBe(1)
+    // Once it was told nothing is left behind: what comes counts in full.
+    const told = after(between, live(counts(0, { date: 100 }))).model
+    expect(told.readHere, mode).toEqual({})
+    expect(shown(after(told, live(counts(3))).model), mode).toBe(3)
+  }
+})
