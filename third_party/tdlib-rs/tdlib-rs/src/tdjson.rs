@@ -15,6 +15,39 @@ unsafe extern "C" {
     fn td_send(client_id: c_int, request: *const c_char);
     fn td_receive(timeout: c_double) -> *const c_char;
     fn td_execute(request: *const c_char) -> *const c_char;
+    #[cfg(not(target_os = "emscripten"))]
+    fn td_set_log_message_callback(
+        max_verbosity_level: c_int,
+        callback: Option<extern "C" fn(c_int, *const c_char)>,
+    );
+}
+
+// crm-chat: `callback` gets the message TDLib writes right before it aborts.
+#[cfg(not(target_os = "emscripten"))]
+pub(crate) fn on_fatal(callback: extern "C" fn(c_int, *const c_char)) {
+    unsafe { td_set_log_message_callback(0, Some(callback)) }
+}
+
+// crm-chat: at exit TDLib's statics are destroyed, and any call that then
+// reaches its client manager aborts the program (`CHECK(!empty())` of the
+// destroyed RwMutex). Calls hold this for reading; `shut` waits for those
+// under way and lets no other in.
+#[cfg(not(target_os = "emscripten"))]
+static SHUT: std::sync::RwLock<bool> = std::sync::RwLock::new(false);
+
+#[cfg(not(target_os = "emscripten"))]
+fn open<T>(call: impl FnOnce() -> T) -> Option<T> {
+    let shut = SHUT
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    (!*shut).then(call)
+}
+
+#[cfg(not(target_os = "emscripten"))]
+pub(crate) fn shut() {
+    *SHUT
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
 }
 
 // crm-chat: shim in libtdwasm.a, td::ConcurrentScheduler's
@@ -29,12 +62,40 @@ pub(crate) fn main_timeout() -> f64 {
     unsafe { crm_td_main_timeout() }
 }
 
+#[cfg(target_os = "emscripten")]
 pub(crate) fn create_client() -> i32 {
     unsafe { td_create_client_id() }
 }
 
+/// crm-chat: -1, a client that cannot exist, once TDLib is shut.
+#[cfg(not(target_os = "emscripten"))]
+pub(crate) fn create_client() -> i32 {
+    open(|| {
+        let client_id = unsafe { td_create_client_id() };
+        NEWEST.fetch_max(client_id, std::sync::atomic::Ordering::SeqCst);
+        client_id
+    })
+    .unwrap_or(-1)
+}
+
+#[cfg(not(target_os = "emscripten"))]
+static NEWEST: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// crm-chat: TDLib counts its clients from 1; this is the last one made.
+#[cfg(not(target_os = "emscripten"))]
+pub(crate) fn newest_client() -> i32 {
+    NEWEST.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// crm-chat: goes nowhere once TDLib is shut.
 #[cfg(not(target_os = "emscripten"))]
 pub(crate) fn send(client_id: i32, request: String) {
+    open(|| send_last(client_id, request));
+}
+
+/// crm-chat: `send` for what closes TDLib itself, after `shut`.
+#[cfg(not(target_os = "emscripten"))]
+pub(crate) fn send_last(client_id: i32, request: String) {
     let cstring = CString::new(request).unwrap();
     unsafe { td_send(client_id, cstring.as_ptr()) }
 }

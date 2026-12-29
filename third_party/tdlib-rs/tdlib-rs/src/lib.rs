@@ -65,7 +65,31 @@ pub fn receive_payload(timeout: f64) -> Option<String> {
 #[cfg(not(target_os = "emscripten"))]
 pub fn wake_receive() {
     let request = serde_json::json!({"@type": "getOption", "name": "version", "@extra": WAKE});
-    tdjson::send(-1, request.to_string());
+    tdjson::send_last(-1, request.to_string());
+}
+
+/// crm-chat: from now on requests go nowhere and wait for good, but for
+/// [`wake_receive`] and [`send_close`]. Returns when no request is being
+/// handed to TDLib any more. For the end of the program, before TDLib's
+/// statics are destroyed: a request after that aborts it.
+#[cfg(not(target_os = "emscripten"))]
+pub fn shut() {
+    tdjson::shut();
+}
+
+/// crm-chat: the id of the last client made, 0 before the first. TDLib counts
+/// them from 1, so this names them all.
+#[cfg(not(target_os = "emscripten"))]
+pub fn newest_client() -> i32 {
+    tdjson::newest_client()
+}
+
+/// crm-chat: `callback` gets TDLib's last message, on the thread that failed,
+/// right before TDLib aborts the program. It may hold ids and must not call
+/// TDLib. One callback per program.
+#[cfg(not(target_os = "emscripten"))]
+pub fn on_fatal(callback: extern "C" fn(std::os::raw::c_int, *const std::os::raw::c_char)) {
+    tdjson::on_fatal(callback);
 }
 
 /// crm-chat: asks a client to close, for a caller that takes the payloads
@@ -73,7 +97,7 @@ pub fn wake_receive() {
 #[cfg(not(target_os = "emscripten"))]
 pub fn send_close(client_id: i32) {
     let request = serde_json::json!({"@type": "close"});
-    tdjson::send(client_id, request.to_string());
+    tdjson::send_last(client_id, request.to_string());
 }
 
 /// crm-chat: seconds until TDLib's scheduler wants the next receive. Only the
