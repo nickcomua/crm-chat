@@ -1245,7 +1245,13 @@
             tdlib
             pkgs.rustPlatform.bindgenHook
             pkgs.importNpmLock.hooks.linkNodeModulesHook
+            pkgs.mold
           ];
+          # Links in the shell only, not in any package: the app's largest test
+          # program takes 1.6 s with mold, 7 s with lld and 55 s with GNU ld
+          # (aarch64, 300 MB).
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-Clink-arg=-fuse-ld=mold";
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-Clink-arg=-fuse-ld=mold";
           GIO_EXTRA_MODULES = "${pkgs.glib-networking}/lib/gio/modules";
           inherit (boringEnv) BORING_BSSL_PATH BORING_BSSL_INCLUDE_PATH CRM_CHAT_VPX_LIB CRM_CHAT_VPX_INCLUDE;
         };
