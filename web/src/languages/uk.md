@@ -567,11 +567,8 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Send to… | Надіслати… |
 | Forward {count} messages to… | Переслати {count} повідомлення… / Переслати {count} повідомлень… |
 | Forward to… | Переслати… |
-| Search | Пошук |
 | Search chats to forward to | Пошук чатів для пересилання |
-| Pick {chat} | Вибрати: {chat} |
 | Forward to {chat} | Переслати: {chat} |
-| Select {chat} | Позначити: {chat} |
 | Forward to {chats} | Переслати: {chats} |
 | Sending… | Надсилання… |
 |  {at} of {all} |  {at} з {all} |
@@ -2083,6 +2080,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Download all chats in the background | Завантажувати всі чати у фоні |
 | Storage of {account} | Сховище: {account} |
 | Stories above the chat list | Історії над списком чатів |
+| Chats in the share menu | Чати в меню «Поділитися» |
 | Auto-Detect | Автовизначення |
 | Languages | Мови |
 | No setting has this name. | Налаштування з такою назвою немає. |
@@ -2107,10 +2105,15 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | English | Ukrainian |
 | --- | --- |
 | This home screen takes no icons from apps | Цей головний екран не приймає значків від програм |
+| Sending to {chats} | Надсилання: {chats} |
+| Not sent to {chats}: such files are not taken there | Не надіслано: {chats}. Там не приймають таких файлів |
+| Send its picture too | Надіслати і зображення |
+| Only the first {files} are taken; {over} more were shared. | Узято лише перші {files}; ще {over} не ввійшло. |
 | Send what was shared to | Кому надіслати те, чим поділилися |
+| Send a contact to… | Надіслати контакт… |
 | Send {files} to… | Надіслати {files}… |
-| {files} could not be read. | Не вдалося прочитати: {files}. |
 | Search chats to send to | Пошук чатів для надсилання |
+| Send to {chats} | Надіслати: {chats} |
 | Add to home screen | Додати на головний екран |
 
 ## Sounds of a chat, notes, events, communities
@@ -2370,7 +2373,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Draft:  | Чернетка:  |
 | Mentioned | Вас згадано |
 | Marked unread | Позначено непрочитаним |
-| Pinned | Закріплено |
 | Press Enter to search {names}. | Натисніть Enter, щоб шукати в {names}. |
 | Could not search {names}. | Не вдалося виконати пошук у {names}. |
 | On {names}, only the messages on this device are searched. | У {names} пошук охоплює лише повідомлення на цьому пристрої. |
@@ -2721,6 +2723,14 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Slow mode is on: one message at a time | Увімкнено повільний режим: по одному повідомленню |
 | Slow mode: the next message can go in {time} | Повільний режим: наступне повідомлення можна надіслати через {time} |
 
+## chatPick
+
+| English | Ukrainian |
+| --- | --- |
+| Search | Пошук |
+| Pick {chat} | Вибрати: {chat} |
+| Select {chat} | Позначити: {chat} |
+
 ## deleteChat
 
 | English | Ukrainian |
@@ -2773,6 +2783,13 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | English | Ukrainian |
 | --- | --- |
 | Ghost mode could not be saved. It works now, but may be off when the app starts again. | Не вдалося зберегти режим привида. Зараз він діє, але після перезапуску програми може бути вимкнений. |
+
+## incoming
+
+| English | Ukrainian |
+| --- | --- |
+| Getting {files}… | Отримання: {files}… |
+| It takes long: the file may have to come from the internet first. | Це триває довго: можливо, файл спершу має надійти з інтернету. |
 
 ## looks
 
@@ -2836,6 +2853,18 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | --- | --- |
 | The app closed before it was sent | Програму закрито, перш ніж це було надіслано |
 
+## photoApps
+
+| English | Ukrainian |
+| --- | --- |
+| {files} could not be read. | Не вдалося прочитати: {files}. |
+| This app could not be opened | Не вдалося відкрити цю програму |
+| Only the first {files} are taken; {over} more were picked. | Узято лише перші {files}; вибрано ще {over}. |
+| More apps | Інші програми |
+| Picked files | Вибрані файли |
+| {files} could not be fetched. Check the connection and try again. | Не вдалося отримати: {files}. Перевірте з’єднання та спробуйте ще раз. |
+| Go on with {files} | Продовжити: {files} |
+
 ## playFiles
 
 | English | Ukrainian |
@@ -2847,6 +2876,18 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | English | Ukrainian |
 | --- | --- |
 | Close profile | Закрити профіль |
+
+## shareTargets
+
+| English | Ukrainian |
+| --- | --- |
+| Off | Вимкнено |
+| Pinned | Закріплено |
+| Chosen | Вибрані |
+| None are there now: streamer mode or the app lock hides the names of chats. | Зараз там немає жодного: режим стримера або блокування програми приховує назви чатів. |
+| Android and its home screen then have the names and pictures of these chats. | Тоді Android і його головний екран матимуть назви та зображення цих чатів. |
+| Move {chat} up | Перемістити вище: {chat} |
+| Remove {chat} | Прибрати: {chat} |
 
 ## storyPlaces
 

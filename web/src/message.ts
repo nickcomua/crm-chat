@@ -34,6 +34,7 @@ import { extrasMessages } from './extrasSchema'
 import { finderMessages } from './finderSchema'
 import { formattingMessages } from './formattingSchema'
 import { gifMessages } from './gifsSchema'
+import { incomingMessages } from './incomingSchema'
 import { joinMessages } from './joinLink'
 import { languageMessages } from './languageSchema'
 import { Snooze, laterMessages } from './laterState'
@@ -49,6 +50,7 @@ import { outgoingKey } from './outgoingSchema'
 import { ownBioMessages } from './ownBioSchema'
 import { ownPhotoMessages } from './ownPhotosSchema'
 import { peopleMessages } from './people'
+import { photoAppMessages } from './photoAppsSchema'
 import { pinMessages } from './pinsSchema'
 import { contactMessages, placesMessages } from './places'
 import { playFilesMessages } from './playFilesState'
@@ -64,6 +66,7 @@ import { SendOptions } from './sendOptions'
 import { sendPreviewMessages } from './sendPreview'
 import { settingsMessages } from './settingsSchema'
 import { shareInMessages } from './shareInSchema'
+import { shareTargetMessages } from './shareTargetsSchema'
 import { shortcutMessages } from './shortcuts'
 import { simMessages } from './simsSchema'
 import { spamMessages } from './spamSchema'
@@ -184,6 +187,11 @@ export const Message = UiSchema.TaggedEnum({
   ...accountPanelMessages,
   // Shared in from another app, and home-screen icons (shareIn.ts).
   ...shareInMessages,
+  // Files of another app as they come, and photos picked in one.
+  ...incomingMessages,
+  ...photoAppMessages,
+  // The chats in Android's share menu (shareTargets.ts).
+  ...shareTargetMessages,
   // Saving a chat to files (export.ts).
   ...exportMessages,
   // How the app looks (look.ts).

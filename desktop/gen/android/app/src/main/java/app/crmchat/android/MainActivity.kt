@@ -40,6 +40,8 @@ class MainActivity : TauriActivity() {
   private val addressBook =
     PhoneContacts(this) { detail -> tellPage("crm:phone-contacts", detail) }
 
+  private val photoApps = PhotoApps(this) { tellPage("crm:picked", "null") }
+
   private val convert by lazy { MediaConvert(this, ::tellMade) }
 
   private val folderSave =
@@ -57,6 +59,7 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     picker = MediaPicker(this)
+    photoApps.restore()
     PlaybackService.onButton = ::tellMediaButton
     // Android draws the app edge to edge (enforced from Android 15 at this
     // targetSdk), and the page has no safe-area layout. Keep the web view
@@ -74,12 +77,20 @@ class MainActivity : TauriActivity() {
     }
     noteChat(intent)
     // Not again when Android makes the activity anew for the same share.
+    // But when Android ended the whole app before the page was done with it.
     if (savedInstanceState == null) {
       ShareIn.note(this, intent)
+    } else if (savedInstanceState.getBoolean(SHARE_WAITS) && !Incoming.has(Incoming.SHARE)) {
+      ShareIn.note(this, intent, again = true)
     }
     askForNotifications()
     Pushes.setUp(this, ::sayNoDistributor)
     LiveShareService.stopped = { tellPage("crm:sharing-stopped", "null") }
+  }
+
+  override fun onSaveInstanceState(outState: Bundle) {
+    super.onSaveInstanceState(outState)
+    outState.putBoolean(SHARE_WAITS, Incoming.has(Incoming.SHARE))
   }
 
   /** Sends the page an event; `detail` is JSON. */
@@ -97,6 +108,7 @@ class MainActivity : TauriActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     if (ShareIn.note(this, intent)) {
+      setIntent(intent)
       tellPage("crm:shared", "null")
     }
     if (noteChat(intent)) {
@@ -560,13 +572,48 @@ class MainActivity : TauriActivity() {
       }
     }
 
-    /** What another app shared, once, as JSON; "" when nothing (ShareIn.kt). */
+    /**
+     * The newest of what another app shared (ShareIn.kt), as JSON; "" when
+     * nothing waits. The same again until `doneIncoming`.
+     */
     @JavascriptInterface
-    fun takeShared(): String = ShareIn.take(applicationContext)
+    fun takeShared(): String = Incoming.take(applicationContext, Incoming.SHARE)
 
-    /** The next part of a shared file, base64; "" at its end, "!" if unreadable. */
+    /** As `takeShared`, what was picked in a photo app (PhotoApps.kt). */
     @JavascriptInterface
-    fun readShared(index: Int): String = ShareIn.read(applicationContext, index)
+    fun takePicked(): String = Incoming.take(applicationContext, Incoming.PICK)
+
+    /** The next part of a file of either (Incoming.read). */
+    @JavascriptInterface
+    fun readIncoming(id: String, index: Int): String =
+      Incoming.read(applicationContext, id, index)
+
+    /** The page is done with it. */
+    @JavascriptInterface
+    fun doneIncoming(id: String) {
+      Incoming.done(id)
+    }
+
+    /** The photo apps on the phone (PhotoApps.list). */
+    @JavascriptInterface
+    fun photoApps(): String = PhotoApps.list(applicationContext)
+
+    /** Opens one; `crm:picked` tells when something was picked. */
+    @JavascriptInterface
+    fun openPhotoApp(component: String, many: Boolean, videos: Boolean, purpose: String) {
+      runOnUiThread { photoApps.open(component, many, videos, purpose) }
+    }
+
+    /** The chats in Android's share sheet (ShareTargets.kt), as JSON. */
+    @JavascriptInterface
+    fun setShareTargets(chats: String): Boolean =
+      ShareTargets.publish(applicationContext, chats)
+
+    /** Takes away all but these, at once: their ids, as JSON. */
+    @JavascriptInterface
+    fun keepShareTargets(chats: String) {
+      ShareTargets.keep(applicationContext, chats)
+    }
 
     /** Asks for a chat's icon on the home screen (Shortcuts.kt). */
     @JavascriptInterface
@@ -795,6 +842,7 @@ class MainActivity : TauriActivity() {
     private var notifiedChat = ""
 
     private const val LOG_TAG = "CrmChatPage"
+    private const val SHARE_WAITS = "share-waits"
     // In the cache: the copy another app was given last.
     private const val OPENED_FOLDER = "opened"
     private const val BUILD_ASSET = "crm-chat-build.txt"

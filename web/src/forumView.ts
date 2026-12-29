@@ -11,6 +11,7 @@ import { emptyState } from './emptyParts'
 import { folderIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
+import { photoAppButtons } from './photoApps'
 import { forumAccounts, forumRule } from './rooms'
 import type { RoomPanel, TopicGroup } from './roomsSchema'
 import {
@@ -72,6 +73,7 @@ export const forumView = (model: Model, panel: RoomPanel, h: H): Children => {
               textButton,
               off,
             ),
+        photoAppButtons(model, { _tag: 'Room' }, h, off),
       ),
     submitRow(panel, t('Create'), h),
   ]

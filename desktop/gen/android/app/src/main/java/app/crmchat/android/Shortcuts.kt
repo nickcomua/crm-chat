@@ -35,7 +35,7 @@ object Shortcuts {
   }
 
   /** The page's PNG, as a data address; none if it is no picture. */
-  private fun face(picture: String): Bitmap? =
+  fun face(picture: String): Bitmap? =
     try {
       val bytes = Base64.decode(picture.substringAfter("base64,", ""), Base64.DEFAULT)
       BitmapFactory.decodeByteArray(bytes, 0, bytes.size)

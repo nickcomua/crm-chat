@@ -1185,6 +1185,40 @@ export const words: Words = {
   'Search chats to send to': 'Пошук чатів для надсилання',
   'Send to {chat}': 'Надіслати: {chat}',
   'Add to home screen': 'Додати на головний екран',
+  'Send a contact to…': 'Надіслати контакт…',
+  'Send to {chats}': 'Надіслати: {chats}',
+  'Sending to {chats}': 'Надсилання: {chats}',
+  'Not sent to {chats}: such files are not taken there':
+    'Не надіслано: {chats}. Там не приймають таких файлів',
+  'Send its picture too': 'Надіслати і зображення',
+  'Only the first {files} are taken; {over} more were shared.':
+    'Узято лише перші {files}; ще {over} не ввійшло.',
+
+  // incoming
+  'Getting {files}…': 'Отримання: {files}…',
+  'It takes long: the file may have to come from the internet first.':
+    'Це триває довго: можливо, файл спершу має надійти з інтернету.',
+
+  // photoApps
+  'More apps': 'Інші програми',
+  'Picked files': 'Вибрані файли',
+  'This app could not be opened': 'Не вдалося відкрити цю програму',
+  'Only the first {files} are taken; {over} more were picked.':
+    'Узято лише перші {files}; вибрано ще {over}.',
+  '{files} could not be fetched. Check the connection and try again.':
+    'Не вдалося отримати: {files}. Перевірте з’єднання та спробуйте ще раз.',
+  'Go on with {files}': 'Продовжити: {files}',
+
+  // shareTargets
+  Off: 'Вимкнено',
+  Chosen: 'Вибрані',
+  'Chats in the share menu': 'Чати в меню «Поділитися»',
+  'Android and its home screen then have the names and pictures of these chats.':
+    'Тоді Android і його головний екран матимуть назви та зображення цих чатів.',
+  'None are there now: streamer mode or the app lock hides the names of chats.':
+    'Зараз там немає жодного: режим стримера або блокування програми приховує назви чатів.',
+  'Move {chat} up': 'Перемістити вище: {chat}',
+  'Remove {chat}': 'Прибрати: {chat}',
 
   // spam
   'Report spam': 'Поскаржитися на спам',

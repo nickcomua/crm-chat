@@ -12,6 +12,7 @@ import {
   forwardStage,
 } from './across'
 import { ChatLine, fileKey } from './chatFace'
+import { pickList, pickSearch, pickable } from './chatPick'
 /**
  * Sending messages on, to chats of any account on any network (across.ts).
  *
@@ -22,13 +23,10 @@ import { ChatLine, fileKey } from './chatFace'
  * to one chat of the same account open it, as Telegram does.
  */
 import { DIALOG, closeButton } from './dialogParts'
-import type { Chat } from './generated/core'
-import { checkIcon, closeIcon, networkIcon } from './icons'
+import { closeIcon } from './icons'
 import type { Model } from './main'
-import { avatar } from './mediaView'
 import { Message } from './message'
-import { accountOfChat, canInChat, networkName, showsBadges } from './networks'
-import { byOrder } from './overlays'
+import { accountOfChat, canInChat, networkName } from './networks'
 import { emojiText } from './richText'
 import { desktopFailure, lineFrom, showable } from './telegram'
 import { t, tCount } from './words'
@@ -355,41 +353,17 @@ const choices = (model: Model, h: Html.H<Message>) => {
     )
 }
 
-/** Rows drawn at most: a search finds the rest. */
-const MOST_ROWS = 200
-
 /** Picks the chats messages are sent on to. */
 export const forwardPicker = (model: Model, h: Html.H<Message>) => {
   if (Option.isNone(model.forward)) {
     return null
   }
   const { query, messageIds, picked, text } = model.forward.value
-  const needle = query.trim().toLowerCase()
-  const badges = showsBadges(model.accounts)
-  const all = model.accounts.flatMap(account =>
-    account.chats.map(chat => ({ account, chat })),
+  // One may allow SMS and MMS on the way; the rest take nothing.
+  const shown = pickable(model, query, chat =>
+    [undefined, 'CarrierOff'].includes(closedChat(model, chat.id)),
   )
-  const order = byOrder(model)
-  const saved = (chat: Chat) => Number(chat.kind === 'Saved')
-  const shown = all
-    .filter(
-      ({ account, chat }) =>
-        // One may allow SMS and MMS on the way; the rest take nothing.
-        [undefined, 'CarrierOff'].includes(closedChat(model, chat.id)) &&
-        (needle === '' ||
-          chat.title.toLowerCase().includes(needle) ||
-          networkName[account.network].toLowerCase() === needle),
-    )
-    .sort((a, b) => order(a.chat, b.chat))
-    // Saved Messages first, as in Telegram's picker.
-    .sort((a, b) => saved(b.chat) - saved(a.chat))
-    .slice(0, MOST_ROWS)
   const several = picked.length > 0
-  // Accounts of one network are told apart by their names.
-  const where = (account: Model['accounts'][number]) =>
-    model.accounts.filter(known => known.network === account.network).length > 1
-      ? `${networkName[account.network]} · ${account.title}`
-      : networkName[account.network]
   return h.div.class(DIALOG.backdrop).children(
     h.div
       .class(DIALOG.list)
@@ -417,103 +391,25 @@ export const forwardPicker = (model: Model, h: Html.H<Message>) => {
               ),
             closeButton(t('Close'), Message.ClosedForward(), h),
           ),
-        h.input
-          .class(
-            'mx-3 my-2 rounded-tg-search border-2 border-transparent bg-tg-hover px-4 py-[0.4rem] text-[15px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary pointer-coarse:text-[16px]',
-          )
-          .attrs({
-            type: 'search',
-            placeholder: t('Search'),
-            'aria-label': t('Search chats to forward to'),
-          })
-          .value(query)
-          .on('input', ({ value }) => Message.UpdatedForwardQuery({ value })),
-        h.ul
-          .class('m-0 min-h-0 flex-1 list-none overflow-y-auto p-0 px-1.5 pb-2')
-          .children(
-            ...(shown.length === 0
-              ? [
-                  h.li
-                    .class('px-3 py-6 text-center text-[14px] text-tg-muted')
-                    .children(t('No chats')),
-                ]
-              : shown.map(({ account, chat }) => {
-                  const on = picked.includes(chat.id)
-                  return h.li
-                    .key(chat.id)
-                    .class('flex items-center rounded-tg-row hover:bg-tg-hover')
-                    .attr('data-network', account.network)
-                    .children(
-                      h.button
-                        .class(
-                          'flex min-w-0 flex-1 cursor-pointer items-center gap-3 border-0 bg-transparent py-2 pl-2.5 text-left text-tg-text',
-                        )
-                        .attrs({
-                          type: 'button',
-                          'aria-label': several
-                            ? t('Pick {chat}', { chat: chat.title })
-                            : t('Forward to {chat}', { chat: chat.title }),
-                        })
-                        .on(
-                          'click',
-                          several
-                            ? Message.ToggledForwardChat({ chatId: chat.id })
-                            : Message.ChoseForwardChat({ chatId: chat.id }),
-                        )
-                        .children(
-                          avatar(model, chat, 'size-10 text-sm', h),
-                          h.span
-                            .class('flex min-w-0 flex-col')
-                            .children(
-                              h.span
-                                .class('truncate text-[15px] font-medium')
-                                .children(...emojiText(chat.title, h)),
-                              badges
-                                ? h.span
-                                    .class(
-                                      'flex items-center gap-1 truncate text-[13px] text-tg-muted',
-                                    )
-                                    .children(
-                                      networkIcon(
-                                        h,
-                                        account.network,
-                                        'size-3.5 shrink-0',
-                                      ),
-                                      where(account),
-                                    )
-                                : null,
-                            ),
-                        ),
-                      h.button
-                        .class(
-                          'flex size-11 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent p-0',
-                        )
-                        .attrs({
-                          type: 'button',
-                          role: 'checkbox',
-                          'aria-checked': on ? 'true' : 'false',
-                          'aria-label': t('Select {chat}', {
-                            chat: chat.title,
-                          }),
-                        })
-                        .on(
-                          'click',
-                          Message.ToggledForwardChat({ chatId: chat.id }),
-                        )
-                        .children(
-                          h.span
-                            .class(
-                              `flex size-[1.35rem] items-center justify-center rounded-tg-tick border-2 ${
-                                on
-                                  ? 'border-tg-primary bg-tg-primary text-tg-primary-text'
-                                  : 'border-tg-muted text-transparent'
-                              }`,
-                            )
-                            .children(checkIcon(h)),
-                        ),
-                    )
-                })),
-          ),
+        pickSearch(
+          query,
+          t('Search chats to forward to'),
+          value => Message.UpdatedForwardQuery({ value }),
+          h,
+        ),
+        pickList(
+          model,
+          shown,
+          {
+            picked,
+            choose: {
+              label: chat => t('Forward to {chat}', { chat }),
+              message: chatId => Message.ChoseForwardChat({ chatId }),
+            },
+            toggle: chatId => Message.ToggledForwardChat({ chatId }),
+          },
+          h,
+        ),
         choices(model, h),
         several
           ? h.div.class('border-t border-tg-border p-2').children(
