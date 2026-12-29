@@ -413,6 +413,7 @@ fn notice_of(account: &str, me: &str, chats: &[Chat], payload: &str) -> Option<N
             id: date,
             date,
             sender,
+            sender_id: push.params.s.clone(),
             text: push.message,
             // Instagram's words, or the sender's: the push does not say which.
             label: false,

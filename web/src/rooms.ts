@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
+import { Command, type Component, Subscription } from 'effect/ui'
+
+import { accountsWith } from './accountManager'
 /**
  * Looking after groups, channels, folders and people: who is in a chat and
  * what each may do, its name, links and history, the account's folders and
@@ -9,13 +16,7 @@
  * offers is a capability; what this account may do in a chat is asked when
  * the chat's profile opens (`RoomAccess`). roomsView.ts draws it.
  */
-import * as Effect from 'effect/Effect'
-import * as Option from 'effect/Option'
-import * as Schema from 'effect/Schema'
-import * as Stream from 'effect/Stream'
-import { Command, type Component, Subscription } from 'effect/ui'
-
-import { accountsWith } from './accountManager'
+import { withoutPage } from './addressBookState'
 import type { StoredFace } from './chatFace'
 import type { Model } from './main'
 import { Message } from './message'
@@ -136,6 +137,30 @@ const ChatPage = Schema.Struct({
   total: Schema.Number,
   next: Schema.optional(Schema.String),
 })
+
+/** The groups a private chat's person and the account are both in, all of
+ *  them: a page has a hundred or so. */
+export const commonGroups = async (
+  accountId: string,
+  chatId: string,
+): Promise<ReadonlyArray<NamedChat>> => {
+  const found: Array<NamedChat> = []
+  let next: string | undefined
+  for (let page = 0; page < 10; page += 1) {
+    const { chats, next: after } = await ask(
+      ChatPage,
+      accountId,
+      'common_groups',
+      { chatId, ...(next === undefined ? {} : { next }) },
+    )
+    found.push(...chats)
+    if (after === undefined || chats.length === 0) {
+      break
+    }
+    next = after
+  }
+  return found
+}
 
 const ask = async <S extends Schema.Decoder<unknown>>(
   shape: S,
@@ -1593,7 +1618,11 @@ export const roomUpdates = (steps: RoomSteps) => ({
     steps.copy($, link),
   ClickedNamedChat: ($: Step, { chat }: Of<'ClickedNamedChat'>): Step =>
     steps.openChat(
-      closed($).evolve({ profile: Option.none(), who: noWho }),
+      closed($).evolve({
+        profile: Option.none(),
+        who: noWho,
+        addressBook: withoutPage,
+      }),
       {
         id: chat.id,
         title: chat.title,

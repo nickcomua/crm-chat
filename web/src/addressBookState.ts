@@ -11,9 +11,10 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
-import { StoredFace } from './chatFace'
+import { ChatLine, StoredFace } from './chatFace'
 import { Network } from './networks'
 import { Contact } from './places'
+import { NamedChat } from './roomsSchema'
 import { t, tCount } from './words'
 
 /** A contact as the app keeps it. */
@@ -304,6 +305,55 @@ export const PhoneWrite = Schema.Struct({
 })
 export type PhoneWrite = typeof PhoneWrite.Type
 
+const SharedKind = Schema.Literals(['media', 'files', 'links'])
+
+/** What all chats of somebody have together (contactShared.ts). */
+export const SharedOfAll = Schema.Struct({
+  tab: SharedKind,
+  // By chat; one not asked yet has none.
+  chats: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      lines: Schema.Array(ChatLine),
+      next: Schema.optional(Schema.String),
+      status: Schema.Literals(['Loading', 'Loaded', 'Failed']),
+    }),
+  ),
+  // The groups in common, by the chat they were asked for.
+  groups: Schema.Record(Schema.String, Schema.Array(NamedChat)),
+  // All of those show, not the first few.
+  allGroups: Schema.Boolean,
+})
+export type SharedOfAll = typeof SharedOfAll.Type
+
+/** What happens to that, and to the file the contacts are saved to. */
+export const SharedEvent = UiSchema.TaggedEnum({
+  Tab: { tab: SharedKind },
+  More: {},
+  Got: {
+    chatId: Schema.String,
+    tab: Schema.String,
+    lines: Schema.Array(ChatLine),
+    next: Schema.optional(Schema.String),
+  },
+  Failed: { chatId: Schema.String, tab: Schema.String },
+  GotGroups: { chatId: Schema.String, groups: Schema.Array(NamedChat) },
+  AllGroups: {},
+  // A picture, in the viewer.
+  View: { chatId: Schema.String, messageId: Schema.String },
+  // The question before the file, opened or closed.
+  AskedExport: { open: Schema.Boolean },
+  Exported: { where: Schema.String },
+})
+export type SharedEvent = typeof SharedEvent.Type
+
+export const noShared: SharedOfAll = {
+  tab: 'media',
+  chats: {},
+  groups: {},
+  allGroups: false,
+}
+
 export const AddressBookState = Schema.Struct({
   book: Book,
   // The book was read once since the page started.
@@ -326,6 +376,9 @@ export const AddressBookState = Schema.Struct({
   note: Schema.Option(Schema.String),
   // Asked before a contact goes.
   deleting: Schema.Boolean,
+  // Asked before all of them are written to a file.
+  exporting: Schema.Boolean,
+  shared: SharedOfAll,
   // The note (`Model.notice`) with Undo for the last change of who is who.
   undoIn: Schema.String,
   // Changes for the phone's contacts: the first is on its way.
@@ -368,6 +421,8 @@ export const initialAddressBook: AddressBookState = {
   connecting: Option.none(),
   note: Option.none(),
   deleting: false,
+  exporting: false,
+  shared: noShared,
   undoIn: '',
   writes: [],
   late: Option.none(),
@@ -410,6 +465,7 @@ export const addressBookMessages = {
   DeletingContact: {
     answer: Schema.Literals(['Ask', 'No', 'Here', 'Phone']),
   },
+  ContactShared: { event: SharedEvent },
   // Connecting by hand, from either side; what is chosen, taken off or taken
   // back is asked of the shell (`AskedPeople`).
   OpenedConnecting: { who: Whom, to: Schema.Literals(['account', 'contact']) },
@@ -449,6 +505,16 @@ export const addressBookMessages = {
 }
 
 // Rules
+
+/** Contacts closed: a chat was opened from it. */
+export const withoutPage = (book: AddressBookState): AddressBookState => ({
+  ...book,
+  open: false,
+  shown: Option.none(),
+  matches: false,
+  direct: false,
+  shared: noShared,
+})
 
 /** Whether an account's network is asked which contacts it has. */
 export const isMatching = (book: Book, account: string): boolean =>

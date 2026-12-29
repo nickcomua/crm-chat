@@ -37,6 +37,7 @@
     "allow-telegram-updates",
     "allow-telegram-file-path",
     "allow-telegram-save-file",
+    "allow-save-text",
     "allow-media-server",
     "allow-file-head",
     "allow-open-file",

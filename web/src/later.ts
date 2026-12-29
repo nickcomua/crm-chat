@@ -6,6 +6,7 @@ import { Command, type Component, Subscription } from 'effect/ui'
 import { type Html, HtmlSubscription } from 'effect/ui/html'
 
 import type { LiveEvent, StoredFace } from './chatFace'
+import { contactNameOf } from './contactBook'
 import { dateField, dateTimeRow, timeField } from './dateTimeRow'
 /**
  * Reminders and snoozed chats, on every network, kept on this device
@@ -262,6 +263,7 @@ export const readyTimes = (
 const titleOf = (model: Model, chatId: string): string => {
   const base = baseChatId(chatId)
   return (
+    contactNameOf(model, base) ??
     accountOfChat(model.accounts, base)?.chats.find(chat => chat.id === base)
       ?.title ??
     model.faces.find(face => face.id === base)?.title ??

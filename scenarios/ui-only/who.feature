@@ -94,10 +94,12 @@ Feature: A name or a picture opens the profile
     Given A has 40 contacts and then "Zed's card" with B's number
     And A lets the network look for its contacts
     Then the contact "Zed's card" is found on the network as B
-    When A presses the name of the contact "Zed's card"
+    When A opens the contact "Zed's card" far down the list
+    And A presses B's account on the contact page
     Then the profile of B shows
     When A goes back from the profile
-    Then the Contacts panel is scrolled as it was
+    Then the page of the contact "Zed's card" shows
+    And the list of contacts is scrolled as it was
 
   @needs:stories
   Scenario: Whose story it is, and back to the story

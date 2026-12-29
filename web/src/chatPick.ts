@@ -5,6 +5,7 @@
  */
 import type { Html } from 'effect/ui/html'
 
+import { isTitled } from './contactBook'
 import type { Chat } from './generated/core'
 import { checkIcon, networkIcon } from './icons'
 import type { Model } from './main'
@@ -37,7 +38,7 @@ export const pickable = (
       ({ account, chat }) =>
         may(chat) &&
         (needle === '' ||
-          chat.title.toLowerCase().includes(needle) ||
+          isTitled(model, chat, needle) ||
           networkName[account.network].toLowerCase() === needle),
     )
     .sort((a, b) => order(a.chat, b.chat))

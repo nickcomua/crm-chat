@@ -13,6 +13,7 @@ import type { ChatLine } from './chatFace'
  * account, where a tap goes to the message in its chat. A star is this
  * account's alone; the network keeps it for all its devices.
  */
+import { senderIn } from './contactBook'
 import { DIALOG, closeButton } from './dialogParts'
 import { emptyState } from './emptyParts'
 import { starIcon } from './icons'
@@ -248,7 +249,9 @@ export const starredDialog = (model: Model, h: Html.H<Message>) => {
                           ...emojiText(
                             [
                               title(chatId),
-                              line.mine ? t('You') : (line.sender?.name ?? ''),
+                              line.mine
+                                ? t('You')
+                                : senderIn(model, chatId, line.sender),
                               line.time,
                             ]
                               .filter(

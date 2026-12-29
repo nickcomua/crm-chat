@@ -119,6 +119,10 @@ pub struct Notice {
     /// Unix seconds.
     pub date: i32,
     pub sender: String,
+    /// The network's id of the sender, where the network says it: the shell
+    /// shows the name the person gave them.
+    #[serde(skip)]
+    pub sender_id: String,
     pub text: String,
     /// `text` is this app's own words in English ("Photo"), as
     /// `Message::label`: the shell says it in the person's language.

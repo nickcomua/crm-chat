@@ -437,3 +437,35 @@ fn a_contact_of_nobody_is_deleted_too_but_the_phones_only_with_the_phone() {
     delete(&mut stored, &whom_card("phone"), true);
     assert!(stored.contacts.is_empty());
 }
+
+#[test]
+fn a_contact_renamed_on_an_accounts_phone_is_the_same_one() {
+    let mut stored = Stored::default();
+    let of_book = |name: &str, phone: &str| Kept {
+        source: Source::Account,
+        card: card(name, &[phone]),
+        ..Kept::default()
+    };
+    let take = |stored: &mut Stored, name: &str, others: &[(&str, &str)]| {
+        let mut new = vec![of_book(name, "+1 555 0170")];
+        new.extend(others.iter().map(|(name, phone)| of_book(name, phone)));
+        replace_cards(stored, Source::Account, "gm", new);
+    };
+    let ann = with_phone(chat("telegram", "t", "7", "ann_x"), "+1 555 0170");
+    let chats = [ann];
+    take(&mut stored, "Ann Example", &[("Zed", "+1 555 0171")]);
+    after(&mut stored, &chats);
+    assert_eq!(stored.people[0].name, "Ann Example");
+    take(&mut stored, "Ann Married", &[("Zed", "+1 555 0171")]);
+    after(&mut stored, &chats);
+    assert_eq!(stored.people.len(), 1);
+    assert_eq!(stored.people[0].name, "Ann Married");
+    assert_eq!(stored.contacts.len(), 2, "nothing is left of the old name");
+
+    // A number two of them have now says nothing of which one it was: the
+    // old one goes, and does not keep its name in the list.
+    take(&mut stored, "Ann", &[("Bob", "+1 555 0170")]);
+    after(&mut stored, &chats);
+    let names: Vec<_> = stored.contacts.iter().filter(|k| !k.gone).collect();
+    assert_eq!(names.len(), 2);
+}

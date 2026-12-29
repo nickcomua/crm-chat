@@ -13,6 +13,7 @@ import type {
   StatusKind,
 } from './asideSchema'
 import { faceFor } from './chatFace'
+import { senderIn } from './contactBook'
 import { dateField, dateTimeRow, timeField } from './dateTimeRow'
 import { DIALOG } from './dialogParts'
 import { emptyButton, emptyState } from './emptyParts'
@@ -213,7 +214,9 @@ const found = (model: Model, panel: Panel<'Found'>, h: H) => {
               if (messageId === undefined) {
                 return []
               }
-              const who = line.mine ? t('You') : (line.sender?.name ?? '')
+              const who = line.mine
+                ? t('You')
+                : senderIn(model, chatId, line.sender)
               return [
                 h.li
                   .key(`${chatId}/${messageId}`)

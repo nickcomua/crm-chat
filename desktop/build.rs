@@ -85,6 +85,7 @@ fn main() {
             "telegram_updates",
             "telegram_file_path",
             "telegram_save_file",
+            "save_text",
             "media_server",
             "file_head",
             "open_file",

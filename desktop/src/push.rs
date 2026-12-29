@@ -38,6 +38,14 @@ mod android {
     fn speaks(data_dir: &str) {
         crate::crash::start(std::path::Path::new(data_dir));
         crate::language::start(std::path::Path::new(data_dir));
+        crate::notifier::start(std::path::Path::new(data_dir));
+    }
+
+    /// What the notifications say: the app's words in its language, and
+    /// people by the contacts' names.
+    fn worded(groups: &mut [crm_chat_telegram::NoticeGroup]) {
+        crate::language::told(groups);
+        crate::notifier::named(groups);
     }
 
     /// Where ghost mode is on, as the page last said.
@@ -49,7 +57,7 @@ mod android {
     fn groups(outcome: Result<Vec<crm_chat_telegram::NoticeGroup>, String>) -> String {
         match outcome {
             Ok(mut groups) => {
-                crate::language::told(&mut groups);
+                worded(&mut groups);
                 json!({ "groups": groups }).to_string()
             }
             Err(error) => json!({ "error": error }).to_string(),
@@ -206,7 +214,7 @@ mod android {
         });
         let out = match outcome {
             Ok((account, mut groups)) => {
-                crate::language::told(&mut groups);
+                worded(&mut groups);
                 json!({ "account": account, "groups": groups }).to_string()
             }
             Err(error) => json!({ "error": error }).to_string(),
@@ -354,7 +362,7 @@ mod android {
     fn since_json(outcome: Result<crm_chat_network::notices::UnreadSince, String>) -> String {
         match outcome {
             Ok(mut unread) => {
-                crate::language::told(&mut unread.groups);
+                worded(&mut unread.groups);
                 json!(unread).to_string()
             }
             Err(error) => json!({ "error": error }).to_string(),

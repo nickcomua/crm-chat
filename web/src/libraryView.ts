@@ -4,6 +4,7 @@ import type { Html } from 'effect/ui/html'
 
 import { durationLabel, sizeLabel } from './chatFace'
 /** The music library's dialog (library.ts). */
+import { isTitled } from './contactBook'
 import { DIALOG, closeButton } from './dialogParts'
 import { shownAccounts } from './duplicates'
 import { EMPTY_ACTION, emptyState } from './emptyParts'
@@ -681,7 +682,7 @@ const chatPicker = (model: Model, song: Song, query: string, h: H) => {
   const needle = query.trim().toLowerCase()
   const chats = shownAccounts(model)
     .flatMap(account => account.chats)
-    .filter(chat => chat.title.toLowerCase().includes(needle))
+    .filter(chat => isTitled(model, chat, needle))
     .sort(byOrder(model))
   return sheet(
     t('Send to'),

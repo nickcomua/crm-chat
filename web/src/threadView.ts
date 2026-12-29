@@ -31,6 +31,7 @@ import {
   shortCount,
   shownText,
 } from './chatFace'
+import { senderIn } from './contactBook'
 import { contactsView } from './contactsView'
 import { effectMark } from './effects'
 import { onlyEmoji } from './emoji'
@@ -49,7 +50,13 @@ import {
 import { linkMediaBlock } from './linkMediaView'
 import { linkPreviewCard } from './linkPreviewView'
 import { chatStyle } from './look'
-import { type Model, customEmojiShown, isServerId, loadedFile } from './main'
+import {
+  type Model,
+  customEmojiShown,
+  isServerId,
+  lineIn,
+  loadedFile,
+} from './main'
 import { albumCell, mediaBubble, mediaLayout } from './mediaView'
 import { Message } from './message'
 import { type MessageRow, rowOf } from './messageRows'
@@ -339,14 +346,19 @@ const timeOf = (
     )
 
 /** A group's message names its author, coloured, at the top of a run. */
-const senderName = (line: ChatLine, h: Html.H<Message>) =>
+const senderName = (
+  model: Model,
+  chatId: string,
+  line: ChatLine,
+  h: Html.H<Message>,
+) =>
   line.sender === undefined || line.sender.name === ''
     ? null
     : whoButton(
         { id: line.sender.id, name: line.sender.name },
         `tg-sender block w-fit max-w-full truncate border-0 bg-transparent px-0.5 pt-0 pb-0.5 text-left text-[14px] font-semibold leading-[1.2] hover:underline ${senderColor(line.sender.id)} group-[.tg-bubble-visual]/bubble:px-[0.625rem] group-[.tg-bubble-visual]/bubble:pt-[0.375rem]`,
         h,
-      ).children(line.sender.name)
+      ).children(senderIn(model, chatId, line.sender))
 
 /** Whom a forwarded message is from, where it leads to nobody's message. */
 const forwardedBy = (forward: ForwardInfo): string | undefined =>
@@ -400,13 +412,24 @@ const forwardedFrom = (line: ChatLine, h: Html.H<Message>) => {
 }
 
 /** The replied message, as Telegram quotes it; a tap goes there. */
-const replyQuote = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
+const replyQuote = (
+  model: Model,
+  chatId: string,
+  line: ChatLine,
+  h: Html.H<Message>,
+) => {
   const reply = line.reply
   if (reply === undefined) {
     return null
   }
   // The clients call this account so.
-  const sender = reply.sender === 'You' ? t('You') : reply.sender
+  const answered = lineIn(model, chatId, reply.messageId)?.sender
+  const sender =
+    reply.sender === 'You'
+      ? t('You')
+      : answered?.name === reply.sender
+        ? senderIn(model, chatId, answered)
+        : reply.sender
   // A message of another chat opens there, as "Forwarded from" does: the
   // client says where, or why it cannot.
   const target =
@@ -589,6 +612,7 @@ const reactionsRow = (
 
 /** What sits above a bubble's text or media. */
 const headerOf = (
+  model: Model,
   chat: Chat,
   line: ChatLine,
   first: boolean,
@@ -596,9 +620,11 @@ const headerOf = (
 ): ReadonlyArray<View.Input<Message>> => [
   // Groups name the author at the top of each run; channels and private
   // chats do not.
-  chat.kind === 'Group' && !line.mine && first ? senderName(line, h) : null,
+  chat.kind === 'Group' && !line.mine && first
+    ? senderName(model, chat.id, line, h)
+    : null,
   forwardedFrom(line, h),
-  replyQuote(chat.id, line, h),
+  replyQuote(model, chat.id, line, h),
 ]
 
 /** The fixture preview's stand-in picture over a caption. */
@@ -735,7 +761,7 @@ const pollBubble = (
   tail: boolean,
   h: Html.H<Message>,
 ): ReadonlyArray<View.Input<Message>> => [
-  ...headerOf(chat, line, first, h),
+  ...headerOf(model, chat, line, first, h),
   pollView(model, chat.id, line, poll, h),
   timeOf(model, chat.id, line, h),
   reactionsRow(model, chat.id, line, h),
@@ -752,7 +778,7 @@ const cardBubble = (
   tail: boolean,
   h: Html.H<Message>,
 ): ReadonlyArray<View.Input<Message>> => [
-  ...headerOf(chat, line, first, h),
+  ...headerOf(model, chat, line, first, h),
   card,
   timeOf(model, chat.id, line, h),
   reactionsRow(model, chat.id, line, h),
@@ -768,7 +794,7 @@ const textBubble = (
   tail: boolean,
   h: Html.H<Message>,
 ): ReadonlyArray<View.Input<Message>> => [
-  ...headerOf(chat, line, first, h),
+  ...headerOf(model, chat, line, first, h),
   line.caption === undefined ? null : fixtureCaption(line.caption, h),
   line.unshown === undefined
     ? null
@@ -858,7 +884,7 @@ const albumBubble = (
   })
   const reactions = lines.find(line => (line.reactions ?? []).length > 0)
   return [
-    ...headerOf(chat, head, first, h),
+    ...headerOf(model, chat, head, first, h),
     h.div
       .class('tg-album flex w-[min(22.5rem,75vw)] flex-col gap-[2px]')
       .attrs({
@@ -1057,7 +1083,7 @@ const rowView = (
     ? albumBubble(model, chat, row.lines, first, h)
     : line.media !== undefined
       ? [
-          ...headerOf(chat, line, first, h),
+          ...headerOf(model, chat, line, first, h),
           ...mediaBubble(
             model,
             chat.id,

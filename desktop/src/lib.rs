@@ -516,6 +516,46 @@ async fn telegram_save_file(
     .await
 }
 
+/// Saves words of the page's own as a file (the contacts, `web/src/
+/// contactShared.ts`) to Downloads; answers where it went. On Android only
+/// Kotlin can write there, so it answers a file of the app's own to copy,
+/// which goes once the page asks again with no `text`.
+#[tauri::command]
+async fn save_text(
+    app: tauri::AppHandle,
+    text: Option<String>,
+    name: String,
+) -> Result<String, String> {
+    let folder = app
+        .path()
+        .app_cache_dir()
+        .map_err(|_| "Could not save the file.".to_owned())?
+        .join("save-text");
+    let own = folder.join(files::safe_name(&name));
+    let forget = |own: std::path::PathBuf| async move {
+        let _ = tauri::async_runtime::spawn_blocking(move || std::fs::remove_file(own)).await;
+    };
+    let Some(text) = text else {
+        forget(own).await;
+        return Ok(String::new());
+    };
+    let path = own.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        std::fs::create_dir_all(&folder)?;
+        std::fs::write(&path, text)
+    })
+    .await
+    .map_err(|_| "Could not save the file.".to_owned())?
+    .map_err(|error| format!("Could not save the file: {error}"))?;
+    let source = own.to_string_lossy().into_owned();
+    if cfg!(target_os = "android") {
+        return Ok(source);
+    }
+    let saved = save_to_downloads(&app, source, name).await;
+    forget(own).await;
+    saved
+}
+
 /// Copies the file at `source` to the Downloads folder as `name`.
 async fn save_to_downloads(
     app: &tauri::AppHandle,
@@ -1738,6 +1778,7 @@ pub fn run() {
             telegram_restore,
             telegram_file_path,
             telegram_save_file,
+            save_text,
             media_server,
             file_head,
             open_file,

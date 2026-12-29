@@ -34,7 +34,7 @@ pub trait Hub: crm_chat_network::MaybeSendSync {
     /// The file of the person's contacts and joined people ([`people`]),
     /// beside the stickers' folder.
     fn people(&self) -> Result<PathBuf> {
-        Ok(self.stickers()?.with_file_name(".people.json"))
+        Ok(self.stickers()?.with_file_name(people::FILE))
     }
 
     /// The file of where ghost mode is on ([`ghost`]), beside it.

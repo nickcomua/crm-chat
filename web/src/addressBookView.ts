@@ -14,6 +14,7 @@ import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
+import * as Struct from 'effect/Struct'
 import { Command, type Component, Subscription, type View } from 'effect/ui'
 import { type Html, HtmlSubscription } from 'effect/ui/html'
 
@@ -37,6 +38,7 @@ import {
   Member,
   PeopleRequest,
   PhoneWrite,
+  SharedEvent,
   type Whom,
   addedText,
   chatsOf,
@@ -44,6 +46,7 @@ import {
   isMatching,
   matchedOn,
   memberKey,
+  noShared,
   personOfChat,
 } from './addressBookState'
 import type { StoredFace } from './chatFace'
@@ -58,6 +61,7 @@ import {
   requestOf,
 } from './contactDraft'
 import { memberIcon, memberLabel } from './contactParts'
+import { SaveContactsFile, loadOfAll } from './contactShared'
 import { FindContactChat } from './contactsView'
 import { isGhost } from './ghost'
 import { networkIcon } from './icons'
@@ -238,6 +242,7 @@ const leavePage = ($: Step): Step =>
     draft: Option.none(),
     error: '',
     notWritten: Option.none(),
+    shared: noShared,
   }))
 
 /** The first change is on its way; the next go one after the other. */
@@ -385,7 +390,7 @@ export const addressBookUpdates = ({ openFace, readOpen }: PeopleSteps) => ({
       direct: elsewhere || direct,
       ...(elsewhere ? { matches: false, query: '', network: '' } : {}),
     })).evolve({ headerMenuOpen: false, chatMenu: Option.none() })
-    return elsewhere ? askKnown(next) : next
+    return loadOfAll(elsewhere ? askKnown(next) : next)
   },
   ClosedContact: ($: Step): Step =>
     evolvePeople(leavePage($), ({ direct, shown }) => ({
@@ -515,7 +520,7 @@ export const addressBookUpdates = ({ openFace, readOpen }: PeopleSteps) => ({
     ),
   GotBook: ($: Step, { book, request }: Of<'GotBook'>): Step => {
     const kept = evolvePeople($, people => ({
-      book,
+      book: Struct.omit(book, ['file']),
       loaded: true,
       busy: false,
       error: '',
@@ -535,7 +540,10 @@ export const addressBookUpdates = ({ openFace, readOpen }: PeopleSteps) => ({
       book.undo === true,
     )
     if ($.model.addressBook.loaded) {
-      return next
+      return request._tag === 'Export' && book.file !== undefined
+        ? next.run(SaveContactsFile.make({ text: book.file }))
+        : // Somebody's page has another account now.
+          loadOfAll(next)
     }
     // The open chat was not told read while its person was not known
     // (ghost.ts).
@@ -680,8 +688,15 @@ export const addressBookUpdates = ({ openFace, readOpen }: PeopleSteps) => ({
 
 /** Back closes what is on top of Contacts, a page of it, and then it. */
 export const addressBookBack = (model: Model): Option.Option<Message> => {
-  const { open, shown, matches, draft, connecting, deleting } =
+  const { open, shown, matches, draft, connecting, deleting, exporting } =
     model.addressBook
+  if (exporting) {
+    return Option.some(
+      Message.ContactShared({
+        event: SharedEvent.AskedExport({ open: false }),
+      }),
+    )
+  }
   if (Option.isSome(draft)) {
     return Option.some(Message.ClosedContactDialog())
   }
@@ -795,14 +810,15 @@ const vcfPicker = (h: H) =>
       `${SHAPE.row} ${TYPE.row} ${TYPE.accent} cursor-pointer hover:bg-tg-hover has-focus-visible:outline-2 has-focus-visible:outline-tg-primary`,
     )
     .children(
-      t('Import a .vcf file'),
+      t('Import contacts from a file'),
       h.input
         .class('sr-only')
         .attrs({
           type: 'file',
           multiple: '',
-          accept: '.vcf,text/vcard,text/x-vcard',
-          'aria-label': t('Import a .vcf file'),
+          // Cards (.vcf), or what another device saved here.
+          accept: '.vcf,.json,text/vcard,text/x-vcard,application/json',
+          'aria-label': t('Import contacts from a file'),
         })
         .on('change', ({ files }) => Message.ChoseVcfFiles({ files })),
     )
@@ -930,6 +946,18 @@ export const contactsSettings = (model: Model, h: H) => {
               )
             : null,
           vcfPicker(h),
+          book.contacts.length + book.people.length === 0
+            ? null
+            : actionRow(
+                {
+                  label: t('Save the contacts to a file'),
+                  message: Message.ContactShared({
+                    event: SharedEvent.AskedExport({ open: true }),
+                  }),
+                  disabled: busy,
+                },
+                h,
+              ),
           phone === 0 ? null : forget('phone', t('Forget phone contacts')),
           files === 0 ? null : forget('file', t('Forget imported files')),
         ],

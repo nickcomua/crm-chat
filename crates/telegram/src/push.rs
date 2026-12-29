@@ -787,11 +787,13 @@ async fn notice_group(
     };
     let mut notices = Vec::new();
     for notification in notifications {
+        let sender_id = sender_id(&notification.r#type);
         let (sender, (text, label)) = notice_text(client_id, notification.r#type).await;
         notices.push(Notice {
             id: notification.id,
             date: notification.date,
             sender,
+            sender_id,
             text,
             label,
             silent: notification.is_silent,
@@ -842,6 +844,19 @@ fn or_new_message(said: Said) -> Said {
         ("New message".into(), true)
     } else {
         said
+    }
+}
+
+/// The person who sent what a notification tells of, as the page has them.
+fn sender_id(kind: &NotificationType) -> String {
+    let sender = match kind {
+        NotificationType::NewMessage(new) => &new.message.sender_id,
+        NotificationType::NewPushMessage(push) => &push.sender_id,
+        NotificationType::NewSecretChat | NotificationType::NewCall(_) => return String::new(),
+    };
+    match sender {
+        MessageSender::User(user) => format!("user:{}", user.user_id),
+        MessageSender::Chat(_) => String::new(),
     }
 }
 

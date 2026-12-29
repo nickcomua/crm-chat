@@ -378,7 +378,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Kept as different people | Залишено як різних людей |
 | Contacts access is off for this app. Allow it in Android's settings to import the phone's contacts. | Програмі заборонено доступ до контактів. Дозвольте його в налаштуваннях Android, щоб імпортувати контакти телефона. |
 | {member} has no chat here yet. | {member}: тут ще немає чату. |
-| Import a .vcf file | Імпортувати файл .vcf |
+| Import contacts from a file | Імпортувати контакти з файлу |
 | Off. On, your contacts' numbers go to {name} to see who is on it. | Вимкнено. Якщо ввімкнути, номери ваших контактів буде передано в {name}, щоб дізнатися, хто там є. |
 | {network} could not be asked: {error} | Не вдалося запитати {network}: {error} |
 | Your contacts' numbers go to {network}. {count} contacts are on it. | Номери ваших контактів передаються в {network}. Там є {count} контакт. / Номери ваших контактів передаються в {network}. Там є {count} контакти. / Номери ваших контактів передаються в {network}. Там є {count} контактів. / Номери ваших контактів передаються в {network}. Там є {count} контакту. |
@@ -389,6 +389,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | {count} contacts on this device | {count} контакт на цьому пристрої / {count} контакти на цьому пристрої / {count} контактів на цьому пристрої / {count} контакту на цьому пристрої |
 | Read phone contacts again | Прочитати контакти телефона знову |
 | Import phone contacts | Імпортувати контакти телефона |
+| Save the contacts to a file | Зберегти контакти у файл |
 | Forget phone contacts | Забути контакти телефона |
 | Forget imported files | Забути імпортовані файли |
 | Contacts of {account} | Контакти облікового запису {account} |
@@ -428,7 +429,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | A similar username | Схоже ім’я користувача |
 | Message *(write)* | Написати |
 | Write on {network} | Написати в {network} |
-| Call *(verb)* | Зателефонувати |
+| Call *(verb)* | Набрати |
 | Call {number} | Зателефонувати на {number} |
 | Edit | Редагувати |
 | Edit the contact | Редагувати контакт |
@@ -480,6 +481,23 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Delete here and from the phone | Видалити тут і з телефона |
 | Delete here only | Видалити лише тут |
 | Delete | Видалити |
+
+## Contacts: what all chats of somebody have, and the file
+
+| English | Ukrainian |
+| --- | --- |
+| The contacts are saved: {where} | Контакти збережено: {where} |
+| Media | Медіа |
+| Files | Файли |
+| Links | Посилання |
+| No photos or videos here yet | Тут ще немає фото й відео |
+| No files here yet | Тут ще немає файлів |
+| No links here yet | Тут ще немає посилань |
+| Photos, files and links | Фото, файли й посилання |
+| Could not load these | Не вдалося це завантажити |
+| Groups in common | Спільні групи |
+| Show all {count} | Показати всі: {count} |
+| The file has the names, numbers, addresses and private notes of everyone in your contacts, and it is not locked. Keep it where only you can read it. Another device takes it in with Import. | У файлі імена, номери, адреси й приватні нотатки всіх ваших контактів, і він не захищений. Зберігайте його там, де прочитати його можете лише ви. Інший пристрій прийме його через імпорт. |
 
 ## Contacts: where an account is
 
@@ -588,8 +606,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | --- | --- |
 | There are no messages here | Тут немає повідомлень |
 | Photos and videos | Фото й відео |
-| Files | Файли |
-| Links | Посилання |
 | Voice | Голосові |
 | This chat | Цей чат |
 | All chats | Усі чати |
@@ -778,7 +794,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Requests to join | Запити на вступ |
 | Recent actions | Останні дії |
 | Clear history | Очистити історію |
-| Groups in common | Спільні групи |
 | Similar channels | Схожі канали |
 | Folder | Папка |
 | Quick reply | Швидка відповідь |
@@ -1764,21 +1779,16 @@ says when something fails: that is in `fromRust.uk.json`, and in
 
 | English | Ukrainian |
 | --- | --- |
-| Media | Медіа |
 | No saved messages from other chats | Немає збережених повідомлень з інших чатів |
 | No messages saved from here | Звідси нічого не збережено |
-| No photos or videos here yet | Тут ще немає фото й відео |
-| No files here yet | Тут ще немає файлів |
-| No links here yet | Тут ще немає посилань |
 | No music here yet | Тут ще немає музики |
 | No voice messages here yet | Тут ще немає голосових повідомлень |
 | No GIFs here yet | Тут ще немає GIF |
 | Video {duration} | Відео {duration} |
 | Saved from {topic} | Збережено з «{topic}» |
-| Saved from | Збережено з |
 | Link {link} | Посилання {link} |
 | Video message · {duration} | Відеоповідомлення · {duration} |
-| Could not load these | Не вдалося це завантажити |
+| Saved from | Збережено з |
 | Profile photos | Фото профілю |
 | Change photo | Змінити фото |
 | Open chat | Відкрити чат |

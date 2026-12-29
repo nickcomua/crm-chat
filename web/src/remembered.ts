@@ -14,16 +14,21 @@ export const remembered = <Field extends keyof Model, A>(
   fields: ReadonlyArray<Field>,
   work: (model: Pick<Model, Field>) => A,
 ): ((model: Pick<Model, Field>) => A) => {
-  let last: { readonly of: Pick<Model, Field>; readonly answer: A } | undefined
+  // Two: the Model, and the same as it is drawn (`withNames`).
+  type Known = { readonly of: Pick<Model, Field>; readonly answer: A }
+  let last: Known | undefined
+  let before: Known | undefined
   return model => {
-    const known = last
-    if (
-      known !== undefined &&
-      fields.every(field => known.of[field] === model[field])
-    ) {
+    const known = [last, before].find(
+      one =>
+        one !== undefined &&
+        fields.every(field => one.of[field] === model[field]),
+    )
+    if (known !== undefined) {
       return known.answer
     }
     const answer = work(model)
+    before = last
     last = { of: model, answer }
     return answer
   }

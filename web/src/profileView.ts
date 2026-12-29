@@ -20,6 +20,7 @@ import {
   faceFor,
 } from './chatFace'
 import { chatKeyButton } from './chatKey'
+import { networkTitle } from './contactBook'
 import { profileAccounts } from './contactConnect'
 import { exportButton } from './export'
 import type { Chat } from './generated/core'
@@ -146,13 +147,19 @@ const ROW =
   'flex w-full cursor-pointer items-center gap-3 border-0 bg-transparent px-4 py-2 text-left text-tg-text hover:bg-tg-hover'
 
 /** A cell of the Media or GIFs grid: the still, a video's length on it. */
-const gridCell = (model: Model, line: ChatLine, h: Html.H<Message>) => {
+export const gridCell = (
+  model: Model,
+  line: ChatLine,
+  h: Html.H<Message>,
+  message: Message,
+  key = line.id,
+) => {
   const media = line.media
   if (media === undefined || line.id === undefined) {
     return null
   }
   return h.button
-    .key(line.id)
+    .key(key ?? line.id)
     .class(
       'tg-shared-cell relative aspect-square cursor-pointer overflow-hidden border-0 bg-tg-hover p-0',
     )
@@ -167,7 +174,7 @@ const gridCell = (model: Model, line: ChatLine, h: Html.H<Message>) => {
                 duration: durationLabel(media.duration),
               }),
     })
-    .on('click', Message.ClickedProfileMedia({ messageId: line.id }))
+    .on('click', message)
     .children(
       gridPicture(model, media, h),
       media.kind === 'video'
@@ -222,6 +229,98 @@ const topicRow = (
             .children(...emojiText(topic.text, h)),
         ),
     )
+}
+
+/** A row of the Links tab, or of any with files or sounds. */
+export const sharedRow = (
+  model: Model,
+  chatId: string,
+  tab: SharedTab,
+  line: ChatLine,
+  h: Html.H<Message>,
+) => {
+  const media = line.media
+  if (tab === 'links') {
+    const link = linkOf(line)
+    return link === undefined
+      ? null
+      : withShowInChat(
+          line.id ?? link.url,
+          chatId,
+          line.id,
+          h.button
+            .class(`tg-shared-link ${ROW} min-w-0 flex-1 items-start`)
+            .attrs({
+              type: 'button',
+              'aria-label': t('Link {link}', { link: link.label }),
+            })
+            .on('click', Message.ClickedLink({ url: link.url }))
+            .children(
+              h.span
+                .class(
+                  'flex size-11 shrink-0 items-center justify-center rounded-tg-thumb bg-tg-primary text-[1.1rem] font-semibold text-tg-primary-text uppercase',
+                )
+                .children(
+                  link.label.replace(/^[a-z]+:\/\/(www\.)?/i, '').slice(0, 1) ||
+                    '#',
+                ),
+              h.span
+                .class('flex min-w-0 flex-1 flex-col')
+                .children(
+                  h.span
+                    .class('truncate text-[15px] text-tg-primary')
+                    .children(link.label),
+                  h.span
+                    .class('line-clamp-2 text-[13.5px] text-tg-muted')
+                    .children(
+                      ...emojiText(veiled(line.text, line.entities), h),
+                    ),
+                ),
+            ),
+          h,
+        )
+  }
+  if (media === undefined || line.id === undefined) {
+    return null
+  }
+  if (media.kind === 'videoNote') {
+    const { image } = stillOf(model, media)
+    return withShowInChat(
+      line.id,
+      chatId,
+      line.id,
+      h.button
+        .class(`tg-shared-round ${ROW} min-w-0 flex-1`)
+        .attrs({ type: 'button', 'aria-label': t('Video message') })
+        .on('click', Message.ClickedProfileMedia({ messageId: line.id }))
+        .children(
+          image === undefined
+            ? h.span.class('size-11 shrink-0 rounded-tg-avatar bg-tg-hover')
+            : h.img
+                .class('size-11 shrink-0 rounded-tg-avatar object-cover')
+                .attrs({ src: image, alt: '' }),
+          h.span.class('text-[15px]').children(
+            t('Video message · {duration}', {
+              duration: durationLabel(media.duration),
+            }),
+          ),
+        ),
+      h,
+    )
+  }
+  return withShowInChat(
+    line.id,
+    chatId,
+    line.id,
+    h.div
+      .class('tg-shared-row min-w-0 flex-1 py-1.5 pl-3')
+      .children(
+        media.kind === 'document'
+          ? fileOrPlayer(model, chatId, line, media, h, true)
+          : listen(model, chatId, line, media, h),
+      ),
+    h,
+  )
 }
 
 /** What the open tab lists. */
@@ -302,104 +401,23 @@ const tabContent = (model: Model, h: Html.H<Message>) => {
     profile.tab === 'media' || profile.tab === 'gifs'
       ? h.div
           .class('grid grid-cols-3 gap-[2px]')
-          .children(...items.map(line => gridCell(model, line, h)))
-      : h.div.class('flex flex-col').children(
-          ...items.map(line => {
-            const media = line.media
-            if (profile.tab === 'links') {
-              const link = linkOf(line)
-              return link === undefined
-                ? null
-                : withShowInChat(
-                    line.id ?? link.url,
-                    profile.chatId,
-                    line.id,
-                    h.button
-                      .class(`tg-shared-link ${ROW} min-w-0 flex-1 items-start`)
-                      .attrs({
-                        type: 'button',
-                        'aria-label': t('Link {link}', { link: link.label }),
-                      })
-                      .on('click', Message.ClickedLink({ url: link.url }))
-                      .children(
-                        h.span
-                          .class(
-                            'flex size-11 shrink-0 items-center justify-center rounded-tg-thumb bg-tg-primary text-[1.1rem] font-semibold text-tg-primary-text uppercase',
-                          )
-                          .children(
-                            link.label
-                              .replace(/^[a-z]+:\/\/(www\.)?/i, '')
-                              .slice(0, 1) || '#',
-                          ),
-                        h.span
-                          .class('flex min-w-0 flex-1 flex-col')
-                          .children(
-                            h.span
-                              .class('truncate text-[15px] text-tg-primary')
-                              .children(link.label),
-                            h.span
-                              .class('line-clamp-2 text-[13.5px] text-tg-muted')
-                              .children(
-                                ...emojiText(
-                                  veiled(line.text, line.entities),
-                                  h,
-                                ),
-                              ),
-                          ),
-                      ),
-                    h,
-                  )
-            }
-            if (media === undefined || line.id === undefined) {
-              return null
-            }
-            if (media.kind === 'videoNote') {
-              const { image } = stillOf(model, media)
-              return withShowInChat(
-                line.id,
-                profile.chatId,
-                line.id,
-                h.button
-                  .class(`tg-shared-round ${ROW} min-w-0 flex-1`)
-                  .attrs({ type: 'button', 'aria-label': t('Video message') })
-                  .on(
-                    'click',
-                    Message.ClickedProfileMedia({ messageId: line.id }),
-                  )
-                  .children(
-                    image === undefined
-                      ? h.span.class(
-                          'size-11 shrink-0 rounded-tg-avatar bg-tg-hover',
-                        )
-                      : h.img
-                          .class(
-                            'size-11 shrink-0 rounded-tg-avatar object-cover',
-                          )
-                          .attrs({ src: image, alt: '' }),
-                    h.span.class('text-[15px]').children(
-                      t('Video message · {duration}', {
-                        duration: durationLabel(media.duration),
-                      }),
-                    ),
-                  ),
+          .children(
+            ...items.map(line =>
+              gridCell(
+                model,
+                line,
                 h,
-              )
-            }
-            return withShowInChat(
-              line.id,
-              profile.chatId,
-              line.id,
-              h.div
-                .class('tg-shared-row min-w-0 flex-1 py-1.5 pl-3')
-                .children(
-                  media.kind === 'document'
-                    ? fileOrPlayer(model, profile.chatId, line, media, h, true)
-                    : listen(model, profile.chatId, line, media, h),
-                ),
-              h,
-            )
-          }),
-        )
+                Message.ClickedProfileMedia({ messageId: line.id ?? '' }),
+              ),
+            ),
+          )
+      : h.div
+          .class('flex flex-col')
+          .children(
+            ...items.map(line =>
+              sharedRow(model, profile.chatId, profile.tab, line, h),
+            ),
+          )
   return h.div.children(
     items.length === 0
       ? h.p
@@ -533,7 +551,8 @@ export const profilePanel = (page: Model, h: Html.H<Message>) => {
           h.div
             .class('tg-profile-name mt-2 text-[20px] font-semibold')
             .children(
-              ...emojiText(chat.title, h),
+              // As the network has them: the contact's name shows elsewhere.
+              ...emojiText(networkTitle(model, chat), h),
               nameBadge(info?.badge ?? faceFor(model.faces, chat.id).badge, h),
             ),
           subtitle === '' ? null : h.div.class(TYPE.hint).children(subtitle),

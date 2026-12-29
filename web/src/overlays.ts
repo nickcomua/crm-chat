@@ -15,7 +15,7 @@ import {
   fileKey,
   shownText,
 } from './chatFace'
-import { entryOfChat, whomOf } from './contactBook'
+import { entryOfChat, senderIn, whomOf } from './contactBook'
 /**
  * What opens over the chat shell: a message's context menu (with its
  * reactions), the delete dialog, the forward picker, a chat row's menu, the
@@ -48,8 +48,6 @@ import {
   moonIcon,
   musicIcon,
   personIcon,
-  userPlusIcon,
-  usersIcon,
   pinIcon,
   quoteIcon,
   readIcon,
@@ -64,6 +62,8 @@ import {
   unpinIcon,
   unreadIcon,
   upIcon,
+  userPlusIcon,
+  usersIcon,
 } from './icons'
 import { isSnoozed } from './later'
 import { musicLinkOf } from './library'
@@ -558,7 +558,9 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
             ? null
             : item(
                 searchIcon(h),
-                t('Messages from {sender}', { sender: sender.name }),
+                t('Messages from {sender}', {
+                  sender: senderIn(model, chatId, sender),
+                }),
                 Message.ClickedMessagesFrom({ chatId, sender }),
                 h,
               ),
@@ -1612,7 +1614,9 @@ export const composerBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
           ? t('Reply to yourself')
           : t('Reply to {name}', {
               name:
-                line.sender?.name || titleOf(model, reply?.from) || chat.title,
+                senderIn(model, reply?.from ?? chat.id, line.sender) ||
+                titleOf(model, reply?.from) ||
+                chat.title,
             })
   return h.div
     .class(

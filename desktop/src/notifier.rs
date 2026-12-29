@@ -39,6 +39,28 @@ pub(crate) fn shown() -> Shown {
     shown_mut(|shown| shown.clone())
 }
 
+/// Where the contacts are kept, once a push said the app's data folder.
+static CONTACTS: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+/// The app's data folder, for a process with no page.
+pub(crate) fn start(data: &std::path::Path) {
+    let mut file = CONTACTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *file = Some(data.join(crm_chat_share::people::FILE));
+}
+
+/// Notifications with the names the person has for people.
+pub(crate) fn named(groups: &mut [NoticeGroup]) {
+    let file = CONTACTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    if let Some(file) = file {
+        crm_chat_share::people::names::tell(&file, groups);
+    }
+}
+
 /// A push for `account`: what it shows from the push alone (maybe nothing).
 /// Each group replaces its chat's; the others stay.
 pub(crate) async fn pushed(

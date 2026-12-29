@@ -31,6 +31,7 @@ import {
   kindStatus,
   shownText,
 } from './chatFace'
+import { isTitled, senderIn } from './contactBook'
 import { timerLabel } from './dates'
 import { canDeleteChat, deleteChatLabel } from './deleteChat'
 import { deletedMenuItem } from './deletedView'
@@ -100,9 +101,9 @@ import {
   composerBar,
   composerPanel,
   connectionStatus,
+  contactItems,
   previewText,
   selectionHeader,
-  contactItems,
 } from './overlays'
 import { networkSearch } from './peopleView'
 import { pinnedBar } from './pins'
@@ -442,7 +443,7 @@ export const shownChats = remembered(
                     ? inFolder(model, chat, folder)
                     : !isArchived(model, chat.id) &&
                       inFolder(model, chat, folder))
-              : chat.title.toLowerCase().includes(needle),
+              : isTitled(model, chat, needle),
         ),
       ].sort(byOrder(model)),
     )
@@ -1231,7 +1232,7 @@ const searchResults = (
                             : found.line.sender === undefined ||
                                 chat?.kind === 'Dialog'
                               ? ''
-                              : `${found.line.sender.name}: `,
+                              : `${senderIn(model, found.chatId, found.line.sender)}: `,
                           ...foundLine(previewText(found.line), model.query, h),
                         ),
                     ),

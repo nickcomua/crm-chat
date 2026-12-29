@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { settingsPage } from '../../settings-pages.mjs'
 import { parseChat, parseMsg } from '../sentence.mjs'
 import { DEFAULT, eventually } from '../world.mjs'
-import { B_PHONE } from './contacts.mjs'
+import { B_PHONE, contactPage, contactsOf, toList } from './contacts.mjs'
 import { bubbleOf } from './shared.mjs'
 
 const profile = w => w.page.locator('.tg-profile')
@@ -150,26 +150,38 @@ export const whoSteps = [
       await w.entry('Settings').click()
       const settings = dialog(w, 'Settings')
       await settingsPage(settings, 'Contacts')
-      await settings.locator('input[type=file][aria-label="Import a .vcf file"]').setInputFiles([path])
+      await settings.locator('input[type=file][aria-label="Import contacts from a file"]').setInputFiles([path])
       await settings.getByRole('status').filter({ hasText: /contacts? added/ }).first().waitFor({ timeout: DEFAULT })
       await settings.getByRole('button', { name: 'Close settings', exact: true }).click()
     },
   ],
   [
-    /^A presses the name of the contact "([^"]*)"$/u,
+    /^A opens the contact "([^"]*)" far down the list$/u,
     async (w, a) => {
-      const name = nameIn(dialog(w, 'Contacts'), a.text(0))
-      await name.waitFor({ timeout: DEFAULT })
-      await name.evaluate(el => el.scrollIntoView({ block: 'center' }))
-      w.notes.scrolled = await scrolled(w)
+      const row = await scrolledTo(w, a.text(0))
+      // Rows are measured as they are drawn: until it stands still.
+      await eventually(DEFAULT, async () => {
+        const was = w.notes.scrolled
+        w.notes.scrolled = await scrolled(w)
+        return was === w.notes.scrolled || { seen: w.notes.scrolled }
+      }, 'the list stands still')
       if (w.notes.scrolled <= 0) throw new Error('the list does not scroll')
-      await name.click()
+      await row.click()
+      await contactPage(w).getByRole('heading', { name: a.text(0), exact: true }).waitFor({ timeout: DEFAULT })
     },
   ],
   [
-    /^the Contacts panel is scrolled as it was$/u,
+    /^A presses B's account on the contact page$/u,
+    async w => nameIn(contactPage(w).getByRole('list', { name: 'Accounts', exact: true }), 'B').click(),
+  ],
+  [
+    /^the page of the contact "([^"]*)" shows$/u,
+    async (w, a) => contactPage(w).getByRole('heading', { name: a.text(0), exact: true }).waitFor({ timeout: DEFAULT }),
+  ],
+  [
+    /^the list of contacts is scrolled as it was$/u,
     async w => {
-      await dialog(w, 'Contacts').waitFor({ timeout: DEFAULT })
+      await toList(w)
       await eventually(DEFAULT, async () => Math.abs((await scrolled(w)) - w.notes.scrolled) < 3 || { seen: [await scrolled(w), w.notes.scrolled] }, 'it is where it was')
     },
   ],
@@ -218,6 +230,32 @@ export const whoSteps = [
   ],
 ]
 
-/** How far the Contacts panel's list is scrolled. */
+/** The list of Contacts, which draws only the rows in view. */
+const list = w => contactsOf(w).getByRole('list', { name: 'Contacts', exact: true })
+
+/** How far it is scrolled. */
 const scrolled = w =>
-  dialog(w, 'Contacts').evaluate(el => Math.max(el.scrollTop, ...[...el.querySelectorAll('*')].map(node => node.scrollTop)))
+  list(w).evaluate(el => {
+    for (let at = el; at !== null; at = at.parentElement) if (at.scrollTop > 0) return at.scrollTop
+    return Math.max(0, ...[...el.querySelectorAll('*')].map(node => node.scrollTop))
+  })
+
+/** Someone's row, scrolled to as far as it takes. */
+const scrolledTo = async (w, name) => {
+  const row = contactsOf(w).getByRole('button', { name: new RegExp(`^${name}(,|$)`, 'u') }).first()
+  await eventually(
+    DEFAULT,
+    async () => {
+      if ((await row.count()) > 0) return true
+      await list(w).evaluate(el => {
+        let at = el
+        while (at !== null && at.scrollHeight <= at.clientHeight + 1) at = at.parentElement
+        at?.scrollBy(0, at.clientHeight / 2)
+      })
+      return { seen: 'not drawn yet' }
+    },
+    `the row of ${name} shows`,
+  )
+  await row.evaluate(el => el.scrollIntoView({ block: 'center' }))
+  return row
+}

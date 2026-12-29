@@ -1,4 +1,4 @@
-// The person's contacts in the UI half (web/src/addressBookView.ts): the shared
+// The person's contacts in the UI half (web/src/contactsPage.ts): the shared
 // sentences of scenarios/match-contacts.feature (spread into shared.mjs's
 // bindings) and the UI-only ones of scenarios/ui-only/contacts.feature.
 // Contacts come in as a .vcf file through Settings → Contacts' own file
@@ -39,36 +39,62 @@ const closeSettings = async w => {
   await settings.waitFor({ state: 'detached', timeout: DEFAULT })
 }
 
-/** B among those the network knows. */
-const knownB = (w, panel) => panel.getByRole('button', { name: new RegExp(`^${w.titleOf(B_ROW)} on `) })
+const escaped = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-const panelOf = w => w.page.getByRole('dialog', { name: 'Contacts', exact: true })
+/** Contacts, over the whole window: everyone on the left, the chosen one beside it, or over it on a phone. */
+export const contactsOf = w => w.page.getByRole('dialog', { name: 'Contacts', exact: true })
+
+/** The open contact's own page. */
+export const contactPage = w => contactsOf(w).getByRole('region', { name: 'Contact', exact: true })
+
+/** Someone's row: "Name", or "Name, Telegram, WhatsApp" with accounts. */
+const rowOf = (w, name) => contactsOf(w).getByRole('button', { name: new RegExp(`^${escaped(name)}(,|$)`, 'u') })
+
+/** The same, only with an account. */
+const onNetwork = (w, name) => contactsOf(w).getByRole('button', { name: new RegExp(`^${escaped(name)}, `, 'u') })
+
+/** B among those the network knows. */
+const knownB = w => onNetwork(w, w.titleOf(B_ROW))
+
+/** On a phone the contact's page is over the list: back to it. */
+export const toList = async w => {
+  const back = contactsOf(w).getByRole('button', { name: 'Back', exact: true })
+  if ((await back.count()) > 0 && (await back.first().isVisible())) await back.first().click()
+}
 
 const closePanel = async w => {
-  const panel = panelOf(w)
+  const panel = contactsOf(w)
   if ((await panel.count()) === 0) return
-  await panel.getByRole('button', { name: 'Close', exact: true }).click()
+  await toList(w)
+  await panel.getByRole('button', { name: 'Close contacts', exact: true }).click()
   await panel.waitFor({ state: 'detached', timeout: DEFAULT })
 }
 
-/** The Contacts panel, from the main menu, read anew. */
-const openPanel = async w => {
+/** Contacts, from the main menu, read anew. */
+export const openPanel = async w => {
   await closeSettings(w)
   await closePanel(w)
   await w.back()
   await w.page.getByRole('button', { name: 'Menu', exact: true }).first().click()
   await w.entry('Contacts').click()
-  const panel = panelOf(w)
+  const panel = contactsOf(w)
   await panel.waitFor({ timeout: DEFAULT })
   return panel
 }
 
+/** Someone's own page, from their row. */
+export const openContact = async (w, name) => {
+  await rowOf(w, name).first().click()
+  await contactPage(w).getByRole('heading', { name, exact: true }).waitFor({ timeout: DEFAULT })
+}
+
 /** Picks a .vcf file of these cards in Settings → Contacts. */
 const importCards = async (w, cards) => {
+  w.notes.cards = [...(w.notes.cards ?? []), ...cards.map(([name]) => name)]
   const settings = await contactsTab(w)
   const path = join(w.options.profile, `contacts-${Date.now()}.vcf`)
   await writeFile(path, vcf(cards))
-  await settings.locator('input[type=file][aria-label="Import a .vcf file"]').setInputFiles([path])
+  await settings.locator('input[type=file][aria-label="Import contacts from a file"]').setInputFiles([path])
   await settings.getByRole('status').filter({ hasText: /contacts? added|No new contacts/ }).first().waitFor({ timeout: DEFAULT })
   await closeSettings(w)
 }
@@ -94,13 +120,27 @@ const setPhoneBook = async (w, on) => {
   await closeSettings(w)
 }
 
-/** Whether the panel shows the contact as found on the network as B. */
+/** The list draws only what is in view: a search brings somebody there. */
+const searchFor = (w, text) => contactsOf(w).getByRole('searchbox', { name: 'Search contacts', exact: true }).fill(text)
+
+/** The names of the accounts on the open contact's page. */
+const accountNames = w =>
+  contactPage(w)
+    .getByRole('list', { name: 'Accounts', exact: true })
+    .locator('[data-who]')
+    .evaluateAll(all => all.map(one => one.querySelector('span.truncate')?.textContent ?? ''))
+
+/** Whether the contact has B's account of the network, by the row and its page. */
 const foundAsB = async (w, name) => {
-  const card = panelOf(w).getByRole('listitem', { name: `Contact: ${name}`, exact: true })
-  if ((await card.count()) === 0) return { seen: `no contact ${name}` }
-  const labels = await card.getByRole('button').evaluateAll(buttons => buttons.map(b => b.getAttribute('aria-label') ?? ''))
-  const found = labels.filter(label => label.startsWith(`${name} is on `))
-  return { ok: found.some(label => label.endsWith(` as ${w.titleOf(B_ROW)}`)), found, seen: labels }
+  await searchFor(w, name)
+  if ((await rowOf(w, name).count()) === 0) return { seen: `no contact ${name}` }
+  const found = await onNetwork(w, name).count()
+  if (found === 0) return { ok: false, found, seen: 'on no network' }
+  await openContact(w, name)
+  const names = await accountNames(w)
+  await toList(w)
+  await searchFor(w, '')
+  return { ok: names.includes(w.titleOf(B_ROW)), found, seen: names }
 }
 
 /** The sentences the network half shares. */
@@ -129,13 +169,21 @@ export const contactsShared = [
         a.bound(),
         async () => {
           const shown = await foundAsB(w, a.text(0))
-          return shown.found !== undefined && shown.found.length === 0 ? true : { seen: shown.found ?? shown.seen }
+          return shown.found === 0 ? true : { seen: shown.seen }
         },
         `${a.text(0)} is not found`,
       )
     },
   ],
 ]
+
+/** The open contact's first account: the chat there. */
+const writeTo = w =>
+  contactPage(w)
+    .getByRole('list', { name: 'Accounts', exact: true })
+    .getByRole('button', { name: /^Write on /u })
+    .first()
+    .click()
 
 /** The UI-only sentences of scenarios/ui-only/contacts.feature. */
 export const contactSteps = [
@@ -167,34 +215,33 @@ export const contactSteps = [
   [
     /^the Contacts panel lists "([^"]*)" and "([^"]*)"$/u,
     async (w, a) => {
-      const panel = await openPanel(w)
-      for (const name of [a.text(0), a.text(1)]) {
-        await panel.getByRole('listitem', { name: `Contact: ${name}`, exact: true }).waitFor({ timeout: a.bound() })
-      }
+      await openPanel(w)
+      for (const name of [a.text(0), a.text(1)]) await rowOf(w, name).waitFor({ timeout: a.bound() })
     },
   ],
   [
     /^the Contacts panel lists B on the network$/u,
     async (w, a) => {
-      const panel = await openPanel(w)
-      await knownB(w, panel).waitFor({ timeout: a.bound() })
-      if ((await knownB(w, panel).count()) !== 1) throw new Error('B is listed more than once')
+      await openPanel(w)
+      await knownB(w).waitFor({ timeout: a.bound() })
+      if ((await knownB(w).count()) !== 1) throw new Error('B is listed more than once')
     },
   ],
   [
     /^a search in it for "([^"]*)" says that there is nobody$/u,
     async (w, a) => {
-      const search = panelOf(w).getByRole('searchbox', { name: 'Search contacts', exact: true })
+      const search = contactsOf(w).getByRole('searchbox', { name: 'Search contacts', exact: true })
       await search.fill(a.text(0))
-      await panelOf(w).getByText('Nobody by that name').waitFor({ timeout: DEFAULT })
+      await contactsOf(w).getByText('Nobody by that name').waitFor({ timeout: DEFAULT })
       await search.fill('')
     },
   ],
   [
     /^A opens B in the Contacts panel$/u,
     async w => {
-      await knownB(w, panelOf(w)).click()
-      await panelOf(w).waitFor({ state: 'detached', timeout: DEFAULT })
+      await openContact(w, w.titleOf(B_ROW))
+      await writeTo(w)
+      await contactsOf(w).waitFor({ state: 'detached', timeout: DEFAULT })
     },
   ],
   [
@@ -202,9 +249,9 @@ export const contactSteps = [
     async (w, a) => {
       const can = await w.world('capabilities', {})
       const wanted = can.includes('contacts') && !can.includes('phoneBook')
-      const panel = await openPanel(w)
-      await knownB(w, panel).waitFor({ timeout: a.bound() })
-      const there = async () => ((await panel.getByRole('button', { name: /^C on / }).count()) === 1) === wanted
+      await openPanel(w)
+      await knownB(w).waitFor({ timeout: a.bound() })
+      const there = async () => ((await onNetwork(w, 'C').count()) === 1) === wanted
       await eventually(a.bound(), there, `C is ${wanted ? '' : 'not '}listed`)
       await stays(2_000, there, `C is ${wanted ? '' : 'not '}listed`)
     },
@@ -213,34 +260,40 @@ export const contactSteps = [
     /^the Contacts panel lists B only where the network does not call it a bot$/u,
     async (w, a) => {
       const wanted = !['telegram', 'discord'].includes(w.pose)
-      const panel = await openPanel(w)
-      const there = async () => ((await knownB(w, panel).count()) === 1) === wanted
+      await openPanel(w)
+      const there = async () => ((await knownB(w).count()) === 1) === wanted
       await eventually(a.bound(), there, `B is ${wanted ? '' : 'not '}listed`)
       await stays(2_000, there, `B is ${wanted ? '' : 'not '}listed`)
     },
   ],
   [
-    /^the Contacts panel lists no contacts$/u,
+    /^the Contacts panel lists none of them$/u,
     async (w, a) => {
-      const panel = await openPanel(w)
-      await stays(a.bound(), async () => (await panel.getByRole('listitem', { name: /^Contact: / }).count()) === 0, 'no contacts are listed')
+      await openPanel(w)
+      const none = async () => {
+        for (const name of w.notes.cards) if ((await rowOf(w, name).count()) > 0) return { seen: name }
+        return true
+      }
+      await eventually(a.bound(), none, 'none of the contacts is listed')
+      await stays(2_000, none, 'none of the contacts is listed')
     },
   ],
   [
     /^A's phone has the contacts "([^"]*)" and "([^"]*)"$/u,
-    async (w, a) =>
-      w.second.world('phone_book', {
+    async (w, a) => {
+      w.notes.cards = [...(w.notes.cards ?? []), a.text(0), a.text(1)]
+      await w.second.world('phone_book', {
         cards: [0, 1].map(i => ({ name: a.text(i), phones: [`+1 555 017${i}`] })),
-      }),
+      })
+    },
   ],
   [/^A takes in the contacts of the phone$/u, async w => setPhoneBook(w, true)],
   [/^A takes the contacts of the phone out again$/u, async w => setPhoneBook(w, false)],
   [
     /^the open Contacts panel lists "([^"]*)" and not "([^"]*)"$/u,
     async (w, a) => {
-      const card = name => panelOf(w).getByRole('listitem', { name: `Contact: ${name}`, exact: true })
-      await card(a.text(0)).waitFor({ timeout: a.bound() })
-      await card(a.text(1)).waitFor({ state: 'detached', timeout: a.bound() })
+      await rowOf(w, a.text(0)).waitFor({ timeout: a.bound() })
+      await rowOf(w, a.text(1)).waitFor({ state: 'detached', timeout: a.bound() })
     },
   ],
   [/^A forgets the imported contacts$/u, async w => {
@@ -254,11 +307,23 @@ export const contactSteps = [
     await eventually(a.bound(), async () => (await matchingSwitch(settings).getAttribute('aria-checked')) === 'false', 'the switch is off')
     await closeSettings(w)
   }],
+  [
+    /^the contact "([^"]*)" is found on the network$/u,
+    async (w, a) => {
+      await openPanel(w)
+      await onNetwork(w, a.text(0)).waitFor({ timeout: a.bound() })
+    },
+  ],
+  [
+    /^the chat with B is open under the name "([^"]*)"$/u,
+    async (w, a) =>
+      eventually(a.bound(), async () => (await w.openTitle()) === a.text(0) || { seen: await w.openTitle() }, 'the chat is open by that name'),
+  ],
   [/^A stops the network looking for its contacts$/u, async w => setMatching(w, false)],
   [/^A opens the contact "([^"]*)" on the network$/u, async (w, a) => {
-    const panel = await openPanel(w)
-    const card = panel.getByRole('listitem', { name: `Contact: ${a.text(0)}`, exact: true })
-    await card.getByRole('button', { name: new RegExp(`^${a.text(0).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} is on `) }).first().click()
-    await panel.waitFor({ state: 'detached', timeout: DEFAULT })
+    await openPanel(w)
+    await openContact(w, a.text(0))
+    await writeTo(w)
+    await contactsOf(w).waitFor({ state: 'detached', timeout: DEFAULT })
   }],
 ]

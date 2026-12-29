@@ -14,6 +14,7 @@ import type { Html } from 'effect/ui/html'
 
 import { fileKey } from './chatFace'
 import { pickList, pickSearch, pickable } from './chatPick'
+import { contactNameOf } from './contactBook'
 import { SendContact, chosenContact } from './contactsView'
 import { DIALOG, closeButton } from './dialogParts'
 import type { Chat } from './generated/core'
@@ -532,7 +533,7 @@ export const shareInUpdates = (steps: ShareSteps) => ({
     return $.run(
       AddShortcut.make({
         chatId,
-        title: chat.title,
+        title: contactNameOf($.model, chatId) ?? chat.title,
         photo: file ?? '',
       }),
     )

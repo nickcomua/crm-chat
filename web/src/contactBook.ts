@@ -21,6 +21,7 @@ import {
 import { type StoredFace, facesById } from './chatFace'
 import { shownAccounts } from './duplicates'
 import type { Model } from './main'
+import { accountOfChat } from './networks'
 import type { Contact } from './places'
 import { locale } from './words'
 
@@ -791,6 +792,21 @@ export const nameOfSender = (
           '',
       ) ?? name)
 }
+
+/** Who wrote a message, by their contact's name first; "" for nobody said. */
+export const senderIn = (
+  model: Books & Pick<Model, 'accounts'>,
+  chatId: string,
+  sender: { readonly id: string; readonly name: string } | undefined,
+): string =>
+  sender === undefined || sender.name === ''
+    ? ''
+    : nameOfSender(
+        model,
+        accountOfChat(model.accounts, chatId)?.id,
+        sender.id,
+        sender.name,
+      )
 
 /** The accounts as the networks name their chats, by those `withNames` made. */
 const asNamed = new WeakMap<Model['accounts'], Model['accounts']>()

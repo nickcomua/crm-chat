@@ -22,6 +22,7 @@ import { pickList, pickSearch, pickable } from './chatPick'
  * how far each is, and what a chat would not take, and why. Messages sent on
  * to one chat of the same account open it, as Telegram does.
  */
+import { contactNameOf } from './contactBook'
 import { DIALOG, closeButton } from './dialogParts'
 import { closeIcon } from './icons'
 import type { Model } from './main'
@@ -146,6 +147,7 @@ const send = (
             from,
             to: { accountId: target.id, chatId },
             title:
+              contactNameOf(model, chatId) ??
               target.chats.find(chat => chat.id === chatId)?.title ??
               networkName[target.network],
             lines,

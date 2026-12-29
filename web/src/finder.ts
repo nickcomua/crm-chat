@@ -13,6 +13,7 @@ import type { StoredFace } from './chatFace'
  * last one there is. A hashtag in a message opens it. The calendar in the
  * chat's search goes to a day (`jumpToDate`).
  */
+import { senderIn } from './contactBook'
 import { DIALOG, closeButton } from './dialogParts'
 import {
   type Finder,
@@ -381,7 +382,7 @@ const resultRow = (
     chatsOf(model).find(chat => chat.id === chatId)?.title ??
     finder.faces.find(face => face.id === chatId)?.title ??
     t('Chat')
-  const who = line.mine ? t('You') : (line.sender?.name ?? '')
+  const who = line.mine ? t('You') : senderIn(model, chatId, line.sender)
   return h.li.key(`${chatId}/${line.id ?? ''}`).children(
     h.button
       .class(

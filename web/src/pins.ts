@@ -12,6 +12,7 @@ import * as Commands from './commands'
  * them, with Unpin all. Pinning asks first whether members get a
  * notification (`pinNotice`), as Telegram's apps ask.
  */
+import { senderIn } from './contactBook'
 import { DIALOG } from './dialogParts'
 import type { Chat } from './generated/core'
 import { pinIcon } from './icons'
@@ -506,7 +507,7 @@ export const pinDialogs = (model: Model, h: Html.H<Message>) => {
                         .class('text-[13px] text-tg-muted')
                         .children(
                           ...emojiText(
-                            `${line.mine ? t('You') : (line.sender?.name ?? '')} ${line.time}`.trim(),
+                            `${line.mine ? t('You') : senderIn(model, pins.chatId, line.sender)} ${line.time}`.trim(),
                             h,
                           ),
                         ),

@@ -17,6 +17,7 @@ import type { Html } from 'effect/ui/html'
 import { lockStateOf } from './appLock'
 import { type StoredFace, fileKey } from './chatFace'
 import { chatFace, pickList, pickSearch, pickable } from './chatPick'
+import { contactNameOf } from './contactBook'
 import { DIALOG, closeButton } from './dialogParts'
 import type { Chat } from './generated/core'
 import { closeIcon, upIcon } from './icons'
@@ -165,7 +166,7 @@ export const shareTargetSubscriptions = (model: Model) => {
           : model.files[fileKey(photo.accountId, photo.fileId)]
       return {
         chat: target.chat.id,
-        title: target.chat.title,
+        title: contactNameOf(model, target.chat.id) ?? target.chat.title,
         photo: url === undefined || url === 'failed' ? '' : url,
       }
     }),

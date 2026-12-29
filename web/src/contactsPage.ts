@@ -45,6 +45,7 @@ import {
   networksOfEntry,
   whereOf,
 } from './contactParts'
+import { groupsInCommon, sharedOfAll } from './contactShared'
 import { DIALOG, closeButton } from './dialogParts'
 import { emptyButton, emptyState } from './emptyParts'
 import {
@@ -427,7 +428,9 @@ const listPane = (
   return h.section
     .key('list')
     .class(
-      `${covered ? 'hidden md:flex' : 'flex'} w-full min-w-0 shrink-0 flex-col border-tg-border bg-tg-panel md:w-[22rem] md:border-r lg:w-[26rem]`,
+      // On a phone somebody's page is over it: laid out all the same, or it
+      // would not be scrolled as it was on the way back.
+      `${covered ? 'max-md:invisible max-md:absolute max-md:inset-0' : ''} flex w-full min-w-0 shrink-0 flex-col border-tg-border bg-tg-panel md:w-[22rem] md:border-r lg:w-[26rem]`,
     )
     .attr('aria-label', t('Everyone'))
     .children(
@@ -912,6 +915,8 @@ const contactPage = (model: Model, entry: Entry, h: H) =>
         maybe(model, entry, h),
         values(model, entry, h),
         note(model, entry, h),
+        sharedOfAll(model, entry, h),
+        groupsInCommon(model, h),
         cards(entry, h),
         // Whoever is only a chat has nothing kept to delete.
         entry.person === undefined && entry.cards.length === 0
@@ -1330,7 +1335,7 @@ export const contactsPage = (model: Model, h: H) => {
     .class('fixed inset-0 z-100 bg-tg-panel text-tg-text')
     .children(
       h.div
-        .class('flex h-dvh w-full overflow-hidden')
+        .class('relative flex h-dvh w-full overflow-hidden')
         .attrs({
           role: 'dialog',
           'aria-modal': 'true',

@@ -15,6 +15,7 @@ import * as Stream from 'effect/Stream'
 import { Command, type Component, Subscription } from 'effect/ui'
 
 import type { ChatLine, StoredFace } from './chatFace'
+import { contactNameOf, senderIn } from './contactBook'
 import { isExtra } from './duplicates'
 import { isSnoozed } from './later'
 import { type Model, storeSettings } from './main'
@@ -107,9 +108,9 @@ export const noticeOf = (
     return undefined
   }
   const said = previewText(line)
-  const by = chat.kind === 'Group' ? (line.sender?.name ?? '') : ''
+  const by = chat.kind === 'Group' ? senderIn(model, chatId, line.sender) : ''
   return {
-    title: chat.title,
+    title: contactNameOf(model, chatId) ?? chat.title,
     // Hidden from screen captures, it does not say itself beside the app.
     text: model.settings.streamer
       ? t('New message')

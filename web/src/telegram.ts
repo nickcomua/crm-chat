@@ -1933,6 +1933,43 @@ export const saveToDevice = async (
   return saved
 }
 
+/**
+ * Saves words of the app's own as a file: in the apps to Downloads, as any
+ * file goes there (the shell writes it, `save_text`), in a browser as a
+ * download. Resolves to where it went.
+ */
+export const saveText = async (
+  text: string,
+  name: string,
+  mime: string,
+): Promise<string> => {
+  const tauri = tauriInvoke()
+  if (tauri === undefined) {
+    const url = URL.createObjectURL(new Blob([text], { type: mime }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = name
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 10_000)
+    return name
+  }
+  const written = await tauri('save_text', { text, name })
+  if (typeof written !== 'string') {
+    throw failed()
+  }
+  const bridge = androidBridge()
+  if (bridge === undefined) {
+    return written
+  }
+  // On Android the shell wrote it for the app alone: Kotlin copies it.
+  const saved = await bridge.save(written, name, mime)
+  await tauri('save_text', { text: null, name })
+  if (saved === '') {
+    throw new Error(t('Could not save the file.'))
+  }
+  return saved
+}
+
 const decodePresence = Schema.decodeUnknownOption(Presence)
 
 /** Last seen for a private chat's user. */

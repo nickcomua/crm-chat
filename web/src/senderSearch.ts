@@ -19,6 +19,7 @@ import type { Html } from 'effect/ui/html'
 
 import type { Sender } from './chatFace'
 import * as Commands from './commands'
+import { senderIn } from './contactBook'
 import type { Chat } from './generated/core'
 import type { Model } from './main'
 import { Message } from './message'
@@ -256,6 +257,7 @@ const roundButton =
 export const senderControl = (model: Model, chat: Chat, h: Html.H<Message>) => {
   const { sender, picking } = model.chatSearch
   if (sender !== undefined) {
+    const name = senderIn(model, chat.id, sender)
     return h.span
       .key('sender')
       .class(
@@ -263,14 +265,12 @@ export const senderControl = (model: Model, chat: Chat, h: Html.H<Message>) => {
       )
       .children(
         h.span.class('text-tg-muted').children(t('from:')),
-        h.span
-          .class('truncate font-medium')
-          .children(...emojiText(sender.name, h)),
+        h.span.class('truncate font-medium').children(...emojiText(name, h)),
         h.button
           .class(`${roundButton} size-6 text-[15px] leading-none`)
           .attrs({
             type: 'button',
-            'aria-label': t('Clear from: {sender}', { sender: sender.name }),
+            'aria-label': t('Clear from: {sender}', { sender: name }),
           })
           .on('click', Message.ClearedSearchSender())
           .children('×'),

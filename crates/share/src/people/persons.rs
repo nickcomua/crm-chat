@@ -572,7 +572,12 @@ impl Everyone {
                     ..End::default()
                 },
                 member: None,
-                place: format!("card/{:?}/{}", kept.source, kept.account),
+                place: if kept.gone {
+                    // In no address book now: it says nothing of the others.
+                    format!("gone/{}", kept.id)
+                } else {
+                    format!("card/{:?}/{}", kept.source, kept.account)
+                },
                 name: kept.card.name.clone(),
                 username: String::new(),
                 phones: left(&kept.card.phones),

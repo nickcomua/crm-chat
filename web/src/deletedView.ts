@@ -2,6 +2,7 @@ import * as Option from 'effect/Option'
 import type { Html } from 'effect/ui/html'
 
 import { type ChatLine, dayLabel } from './chatFace'
+import { senderIn } from './contactBook'
 import { DIALOG, closeButton } from './dialogParts'
 /**
  * A chat's deleted messages, as AyuGram's "View deleted": the open chat's
@@ -135,7 +136,10 @@ export const deletedPanel = (model: Model, h: Html.H<Message>) => {
                                   'min-w-0 flex-1 truncate text-[14px] font-semibold text-tg-primary',
                                 )
                                 .children(
-                                  ...emojiText(line.sender?.name ?? '', h),
+                                  ...emojiText(
+                                    senderIn(model, chatId, line.sender),
+                                    h,
+                                  ),
                                 ),
                               h.span
                                 .class(

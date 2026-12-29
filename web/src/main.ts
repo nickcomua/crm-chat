@@ -57,6 +57,7 @@ import {
   AddressBookState,
   initialAddressBook,
   undoablePeople,
+  withoutPage,
 } from './addressBookState'
 import * as AddressBook from './addressBookView'
 import * as Lock from './appLock'
@@ -90,7 +91,9 @@ import { ChatKeyPanel } from './chatKeySchema'
 import * as Clone from './cloneLogin'
 import { CloneDialog } from './cloneLoginSchema'
 import * as Commands from './commands'
+import { withNames } from './contactBook'
 import { connectDialog } from './contactConnect'
+import * as ContactShared from './contactShared'
 import { contactDialog, contactsPage } from './contactsPage'
 import * as Contacts from './contactsView'
 import { countryByIso, defaultCountryIso, dialFor } from './countries'
@@ -5303,6 +5306,10 @@ export const update = AppDef.update({
   ...Later.laterUpdates,
   // Contacts and people joined across networks (addressBookView.ts).
   ...knownUpdates,
+  ...ContactShared.sharedUpdates({
+    loadAssets: loadLineAssets,
+    viewGallery,
+  }),
   ...AddressBook.addressBookUpdates({
     openFace: openForwardTarget,
     readOpen: $ =>
@@ -7889,6 +7896,7 @@ export const update = AppDef.update({
           profile: Option.none(),
           who: noWho,
           viewer: Option.none(),
+          addressBook: withoutPage,
         }),
         chatId,
         false,
@@ -8993,8 +9001,10 @@ const themeToggle = (model: Model, h: Html.H<Message>) =>
  * The whole page. Behind the lock the app stays as it was, a recording or a
  * song going on, but nothing of it is drawn, read out or reached by a key.
  */
-export const view = (h: Html.H<Message>, model: Model) => {
-  speak(model.settings.language)
+export const view = (h: Html.H<Message>, kept: Model) => {
+  speak(kept.settings.language)
+  // People by the names the person has for them; the Model keeps the networks'.
+  const model = withNames(kept)
   return h.div
     .class(model.theme === 'Night' ? 'theme-night' : 'theme-day')
     .attrs({ lang: locale(), 'data-style': styleNow(model) })
@@ -9088,6 +9098,7 @@ const appView = (h: Html.H<Message>, model: Model) =>
             contactsPage(model, h),
             connectDialog(model, h),
             contactDialog(model, h),
+            ContactShared.exportQuestion(model, h),
             Later.laterPicker(model, h),
           ]),
       // Opened from the settings, so over them, and over the login: a network

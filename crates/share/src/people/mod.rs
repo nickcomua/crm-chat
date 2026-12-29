@@ -10,6 +10,7 @@
 //! what it shows now, and the suggestions are over them.
 
 pub mod moving;
+pub mod names;
 pub mod persons;
 pub mod suggest;
 pub mod vcard;
@@ -161,6 +162,11 @@ impl Member {
             .unwrap_or(&self.chat)
     }
 
+    /// `user:42` in one place is `42` in another.
+    fn bare(user: &str) -> &str {
+        user.strip_prefix("user:").unwrap_or(user)
+    }
+
     pub fn has_local_ids(&self) -> bool {
         LOCAL_IDS.contains(&self.network.as_str())
     }
@@ -169,7 +175,7 @@ impl Member {
     /// user, which some networks say as `user:42` in one place and `42` in
     /// another.
     pub fn ids(&self) -> impl Iterator<Item = MemberId> + '_ {
-        let user = self.user.strip_prefix("user:").unwrap_or(&self.user);
+        let user = Self::bare(&self.user);
         let local = self.has_local_ids();
         [("chat ", self.peer()), ("user ", user)]
             .into_iter()
@@ -306,6 +312,9 @@ pub struct Stored {
 }
 
 const VERSION: u32 = 2;
+
+/// The file's name, in the app's data folder.
+pub const FILE: &str = ".people.json";
 
 /// What every command answers.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -756,6 +765,7 @@ fn replace_cards(stored: &mut Stored, source: Source, account: &str, new: Vec<Ke
             }
         }
     }
+    renamed(&old, &new, &mut taken, &mut places);
     for (kept, place) in new.into_iter().zip(places) {
         // One that another address book or a file has just so is kept once.
         if place.is_none() && elsewhere.contains(&kept.card) {
@@ -788,6 +798,41 @@ fn replace_cards(stored: &mut Stored, source: Source, account: &str, new: Vec<Ke
         .contacts
         .extend(gone.map(|(kept, _)| Kept { gone: true, ..kept }));
     changed
+}
+
+/// An account's phone says its contacts without a key of theirs: one with
+/// another name now is known by a number that only it has, then and now.
+fn renamed(old: &[Kept], new: &[Kept], taken: &mut [bool], places: &mut [Option<usize>]) {
+    fn by_number<'a>(
+        cards: impl Iterator<Item = (usize, &'a Kept)>,
+    ) -> HashMap<&'a str, Option<usize>> {
+        let mut found: HashMap<&str, Option<usize>> = HashMap::new();
+        for (at, kept) in cards {
+            for phone in &kept.card.phones {
+                found
+                    .entry(phone)
+                    .and_modify(|known| *known = known.filter(|one| *one == at))
+                    .or_insert(Some(at));
+            }
+        }
+        found
+    }
+    let was = by_number(old.iter().enumerate().filter(|(_, kept)| !kept.gone));
+    let is = by_number(new.iter().enumerate());
+    for (at, kept) in new.iter().enumerate() {
+        if places[at].is_some() || !kept.key.is_empty() {
+            continue;
+        }
+        let place = kept.card.phones.iter().find_map(|phone| {
+            let before = was.get(phone.as_str()).copied().flatten()?;
+            let alone = is.get(phone.as_str()).copied().flatten().is_some();
+            (alone && !taken[before]).then_some(before)
+        });
+        if let Some(before) = place {
+            taken[before] = true;
+            places[at] = Some(before);
+        }
+    }
 }
 
 /// Whether two cards may be one contact that was changed.

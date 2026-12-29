@@ -15,6 +15,7 @@ import type { ChatLine } from './chatFace'
  * opens, or in the dialog the bar above the message field opens: that works
  * with a finger too, where a long press on a message is its menu.
  */
+import { isTitled } from './contactBook'
 import { DIALOG, closeButton } from './dialogParts'
 import { replyIcon } from './icons'
 import { type Model, editLeft, lineIn, openChatStep } from './main'
@@ -294,7 +295,7 @@ const chatsStep = (
       chat =>
         chat.kind !== 'Channel' &&
         closedChat(model, chat.id) === undefined &&
-        (needle === '' || chat.title.toLowerCase().includes(needle)),
+        (needle === '' || isTitled(model, chat, needle)),
     )
     .sort(order)
     .slice(0, MOST_CHATS)

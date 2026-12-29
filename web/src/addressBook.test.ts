@@ -14,8 +14,10 @@ import {
   type Joined,
   type Member,
   PeopleRequest,
+  SharedEvent,
   emptyBook,
   hasBook,
+  noShared,
   oneRowEach,
   rowFace,
   sameRow,
@@ -28,9 +30,15 @@ import {
   WriteToPhone,
 } from './addressBookView'
 import { LoadBots } from './botCalls'
-import { LiveEvent, type StoredFace } from './chatFace'
+import { type ChatLine, LiveEvent, type StoredFace } from './chatFace'
 import { StoreSettings } from './commands'
-import { contactList } from './contactBook'
+import { contactList, networkTitle, senderIn, withNames } from './contactBook'
+import {
+  LoadGroupsInCommon,
+  LoadOfAll,
+  SaveContactsFile,
+  mergedShared,
+} from './contactShared'
 import { FindContactChat } from './contactsView'
 import { EmojiField } from './emojiField'
 import { SwipeGestures } from './gestures'
@@ -44,6 +52,7 @@ import {
   backMessage,
   initialModel,
 } from './main'
+import { noticeOf } from './notices'
 import { faceHere } from './readHere'
 import { RecordButton } from './recordButton'
 
@@ -132,6 +141,18 @@ const nth = (locator: Locator.Locator, index: number): Locator.Locator =>
   })
 
 const quiet = Message.CompletedQuietly()
+
+/** Somebody's page has answers for what their chats have. */
+const nothingShared = {
+  shared: {
+    ...noShared,
+    chats: {
+      't:1': { lines: [], status: 'Loaded' as const },
+      'w:1': { lines: [], status: 'Loaded' as const },
+    },
+    groups: { 't:1': [], 'w:1': [] },
+  },
+}
 
 // Rules
 
@@ -347,6 +368,8 @@ test('a contact page has every account; one comes off, another is looked for', (
       .click(HtmlLocator.role('button', { name: 'Ann, Telegram, WhatsApp' }))
       .expect(HtmlLocator.role('region', { name: 'Contact' }))
       .toHaveText(/Ann W/)
+    s.resolve(LoadOfAll, quiet)
+      .resolve(LoadGroupsInCommon, quiet)
       .click(HtmlLocator.role('button', { name: 'Disconnect WhatsApp' }))
     expect(pendingArgs(s, 'CallPeople')).toMatchObject([
       { request: { _tag: 'Split', person: 'p1', off: { chat: 'w:1' } } },
@@ -402,6 +425,7 @@ test("what is changed goes to the phone's contact too, and the page says when it
         open: true,
         book: annOnPhone,
         shown: Option.some({ person: 'p1' }),
+        ...nothingShared,
       }),
     )
       .send(Message.OpenedContactDraft({ who: { person: 'p1' } }))
@@ -534,6 +558,8 @@ test('a note is kept at a pause and when its page is left', () => {
     )
     // Written on meanwhile: what is in the field stays.
     s.send(Message.OpenedContact({ who: { person: 'p1' } }))
+      .resolve(LoadOfAll, quiet)
+      .resolve(LoadGroupsInCommon, quiet)
       .send(Message.UpdatedContactNote({ value: 'Likes tea a lot' }))
       .send(
         Message.GotBook({
@@ -711,11 +737,11 @@ test('"One row per person" merges a joined person\'s chats, keeps unread and mut
       // The newest of Ann's chats stands for both, with both counts; one of
       // them unmuted, so not muted.
       .expect(nth(HtmlLocator.role('listitem'), 0))
-      .toHaveText(/Ann W/)
+      .toHaveText(/Ann(?! W)/)
       .expect(nth(HtmlLocator.role('listitem'), 0))
       .toHaveText(/5/)
       // A search by the other chat's title finds the person once.
-      .given((model: Model) => UiStruct.evolve(model, { query: () => 'ann' }))
+      .given((model: Model) => UiStruct.evolve(model, { query: () => 'ann w' }))
       .expect(HtmlLocator.role('listitem'))
       .toHaveCount(1)
   }).pipe(Effect.scoped, Effect.runSync)
@@ -871,5 +897,197 @@ test("an account's phone hands over its contacts, anew when they change", () => 
       }),
     )
     expect(pendingArgs(s, 'CallPeople')).toEqual([])
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test("a contact's name shows in the list, over what they say in a group, and in a notice", () => {
+  const named = withPeople(
+    {
+      book: book({
+        people: [
+          {
+            id: 'p2',
+            name: 'Robert from work',
+            ownName: 'Robert from work',
+            members: [
+              { network: 'telegram', account: 't', chat: 't:2', name: 'Bob' },
+            ],
+          },
+        ],
+      }),
+    },
+    UiStruct.evolve(base, {
+      later: later => ({
+        ...later,
+        desktop: Option.some({
+          closeToTray: true,
+          openAtLogin: false,
+          tray: true,
+        }),
+      }),
+      faces: faces =>
+        faces.map(one =>
+          one.id === 't:3'
+            ? {
+                ...one,
+                history: 'Loaded' as const,
+                lines: [
+                  {
+                    id: '1',
+                    mine: false,
+                    text: 'hi all',
+                    time: '09:00',
+                    sender: { id: 'user:2', name: 'Bob' },
+                  },
+                ],
+              }
+            : one,
+        ),
+    }),
+  )
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(named)
+      .expect(nth(HtmlLocator.role('listitem'), 2))
+      .toHaveText(/Robert from work/)
+    // By either name.
+    for (const query of ['bob', 'from work']) {
+      s.given(UiStruct.evolve(named, { query: () => query }))
+        .expect(HtmlLocator.role('listitem'))
+        .toHaveCount(1)
+        .expect(HtmlLocator.role('listitem'))
+        .toHaveText(/Robert from work/)
+    }
+  }).pipe(Effect.scoped, Effect.runSync)
+  const said = named.faces.find(({ id }) => id === 't:3')?.lines[0]
+  expect(senderIn(named, 't:3', said?.sender)).toBe('Robert from work')
+  expect(
+    said === undefined ? undefined : noticeOf(named, 't', 't:3', said)?.text,
+  ).toBe('Robert from work: hi all')
+  expect(
+    said === undefined ? undefined : noticeOf(named, 't', 't:2', said)?.title,
+  ).toBe('Robert from work')
+  // The Model keeps what the network says, which the profile shows.
+  const drawn = withNames(named)
+  expect(networkTitle(drawn, { id: 't:2', title: 'Robert from work' })).toBe(
+    'Bob',
+  )
+})
+
+const photo = (id: string, date: number): ChatLine => ({
+  id,
+  mine: false,
+  text: '',
+  time: '09:00',
+  date,
+})
+
+test('what several chats have comes in one order, and never above what was seen', () => {
+  const ids = (chats: Parameters<typeof mergedShared>[0]) =>
+    mergedShared(chats).lines.map(({ line }) => line.id)
+  const telegram = {
+    lines: [photo('t9', 9), photo('t7', 7)],
+    status: 'Loaded' as const,
+    next: 'x',
+  }
+  const whatsapp = {
+    lines: [photo('w8', 8), photo('w2', 2)],
+    status: 'Loaded' as const,
+  }
+  // Telegram may have more between 7 and 2, so 2 waits for it.
+  expect(ids({ 't:1': telegram, 'w:1': whatsapp })).toEqual(['t9', 'w8', 't7'])
+  expect(mergedShared({ 't:1': telegram, 'w:1': whatsapp }).next).toEqual([
+    't:1',
+  ])
+  const { next: _next, ...ended } = telegram
+  expect(
+    ids({
+      't:1': { ...ended, lines: [...ended.lines, photo('t3', 3)] },
+      'w:1': whatsapp,
+    }),
+  ).toEqual(['t9', 'w8', 't7', 't3', 'w2'])
+  // A chat not answered yet holds nothing back.
+  expect(
+    ids({ 't:1': { lines: [], status: 'Loading' }, 'w:1': whatsapp }),
+  ).toEqual(['w8', 'w2'])
+})
+
+test('the page of somebody asks each of their chats, and more of the one that is behind', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(
+      withPeople(
+        { open: true, book: book({ people: [joinedAnn] }) },
+        UiStruct.evolve(base, {
+          reportedFeatures: () => [
+            { network: 'whatsapp', features: ['profile'] },
+          ],
+        }),
+      ),
+    ).send(Message.OpenedContact({ who: { person: 'p1' } }))
+    const asked = pendingArgs(s, 'LoadOfAll')
+    expect(asked.map(args => args.chatId)).toEqual(['t:1', 'w:1'])
+    const got = (
+      chatId: string,
+      lines: ReadonlyArray<ChatLine>,
+      next?: string,
+    ) =>
+      Message.ContactShared({
+        event: SharedEvent.Got({
+          chatId,
+          tab: 'media',
+          lines,
+          ...(next === undefined ? {} : { next }),
+        }),
+      })
+    s.resolve(LoadOfAll, got('t:1', [photo('t9', 9)], 'x'))
+      .resolve(LoadOfAll, got('w:1', [photo('w2', 2)]))
+      .resolve(LoadGroupsInCommon, quiet)
+      .send(Message.ContactShared({ event: SharedEvent.More() }))
+    expect(pendingArgs(s, 'LoadOfAll')).toMatchObject([
+      { chatId: 't:1', from: 'x', tab: 'media' },
+    ])
+    s.resolve(LoadOfAll, got('t:1', [photo('t5', 5)]))
+    expect(
+      mergedShared(s.model.addressBook.shared.chats).lines.map(
+        ({ line }) => line.id,
+      ),
+    ).toEqual(['t9', 't5', 'w2'])
+    // An answer for a tab that was left is dropped.
+    s.send(Message.ContactShared({ event: SharedEvent.Tab({ tab: 'files' }) }))
+      .resolve(LoadOfAll, got('t:1', [photo('t9', 9)]))
+      .resolve(LoadOfAll, quiet)
+    expect(mergedShared(s.model.addressBook.shared.chats).lines).toEqual([])
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the contacts are written to a file only after the question, which says what is in it', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(withPeople({ book: book({ people: [joinedAnn] }) })).send(
+      Message.ContactShared({ event: SharedEvent.AskedExport({ open: true }) }),
+    )
+    expect(s.model.addressBook.exporting).toBe(true)
+    s.send(Message.AskedPeople({ request: PeopleRequest.Export() }))
+    s.resolve(
+      CallPeople,
+      Message.GotBook({
+        book: book({ people: [joinedAnn], file: '{"format":"x"}' }),
+        request: PeopleRequest.Export(),
+      }),
+    )
+    expect(pendingArgs(s, 'SaveContactsFile')).toEqual([
+      { text: '{"format":"x"}' },
+    ])
+    // The text is not kept in the page.
+    expect(s.model.addressBook.book.file).toBeUndefined()
+    s.resolve(
+      SaveContactsFile,
+      Message.ContactShared({
+        event: SharedEvent.Exported({ where: 'Downloads/contacts.json' }),
+      }),
+    )
+    expect(s.model.addressBook.exporting).toBe(false)
+    expect(s.model.addressBook.notice).toContain('Downloads/contacts.json')
   }).pipe(Effect.scoped, Effect.runSync)
 })

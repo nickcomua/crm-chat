@@ -748,6 +748,7 @@ impl From<PushGroup> for NoticeGroup {
                     id: n.id,
                     date: n.date,
                     sender: n.sender,
+                    sender_id: String::new(),
                     text: n.text,
                     label: n.label,
                     silent: n.silent,

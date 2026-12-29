@@ -307,7 +307,8 @@ export const submit = (
     .on('click', Message.SubmittedRoom())
     .children(panel.status === 'Busy' ? t('Saving…') : label)
 
-const face = (
+/** A chat's picture, or its first letter. */
+export const roomFace = (
   name: string,
   mini: string | undefined,
   kind: Chat['kind'],
@@ -399,7 +400,7 @@ const memberRow = (model: Model, panel: RoomPanel, member: Member, h: H) => {
     .attrs({ 'aria-label': member.user.name })
     .children(
       someone(accountId, member.user, h, member.mini).children(
-        face(member.user.name, member.mini, 'Dialog', h),
+        roomFace(member.user.name, member.mini, 'Dialog', h),
         named(
           own
             ? t('{user} (you)', { user: member.user.name })
@@ -523,7 +524,7 @@ const memberView = (
     someone(panel.accountId, member.user, h, member.mini)
       .key('who')
       .children(
-        face(member.user.name, member.mini, 'Dialog', h),
+        roomFace(member.user.name, member.mini, 'Dialog', h),
         named(member.user.name, t(roleWords[member.role._tag]), h),
       ),
     roles.length === 1
@@ -868,7 +869,7 @@ const asksView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
           .attrs({ 'aria-label': user.name })
           .children(
             someone(panel.accountId, user, h).children(
-              face(user.name, undefined, 'Dialog', h),
+              roomFace(user.name, undefined, 'Dialog', h),
               named(
                 user.name,
                 (about ?? '') === '' ? day(date) : (about ?? ''),
@@ -976,7 +977,7 @@ const chatsView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
             })
             .on('click', Message.ClickedNamedChat({ chat }))
             .children(
-              face(chat.title, chat.mini, chat.kind, h),
+              roomFace(chat.title, chat.mini, chat.kind, h),
               named(
                 chat.title,
                 (chat.members ?? 0) === 0
