@@ -1332,6 +1332,19 @@
             ${pkgs.nodejs}/bin/node scripts/rust-sentences.mjs
             touch $out
           '';
+          # A helper of the Android activity that asks for a context too early
+          # stops the app at every start; no other check starts it.
+          android-early-context = pkgs.runCommand "crm-chat-android-early-context" {} ''
+            cd ${pkgs.lib.fileset.toSource {
+              root = ./.;
+              fileset = pkgs.lib.fileset.unions [
+                ./desktop/gen/android/app/src/main/java
+                ./scripts/android-early-context.mjs
+              ];
+            }}
+            ${pkgs.nodejs}/bin/node scripts/android-early-context.mjs
+            touch $out
+          '';
           # The UI half's coverage alone: every step of every feature bound
           # once with its UI meaning, the shared set the network half's.
           integration-ui-coverage = pkgs.runCommand "crm-chat-integration-ui-coverage" {} ''

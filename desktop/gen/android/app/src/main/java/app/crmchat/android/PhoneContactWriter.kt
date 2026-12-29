@@ -60,7 +60,9 @@ class PhoneContactWriter(
 
   private val writer = Executors.newSingleThreadExecutor()
   private val main = Handler(Looper.getMainLooper())
-  private val resolver: ContentResolver = activity.contentResolver
+  // Asked for at each use: MainActivity makes this before Android gives it a context.
+  private val resolver: ContentResolver
+    get() = activity.contentResolver
   private val waiting = ArrayDeque<Job>()
 
   private val asking =
