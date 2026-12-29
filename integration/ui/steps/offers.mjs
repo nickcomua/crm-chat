@@ -29,8 +29,10 @@ const ROW_MENU = [
   [/^(Pin|Unpin)$/, 'pinChats'],
   [/^(Archive|Unarchive)$/, 'archive'],
   [/^(Mute|Unmute)$/, 'mute'],
-  [/^Mark as (un)?read$/, 'markUnread'],
+  // Reading a chat is every network's.
+  [/^Mark as unread$/, 'markUnread'],
 ]
+const CHOSEN_BAR = ROW_MENU.filter(([, need]) => need !== 'markUnread')
 const MESSAGE_MENU = [
   [/^Edit$/, 'edit'],
   [/^Delete$/, 'delete'],
@@ -181,7 +183,9 @@ export const offersSteps = [
         await w.entry('Choose', menu('Chat actions')).click()
         const chosen = w.page.getByRole('toolbar', { name: 'Chosen chats', exact: true })
         await chosen.waitFor({ timeout: DEFAULT })
-        compare('chosen chats', await entriesOf(chosen), ROW_MENU)
+        const changes = await entriesOf(chosen)
+        compare('chosen chats', changes, CHOSEN_BAR)
+        if (!changes.includes('Mark as read')) wrong.push('chosen chats: Mark as read is not there')
         await chosen.getByRole('button', { name: 'Stop choosing chats', exact: true }).click()
         await eventually(DEFAULT, async () => (await chosen.count()) === 0, 'the bar of chosen chats closes')
       } else {
