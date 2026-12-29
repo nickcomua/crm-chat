@@ -144,6 +144,7 @@ fn main() {
             "read_opened_file",
             "desktop_lock_state",
             "desktop_language",
+            "crash_report",
             "telegram_open_content",
             "telegram_shared_media",
             "telegram_shared_counts",

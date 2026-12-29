@@ -40,6 +40,8 @@ mod details;
 mod devices;
 mod enrich;
 mod extras;
+#[cfg(not(target_os = "emscripten"))]
+pub mod fatal;
 mod history;
 mod join;
 mod kept;
@@ -66,7 +68,7 @@ mod proxy;
 mod proxy_trace;
 mod push;
 #[cfg(not(target_os = "emscripten"))]
-mod quit;
+pub mod quit;
 mod readers;
 mod refusals;
 mod renewal;
@@ -664,17 +666,17 @@ impl Client {
             .name("tdlib-receive".into())
             .stack_size(STACK)
             .spawn(move || {
-                let mut open = quit::Open::default();
+                let mut clients = quit::Clients::default();
                 while !quit::quitting() {
                     if let Some(update) = tdlib_rs::receive() {
-                        open.see(&update);
+                        clients.see(&update);
                         if tx.blocking_send(update).is_err() {
                             break;
                         }
                     }
                 }
                 if quit::quitting() {
-                    open.close();
+                    clients.close();
                 }
             })
             .map_err(|_| "could not start TDLib".to_owned())?;

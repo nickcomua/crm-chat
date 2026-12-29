@@ -97,6 +97,7 @@
     "allow-read-opened-file",
     "allow-desktop-lock-state",
     "allow-desktop-language",
+    "allow-crash-report",
     "allow-telegram-open-content",
     "allow-telegram-shared-media",
     "allow-telegram-shared-counts",

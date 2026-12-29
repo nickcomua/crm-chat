@@ -88,6 +88,7 @@ import { CloneDialog } from './cloneLoginSchema'
 import * as Commands from './commands'
 import * as Contacts from './contactsView'
 import { countryByIso, defaultCountryIso, dialFor } from './countries'
+import { LoadCrashReport } from './crash'
 import * as Deleted from './deleted'
 import { deletedPanel } from './deletedView'
 import * as Details from './details'
@@ -594,6 +595,8 @@ export const Model = Schema.Struct({
   appLock: AppLock,
   // The device is on mobile data (autoLoad.ts).
   mobileData: Schema.Boolean,
+  // What the last crash left, or nothing (crash.ts).
+  crashReport: Schema.String,
   // A chat's encryption (chatKey.ts).
   chatKey: Schema.Option(ChatKeyPanel),
   // A network's proxies (proxy.ts).
@@ -5453,8 +5456,18 @@ export const update = AppDef.update({
         shortcutCapture: Option.none(),
       }),
     )
-    return tab === 'Transcription' ? Speech.openedTab(next) : next
+    switch (tab) {
+      case 'Transcription':
+        return Speech.openedTab(next)
+      case 'Data':
+        return next.run(LoadCrashReport.make())
+      default:
+        return next
+    }
   },
+  LoadedCrashReport: ($, { report }) => $.evolve({ crashReport: report }),
+  ClickedCopyCrashReport: $ =>
+    $.run(Commands.CopyText.make({ text: $.model.crashReport })),
   UpdatedSettingsQuery: ($, { value }) => $.evolve({ settingsQuery: value }),
   ClosedAccountChooser: $ => $.evolve({ accountChooser: Option.none() }),
   ChoseAccount: ($, { accountId }) => {
@@ -8395,6 +8408,7 @@ export const initialModel: Model = {
   accountPanel: Option.none(),
   proxyPanel: Option.none(),
   mobileData: false,
+  crashReport: '',
   exporting: Option.none(),
   shared: Option.none(),
   photoApps: noPhotoApps,

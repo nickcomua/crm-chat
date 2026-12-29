@@ -159,8 +159,11 @@ class MainActivity : TauriActivity() {
   /**
    * Back goes to the page first. The page closes the topmost thing open (the
    * media viewer, a menu, the open chat: `backMessage` in web/src/main.ts) and
-   * cancels the event. When it has nothing to close, Back does what it does
-   * in any app.
+   * cancels the event. When it has nothing to close, the app goes to the
+   * background, as Android itself does with an app started from the launcher.
+   * It would finish one started in another way, by a notification or a
+   * shortcut, and the Rust side ends with its last window: the next start,
+   * a moment later, would meet a process that is ending.
    */
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
@@ -172,9 +175,7 @@ class MainActivity : TauriActivity() {
         override fun handleOnBackPressed() {
           webView.evaluateJavascript(ASK_PAGE) { handled ->
             if (handled != "true") {
-              isEnabled = false
-              onBackPressedDispatcher.onBackPressed()
-              isEnabled = true
+              moveTaskToBack(true)
             }
           }
         }

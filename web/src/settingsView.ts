@@ -25,6 +25,7 @@ import { ownStatusOn } from './aside'
 import { autoLoadSettings } from './autoLoad'
 import { buildLabel } from './build'
 import { cloneHint } from './cloneLogin'
+import { crashSettings } from './crash'
 import {
   backIcon,
   bellIcon,
@@ -340,6 +341,7 @@ const dataPage = (model: Model, h: H) => {
             ),
             h,
           ),
+      crashSettings(model, h),
     ],
     h,
   )

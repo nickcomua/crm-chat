@@ -36,6 +36,7 @@ mod android {
     /// The language kept for what is said here: a push may have started the
     /// app without its page.
     fn speaks(data_dir: &str) {
+        crate::crash::start(std::path::Path::new(data_dir));
         crate::language::start(std::path::Path::new(data_dir));
     }
 

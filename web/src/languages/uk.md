@@ -2731,6 +2731,14 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Pick {chat} | Вибрати: {chat} |
 | Select {chat} | Позначити: {chat} |
 
+## crash
+
+| English | Ukrainian |
+| --- | --- |
+| The app closed unexpectedly | Програма несподівано закрилася |
+| The report is on this device only. It names places in the app, nothing from your chats. | Звіт є лише на цьому пристрої. У ньому названо місця в програмі і нічого з ваших чатів. |
+| Copy the report | Копіювати звіт |
+
 ## deleteChat
 
 | English | Ukrainian |

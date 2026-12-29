@@ -40,6 +40,7 @@ const MOVED = [
   'cloneLogin',
   'commands',
   'contactsView',
+  'crash',
   'dates',
   'deleted',
   'deletedView',
