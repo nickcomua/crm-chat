@@ -185,6 +185,7 @@ import {
   networkName,
   networkOfChat,
 } from './networks'
+import * as Noticed from './noticed'
 import * as Notices from './notices'
 import { NowPlaying } from './nowPlaying'
 import * as Outgoing from './outgoing'
@@ -6429,6 +6430,8 @@ export const update = AppDef.update({
       presence: current => ({ ...current, [chatId]: presence }),
     }),
   CompletedQuietly: $ => $,
+  ReadFromNotice: $ => $.run(Noticed.TakeNoticeReads.make({ taken: {} })),
+  FoundNoticeReads: ($, { reads }) => Noticed.foundNoticeReads($, reads),
   ToldGhost: ($, { kept }) => $.evolve({ error: ghostNotice($.model, kept) }),
   // Marked unread by hand while its read mark waited: that is the later
   // word, and the read mark undid it.
@@ -9427,6 +9430,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...onlineSubscriptions(model),
     ...Ghost.ghostSubscriptions(model),
     ...ReadHere.keptSubscriptions(model),
+    ...Noticed.noticedSubscriptions(model),
     // "typing…" sent and shown (typing.ts); never sent in ghost mode.
     ...activitySubscriptions(model, isGhost),
     ...Notices.noticeSubscriptions(model),

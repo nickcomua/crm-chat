@@ -86,6 +86,8 @@ class MainActivity : TauriActivity() {
     askForNotifications()
     Pushes.setUp(this, ::sayNoDistributor)
     LiveShareService.stopped = { tellPage("crm:sharing-stopped", "null") }
+    // In ghost mode the page keeps what was read (web/src/noticed.ts).
+    PushWork.readHere = { runOnUiThread { tellPage("crm:read-here", "null") } }
   }
 
   override fun onSaveInstanceState(outState: Bundle) {

@@ -497,7 +497,9 @@ Settings (the menu's Settings, kept in `localStorage` on the device):
   notification follow them while no page is open. They hold in the running
   app also when the file cannot be written (a full disk), Discord's
   "invisible" too; the page then says that ghost mode may be off when the
-  app starts again (`ghostNotice`).
+  app starts again (`ghostNotice`). Mark as read in a notification reads the chat for the
+  person all the same: on a network that would tell the sender it waits in
+  `.read-here.json` until the page takes it (`web/src/noticed.ts`).
 - **What waited for a connection** goes by ghost mode as it is when it could
   go, not as it was when the chat was read (`Network::ghosts`,
   `scenarios/ghost-late.feature`): a read or played mark, typing, on every

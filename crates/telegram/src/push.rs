@@ -572,41 +572,47 @@ impl Client {
 
     /// Reply from a notification: sends `text` to the chat and marks what it
     /// answers read, as the reply shows it was.
-    /// The chat stays unread for the other side where `ghost` says so of it.
+    /// The chat stays unread for the other side where `ghost` says so of it;
+    /// the answer is then as [`read_notice`](Self::read_notice)'s.
     pub async fn reply_from_notice(
         &self,
         id: &str,
         group: i32,
         text: &str,
         ghost: &(dyn Fn(&str) -> bool + Send + Sync),
-    ) -> Result<(), String> {
+    ) -> Result<Option<(String, i64)>, String> {
         let client_id = self.open_for_push(id).await?;
-        let Some((chat_id, _)) = self.group_messages(client_id, group) else {
+        let Some((chat_id, ..)) = self.group_messages(client_id, group) else {
             return Err("the notification is gone".into());
         };
         let chat = format!("{id}:{chat_id}");
         self.send_message(id, &chat, text, None).await?;
         // The answer goes out either way: TDLib has it.
-        if let Err(error) = self.read_notice(id, group, ghost).await {
-            crate::diag!("an answered notification was not marked read: {error}");
-        }
-        Ok(())
+        Ok(self
+            .read_notice(id, group, ghost)
+            .await
+            .unwrap_or_else(|error| {
+                crate::diag!("an answered notification was not marked read: {error}");
+                None
+            }))
     }
 
     /// Mark read from a notification: the chat's messages it showed. Where
-    /// `ghost` says so of the chat, only the notification goes.
+    /// `ghost` says so of the chat nobody is told: the answer is the chat, read
+    /// on this device only, and up to when.
     pub async fn read_notice(
         &self,
         id: &str,
         group: i32,
         ghost: &(dyn Fn(&str) -> bool + Send + Sync),
-    ) -> Result<(), String> {
+    ) -> Result<Option<(String, i64)>, String> {
         let client_id = self.open_for_push(id).await?;
-        let Some((chat_id, message_ids)) = self.group_messages(client_id, group) else {
-            return Ok(());
+        let Some((chat_id, message_ids, newest)) = self.group_messages(client_id, group) else {
+            return Ok(None);
         };
         let chat = format!("{id}:{chat_id}");
-        if !message_ids.is_empty() && !ghost(&chat) {
+        let here = ghost(&chat);
+        if !message_ids.is_empty() && !here {
             let ids = message_ids.iter().map(i64::to_string).collect::<Vec<_>>();
             self.mark_read(id, &chat, &ids).await?;
         }
@@ -621,11 +627,12 @@ impl Client {
                 .await
                 .map_err(public_error)?;
         }
-        Ok(())
+        Ok((here && newest > 0).then_some((chat, newest)))
     }
 
-    /// A notification group's chat and the messages its notifications show.
-    fn group_messages(&self, client_id: i32, group: i32) -> Option<(i64, Vec<i64>)> {
+    /// A notification group's chat, the messages its notifications show, and
+    /// when the newest of them came.
+    fn group_messages(&self, client_id: i32, group: i32) -> Option<(i64, Vec<i64>, i64)> {
         let all = self.shared.notifications.lock().expect("notifications");
         let group = all.get(&client_id)?.groups.get(&group)?;
         let ids = group
@@ -637,7 +644,8 @@ impl Client {
                 _ => None,
             })
             .collect();
-        Some((group.chat_id, ids))
+        let newest = group.notifications.iter().map(|shown| shown.date).max();
+        Some((group.chat_id, ids, newest.map_or(0, i64::from)))
     }
 }
 

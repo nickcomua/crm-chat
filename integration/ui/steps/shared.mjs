@@ -26,7 +26,7 @@ const B_USER = w => w.b
 export const nameOf = user => ({ a: 'A', b: 'B', c: 'C' })[user] ?? user
 
 /** The mock's record of a chat as A's network has it (A elsewhere's view). */
-const recordA = (w, chat) => w.view(chat, 'elsewhere')
+export const recordA = (w, chat) => w.view(chat, 'elsewhere')
 
 /** The id A's page shows a mock's message under: the posed network's. */
 const pageIdOf = mark => mark?.pageId ?? mark?.id

@@ -94,6 +94,9 @@ class PushWork : Service() {
   }
 
   companion object {
+    /** Told after a reply or "mark read" went through (MainActivity). */
+    @Volatile var readHere: (() -> Unit)? = null
+
     private const val ACTION_PUSH = "app.crmchat.android.PUSH"
     private const val ACTION_FCM = "app.crmchat.android.FCM"
     private const val ACTION_REPLY = "app.crmchat.android.REPLY"
@@ -303,6 +306,7 @@ class PushWork : Service() {
             }
             if (error.isEmpty()) {
               Notices.answered(app, instance, group)
+              readHere?.invoke()
             } else {
               Log.e(Pushes.LOG_TAG, "crm-chat: the $network reply was not sent: $error")
               Notices.failed(app, instance, group, Words.say(app, "Could not send your reply"))
@@ -321,6 +325,7 @@ class PushWork : Service() {
             }
             if (error.isEmpty()) {
               Notices.cancel(app, instance, group)
+              readHere?.invoke()
             } else {
               Log.e(Pushes.LOG_TAG, "crm-chat: could not mark the $network chat read: $error")
             }
