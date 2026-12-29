@@ -6,6 +6,10 @@ ticked, get it at the press of "Send to N chats".
 
 ## Android
 
+- `ShareEntry.kt` is what other apps start. It shows nothing and hands the share
+  to `MainActivity`. An app may start it for a result (the menu over a selected
+  text always does), and Android then puts the activity in that app's task, also
+  a `singleTask` one: seen on the phone, 2026-12-29, as a second `MainActivity`.
 - `ShareIn.kt` reads the intent (`SEND`, `SEND_MULTIPLE`, `PROCESS_TEXT`):
   text, HTML, subject, `EXTRA_STREAM` or, without it, `ClipData`. A picture
   beside a link is only a preview and goes when ticked. 30 files at most; the

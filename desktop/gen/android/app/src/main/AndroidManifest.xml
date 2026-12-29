@@ -88,24 +88,33 @@
                 <!-- AndroidTV support -->
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
-            <!-- Texts and files shared from other apps (ShareIn.kt); the
-                 person picks the chat, and sends them. -->
+            <!-- Chats in the share sheet itself (ShareTargets.kt). -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+        </activity>
+
+        <!-- What other apps share, and a text selected in one: shows
+             nothing, and hands it to MainActivity (ShareEntry.kt), where the
+             person picks the chat and sends it. -->
+        <activity
+            android:name=".ShareEntry"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/main_activity_title"
+            android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
             </intent-filter>
-            <!-- A text selected in another app: in the menu over it. -->
+            <!-- In the menu over the selected text. -->
             <intent-filter android:label="@string/share_selected">
                 <action android:name="android.intent.action.PROCESS_TEXT" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
-            <!-- Chats in the share sheet itself (ShareTargets.kt). -->
-            <meta-data
-                android:name="android.app.shortcuts"
-                android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- What the UnifiedPush distributor (Sunup) sends: addresses and
