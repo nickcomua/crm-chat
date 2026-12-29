@@ -3,6 +3,7 @@
  * of it changed, and what of that goes to the phone's own contact. Pure
  * functions; the messages are in `addressBookView.ts`.
  */
+import * as Equal from 'effect/Equal'
 import * as Option from 'effect/Option'
 
 import { writesPhoneBook } from './addressBookCalls'
@@ -69,6 +70,23 @@ export const draftOf = (
         : phoneCardOf(entry) !== undefined,
     count: blank ? count + 1 : count,
   }
+}
+
+/**
+ * An open form by what is known now: the kept contacts may be read only after
+ * it opened. One that was written in stays as it is.
+ */
+export const freshDraft = (
+  draft: ContactDraft,
+  before: Known,
+  now: Known,
+): ContactDraft => {
+  const who = Option.getOrUndefined(draft.who)
+  return who !== undefined &&
+    entryOf(now, who) !== undefined &&
+    Equal.equals(draft, draftOf(before, who, undefined))
+    ? draftOf(now, who, undefined)
+    : draft
 }
 
 /** The form after something was done in it. */

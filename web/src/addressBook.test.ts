@@ -33,6 +33,7 @@ import { LoadBots } from './botCalls'
 import { type ChatLine, LiveEvent, type StoredFace } from './chatFace'
 import { StoreSettings } from './commands'
 import { contactList, networkTitle, senderIn, withNames } from './contactBook'
+import { draftOf, editedDraft, freshDraft } from './contactDraft'
 import {
   LoadGroupsInCommon,
   LoadOfAll,
@@ -200,6 +201,22 @@ test("a person's row adds up the unread, and is muted only when all are", () => 
     return one === undefined ? undefined : faceHere(reads, one)
   })
   expect(Option.getOrThrow(read).unread).toBe(4)
+})
+
+test('a form opened before the contacts are read shows them once they are', () => {
+  const who = { member: annOnTelegram }
+  const chosen = 'whatsapp/w/c:w:1'
+  const now = withPeople({
+    book: book({ people: [{ ...joinedAnn, photo: chosen }] }),
+  })
+  const opened = draftOf(base, who, undefined)
+  expect(opened.photo).toBe('')
+  const fresh = freshDraft(opened, base, now)
+  expect(fresh.photo).toBe(chosen)
+  expect(fresh.wasPhoto).toBe(chosen)
+  // What was written in it already is not lost.
+  const written = editedDraft(opened, DraftEdit.Name({ value: 'Annie' }))
+  expect(freshDraft(written, base, now)).toBe(written)
 })
 
 // The page and the settings

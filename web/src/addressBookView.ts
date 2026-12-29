@@ -56,6 +56,7 @@ import {
   changedDraft,
   draftOf,
   editedDraft,
+  freshDraft,
   phoneCardOf,
   phoneWriteOf,
   requestOf,
@@ -534,8 +535,13 @@ export const addressBookUpdates = ({ openFace, readOpen }: PeopleSteps) => ({
         ? { note: Option.none<string>() }
         : {}),
     }))
+    const drawn = evolvePeople(kept, ({ draft }) => ({
+      draft: Option.map(draft, open => freshDraft(open, $.model, kept.model)),
+    }))
     const next = told(
-      wroteDraft(request) ? closeDraft(kept, $.model, book.person ?? '') : kept,
+      wroteDraft(request)
+        ? closeDraft(kept, $.model, book.person ?? '')
+        : drawn,
       request,
       book.undo === true,
     )
@@ -558,7 +564,7 @@ export const addressBookUpdates = ({ openFace, readOpen }: PeopleSteps) => ({
         step.model.connection[account] === 'Ready'
           ? readAccountBook(step, account)
           : step,
-      known,
+      loadOfAll(known),
     )
   },
   FailedPeople: ($: Step, { error }: Of<'FailedPeople'>): Step =>
