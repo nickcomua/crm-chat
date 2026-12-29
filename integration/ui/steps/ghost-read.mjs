@@ -1,13 +1,35 @@
 // The sentences of scenarios/ui-only/ghost-read.feature: a chat read in ghost
 // mode is read for the person themselves (web/src/readHere.ts, topicsHere.ts).
 import { DEFAULT, eventually } from '../world.mjs'
-import { rowAction } from './shared.mjs'
+import { recordA, rowAction } from './shared.mjs'
 
 const HERE = 'Read on this device only.'
 
 const notices = async w => (await w.page.getByRole('status').allTextContents()).filter(said => said.startsWith(HERE))
 
+/** "Mark as read" on the chat's notification, as Android's push service does it (desktop/src/mock.rs). */
+const readFromNotice = async (w, chat) => {
+  const { id } = (await recordA(w, chat)).preview
+  await w.page.evaluate(args => globalThis.__TAURI_INTERNALS__.invoke('test_read_notice', args), { account: 'a', chatId: id.startsWith('a:') ? id : `a:${id}` })
+}
+
 export const ghostReadSteps = [
+  [
+    'A marks {chat} read from its notification in the app',
+    async (w, a) => {
+      await readFromNotice(w, a.chat(0))
+      // What PushWork.kt then has MainActivity.kt say.
+      await w.page.evaluate(() => document.dispatchEvent(new CustomEvent('crm:read-here', { detail: null })))
+    },
+  ],
+  [
+    'the phone marks {chat} read from its notification before the page starts',
+    async (w, a) => {
+      await readFromNotice(w, a.chat(0))
+      await w.page.reload()
+      await w.chatList(30_000)
+    },
+  ],
   ['A marks {chat} read', async (w, a) => rowAction(w, a.chat(0), 'Mark as read')],
   [
     '{chat} has no unread mark',

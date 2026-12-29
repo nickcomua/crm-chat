@@ -28,6 +28,7 @@ use crate::dispatch::Make;
 pub(crate) const TEST_COMMANDS: &[&str] = &[
     "test_shown_notices",
     "test_shown_reminders",
+    "test_read_notice",
     "test_desktop_notices",
     "test_advance_clock",
 ];
@@ -179,6 +180,27 @@ pub(crate) async fn test_shown_notices() -> crm_chat_network::notices::Shown {
     crate::notifier::shown()
 }
 
+/// "Mark as read" on a chat's notification, as Android's push service does it
+/// (`push.rs`): the page is not asked, and may not run.
+#[tauri::command]
+pub(crate) async fn test_read_notice(
+    app: tauri::AppHandle,
+    account: String,
+    chat_id: String,
+) -> Result<(), String> {
+    use crm_chat_share::{ghost, Hub};
+    use tauri::Manager;
+    let data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    let network = crate::share::Shell(app).network(pose().as_str())?;
+    let rules = ghost::Rules::now(&data.join(ghost::FILE));
+    let held = |chat: &str| rules.hold(chat);
+    let here = crate::notifier::read(network.as_ref(), &account, &chat_id, &held).await?;
+    Ok(crate::notifier::keep(&data, &chat_id, here)?)
+}
+
 /// The reminders notified of in this run (`later.rs`).
 static REMINDED: std::sync::Mutex<Vec<crm_chat_core::Reminder>> = std::sync::Mutex::new(Vec::new());
 
@@ -269,6 +291,7 @@ pub(crate) fn commands() -> crate::networks::Handler {
     Box::new(tauri::generate_handler![
         test_shown_notices,
         test_shown_reminders,
+        test_read_notice,
         test_desktop_notices,
         test_advance_clock
     ])

@@ -28,9 +28,9 @@ import {
 } from './chatFace'
 import { chatKeyMessages } from './chatKeySchema'
 import { cloneMessages } from './cloneLoginSchema'
+import { crashMessages } from './crashSchema'
 import { emojiPackMessages } from './emojiPacksSchema'
 import { exportMessages } from './exportSchema'
-import { crashMessages } from './crashSchema'
 import { extrasMessages } from './extrasSchema'
 import { finderMessages } from './finderSchema'
 import { formattingMessages } from './formattingSchema'
@@ -486,6 +486,10 @@ export const Message = UiSchema.TaggedEnum({
   CompletedQuietly: {},
   // The shell heard the rules of ghost mode, and kept them or could not.
   ToldGhost: { kept: Schema.Boolean },
+  // A chat was read from its notification in ghost mode (noticed.ts): the
+  // Android app has one, and which they are.
+  ReadFromNotice: {},
+  FoundNoticeReads: { reads: Schema.Record(Schema.String, Schema.Number) },
   CompletedSaveDraft: {},
   // `localUrl`: the picked file, shown while it uploads.
   SentMessage: {

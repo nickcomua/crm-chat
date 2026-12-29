@@ -56,6 +56,22 @@ mod android {
         }
     }
 
+    /// What was read on this device only waits for the page. Its notification
+    /// goes either way, so a failure is only logged.
+    fn keep(data_dir: &str, chat: &str, here: Option<i64>) {
+        if let Err(error) = crate::notifier::keep(std::path::Path::new(data_dir), chat, here) {
+            eprintln!("{error}");
+        }
+    }
+
+    /// The same for Telegram's own notifications.
+    fn kept(data_dir: &str, outcome: Result<Option<(String, i64)>, String>) -> Result<(), String> {
+        if let Some((chat, at)) = outcome? {
+            keep(data_dir, &chat, Some(at));
+        }
+        Ok(())
+    }
+
     /// "" when it worked, else the error.
     fn done(outcome: Result<(), String>) -> String {
         outcome.err().unwrap_or_default()
@@ -219,7 +235,7 @@ mod android {
                 &|chat| ghost(&data_dir).hold(chat),
             ))
         });
-        let out = done(outcome);
+        let out = done(kept(&data_dir, outcome));
         answer(&mut env, out)
     }
 
@@ -239,7 +255,7 @@ mod android {
                 client.read_notice(&account, group, &|chat| ghost(&data_dir).hold(chat)),
             )
         });
-        let out = done(outcome);
+        let out = done(kept(&data_dir, outcome));
         answer(&mut env, out)
     }
 
@@ -548,7 +564,7 @@ mod android {
                 &message,
                 &|chat| ghost(&data_dir).hold(chat),
             ));
-            let out = done(text_of(outcome));
+            let out = done(text_of(outcome).map(|here| keep(&data_dir, &chat_id, here)));
             return answer(&mut env, out);
         }
         let out = done(Err(unknown(&network)));
@@ -576,7 +592,7 @@ mod android {
                 &chat_id,
                 &|chat| ghost(&data_dir).hold(chat),
             ));
-            let out = done(text_of(outcome));
+            let out = done(text_of(outcome).map(|here| keep(&data_dir, &chat_id, here)));
             return answer(&mut env, out);
         }
         let out = done(Err(unknown(&network)));

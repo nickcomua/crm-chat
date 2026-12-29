@@ -81,18 +81,20 @@ export const readTopicHere = (
   return { ...next, [chatId]: { ...was, count } }
 }
 
-/** Every topic of a forum was read here, those not loaded too. */
+/** Every topic of a forum was read here, those not loaded too; with `upTo`
+ *  only what was written until then. */
 export const readForumHere = (
   model: Pick<Model, 'topics'>,
   reads: Reads,
   face: StoredFace,
+  upTo = Number.POSITIVE_INFINITY,
 ): Reads => {
   const was = reads[face.id]
   return {
     ...reads,
     ...Object.fromEntries(
       (model.topics[face.id]?.topics ?? [])
-        .filter(topic => topic.unread > 0)
+        .filter(topic => topic.unread > 0 && (topic.last?.date ?? 0) <= upTo)
         .map(topic => [topicThreadId(face.id, topic.id), entry(topic)]),
     ),
     [face.id]: { count: face.unread, ...was, whole: true },

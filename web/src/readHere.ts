@@ -67,7 +67,8 @@ const isNewer = (face: Counted, read: ReadHere): boolean =>
   (face.date ?? 0) > read.date &&
   (face.receipt ?? 'none') === 'none'
 
-const since = (face: Counted, read: ReadHere): number =>
+/** How many came after what was read here. */
+export const since = (face: Counted, read: ReadHere): number =>
   Math.max(
     0,
     face.unread - read.count,

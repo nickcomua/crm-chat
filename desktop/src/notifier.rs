@@ -148,37 +148,62 @@ pub(crate) async fn unread_since(
 }
 
 /// Reply from a chat's notification; its notification comes down. In a chat
-/// in `ghost` mode the text goes and nobody is told that it was read.
+/// in `ghost` mode the text goes and nobody is told that it was read; the
+/// answer is then as [`read`]'s.
 pub(crate) async fn replied(
     network: &dyn Network,
     account: &str,
     chat_id: &str,
     text: &str,
     ghost: Ghost<'_>,
-) -> Result<()> {
+) -> Result<Option<i64>> {
     network.restore().await?;
     network
         .send_message(account, chat_id, text, None, &SendOptions::default())
         .await?;
     // Asked only now: sending may have waited for a connection.
-    if !ghost(chat_id) {
+    let here = if ghost(chat_id) {
+        read_quietly(network, account, chat_id).await?
+    } else {
         network.read_from_notice(account, chat_id).await?;
-    } else if let Some(quiet) = network.private_reading() {
-        quiet.read_privately(account, chat_id, &[]).await?;
-    }
+        None
+    };
     shown_mut(|shown| shown.dismiss(account, chat_id));
-    Ok(())
+    Ok(here)
+}
+
+/// Reads a chat for this account alone. Where the network's client cannot keep
+/// that, the answer is up to when it is read on this device
+/// (`crm_chat_share::noticed`): what its notification showed.
+async fn read_quietly(network: &dyn Network, account: &str, chat_id: &str) -> Result<Option<i64>> {
+    if let Some(quiet) = network.private_reading() {
+        network.restore().await?;
+        quiet.read_privately(account, chat_id, &[]).await?;
+        return Ok(None);
+    }
+    let up = shown().for_chat(chat_id).and_then(|group| {
+        let dates = group.notices.iter().map(|notice| i64::from(notice.date));
+        dates.max()
+    });
+    if up.is_some() {
+        return Ok(up);
+    }
+    // It was put up before this process: all the chat's list has is read.
+    network.restore().await?;
+    let chats = network.chat_previews(account).await?;
+    let chat = chats.iter().find(|chat| chat.id == chat_id);
+    Ok(chat.map(|chat| i64::from(chat.date)))
 }
 
 /// Mark read from a chat's notification; its notification comes down. In
-/// `ghost` mode it is read for this account alone, where the network's client
-/// can keep that.
+/// `ghost` mode it is read for this account alone; the answer is up to when,
+/// where only the page can keep that (`crm_chat_share::noticed`).
 pub(crate) async fn read(
     network: &dyn Network,
     account: &str,
     chat_id: &str,
     ghost: Ghost<'_>,
-) -> Result<()> {
+) -> Result<Option<i64>> {
     if !ghost(chat_id) {
         network.restore().await?;
         // Opening the accounts may have taken a while.
@@ -186,14 +211,20 @@ pub(crate) async fn read(
             network.read_from_notice(account, chat_id).await?;
         }
     }
-    if ghost(chat_id) {
-        if let Some(quiet) = network.private_reading() {
-            network.restore().await?;
-            quiet.read_privately(account, chat_id, &[]).await?;
-        }
-    }
+    let here = if ghost(chat_id) {
+        read_quietly(network, account, chat_id).await?
+    } else {
+        None
+    };
     shown_mut(|shown| shown.dismiss(account, chat_id));
-    Ok(())
+    Ok(here)
+}
+
+/// Keeps for the page what [`read`] or [`replied`] read on this device only.
+/// `data` is the app's data folder.
+pub(crate) fn keep(data: &std::path::Path, chat_id: &str, here: Option<i64>) -> Result<()> {
+    let Some(at) = here else { return Ok(()) };
+    crm_chat_share::noticed::add(&data.join(crm_chat_share::noticed::FILE), chat_id, at)
 }
 
 /// Where `account`'s pushes go now; `None` forgets it.
@@ -346,20 +377,26 @@ mod tests {
                 woke(&network, "notifier-g", 1, NOW, Duration::from_secs(1))
                     .await
                     .expect("woke");
-                replied(&network, "notifier-g", chat, "yes", &|chat| {
+                let sent = shown().for_chat(chat).map(|up| up.notices[0].date);
+                let here = replied(&network, "notifier-g", chat, "yes", &|chat| {
                     ghost.hold(chat)
                 })
                 .await
                 .expect("replied");
+                // Read here, up to what its notification showed.
+                let quiet = sent.filter(|_| ghost.hold(chat)).map(i64::from);
+                assert_eq!(here, quiet, "{chat}");
                 assert!(shown().for_chat(chat).is_none(), "{chat} comes down");
             }
             assert_eq!(network.unread("notifier-g:1"), 1);
             assert_eq!(network.unread("notifier-g:2"), 0);
-            read(&network, "notifier-g", "notifier-g:1", &|chat| {
+            // Its notification was put up by an earlier process.
+            let here = read(&network, "notifier-g", "notifier-g:1", &|chat| {
                 ghost.hold(chat)
             })
             .await
             .expect("read");
+            assert!(here.is_some_and(|at| at > 0), "{here:?}");
             assert_eq!(network.unread("notifier-g:1"), 1);
 
             // Turned on while the accounts were being opened.

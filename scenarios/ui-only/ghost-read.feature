@@ -117,3 +117,30 @@ Feature: Reading in ghost mode
     And the chat with B shows 1 unread
     And A marks the chat with B read
     Then the page does not say that it is read on this device only
+
+  Scenario: Mark as read on a notification in ghost mode reads the chat too
+    Given A uses the phone's app
+    And B sends 2 numbered messages "on the lock screen"
+    And the chat with B shows 2 unread
+    When A marks the chat with B read from its notification in the app
+    Then the chat with B shows 0 unread
+    When A restarts the app
+    Then the chat with B shows 0 unread
+    When B sends "since the notification"
+    Then the chat with B shows 1 unread
+
+  @needs:readReceipts
+  Scenario: Mark as read on a notification in ghost mode tells nobody
+    Given A uses the phone's app
+    And B sends "on the lock screen"
+    And the chat with B shows 1 unread
+    When A marks the chat with B read from its notification in the app
+    Then the chat with B shows 0 unread
+    And B sees "on the lock screen" unread
+
+  Scenario: What was read from a notification while the page was away is read when it is back
+    Given A uses the phone's app
+    And B sends "while it was away"
+    And the chat with B shows 1 unread
+    When the phone marks the chat with B read from its notification before the page starts
+    Then the chat with B shows 0 unread

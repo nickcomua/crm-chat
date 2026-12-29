@@ -21,6 +21,7 @@ fn permissions(listed: &[&str]) -> &'static str {
         &[
             "test_shown_notices",
             "test_shown_reminders",
+            "test_read_notice",
             "test_desktop_notices",
             "test_advance_clock",
         ],
