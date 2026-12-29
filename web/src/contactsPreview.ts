@@ -1,0 +1,323 @@
+/*
+ * Fixture screens of Contacts, with made-up people (preview.html):
+ * `?screen=contacts` the list and, wide, nobody chosen; `contacts-page`
+ * somebody's page; `contacts-few` somebody with one chat; `contacts-matches`,
+ * `contacts-form`, `contacts-connect`, `contacts-whose`, `contacts-delete`,
+ * `contacts-none`; `contacts-profile` a chat's profile with their other
+ * accounts; `contacts-many` ten thousand of them.
+ */
+import * as Option from 'effect/Option'
+import { UiStruct } from 'effect/ui'
+
+import type { Book, Joined, Kept, Member, Whom } from './addressBookState'
+import { type StoredFace, emptyFace, fileKey } from './chatFace'
+import { draftOf } from './contactDraft'
+import type { Model } from './main'
+import type { Network } from './networks'
+
+const NAMES = [
+  'Ada Winter',
+  'Adam Oakes',
+  'Alma Reyes',
+  'Anna Kovalenko',
+  'Arlo Finch',
+  'Bea Lindqvist',
+  'Ben Okafor',
+  'Bianca Rossi',
+  'Carl Jensen',
+  'Cleo Martin',
+  'Dana Whitlock',
+  'Dario Conti',
+  'Edith Moreau',
+  'Elias Berg',
+  'Emma Stone-Hart',
+  'Farah Aziz',
+  'Felix Brandt',
+  'Greta Holm',
+  'Hana Sato',
+  'Hugo Leclerc',
+  'Ida Nyberg',
+  'Ivo Marek',
+  'Jonas Weber',
+  'Júlia Santos',
+  'Kai Tanaka',
+  'Lena Fischer',
+  'Leo Marchetti',
+  'Mira Patel',
+  'Marta Zielińska',
+  'Noah Ellison',
+  'Nora Dahl',
+  'Olga Bondar',
+  'Omar Haddad',
+  'Paula Ortiz',
+  'Quinn Harper',
+  'Rosa Delgado',
+  'Sam Achebe',
+  'Sofia Lindgren',
+  'Theo Papadakis',
+  'Uma Krishnan',
+  'Vera Novak',
+  'Walt Emerson',
+  'Yusuf Demir',
+  'Zoe Laurent',
+  'Іван Мельник',
+  'Леся Гончар',
+  'Тарас Шульга',
+  '24/7 Taxi',
+]
+const NETWORKS: ReadonlyArray<Network> = [
+  'telegram',
+  'whatsapp',
+  'discord',
+  'signal',
+]
+const HUES = [212, 28, 154, 338, 262, 96, 186, 8]
+
+/** A made-up picture: two colours and a head. */
+const picture = (index: number): string => {
+  const hue = HUES[index % HUES.length] ?? 0
+  return `data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="hsl(${hue} 55% 72%)"/><circle cx="48" cy="38" r="17" fill="hsl(${hue} 40% 34%)"/><path d="M12 96c2-26 18-36 36-36s34 10 36 36z" fill="hsl(${hue} 48% 46%)"/></svg>`,
+  )}`
+}
+
+const phoneOf = (index: number): string =>
+  `+1 555 01${String(index % 100).padStart(2, '0')}`
+
+/** Who has a chat on which networks. */
+const isOn = (index: number, network: number): boolean =>
+  network === 0 ? index % 3 !== 1 : index % (network + 3) === network
+
+const handleOf = (name: string): string =>
+  name
+    .normalize('NFD')
+    .replace(/[^A-Za-z]/gu, '')
+    .toLowerCase()
+
+const memberOf = (index: number, name: string, network: Network): Member => {
+  const username = handleOf(name)
+  return {
+    network,
+    account: network,
+    chat: `${network}:${index}`,
+    name,
+    ...(username === '' || network === 'whatsapp' ? {} : { username }),
+  }
+}
+
+const book = (names: ReadonlyArray<string>): Book => {
+  const ada: Joined = {
+    id: 'p1',
+    name: 'Ada Winter',
+    ownName: 'Ada Winter',
+    members: [
+      memberOf(0, 'Ada W', 'telegram'),
+      { ...memberOf(400, 'Ada Winter', 'whatsapp'), by: 'phone' },
+      memberOf(401, 'winterfox', 'discord'),
+      memberOf(402, 'Ada', 'signal'),
+    ],
+    cards: ['c0'],
+    emails: ['ada@example.com'],
+    note: 'Met at the book fair. Likes ginger tea, birthday in March.',
+  }
+  const contacts = names.flatMap((name, index): ReadonlyArray<Kept> =>
+    index % 4 === 0 || index % 3 === 1
+      ? [
+          {
+            id: `c${index}`,
+            name,
+            phones: [phoneOf(index)],
+            source: index % 8 === 0 ? 'phone' : 'file',
+            ...(index % 8 === 0 ? { key: `k${index}` } : {}),
+          },
+        ]
+      : [],
+  )
+  return {
+    contacts,
+    matching: [],
+    matches: [],
+    people: names.length < 5 ? [] : [ada],
+    suggestions:
+      names.length < 5
+        ? []
+        : [
+            {
+              key: 's1',
+              reason: 'name',
+              name: 'Ada Winter',
+              members: [memberOf(403, 'Ada Winters', 'telegram')],
+              cards: [],
+              people: ['p1'],
+            },
+            {
+              key: 's2',
+              reason: 'phone',
+              name: 'Farah Aziz',
+              members: [memberOf(15, 'Farah Aziz', 'telegram')],
+              cards: ['c16'],
+              people: [],
+            },
+          ],
+  }
+}
+
+const face = (id: string, index: number): StoredFace => ({
+  ...emptyFace,
+  id,
+  preview: 'See you there',
+  time: '10:20',
+  date: 1_790_000_000 - index * 3_600,
+  order: String(1_790_000_000 - index * 3_600),
+  ...(index % 3 === 0 ? { photo: index } : {}),
+})
+
+const shown = (screen: string): Partial<Model['addressBook']> => {
+  const ada: Whom = { person: 'p1' }
+  switch (screen) {
+    case 'contacts-page':
+      return { open: true, shown: Option.some(ada) }
+    case 'contacts-few':
+      return {
+        open: true,
+        shown: Option.some({
+          member: memberOf(2, 'Alma Reyes', 'telegram'),
+        }),
+      }
+    case 'contacts-delete':
+      return { open: true, shown: Option.some(ada), deleting: true }
+    case 'contacts-matches':
+      return { open: true, matches: true }
+    case 'contacts-connect':
+      return {
+        open: true,
+        shown: Option.some(ada),
+        connecting: Option.some({
+          who: ada,
+          to: 'account',
+          query: '',
+          network: '',
+        }),
+      }
+    case 'contacts-whose':
+      return {
+        connecting: Option.some({
+          who: { member: memberOf(2, 'Alma Reyes', 'telegram') },
+          to: 'contact',
+          query: '',
+          network: '',
+        }),
+      }
+    case 'contacts-profile':
+      return {}
+    default:
+      return { open: true }
+  }
+}
+
+export const contactsPreview = (
+  screen: string,
+  model: Model,
+): Model | undefined => {
+  if (screen !== 'contacts' && !screen.startsWith('contacts-')) {
+    return undefined
+  }
+  const names =
+    screen === 'contacts-none'
+      ? []
+      : screen === 'contacts-many'
+        ? Array.from({ length: 10_000 }, (_, index) => {
+            const [first = ''] = (NAMES[index % NAMES.length] ?? '').split(' ')
+            const last = (NAMES[(index * 7) % NAMES.length] ?? '').split(' ')[1]
+            return `${first} ${last ?? ''} ${index}`
+          })
+        : NAMES
+  const extra: ReadonlyArray<readonly [number, string, number]> =
+    names.length === 0
+      ? []
+      : [
+          [400, 'Ada Winter', 1],
+          [401, 'winterfox', 2],
+          [402, 'Ada', 3],
+          [403, 'Ada Winters', 0],
+        ]
+  const accounts = NETWORKS.map((network, at) => ({
+    id: network,
+    title: 'You',
+    network,
+    chats: [
+      ...names.flatMap((name, index) =>
+        isOn(index, at)
+          ? [
+              {
+                id: `${network}:${index}`,
+                title: index === 0 ? 'Ada W' : name,
+                kind: 'Dialog' as const,
+              },
+            ]
+          : [],
+      ),
+      ...extra
+        .filter(([, , of]) => of === at)
+        .map(([index, title]) => ({
+          id: `${network}:${index}`,
+          title,
+          kind: 'Dialog' as const,
+        })),
+    ],
+  }))
+  const faces = accounts.flatMap(({ chats }) =>
+    chats.map(({ id }) => face(id, Number(id.split(':')[1]))),
+  )
+  const next = UiStruct.evolve(model, {
+    accounts: () => accounts,
+    selectedAccountId: () => 'telegram',
+    connection: () =>
+      Object.fromEntries(NETWORKS.map(network => [network, 'Ready' as const])),
+    faces: () => faces,
+    files: files => ({
+      ...files,
+      ...Object.fromEntries(
+        faces.flatMap(({ id, photo }) =>
+          photo === undefined
+            ? []
+            : [
+                [
+                  fileKey(id.split(':')[0] ?? '', photo),
+                  picture(photo),
+                ] as const,
+              ],
+        ),
+      ),
+    }),
+    addressBook: kept => ({
+      ...kept,
+      loaded: true,
+      book: book(names),
+      ...shown(screen),
+    }),
+    ...(screen === 'contacts-profile'
+      ? {
+          maybeOpenChatId: () => Option.some('telegram:0'),
+          profile: () =>
+            Option.some({
+              chatId: 'telegram:0',
+              tab: 'media' as const,
+              counts: {},
+              items: [],
+              topics: [],
+              status: 'Loaded' as const,
+            }),
+        }
+      : {}),
+  })
+  return screen === 'contacts-form'
+    ? UiStruct.evolve(next, {
+        addressBook: kept => ({
+          ...kept,
+          shown: Option.some({ person: 'p1' }),
+          draft: Option.some(draftOf(next, { person: 'p1' }, undefined)),
+        }),
+      })
+    : next
+}

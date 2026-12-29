@@ -1490,33 +1490,15 @@ export const words: Words = {
   'Open {member}': 'Відкрити: {member}',
   'The same number': 'Той самий номер',
   'The same email address': 'Та сама електронна адреса',
-  'The same name, a username alike': 'Те саме ім’я, схоже ім’я користувача',
   'Not the same': 'Це різні люди',
   Join: 'Об’єднати',
-  'Split {person}': 'Роз’єднати: {person}',
-  Split: 'Роз’єднати',
   'Contact: {name}': 'Контакт: {name}',
-  '{card} is on {network} as {person}': '{card} є в {network} як {person}',
-  'On {network}': 'У {network}',
   'Import a .vcf file': 'Імпортувати файл .vcf',
   'Read phone contacts again': 'Прочитати контакти телефона знову',
   'Import phone contacts': 'Імпортувати контакти телефона',
   'Maybe the same person': 'Можливо, це одна людина',
-  Suggestions: 'Підказки',
-  People: 'Люди',
-  'Contacts ({length})': 'Контакти ({length})',
-  'Turn on the contacts of an account’s phone in Settings → Contacts, or import a .vcf file: they stay on this device.':
-    'Увімкніть контакти телефона облікового запису в розділі «Налаштування → Контакти» або імпортуйте файл .vcf: вони лишаються на цьому пристрої.',
-  'Import your phone’s contacts or a .vcf file: they stay on this device. Settings → Contacts says which networks may look for them.':
-    'Імпортуйте контакти телефона або файл .vcf: вони лишаються на цьому пристрої. У розділі «Налаштування → Контакти» видно, які мережі можуть їх шукати.',
-  'Import a .vcf file: its contacts stay on this device. Settings → Contacts says which networks may look for them.':
-    'Імпортуйте файл .vcf: контакти лишаються на цьому пристрої. У розділі «Налаштування → Контакти» видно, які мережі можуть їх шукати.',
-  'Nobody yet. The people your networks know show here once you have a chat with them.':
-    'Ще нікого немає. Люди, яких знають ваші мережі, з’являться тут, щойно у вас буде чат із ними.',
-  'On your networks': 'У ваших мережах',
   'Nobody by that name': 'Нікого з таким ім’ям',
   'Search contacts': 'Пошук контактів',
-  '{value} more: search to find them': 'Ще {value}: скористайтеся пошуком',
   "Off. On, your contacts' numbers go to {name} to see who is on it.":
     'Вимкнено. Якщо ввімкнути, номери ваших контактів буде передано в {name}, щоб дізнатися, хто там є.',
   '{network} could not be asked: {error}':
@@ -1550,10 +1532,104 @@ export const words: Words = {
     'Жодна з мереж ваших облікових записів не вміє шукати контакти.',
   'Find contacts on {account}': 'Шукати контакти через {account}',
   'One row per person': 'Один рядок на людину',
-  'Chats with someone you joined across networks show as one row, with their networks to switch between in the chat.':
-    'Чати з людиною, яку ви об’єднали між мережами, показано одним рядком; мережу можна перемкнути в чаті.',
-  'Also on': 'Також є в',
-  'Not the same person': 'Це інша людина',
+
+  // contactConnect
+  'With {name}': 'Разом із: {name}',
+  'Similar names': 'Схожі імена',
+  'Connect {name}, {where}': 'Під’єднати: {name}, {where}',
+  'Connect an account to {name}':
+    'Під’єднати обліковий запис до контакту {name}',
+  'Whose account is this?': 'Чий це обліковий запис?',
+  'Search people': 'Пошук людей',
+  'Profile on {network}': 'Профіль у {network}',
+  'Their accounts': 'Облікові записи цієї людини',
+  'Contact page': 'Сторінка контакту',
+  'Connect to contact': 'Під’єднати до контакту',
+
+  // contactParts
+  '{network} ({account})': '{network} ({account})',
+
+  // contactsPage
+  Letters: 'Літери',
+  'Go to {letter}': 'Перейти до {letter}',
+  '{count} possible matches': {
+    one: '{count} можливий збіг',
+    few: '{count} можливі збіги',
+    many: '{count} можливих збігів',
+    other: '{count} можливого збігу',
+  },
+  'Nobody yet. The people you write with show here, and the contacts you make or import.':
+    'Ще нікого немає. Тут будуть люди, з якими ви листуєтеся, і контакти, які ви створите чи імпортуєте.',
+  'New contact': 'Новий контакт',
+  'Close contacts': 'Закрити контакти',
+  'Connected by the same number': 'Під’єднано за однаковим номером',
+  'Connected by the same email address':
+    'Під’єднано за однаковою електронною адресою',
+  'Connected by name': 'Під’єднано за іменем',
+  'Connected by username': 'Під’єднано за іменем користувача',
+  'A similar name': 'Схоже ім’я',
+  'A similar username': 'Схоже ім’я користувача',
+  'Write on {network}': 'Написати в {network}',
+  'Call##verb': 'Зателефонувати',
+  'Call {number}': 'Зателефонувати на {number}',
+  'Edit the contact': 'Редагувати контакт',
+  'Disconnect {network}': 'Від’єднати {network}',
+  'Connect an account': 'Під’єднати обліковий запис',
+  'Added here': 'Додано тут',
+  'From the phone': 'З телефона',
+  'From an account’s phone': 'З телефона облікового запису',
+  'From a file': 'З файлу',
+  'Copy {value}': 'Копіювати {value}',
+  'Numbers and addresses': 'Номери й адреси',
+  'In the phone’s contacts': 'У контактах телефона',
+  'In the contacts of an account’s phone':
+    'У контактах телефона облікового запису',
+  'From an imported file': 'З імпортованого файлу',
+  'Contact entries': 'Записи контакту',
+  'Disconnect the entry {name}': 'Від’єднати запис {name}',
+  'Open the contact {name}': 'Відкрити контакт {name}',
+  'Connect##people': 'Під’єднати',
+  'Private note': 'Приватна нотатка',
+  'Only on this device. Nobody else sees it.':
+    'Лише на цьому пристрої. Більше ніхто її не бачить.',
+  'The change is kept here. The phone’s own contact was not changed: this app may not write to the phone’s contacts.':
+    'Зміну збережено тут. Контакт у самому телефоні не змінено: програмі не дозволено записувати в контакти телефона.',
+  'The change is kept here. The phone’s own contact was not changed: Android does not show it to this app.':
+    'Зміну збережено тут. Контакт у самому телефоні не змінено: Android не показує його цій програмі.',
+  'The change is kept here. The phone’s own contact was not changed: the phone did not take it.':
+    'Зміну збережено тут. Контакт у самому телефоні не змінено: телефон її не прийняв.',
+  'The phone did not delete its contact.': 'Телефон не видалив свій контакт.',
+  'Delete the contact': 'Видалити контакт',
+  'No more possible matches': 'Можливих збігів більше немає',
+  'Possible matches': 'Можливі збіги',
+  'Connecting is kept on this device and can be undone. Nobody is told.':
+    'З’єднання зберігаються на цьому пристрої, і їх можна скасувати. Нікого про це не сповіщають.',
+  'This contact is no longer here.': 'Цього контакту тут більше немає.',
+  'Choose somebody to see their contact page':
+    'Виберіть людину, щоб побачити сторінку контакту',
+  'Photo from {network}': 'Фото з {network}',
+  'Add a number': 'Додати номер',
+  'Take the number off': 'Прибрати номер',
+  'Email address': 'Електронна адреса',
+  'Add an address': 'Додати адресу',
+  'Take the address off': 'Прибрати адресу',
+  'Save to the phone’s contacts too': 'Зберегти й у контактах телефона',
+  'What you change here is changed in the phone’s own contact too.':
+    'Те, що ви зміните тут, зміниться й у контакті самого телефона.',
+  'Delete {name} from the phone’s contacts? Every app loses the contact.':
+    'Видалити {name} з контактів телефона? Контакт зникне в усіх програмах.',
+  'Delete the contact {name}? The name, the note and the connections kept here go. The chats stay.':
+    'Видалити контакт {name}? Ім’я, нотатку та з’єднання, збережені тут, буде видалено. Чати залишаться.',
+  'Delete from the phone': 'Видалити з телефона',
+  'Delete here and from the phone': 'Видалити тут і з телефона',
+  'Delete here only': 'Видалити лише тут',
+
+  // addressBookView
+  'Connected##people': 'Під’єднано',
+  'Disconnected##people': 'Від’єднано',
+  'Kept as different people': 'Залишено як різних людей',
+  'Chats with a person whose accounts are connected show as one row, with their networks to switch between in the chat.':
+    'Чати з людиною, чиї облікові записи під’єднано, показано одним рядком; мережу можна перемкнути в чаті.',
 
   // aside
   Topic: 'Тема',
@@ -1786,9 +1862,6 @@ export const words: Words = {
   'Search by member': 'Пошук за учасником',
   'No members found': 'Учасників не знайдено',
   'Loading members…': 'Завантаження учасників…',
-
-  // addressBookView
-  'Join##people': 'Об’єднати',
 
   // articleView
   'This page cannot be shown in the app':

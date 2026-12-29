@@ -102,6 +102,7 @@ import {
   connectionStatus,
   previewText,
   selectionHeader,
+  contactItems,
 } from './overlays'
 import { networkSearch } from './peopleView'
 import { pinnedBar } from './pins'
@@ -1913,6 +1914,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                 )
                                             : null,
                                         ),
+                                    ...contactItems(model, chat.id, h),
                                     muteItem(model, chat.id, true, h),
                                     canHere(model, 'startThreads') &&
                                       isTopic(chat.id)

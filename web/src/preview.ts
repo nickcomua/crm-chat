@@ -3,6 +3,7 @@ import * as Redacted from 'effect/Redacted'
 import { UiStruct } from 'effect/ui'
 
 import { type ChatLine, type Media, type StoredFace, fileKey } from './chatFace'
+import { contactsPreview } from './contactsPreview'
 import { fixtureChats, fixtureFaces } from './fixture'
 import { Login } from './login'
 import { lookOf } from './look'
@@ -843,6 +844,7 @@ const previewModel = (screen: string): Model => {
   return (
     topicsPreview(screen, shell(base)) ??
     stylesPreview(screen, shell(base)) ??
+    contactsPreview(screen, shell(base)) ??
     base
   )
 }

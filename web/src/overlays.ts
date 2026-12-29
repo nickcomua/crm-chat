@@ -4,6 +4,7 @@ import { Html } from 'effect/ui/html'
 
 import { accountName } from './accountManager'
 import { connectionLine } from './accountTrouble'
+import { PeopleRequest, undoablePeople } from './addressBookState'
 import {
   type BackfillStatus,
   type ChatLine,
@@ -14,6 +15,7 @@ import {
   fileKey,
   shownText,
 } from './chatFace'
+import { entryOfChat, whomOf } from './contactBook'
 /**
  * What opens over the chat shell: a message's context menu (with its
  * reactions), the delete dialog, the forward picker, a chat row's menu, the
@@ -46,6 +48,8 @@ import {
   moonIcon,
   musicIcon,
   personIcon,
+  userPlusIcon,
+  usersIcon,
   pinIcon,
   quoteIcon,
   readIcon,
@@ -884,6 +888,29 @@ const pinnedMoves = (
   ]
 }
 
+/** To their contact page, or whose contact they are, for a private chat. */
+export const contactItems = (
+  model: Model,
+  chatId: string,
+  h: Html.H<Message>,
+) => {
+  const entry = entryOfChat(model, chatId)
+  if (entry === undefined) {
+    return []
+  }
+  const who = whomOf(entry)
+  return [
+    entry.members.length + entry.cards.length > 1
+      ? item(usersIcon(h), t('Contact page'), Message.OpenedContact({ who }), h)
+      : item(
+          userPlusIcon(h),
+          t('Connect to contact'),
+          Message.OpenedConnecting({ who, to: 'contact' }),
+          h,
+        ),
+  ]
+}
+
 /**
  * What a chat's menu has: pin, archive, mute, mark read, snooze, remind me.
  * `inList`: also what is about its place there, and what its header does by
@@ -943,6 +970,7 @@ export const chatMenuItems = (
           h,
         )
       : null,
+    ...contactItems(model, chatId, h),
     muteItem(model, chatId, false, h),
     // Every network's chats can be read; marking them unread is some ones'.
     unread || canInChat(model, chatId, 'markUnread')
@@ -1453,7 +1481,13 @@ export const noticeToast = (model: Model, h: Html.H<Message>) => {
   }
   const look =
     'animate-menu-in fixed bottom-24 left-1/2 z-110 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-tg-menu border-0 bg-[rgba(0,0,0,0.78)] text-[14px] text-white'
-  return undoable(model) === undefined
+  const undo =
+    undoable(model) === undefined
+      ? undoablePeople(model)
+        ? Message.AskedPeople({ request: PeopleRequest.Undo() })
+        : undefined
+      : Message.ClickedUndo()
+  return undo === undefined
     ? h.button
         .key('notice')
         .class(`${look} cursor-pointer px-4 py-2`)
@@ -1471,7 +1505,7 @@ export const noticeToast = (model: Model, h: Html.H<Message>) => {
               'cursor-pointer rounded-tg-button border-0 bg-transparent px-3 py-1.5 text-[14px] font-semibold text-[#8ec5ff] hover:bg-white/10',
             )
             .attrs({ type: 'button' })
-            .on('click', Message.ClickedUndo())
+            .on('click', undo)
             .children(t('Undo')),
         )
 }

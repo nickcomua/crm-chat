@@ -10,11 +10,11 @@ import { expect, test } from 'vitest'
 import './main'
 import {
   type Book,
+  DraftEdit,
   type Joined,
   type Member,
   PeopleRequest,
   emptyBook,
-  foundFor,
   hasBook,
   oneRowEach,
   rowFace,
@@ -25,14 +25,16 @@ import {
   FindMemberChat,
   ImportPhoneContacts,
   ReadVcfFiles,
+  WriteToPhone,
 } from './addressBookView'
 import { LoadBots } from './botCalls'
 import { LiveEvent, type StoredFace } from './chatFace'
 import { StoreSettings } from './commands'
+import { contactList } from './contactBook'
 import { FindContactChat } from './contactsView'
 import { EmojiField } from './emojiField'
 import { SwipeGestures } from './gestures'
-import { LoadKnown, knownPeople, matching } from './knownPeople'
+import { LoadKnown } from './knownPeople'
 import {
   App,
   LoadHistory,
@@ -174,29 +176,9 @@ test("a person's row adds up the unread, and is muted only when all are", () => 
   expect(Option.getOrThrow(read).unread).toBe(4)
 })
 
-test("a contact's finds are the networks' answers for its numbers", () => {
-  const found = book({
-    matches: [
-      {
-        network: 'whatsapp',
-        account: 'w',
-        when: 1,
-        found: [
-          { by: '+1 555 0101', person: { user: '1', name: 'Ann' } },
-          { by: '+1 555 0199', person: { user: '2', name: 'Other' } },
-        ],
-      },
-    ],
-  })
-  expect(
-    foundFor(found, { phones: ['+1 555 0101'] }).map(f => f.match.person.name),
-  ).toEqual(['Ann'])
-  expect(foundFor(found, {})).toEqual([])
-})
+// The page and the settings
 
-// The panel and the settings
-
-test('the Contacts panel reads the book with the private chats, and Back closes it', () => {
+test('Contacts reads the book with the private chats, and Back closes it', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
     s.given(base).send(Message.ClickedContacts())
@@ -222,7 +204,7 @@ test('the Contacts panel reads the book with the private chats, and Back closes 
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
-test('the panel lists whom the networks know, each once, and opens their chat', () => {
+test('whom the networks know are asked for, listed, and opened by what is known', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
     s.given(
@@ -234,47 +216,23 @@ test('the panel lists whom the networks know, each once, and opens their chat', 
       CallPeople,
       Message.GotBook({ book: book(), request: PeopleRequest.Book() }),
     )
-    const zoe = { name: 'Zoe', phones: ['+1 555 0109'], user: 'user:9' }
+    const zoe = { name: 'Zoe', phones: ['+1 555 0109'] }
     s.resolve(
       LoadKnown,
-      Message.LoadedKnown({
-        accountId: 't',
-        contacts: [{ name: 'ann' }, { name: 'Bob' }, { name: 'Bob' }, zoe],
-      }),
+      Message.LoadedKnown({ accountId: 't', contacts: [{ name: 'ann' }, zoe] }),
     )
-    const listed = (from: Model) =>
-      knownPeople(from).map(({ account, name, chat }) => [account, name, chat])
-    // A second Bob is another person.
-    expect(listed(s.model)).toEqual([
-      ['t', 'Ann', 't:1'],
-      ['w', 'Ann W', 'w:1'],
-      ['t', 'Bob', 't:2'],
-      ['t', 'Bob', undefined],
-      ['t', 'Zoe', undefined],
+    const listed = contactList(s.model)
+    expect(listed.map(({ name }) => name)).toEqual([
+      'Ann',
+      'Ann W',
+      'Bob',
+      'Zoe',
     ])
-    expect(
-      matching(knownPeople(s.model), '0109').map(({ name }) => name),
-    ).toEqual(['Zoe'])
-    // Who is joined is in the panel already.
-    expect(
-      listed(
-        UiStruct.evolve(s.model, {
-          addressBook: kept => ({
-            ...kept,
-            book: book({
-              people: [
-                {
-                  id: 'p',
-                  name: 'Ann',
-                  members: [annOnTelegram, annOnWhatsApp],
-                },
-              ],
-            }),
-          }),
-        }),
-      ).map(([, name]) => name),
-    ).toEqual(['Bob', 'Bob', 'Zoe'])
-    s.send(Message.ClickedKnown({ accountId: 't', contact: zoe }))
+    const member = listed[3]?.members[0]
+    if (member === undefined) {
+      throw new Error('Zoe is on Telegram')
+    }
+    s.send(Message.ClickedMember({ member }))
     expect(s.model.addressBook.open).toBe(false)
     expect(pendingArgs(s, 'FindContactChat')).toEqual([
       { accountId: 't', contact: zoe },
@@ -287,31 +245,19 @@ test('the panel lists whom the networks know, each once, and opens their chat', 
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
-test('a bot is nobody: not listed, and suggested as no person', () => {
+test('a bot is nobody: the shell is not told of it', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
-    const bob = face('t:2', { unread: 1, date: 90, order: '90' })
     s.given(
       UiStruct.evolve(base, {
         faces: faces =>
-          faces.map(one => (one.id === 't:2' ? { ...bob, bot: true } : one)),
+          faces.map(one => (one.id === 't:2' ? { ...one, bot: true } : one)),
       }),
     ).send(Message.ClickedContacts())
-    expect(knownPeople(s.model).map(({ name }) => name)).toEqual([
-      'Ann',
-      'Ann W',
-    ])
     const [asked] = pendingArgs(s, 'CallPeople')
     expect(
       Object(asked).chats.map(({ name }: { name: string }) => name),
     ).toEqual(['Ann', 'Ann W'])
-    // A person of the bot's name is one still.
-    const named = UiStruct.evolve(s.model, {
-      addressBook: book => ({ ...book, known: { t: [{ name: 'Bob' }] } }),
-    })
-    expect(
-      knownPeople(named).map(({ name, chat }) => [name, chat]),
-    ).toContainEqual(['Bob', undefined])
     s.resolve(
       CallPeople,
       Message.GotBook({ book: book(), request: PeopleRequest.Book() }),
@@ -337,67 +283,268 @@ test('a phone’s own contacts are not asked for: they have their switch', () =>
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
-test('suggestions come first: Join joins them, Not the same dismisses', () => {
-  const suggestion = {
-    key: 'k1',
-    reason: 'phone' as const,
-    name: 'Ann',
-    members: [annOnTelegram, annOnWhatsApp],
-  }
+const suggestion = {
+  key: 'k1',
+  reason: 'phone' as const,
+  name: 'Ann',
+  members: [annOnTelegram, annOnWhatsApp],
+  cards: [],
+  people: [],
+}
+const both = [{ member: annOnTelegram }, { member: annOnWhatsApp }]
+
+test('possible matches: connected with Undo, or kept apart', () => {
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, {})
     s.given(
-      withPeople({
-        open: true,
-        book: book({
-          suggestions: [suggestion],
-          contacts: [{ name: 'Ann', phones: ['+1 555 0101'], source: 'file' }],
-        }),
-      }),
+      withPeople({ open: true, book: book({ suggestions: [suggestion] }) }),
     )
-      .expect(HtmlLocator.role('dialog', { name: 'Contacts' }))
-      .toExist()
-      .expect(HtmlLocator.role('listitem', { name: 'Suggested: Ann' }))
+      .click(HtmlLocator.role('button', { name: '1 possible match' }))
+      .expect(HtmlLocator.role('list', { name: 'Possible matches' }))
       .toHaveText(/The same number/)
-      .expect(HtmlLocator.role('listitem', { name: 'Contact: Ann' }))
-      .toHaveText(/\+1 555 0101/)
-      .click(HtmlLocator.role('button', { name: 'Join' }))
-    expect(pendingArgs(s, 'CallPeople')).toMatchObject([
-      { request: PeopleRequest.Join({ members: suggestion.members }) },
-    ])
+      .click(HtmlLocator.role('button', { name: 'Connect' }))
+    const [asked] = pendingArgs(s, 'CallPeople')
+    expect(Object(asked).request._tag).toBe('Join')
+    expect(
+      Object(asked).request.whom.map(
+        ({ member }: { member: Member }) => member.chat,
+      ),
+    ).toEqual(['t:1', 'w:1'])
     s.resolve(
       CallPeople,
       Message.GotBook({
-        book: book({ people: [joinedAnn] }),
-        request: PeopleRequest.Join({ members: suggestion.members }),
+        book: book({ people: [joinedAnn], undo: true }),
+        request: PeopleRequest.Join({ whom: both }),
       }),
-    )
-      .expect(HtmlLocator.role('listitem', { name: 'Suggested: Ann' }))
-      .toBeAbsent()
-      .expect(HtmlLocator.role('listitem', { name: 'Person: Ann' }))
-      .toExist()
-      .click(HtmlLocator.role('button', { name: 'Split Ann' }))
+    ).click(HtmlLocator.role('button', { name: 'Undo' }))
     expect(pendingArgs(s, 'CallPeople')).toMatchObject([
-      { request: PeopleRequest.Split({ person: 'p1' }) },
+      { request: PeopleRequest.Undo() },
     ])
     s.resolve(
       CallPeople,
-      Message.GotBook({ book: book(), request: PeopleRequest.Book() }),
+      Message.GotBook({ book: book(), request: PeopleRequest.Undo() }),
     )
+      .expect(HtmlLocator.role('button', { name: 'Undo' }))
+      .toBeAbsent()
   }).pipe(Effect.scoped, Effect.runSync)
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
-    s.given(withPeople({ book: book({ suggestions: [suggestion] }) })).send(
-      Message.ClickedNotSame({ key: 'k1' }),
+    s.given(withPeople({ open: true })).send(
+      Message.AskedPeople({ request: PeopleRequest.Apart({ whom: both }) }),
     )
-    expect(pendingArgs(s, 'CallPeople')).toMatchObject([
-      { request: PeopleRequest.Dismiss({ key: 'k1' }) },
-    ])
     s.resolve(
       CallPeople,
       Message.FailedPeople({ error: 'The contacts could not be kept' }),
     )
     expect(s.model.addressBook.error).toBe('The contacts could not be kept')
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a contact page has every account; one comes off, another is looked for', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(withPeople({ open: true, book: book({ people: [joinedAnn] }) }))
+      .click(HtmlLocator.role('button', { name: 'Ann, Telegram, WhatsApp' }))
+      .expect(HtmlLocator.role('region', { name: 'Contact' }))
+      .toHaveText(/Ann W/)
+      .click(HtmlLocator.role('button', { name: 'Disconnect WhatsApp' }))
+    expect(pendingArgs(s, 'CallPeople')).toMatchObject([
+      { request: { _tag: 'Split', person: 'p1', off: { chat: 'w:1' } } },
+    ])
+    s.resolve(
+      CallPeople,
+      Message.GotBook({
+        book: book({ undo: true }),
+        request: PeopleRequest.Split({ person: 'p1' }),
+      }),
+    )
+      // Nothing is kept of Ann now: her chat's page stays.
+      .expect(HtmlLocator.role('region', { name: 'Contact' }))
+      .toHaveText(/Ann/)
+      .click(HtmlLocator.role('button', { name: 'Connect an account' }))
+      .expect(HtmlLocator.role('dialog', { name: 'Connect an account to Ann' }))
+      .toHaveText(/Similar names/)
+      .click(HtmlLocator.role('button', { name: 'Connect Ann W, WhatsApp' }))
+    const [asked] = pendingArgs(s, 'CallPeople')
+    expect(Object(asked).request.whom).toMatchObject([
+      { member: { chat: 't:1' } },
+      { member: { chat: 'w:1' } },
+    ])
+    s.resolve(
+      CallPeople,
+      Message.GotBook({
+        book: book({ people: [joinedAnn] }),
+        request: PeopleRequest.Book(),
+      }),
+    )
+      .expect(HtmlLocator.role('dialog', { name: 'Connect an account to Ann' }))
+      .toBeAbsent()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+const phoneCard = {
+  id: 'c1',
+  name: 'Ann',
+  phones: ['+1 555 0101'],
+  source: 'phone' as const,
+  key: 'k1',
+}
+const annOnPhone = book({
+  contacts: [phoneCard],
+  people: [{ ...joinedAnn, cards: ['c1'] }],
+})
+
+test("what is changed goes to the phone's contact too, and the page says when it did not", () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(
+      withPeople({
+        open: true,
+        book: annOnPhone,
+        shown: Option.some({ person: 'p1' }),
+      }),
+    )
+      .send(Message.OpenedContactDraft({ who: { person: 'p1' } }))
+      .send(
+        Message.EditedContact({ edit: DraftEdit.Name({ value: 'Ann Lee ' }) }),
+      )
+      .send(
+        Message.EditedContact({
+          edit: DraftEdit.AddedValue({ list: 'phones' }),
+        }),
+      )
+      .send(
+        Message.EditedContact({
+          edit: DraftEdit.Value({
+            list: 'phones',
+            key: 1,
+            value: '+1 555 0199',
+          }),
+        }),
+      )
+      .send(Message.SavedContactDraft())
+    const change = {
+      name: 'Ann Lee',
+      phones: [{ to: '+1 555 0199' }],
+    }
+    const [asked] = pendingArgs(s, 'CallPeople')
+    expect(Object(asked).request).toMatchObject({
+      _tag: 'Change',
+      ...change,
+      who: { person: 'p1' },
+    })
+    s.resolve(
+      CallPeople,
+      Message.GotBook({ book: annOnPhone, request: Object(asked).request }),
+    )
+    expect(Option.isNone(s.model.addressBook.draft)).toBe(true)
+    const [write] = pendingArgs(s, 'WriteToPhone')
+    expect(Object(write).write).toMatchObject({
+      id: '1',
+      change: { key: 'k1', ...change },
+      card: { phones: ['+1 555 0101', '+1 555 0199'] },
+    })
+    s.resolve(WriteToPhone, quiet)
+    // No answer: the app was closed with the question open.
+    s.send(Message.WaitedForPhone({ id: '1' }))
+    expect(s.model.addressBook.writes).toEqual([])
+    expect(Option.getOrUndefined(s.model.addressBook.notWritten)?.state).toBe(
+      'failed',
+    )
+    // It comes after all.
+    s.send(
+      Message.AnsweredPhoneWrite({
+        saved: { id: '1', state: 'saved', key: 'k2' },
+      }),
+    )
+    expect(Option.isNone(s.model.addressBook.notWritten)).toBe(true)
+    expect(pendingArgs(s, 'CallPeople')).toMatchObject([
+      {
+        request: { _tag: 'Saved', who: { card: 'c1' }, cards: [{ key: 'k2' }] },
+      },
+    ])
+    s.resolve(
+      CallPeople,
+      Message.GotBook({ book: annOnPhone, request: PeopleRequest.Book() }),
+    )
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('changes go to the phone one after the other', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const write = (id: string) => ({
+      id,
+      who: { person: 'p1' },
+      change: { key: 'k1', name: id },
+      card: { name: id },
+    })
+    s.given(
+      withPeople({
+        open: true,
+        book: annOnPhone,
+        writes: [write('1'), write('2')],
+        writeCount: 2,
+      }),
+    ).send(
+      Message.AnsweredPhoneWrite({ saved: { id: '1', state: 'notAllowed' } }),
+    )
+    expect(pendingArgs(s, 'WriteToPhone')).toMatchObject([
+      { write: { id: '2' } },
+    ])
+    // Of a change that is not the first one an answer changes nothing.
+    s.resolve(WriteToPhone, quiet).send(
+      Message.AnsweredPhoneWrite({ saved: { id: '1', state: 'saved' } }),
+    )
+    expect(s.model.addressBook.writes.map(({ id }) => id)).toEqual(['2'])
+    s.send(Message.AnsweredPhoneWrite({ saved: { id: '2', state: 'gone' } }))
+    s.send(Message.ClickedWriteAgain())
+    expect(pendingArgs(s, 'WriteToPhone')).toMatchObject([
+      { write: { id: '3', change: { name: '2' } } },
+    ])
+    s.resolve(WriteToPhone, quiet)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a note is kept at a pause and when its page is left', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(
+      withPeople({
+        open: true,
+        book: book({ people: [joinedAnn] }),
+        shown: Option.some({ person: 'p1' }),
+      }),
+    )
+      .send(Message.UpdatedContactNote({ value: 'Likes tea' }))
+      .send(Message.ClosedContact())
+    expect(pendingArgs(s, 'CallPeople')).toMatchObject([
+      { request: { _tag: 'Change', note: 'Likes tea', who: { person: 'p1' } } },
+    ])
+    expect(Option.isNone(s.model.addressBook.shown)).toBe(true)
+    s.resolve(
+      CallPeople,
+      Message.GotBook({
+        book: book({ people: [{ ...joinedAnn, note: 'Likes tea' }] }),
+        request: PeopleRequest.Change({
+          who: { person: 'p1' },
+          note: 'Likes tea',
+        }),
+      }),
+    )
+    // Written on meanwhile: what is in the field stays.
+    s.send(Message.OpenedContact({ who: { person: 'p1' } }))
+      .send(Message.UpdatedContactNote({ value: 'Likes tea a lot' }))
+      .send(
+        Message.GotBook({
+          book: s.model.addressBook.book,
+          request: PeopleRequest.Change({
+            who: { person: 'p1' },
+            note: 'Likes tea a',
+          }),
+        }),
+      )
+    expect(s.model.addressBook.note).toEqual(Option.some('Likes tea a lot'))
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -479,7 +626,12 @@ test('Settings → Contacts: a switch per account whose network can match, off a
         {
           book: book({
             contacts: [
-              { name: 'Ann', phones: ['+1 555 0101'], source: 'phone' },
+              {
+                name: 'Ann',
+                phones: ['+1 555 0101'],
+                source: 'phone',
+                id: 'c1',
+              },
             ],
           }),
         },
@@ -507,7 +659,9 @@ test('Settings → Contacts: a switch per account whose network can match, off a
       CallPeople,
       Message.GotBook({
         book: book({
-          contacts: [{ name: 'Ann', phones: ['+1 555 0101'], source: 'phone' }],
+          contacts: [
+            { name: 'Ann', phones: ['+1 555 0101'], source: 'phone', id: 'c1' },
+          ],
           matching: [{ network: 'whatsapp', account: 'w' }],
           matches: [
             {
@@ -647,10 +801,14 @@ test("a joined person's profile lists their other accounts; one not listed opens
       .expectMount(SwipeGestures({ back: true, reply: true }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
-      .expect(HtmlLocator.role('group', { name: 'Also on' }))
-      .toHaveText(/Bob on WhatsApp/)
-      .expect(HtmlLocator.role('button', { name: 'Not the same person' }))
+      .expect(HtmlLocator.role('group', { name: 'Their accounts' }))
+      .toHaveText(/TelegramWhatsApp/)
+      .expect(HtmlLocator.role('button', { name: 'Profile on Telegram' }))
+      .toHaveAttribute('aria-current', 'true')
+      .expect(HtmlLocator.role('button', { name: 'Contact page' }))
       .toExist()
+      .expect(HtmlLocator.role('button', { name: 'Connect to contact' }))
+      .toBeAbsent()
   }).pipe(Effect.scoped, Effect.runSync)
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})

@@ -1,3 +1,15 @@
+/**
+ * Contacts (docs/plans/contacts.md) in the page: what its messages do, the
+ * phone's address book, Settings → Contacts (importing, and a switch per
+ * account whose network can say which contacts it has, off at first), and,
+ * with "One row per person", the switch between a person's networks in the
+ * chat's header. The list and a contact's page are in `contactsPage.ts`.
+ *
+ * The contacts stay in the shell's file (crates/share's `people`); a
+ * network is asked about them only where its switch is on. Schemas and
+ * rules are in `addressBookState.ts`, who is listed in `contactBook.ts`, the
+ * calls in `addressBookCalls.ts`.
+ */
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
@@ -8,63 +20,51 @@ import { type Html, HtmlSubscription } from 'effect/ui/html'
 import { accountName, accountsWith } from './accountManager'
 import {
   PHONE_CONTACTS_EVENT,
+  PHONE_SAVED_EVENT,
   askPeople,
+  deletePhoneContact,
   hasPhoneBook,
   importPhoneContacts,
   memberChat,
   phoneAnswer,
+  phoneSaved,
   refreshPhoneContacts,
+  savePhoneContact,
 } from './addressBookCalls'
 import {
   type AddressBookState,
-  type Book,
   type Joined,
   Member,
   PeopleRequest,
-  type Suggestion,
+  PhoneWrite,
+  type Whom,
   addedText,
-  cardDetails,
   chatsOf,
-  foundFor,
   hasBook,
   isMatching,
-  knownNetwork,
   matchedOn,
   memberKey,
-  memberOf,
   personOfChat,
 } from './addressBookState'
 import type { StoredFace } from './chatFace'
 import * as Commands from './commands'
-/**
- * Contacts and one person across networks (docs/plans/people.md), in the
- * page: Settings → Contacts (importing the phone's address book or a .vcf
- * file, and a switch per account whose network can say which contacts it
- * has, off at first), the Contacts panel (suggestions of who is the same
- * person, the people joined, the contacts and where they were found, and
- * whom the networks know, knownPeople.ts), the other accounts in a person's profile, and, with "One row per person",
- * the switch between a joined person's networks in the chat's header.
- *
- * The contacts stay in the shell's file (crates/share's `people`); a
- * network is asked about them only where its switch is on. Schemas and
- * rules are in `addressBookState.ts`, the calls in `addressBookCalls.ts`.
- */
-import { DIALOG, closeButton } from './dialogParts'
-import { EMPTY_ACTION, emptyState } from './emptyParts'
-import { isGhost } from './ghost'
-import { networkIcon, usersIcon } from './icons'
+import { contactOf, entryOf, everyMember, membersKey } from './contactBook'
 import {
-  askKnown,
-  knownPeople,
-  knownRow,
-  matching,
-  peopleChats,
-  peopleSearch,
-} from './knownPeople'
+  changedDraft,
+  draftOf,
+  editedDraft,
+  phoneCardOf,
+  phoneWriteOf,
+  requestOf,
+} from './contactDraft'
+import { memberIcon, memberLabel } from './contactParts'
+import { FindContactChat } from './contactsView'
+import { isGhost } from './ghost'
+import { networkIcon } from './icons'
+import { askKnown } from './knownPeople'
 import { type Model, type Settings, openMessage } from './main'
 import { Message } from './message'
 import { type Network, networkName } from './networks'
-import { profileGroup } from './profileParts'
 import {
   SHAPE,
   TYPE,
@@ -76,9 +76,8 @@ import {
 } from './settingsParts'
 import { switchRow } from './switchRow'
 import { desktopFailure } from './telegram'
-import { NAME, whoButton } from './whoButton'
 import { noWho } from './whoSchema'
-import { english, t, tCount } from './words'
+import { t, tCount } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -93,20 +92,6 @@ export type PeopleSteps = {
   /** The newest messages of the open chat are read. */
   readonly readOpen: (step: Step) => Step
 }
-
-/**
- * The page's private chats, which the suggestions are over: each as
- * someone on its account.
- */
-export const privateChats = (model: Model): ReadonlyArray<Member> =>
-  model.accounts.flatMap(account =>
-    peopleChats(model, account).map(chat => ({
-      network: account.network,
-      account: account.id,
-      chat: chat.id,
-      name: chat.title,
-    })),
-  )
 
 // Commands
 
@@ -167,6 +152,27 @@ export const ImportPhoneContacts = Command.make('ImportPhoneContacts', {}, () =>
   ),
 )
 
+/** How long the phone has for a change: it may ask the person first, and the
+ *  app may be closed with that question open. */
+export const PHONE_ANSWERS_IN = '2 minutes'
+
+/** Hands a change to the phone's contacts; the event has the answer. */
+export const WriteToPhone = Command.make(
+  'WriteToPhone',
+  { args: { write: PhoneWrite } },
+  ({ write }) =>
+    Effect.sync(() => {
+      const { id, change, deletes } = write
+      const asked =
+        deletes === true
+          ? deletePhoneContact(id, change.key)
+          : savePhoneContact(id, change)
+      return asked
+        ? Message.CompletedQuietly()
+        : Message.AnsweredPhoneWrite({ saved: { id, state: 'failed' } })
+    }),
+)
+
 // Updates
 
 const evolvePeople = (
@@ -185,7 +191,7 @@ const ask = ($: Step, request: PeopleRequest): Step =>
   $.model.fixturePreview
     ? $
     : evolvePeople($, () => ({ busy: true, error: '' })).run(
-        CallPeople.make({ request, chats: privateChats($.model) }),
+        CallPeople.make({ request, chats: everyMember($.model) }),
       )
 
 /**
@@ -211,8 +217,133 @@ export const forgetAccountBook = ($: Step, accountId: string): Step => {
     : ask($, PeopleRequest.Account({ ...place, on: false }))
 }
 
-const suggestionOf = (book: Book, key: string): Suggestion | undefined =>
-  book.suggestions.find(suggestion => suggestion.key === key)
+/** Keeps a note that is written and not kept yet. */
+const keepNote = ($: Step): Step => {
+  const { note, shown } = $.model.addressBook
+  const who = Option.getOrUndefined(shown)
+  if (Option.isNone(note)) {
+    return $
+  }
+  const entry = who === undefined ? undefined : entryOf($.model, who)
+  return who === undefined || (entry?.person?.note ?? '') === note.value
+    ? evolvePeople($, () => ({ note: Option.none() }))
+    : ask($, PeopleRequest.Change({ who, note: note.value }))
+}
+
+/** Leaves the page that shows: its note is kept, its questions go. */
+const leavePage = ($: Step): Step =>
+  evolvePeople(keepNote($), () => ({
+    note: Option.none(),
+    deleting: false,
+    draft: Option.none(),
+    error: '',
+    notWritten: Option.none(),
+  }))
+
+/** The first change is on its way; the next go one after the other. */
+const enqueue = ($: Step, write: Omit<PhoneWrite, 'id'>): Step => {
+  const { writes, writeCount } = $.model.addressBook
+  const next: PhoneWrite = { ...write, id: String(writeCount + 1) }
+  const kept = evolvePeople($, () => ({
+    writes: [...writes, next],
+    writeCount: writeCount + 1,
+    notWritten: Option.none(),
+  }))
+  return writes.length === 0
+    ? kept.run(WriteToPhone.make({ write: next }))
+    : kept
+}
+
+/** What became of the first change; the next one goes. */
+const settled = (
+  $: Step,
+  write: PhoneWrite,
+  state: 'saved' | 'notAllowed' | 'gone' | 'failed',
+  key: string | undefined,
+): Step => {
+  const writes = $.model.addressBook.writes.filter(({ id }) => id !== write.id)
+  const next = writes[0]
+  const kept = evolvePeople($, people => ({
+    writes,
+    notWritten:
+      state === 'saved'
+        ? Option.filter(people.notWritten, one => one.write.id !== write.id)
+        : Option.some({ write, state }),
+  }))
+  const told =
+    state !== 'saved'
+      ? kept
+      : ask(
+          kept,
+          write.deletes === true
+            ? PeopleRequest.Delete({ who: write.who, phone: true })
+            : PeopleRequest.Saved({
+                who: write.who,
+                cards: [{ ...write.card, key: key ?? write.change.key }],
+              }),
+        )
+  return next === undefined || next.id === $.model.addressBook.writes[0]?.id
+    ? told
+    : told.run(WriteToPhone.make({ write: next }))
+}
+
+/** What a change of who is who says, with Undo beside it. */
+const toldOf = (request: PeopleRequest): string => {
+  switch (request._tag) {
+    case 'Join':
+      return t('Connected##people')
+    case 'Split':
+      return t('Disconnected##people')
+    case 'Apart':
+      return t('Kept as different people')
+    default:
+      return ''
+  }
+}
+
+const told = ($: Step, request: PeopleRequest, undo: boolean): Step => {
+  const notice = toldOf(request)
+  return notice === ''
+    ? $
+    : evolvePeople($, () => ({ undoIn: undo ? notice : '' })).evolve({
+        notice,
+        undo: Option.none(),
+      })
+}
+
+/** Whether the request wrote the open form. */
+const wroteDraft = (request: PeopleRequest): boolean =>
+  request._tag === 'Add' ||
+  (request._tag === 'Change' && request.note === undefined)
+
+/** The form is kept: it closes, and the phone's contact gets the same. */
+const closeDraft = ($: Step, before: Model, person: string): Step => {
+  const draft = Option.getOrUndefined(before.addressBook.draft)
+  if (draft === undefined) {
+    return $
+  }
+  const who: Whom = Option.getOrElse(draft.who, () => ({ person }))
+  const write = phoneWriteOf(
+    draft,
+    Option.match(draft.who, {
+      onNone: () => undefined,
+      onSome: old => entryOf(before, old),
+    }),
+  )
+  const closed = evolvePeople($, people => ({
+    draft: Option.none(),
+    // A new one, made from a chat or in the list, shows.
+    ...(Option.isNone(draft.who) && people.open
+      ? { shown: Option.some(who), matches: false }
+      : {}),
+  }))
+  return write === undefined
+    ? closed
+    : enqueue(closed, {
+        ...write,
+        who: write.cardId === undefined ? who : { ...who, card: write.cardId },
+      })
+}
 
 /** Whether a chat is listed on one of the accounts. */
 const listed = (model: Model, chatId: string): boolean =>
@@ -225,20 +356,165 @@ export const addressBookUpdates = ({ openFace, readOpen }: PeopleSteps) => ({
       ask(
         evolvePeople($.evolve({ menuOpen: false }), () => ({
           open: true,
+          shown: Option.none(),
+          direct: false,
+          matches: false,
           notice: '',
           query: '',
+          network: '',
+          jump: { row: 0, count: 0 },
         })),
         PeopleRequest.Book(),
       ),
     ),
   ClosedContacts: ($: Step): Step =>
-    evolvePeople($, () => ({ open: false, notice: '', error: '' })),
+    evolvePeople(leavePage($), () => ({ open: false, notice: '' })),
   UpdatedPeopleQuery: ($: Step, { value }: Of<'UpdatedPeopleQuery'>): Step =>
-    evolvePeople($, () => ({ query: value })),
+    evolvePeople($, () => ({ query: value, jump: { row: 0, count: 0 } })),
+  ChoseContactsNetwork: (
+    $: Step,
+    { network }: Of<'ChoseContactsNetwork'>,
+  ): Step => evolvePeople($, () => ({ network, jump: { row: 0, count: 0 } })),
+  ClickedLetter: ($: Step, { row }: Of<'ClickedLetter'>): Step =>
+    evolvePeople($, ({ jump }) => ({ jump: { row, count: jump.count + 1 } })),
+  OpenedContact: ($: Step, { who }: Of<'OpenedContact'>): Step => {
+    const elsewhere = !$.model.addressBook.open
+    const next = evolvePeople(leavePage($), ({ direct }) => ({
+      open: true,
+      shown: Option.some(who),
+      direct: elsewhere || direct,
+      ...(elsewhere ? { matches: false, query: '', network: '' } : {}),
+    })).evolve({ headerMenuOpen: false, chatMenu: Option.none() })
+    return elsewhere ? askKnown(next) : next
+  },
+  ClosedContact: ($: Step): Step =>
+    evolvePeople(leavePage($), ({ direct, shown }) => ({
+      shown: Option.none(),
+      direct: false,
+      ...(Option.isNone(shown) ? { matches: false } : {}),
+      ...(direct ? { open: false } : {}),
+    })),
+  OpenedMatches: ($: Step): Step =>
+    evolvePeople(leavePage($), () => ({
+      matches: true,
+      shown: Option.none(),
+      direct: false,
+    })),
+  OpenedContactDraft: ($: Step, { who, of }: Of<'OpenedContactDraft'>): Step =>
+    evolvePeople($, () => ({
+      draft: Option.some(draftOf($.model, who, of)),
+      connecting: Option.none(),
+      error: '',
+    })),
+  EditedContact: ($: Step, { edit }: Of<'EditedContact'>): Step =>
+    evolvePeople($, ({ draft }) => ({
+      draft: Option.map(draft, one => editedDraft(one, edit)),
+    })),
+  SavedContactDraft: ($: Step): Step => {
+    const draft = Option.getOrUndefined($.model.addressBook.draft)
+    if (draft === undefined || $.model.addressBook.busy) {
+      return $
+    }
+    // Nothing is another, but the phone may be to have it.
+    return !changedDraft(draft)
+      ? closeDraft($, $.model, '')
+      : ask($, requestOf(draft))
+  },
+  ClosedContactDialog: ($: Step): Step =>
+    evolvePeople($, ({ draft }) =>
+      Option.isSome(draft)
+        ? { draft: Option.none(), error: '' }
+        : { connecting: Option.none() },
+    ),
+  UpdatedContactNote: ($: Step, { value }: Of<'UpdatedContactNote'>): Step =>
+    evolvePeople($, () => ({ note: Option.some(value) })),
+  LeftContactNote: ($: Step): Step => keepNote($),
+  DeletingContact: ($: Step, { answer }: Of<'DeletingContact'>): Step => {
+    if (answer === 'Ask') {
+      return evolvePeople($, () => ({ deleting: true }))
+    }
+    const who = Option.getOrUndefined($.model.addressBook.shown)
+    const closed = evolvePeople($, () => ({ deleting: false }))
+    const entry = who === undefined ? undefined : entryOf($.model, who)
+    if (answer === 'No' || entry === undefined || who === undefined) {
+      return closed
+    }
+    const card = phoneCardOf(entry)
+    // The phone first: what it keeps would come back by itself.
+    return answer === 'Phone' && card !== undefined
+      ? enqueue(closed, {
+          who,
+          change: { key: card.key ?? '' },
+          card: { name: card.name },
+          deletes: true,
+        })
+      : ask(closed, PeopleRequest.Delete({ who, phone: false }))
+  },
+  OpenedConnecting: ($: Step, { who, to }: Of<'OpenedConnecting'>): Step =>
+    askKnown(
+      evolvePeople(
+        $.evolve({ headerMenuOpen: false, chatMenu: Option.none() }),
+        () => ({
+          connecting: Option.some({ who, to, query: '', network: '' }),
+          error: '',
+        }),
+      ),
+    ),
+  ChangedConnecting: ($: Step, change: Of<'ChangedConnecting'>): Step =>
+    evolvePeople($, ({ connecting }) => ({
+      connecting: Option.map(connecting, one => ({
+        ...one,
+        query: change.query ?? one.query,
+        network: change.network ?? one.network,
+      })),
+    })),
+  AnsweredPhoneWrite: ($: Step, { saved }: Of<'AnsweredPhoneWrite'>): Step => {
+    const { writes, late } = $.model.addressBook
+    const write = writes[0]
+    if (write !== undefined && write.id === saved.id) {
+      return settled($, write, saved.state, saved.key)
+    }
+    // It came after all: only that it is written matters now.
+    return Option.isSome(late) &&
+      late.value.id === saved.id &&
+      saved.state === 'saved'
+      ? settled(
+          evolvePeople($, () => ({ late: Option.none() })),
+          late.value,
+          'saved',
+          saved.key,
+        )
+      : $
+  },
+  WaitedForPhone: ($: Step, { id }: Of<'WaitedForPhone'>): Step => {
+    const write = $.model.addressBook.writes[0]
+    return write === undefined || write.id !== id
+      ? $
+      : settled(
+          evolvePeople($, () => ({ late: Option.some(write) })),
+          write,
+          'failed',
+          undefined,
+        )
+  },
+  ClickedWriteAgain: ($: Step): Step =>
+    Option.match($.model.addressBook.notWritten, {
+      onNone: () => $,
+      onSome: ({ write }) => enqueue($, write),
+    }),
+  ClickedCopyValue: ($: Step, { value }: Of<'ClickedCopyValue'>): Step =>
+    $.run(Commands.CopyText.make({ text: value })),
   AskedPeople: ($: Step, { request }: Of<'AskedPeople'>): Step =>
-    ask($, request),
+    ask(
+      request._tag === 'Join'
+        ? evolvePeople($, () => ({ connecting: Option.none() }))
+        : request._tag === 'Undo'
+          ? $.evolve({ notice: '' })
+          : $,
+      request,
+    ),
   GotBook: ($: Step, { book, request }: Of<'GotBook'>): Step => {
-    const next = evolvePeople($, () => ({
+    const kept = evolvePeople($, people => ({
       book,
       loaded: true,
       busy: false,
@@ -246,7 +522,18 @@ export const addressBookUpdates = ({ openFace, readOpen }: PeopleSteps) => ({
       ...(request._tag === 'Import'
         ? { notice: addedText(book.added ?? 0) }
         : {}),
+      // Kept, unless it was written on meanwhile.
+      ...(request._tag === 'Change' &&
+      request.note !== undefined &&
+      Option.contains(people.note, request.note)
+        ? { note: Option.none<string>() }
+        : {}),
     }))
+    const next = told(
+      wroteDraft(request) ? closeDraft(kept, $.model, book.person ?? '') : kept,
+      request,
+      book.undo === true,
+    )
     if ($.model.addressBook.loaded) {
       return next
     }
@@ -352,23 +639,11 @@ export const addressBookUpdates = ({ openFace, readOpen }: PeopleSteps) => ({
         on: !hasBook($.model.addressBook.book, account),
       }),
     ),
-  ClickedJoinPeople: ($: Step, { key }: Of<'ClickedJoinPeople'>): Step => {
-    const suggestion = suggestionOf($.model.addressBook.book, key)
-    return suggestion === undefined
-      ? $
-      : ask($, PeopleRequest.Join({ members: suggestion.members }))
-  },
-  ClickedNotSame: ($: Step, { key }: Of<'ClickedNotSame'>): Step =>
-    ask($, PeopleRequest.Dismiss({ key })),
-  ClickedSplit: ($: Step, { person }: Of<'ClickedSplit'>): Step =>
-    ask($, PeopleRequest.Split({ person })),
-  ClickedTakeOut: ($: Step, { person, member }: Of<'ClickedTakeOut'>): Step =>
-    ask($, PeopleRequest.Split({ person, member })),
   ClickedMember: ($: Step, { member }: Of<'ClickedMember'>): Step => {
     const chat = member.chat ?? ''
     if (chat !== '' && listed($.model, chat)) {
       return openMessage(
-        evolvePeople($, () => ({ open: false })).evolve({
+        evolvePeople(leavePage($), () => ({ open: false })).evolve({
           profile: Option.none(),
           who: noWho,
         }),
@@ -380,9 +655,15 @@ export const addressBookUpdates = ({ openFace, readOpen }: PeopleSteps) => ({
         error: t('{member} has no chat here yet.', { member: member.name }),
       }))
     }
-    return evolvePeople($, () => ({ busy: true, error: '' })).run(
-      FindMemberChat.make({ member }),
-    )
+    // A network that lists them by a number alone finds them by it.
+    const contact = contactOf(member)
+    return contact === undefined
+      ? evolvePeople($, () => ({ busy: true, error: '' })).run(
+          FindMemberChat.make({ member }),
+        )
+      : evolvePeople(leavePage($), () => ({ open: false })).run(
+          FindContactChat.make({ accountId: member.account, contact }),
+        )
   },
   FoundMemberChat: ($: Step, { face }: Of<'FoundMemberChat'>): Step =>
     openFace(
@@ -397,9 +678,32 @@ export const addressBookUpdates = ({ openFace, readOpen }: PeopleSteps) => ({
     }),
 })
 
-/** Back closes the Contacts panel. */
-export const addressBookBack = (model: Model): Option.Option<Message> =>
-  model.addressBook.open ? Option.some(Message.ClosedContacts()) : Option.none()
+/** Back closes what is on top of Contacts, a page of it, and then it. */
+export const addressBookBack = (model: Model): Option.Option<Message> => {
+  const { open, shown, matches, draft, connecting, deleting } =
+    model.addressBook
+  if (Option.isSome(draft)) {
+    return Option.some(Message.ClosedContactDialog())
+  }
+  if (Option.isSome(connecting)) {
+    return Option.some(Message.ClosedContactDialog())
+  }
+  if (!open) {
+    return Option.none()
+  }
+  return Option.some(
+    deleting
+      ? Message.DeletingContact({ answer: 'No' })
+      : Option.isSome(shown) || matches
+        ? Message.ClosedContact()
+        : Message.ClosedContacts(),
+  )
+}
+
+/** A pause in writing a note keeps it. */
+const NOTE_PAUSE = '1 second'
+/** Chats come many at once as the accounts start. */
+const MEMBERS_PAUSE = '3 seconds'
 
 export const addressBookSubscriptions = (model: Model) => {
   if (model.fixturePreview || model.starting || model.accounts.length === 0) {
@@ -419,6 +723,41 @@ export const addressBookSubscriptions = (model: Model) => {
           ),
         ]
       : []),
+    // Somebody new, or a number the network told: they may be a contact.
+    Subscription.make('contacts-members', membersKey(model), () =>
+      Stream.fromEffect(
+        Effect.sleep(MEMBERS_PAUSE).pipe(
+          Effect.as(Message.AskedPeople({ request: PeopleRequest.Book() })),
+        ),
+      ),
+    ),
+    ...Option.match(model.addressBook.note, {
+      onNone: () => [],
+      onSome: note => [
+        Subscription.make('contact-note', note, () =>
+          Stream.fromEffect(
+            Effect.sleep(NOTE_PAUSE).pipe(Effect.as(Message.LeftContactNote())),
+          ),
+        ),
+      ],
+    }),
+    ...model.addressBook.writes
+      .slice(0, 1)
+      .map(({ id }) =>
+        Subscription.make('phone-write', id, () =>
+          Stream.fromEffect(
+            Effect.sleep(PHONE_ANSWERS_IN).pipe(
+              Effect.as(Message.WaitedForPhone({ id })),
+            ),
+          ),
+        ),
+      ),
+    HtmlSubscription.onCustomEvent(PHONE_SAVED_EVENT, ({ detail }) =>
+      Option.match(phoneSaved(detail), {
+        onNone: () => undefined,
+        onSome: saved => Message.AnsweredPhoneWrite({ saved }),
+      }),
+    ),
     HtmlSubscription.onCustomEvent(PHONE_CONTACTS_EVENT, ({ detail }) =>
       Option.match(phoneAnswer(detail), {
         onNone: () => undefined,
@@ -449,195 +788,11 @@ export const addressBookSubscriptions = (model: Model) => {
 
 type H = Html.H<Message>
 
-const rowButton =
-  'cursor-pointer rounded-tg-button border-0 bg-transparent px-2 py-1 text-[13px] font-semibold text-tg-primary hover:bg-tg-hover disabled:opacity-50 pointer-coarse:min-h-11 pointer-coarse:min-w-11'
-const headingClass = 'm-0 mt-3 mb-1 text-[14px] font-semibold text-tg-muted'
-const listClass = 'm-0 flex list-none flex-col gap-1 p-0'
-const lineClass = 'text-[13px] text-tg-muted'
-const chipClass =
-  'inline-flex max-w-full cursor-pointer items-center gap-1 rounded-tg-pill border-0 bg-tg-hover px-2 py-0.5 text-[13px] text-tg-text hover:bg-tg-selected hover:text-tg-selected-text'
-
-/** At most this many contacts show at once; a search finds the others. */
-const SHOWN_CONTACTS = 200
-
-const accountOf = (model: Model, account: string) =>
-  model.accounts.find(known => known.id === account)
-
-/** "B on Telegram", with the account once there are two of a network. */
-const memberLabel = (model: Model, member: Member): string => {
-  const network = knownNetwork(member.network)
-    ? networkName[member.network]
-    : member.network
-  const account = accountOf(model, member.account)
-  const twins =
-    account !== undefined &&
-    model.accounts.filter(other => other.network === account.network).length > 1
-  return twins
-    ? t('{member} on {network} ({account})', {
-        member: member.name,
-        network,
-        account: accountName(model, account),
-      })
-    : t('{member} on {network}', { member: member.name, network })
-}
-
-const memberIcon = (member: Member, h: H, className = 'size-3.5 shrink-0') =>
-  knownNetwork(member.network)
-    ? networkIcon(h, member.network, className)
-    : null
-
-/**
- * A contact's or a joined person's name: their profile on the first network
- * they are on. A contact found on none is this device's alone, and all there
- * is of it is in its row.
- */
-const nameOf = (
-  name: string,
-  member: Member | undefined,
-  classes: string,
-  h: H,
-) =>
-  member === undefined
-    ? h.div.class(`min-w-0 truncate text-[15px] ${classes}`).children(name)
-    : whoButton(
-        {
-          accountId: member.account,
-          id: member.user ?? '',
-          name: (member.name ?? '') || name,
-          ...((member.chat ?? '') === '' ? {} : { chatId: member.chat ?? '' }),
-        },
-        `block w-fit max-w-full min-w-0 truncate text-[15px] text-tg-text ${NAME} ${classes}`,
-        h,
-      ).children(name)
-
-/** A member as a chip: one tap opens their chat. */
-const memberChip = (model: Model, member: Member, h: H) =>
-  h.button
-    .key(memberKey(member))
-    .class(chipClass)
-    .attrs({
-      type: 'button',
-      'aria-label': t('Open {member}', { member: memberLabel(model, member) }),
-    })
-    .on('click', Message.ClickedMember({ member }))
-    .children(
-      memberIcon(member, h),
-      h.span.class('truncate').children(member.name),
-    )
-
-const REASONS = {
-  phone: english('The same number'),
-  email: english('The same email address'),
-  name: english('The same name, a username alike'),
-} as const satisfies Readonly<Record<Suggestion['reason'], string>>
-
-const suggestionRow = (model: Model, suggestion: Suggestion, h: H) =>
-  h.li
-    .key(suggestion.key)
-    .class('rounded-tg-card bg-tg-card px-3 py-2')
-    .attrs({ 'aria-label': `Suggested: ${suggestion.name}` })
-    .children(
-      nameOf(suggestion.name, suggestion.members[0], 'font-medium', h),
-      h.div.class(lineClass).children(t(REASONS[suggestion.reason])),
-      h.div
-        .class('mt-1 flex flex-wrap gap-1')
-        .children(...suggestion.members.map(m => memberChip(model, m, h))),
-      h.div.class('-mx-2 mt-1 flex justify-end gap-0.5').children(
-        h.button
-          .class(rowButton)
-          .attrs({ type: 'button' })
-          .disabled(model.addressBook.busy)
-          .on('click', Message.ClickedNotSame({ key: suggestion.key }))
-          .children(t('Not the same')),
-        h.button
-          .class(rowButton)
-          .attrs({ type: 'button' })
-          .disabled(model.addressBook.busy)
-          .on('click', Message.ClickedJoinPeople({ key: suggestion.key }))
-          .children(t('Join##people')),
-      ),
-    )
-
-const personRow = (model: Model, person: Joined, h: H) =>
-  h.li
-    .key(person.id)
-    .class('rounded-tg-row px-3 py-2 hover:bg-tg-hover')
-    .attrs({ 'aria-label': `Person: ${person.name}` })
-    .children(
-      h.div.class('flex items-center gap-2').children(
-        nameOf(person.name, person.members[0], 'flex-1 font-medium', h),
-        h.button
-          .class(rowButton)
-          .attrs({
-            type: 'button',
-            'aria-label': t('Split {person}', { person: person.name }),
-          })
-          .disabled(model.addressBook.busy)
-          .on('click', Message.ClickedSplit({ person: person.id }))
-          .children(t('Split')),
-      ),
-      h.div
-        .class('mt-1 flex flex-wrap gap-1')
-        .children(...person.members.map(m => memberChip(model, m, h))),
-    )
-
-const contactRow = (
-  model: Model,
-  card: Book['contacts'][number],
-  index: number,
-  h: H,
-) => {
-  const found = foundFor(model.addressBook.book, card)
-  return h.li
-    .key(`${index}`)
-    .class('rounded-tg-row px-3 py-1.5 hover:bg-tg-hover')
-    .attrs({ 'aria-label': t('Contact: {name}', { name: card.name }) })
-    .children(
-      nameOf(
-        card.name,
-        found[0] === undefined
-          ? undefined
-          : memberOf(found[0].place, found[0].match),
-        '',
-        h,
-      ),
-      h.div.class(`${lineClass} truncate`).children(cardDetails(card)),
-      found.length === 0
-        ? null
-        : h.div.class('mt-1 flex flex-wrap gap-1').children(
-            ...found.map(({ place, match }) => {
-              const member = memberOf(place, match)
-              const network = knownNetwork(place.network)
-                ? networkName[place.network]
-                : place.network
-              return h.button
-                .key(memberKey(member))
-                .class(chipClass)
-                .attrs({
-                  type: 'button',
-                  'aria-label': t('{card} is on {network} as {person}', {
-                    card: card.name,
-                    network,
-                    person: match.person.name,
-                  }),
-                })
-                .on('click', Message.ClickedMember({ member }))
-                .children(
-                  memberIcon(member, h),
-                  h.span
-                    .class('truncate')
-                    .children(t('On {network}', { network })),
-                )
-            }),
-          ),
-    )
-}
-
 /** A label around a hidden input: the shell's own file picker. */
-const vcfPicker = (h: H, look: string) =>
+const vcfPicker = (h: H) =>
   h.label
     .class(
-      `${look} has-focus-visible:outline-2 has-focus-visible:outline-tg-primary`,
+      `${SHAPE.row} ${TYPE.row} ${TYPE.accent} cursor-pointer hover:bg-tg-hover has-focus-visible:outline-2 has-focus-visible:outline-tg-primary`,
     )
     .children(
       t('Import a .vcf file'),
@@ -651,35 +806,6 @@ const vcfPicker = (h: H, look: string) =>
         })
         .on('change', ({ files }) => Message.ChoseVcfFiles({ files })),
     )
-
-/** The ways contacts come in; `look` where they are an empty list's own. */
-const importRow = (model: Model, h: H, look?: string) => {
-  const button = look ?? rowButton
-  return h.div
-    .class(
-      look === undefined
-        ? '-mx-2 flex flex-wrap items-center gap-1'
-        : 'flex flex-wrap items-center justify-center gap-2',
-    )
-    .children(
-      hasPhoneBook()
-        ? h.button
-            .class(button)
-            .attrs({ type: 'button' })
-            .disabled(
-              model.addressBook.busy || model.addressBook.phone === 'Asking',
-            )
-            .on('click', Message.ClickedImportPhone())
-            .children(
-              model.addressBook.phone === 'On'
-                ? t('Read phone contacts again')
-                : t('Import phone contacts'),
-            )
-        : null,
-      // One of them is what to press: the phone's own contacts, where it has them.
-      vcfPicker(h, hasPhoneBook() ? rowButton : button),
-    )
-}
 
 const statusLines = (model: Model, h: H) => [
   model.addressBook.error === ''
@@ -697,171 +823,6 @@ const statusLines = (model: Model, h: H) => [
         .attr('role', 'status')
         .children(model.addressBook.notice),
 ]
-
-/** The contacts that show for the panel's search. */
-const shownContacts = (model: Model) => {
-  const needle = model.addressBook.query.trim().toLowerCase()
-  return model.addressBook.book.contacts
-    .map((card, index) => ({ card, index }))
-    .filter(
-      ({ card }) =>
-        needle === '' ||
-        card.name.toLowerCase().includes(needle) ||
-        cardDetails(card).toLowerCase().includes(needle),
-    )
-}
-
-/** How the contacts of a phone or a file get here. */
-const importHint = (model: Model): string =>
-  accountsWith(model, 'phoneBook').length > 0
-    ? t(
-        'Turn on the contacts of an account’s phone in Settings → Contacts, or import a .vcf file: they stay on this device.',
-      )
-    : hasPhoneBook()
-      ? t(
-          'Import your phone’s contacts or a .vcf file: they stay on this device. Settings → Contacts says which networks may look for them.',
-        )
-      : t(
-          'Import a .vcf file: its contacts stay on this device. Settings → Contacts says which networks may look for them.',
-        )
-
-const moreLine = (left: number, h: H) =>
-  left <= 0
-    ? null
-    : h.p
-        .class(`${lineClass} m-0 px-3 py-1`)
-        .children(
-          t('{value} more: search to find them', { value: String(left) }),
-        )
-
-/**
- * The Contacts panel: suggestions on top, then the people joined, the
- * contacts kept here, and whom the networks know.
- */
-export const contactsPanel = (model: Model, h: H) => {
-  if (!model.addressBook.open) {
-    return null
-  }
-  const { book, query } = model.addressBook
-  const contacts = shownContacts(model)
-  const everyone = knownPeople(model)
-  const known = matching(everyone, query)
-  const nobody =
-    book.contacts.length === 0 &&
-    everyone.length === 0 &&
-    book.people.length === 0 &&
-    book.suggestions.length === 0
-  const searched = book.contacts.length > 0 || everyone.length > 0
-  return h.div.class(DIALOG.backdrop).children(
-    h.div
-      .class(DIALOG.form)
-      .attrs({
-        role: 'dialog',
-        'aria-modal': 'true',
-        'aria-label': t('Contacts'),
-      })
-      .children(
-        h.div
-          .class(DIALOG.head)
-          .children(
-            h.h2.class(DIALOG.title).children(t('Contacts')),
-            closeButton(t('Close'), Message.ClosedContacts(), h),
-          ),
-        nobody ? null : importRow(model, h),
-        !nobody && book.contacts.length === 0
-          ? h.p
-              .key('hint')
-              .class(`${lineClass} m-0 mb-2`)
-              .children(importHint(model))
-          : null,
-        ...statusLines(model, h),
-        searched ? peopleSearch(model, h) : null,
-        h.div.class('min-h-0 overflow-y-auto').children(
-          book.suggestions.length === 0
-            ? null
-            : h.div.key('suggestions').children(
-                h.h3.class(headingClass).children(t('Maybe the same person')),
-                h.ul
-                  .class(listClass)
-                  .attr('aria-label', t('Suggestions'))
-                  .children(
-                    ...book.suggestions.map(s => suggestionRow(model, s, h)),
-                  ),
-              ),
-          book.people.length === 0
-            ? null
-            : h.div.key('people').children(
-                h.h3.class(headingClass).children(t('People')),
-                h.ul
-                  .class(listClass)
-                  .attr('aria-label', t('People'))
-                  .children(...book.people.map(p => personRow(model, p, h))),
-              ),
-          contacts.length === 0
-            ? null
-            : h.div.key('contacts').children(
-                h.h3.class(headingClass).children(
-                  t('Contacts ({length})', {
-                    length: book.contacts.length,
-                  }),
-                ),
-                h.ul
-                  .class(listClass)
-                  .attr('aria-label', t('Contacts'))
-                  .children(
-                    ...contacts
-                      .slice(0, SHOWN_CONTACTS)
-                      .map(({ card, index }) =>
-                        contactRow(model, card, index, h),
-                      ),
-                  ),
-                moreLine(contacts.length - SHOWN_CONTACTS, h),
-              ),
-          known.length === 0
-            ? null
-            : h.div.key('known').children(
-                h.h3.class(headingClass).children(t('On your networks')),
-                h.ul
-                  .class(listClass)
-                  .attr('aria-label', t('On your networks'))
-                  .children(
-                    ...known
-                      .slice(0, SHOWN_CONTACTS)
-                      .map((person, index) =>
-                        knownRow(model, person, index, h),
-                      ),
-                  ),
-                moreLine(known.length - SHOWN_CONTACTS, h),
-              ),
-          searched && contacts.length === 0 && known.length === 0
-            ? h.p
-                .key('no-match')
-                .class(`${lineClass} m-0 px-3 py-4 text-center`)
-                .attr('role', 'status')
-                .children(t('Nobody by that name'))
-            : null,
-          nobody
-            ? emptyState(
-                {
-                  icon: usersIcon(h),
-                  title: t(
-                    'Nobody yet. The people your networks know show here once you have a chat with them.',
-                  ),
-                  hint: importHint(model),
-                  // Not while the kept ones are read: a file chosen from a
-                  // button that then moves would be lost.
-                  action:
-                    !model.addressBook.loaded && model.addressBook.busy
-                      ? null
-                      : importRow(model, h, EMPTY_ACTION),
-                },
-                h,
-              )
-            : null,
-        ),
-      ),
-  )
-}
 
 const matchingDetail = (model: Model, account: string, network: Network) => {
   const name = networkName[network]
@@ -893,7 +854,7 @@ export const onePerPersonSetting = (model: Model, h: H) =>
     {
       key: 'people',
       hint: t(
-        'Chats with someone you joined across networks show as one row, with their networks to switch between in the chat.',
+        'Chats with a person whose accounts are connected show as one row, with their networks to switch between in the chat.',
       ),
     },
     switchRow(
@@ -968,10 +929,7 @@ export const contactsSettings = (model: Model, h: H) => {
                 h,
               )
             : null,
-          vcfPicker(
-            h,
-            `${SHAPE.row} ${TYPE.row} ${TYPE.accent} cursor-pointer hover:bg-tg-hover`,
-          ),
+          vcfPicker(h),
           phone === 0 ? null : forget('phone', t('Forget phone contacts')),
           files === 0 ? null : forget('file', t('Forget imported files')),
         ],
@@ -1028,64 +986,6 @@ export const contactsSettings = (model: Model, h: H) => {
             ),
         h,
       ),
-    ],
-    h,
-  )
-}
-
-/** A person's other accounts, in their profile: one tap opens each. */
-export const alsoOn = (
-  model: Model,
-  chatId: string,
-  h: H,
-): View.Input<Message> => {
-  const person = personOfChat(model.addressBook.book.people, chatId)
-  if (person === undefined) {
-    return null
-  }
-  const self = person.members.find(m => m.chat === chatId)
-  const others = person.members.filter(m => m.chat !== chatId)
-  return profileGroup(
-    { key: 'also-on', class: 'tg-profile-also', title: t('Also on') },
-    [
-      ...others.map(member =>
-        h.button
-          .key(memberKey(member))
-          .class(`${SHAPE.row} cursor-pointer hover:bg-tg-hover`)
-          .attrs({
-            type: 'button',
-            'aria-label': t('Open {member}', {
-              member: memberLabel(model, member),
-            }),
-          })
-          .on('click', Message.ClickedMember({ member }))
-          .children(
-            memberIcon(member, h, 'size-5 shrink-0 text-tg-muted'),
-            h.span
-              .class('min-w-0 flex-1')
-              .children(
-                h.span
-                  .class('block truncate text-[15px]')
-                  .children(member.name),
-                h.span
-                  .class(`block truncate ${lineClass}`)
-                  .children(memberLabel(model, member)),
-              ),
-          ),
-      ),
-      self === undefined
-        ? null
-        : actionRow(
-            {
-              label: t('Not the same person'),
-              disabled: model.addressBook.busy,
-              message: Message.ClickedTakeOut({
-                person: person.id,
-                member: self,
-              }),
-            },
-            h,
-          ),
     ],
     h,
   )

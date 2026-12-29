@@ -53,7 +53,11 @@ import {
   plainForward,
 } from './across'
 import { ActivityState, noActivity, received, wrote } from './activity'
-import { AddressBookState, initialAddressBook } from './addressBookState'
+import {
+  AddressBookState,
+  initialAddressBook,
+  undoablePeople,
+} from './addressBookState'
 import * as AddressBook from './addressBookView'
 import * as Lock from './appLock'
 import { AppLock } from './appLockSchema'
@@ -86,6 +90,8 @@ import { ChatKeyPanel } from './chatKeySchema'
 import * as Clone from './cloneLogin'
 import { CloneDialog } from './cloneLoginSchema'
 import * as Commands from './commands'
+import { connectDialog } from './contactConnect'
+import { contactDialog, contactsPage } from './contactsPage'
 import * as Contacts from './contactsView'
 import { countryByIso, defaultCountryIso, dialFor } from './countries'
 import { LoadCrashReport } from './crash'
@@ -9079,7 +9085,9 @@ const appView = (h: Html.H<Message>, model: Model) =>
             Scheduling.scheduledList(model, h),
             Scheduling.schedulePicker(model, h),
             Later.laterList(model, h),
-            AddressBook.contactsPanel(model, h),
+            contactsPage(model, h),
+            connectDialog(model, h),
+            contactDialog(model, h),
             Later.laterPicker(model, h),
           ]),
       // Opened from the settings, so over them, and over the login: a network
@@ -9377,7 +9385,9 @@ const noticeSubscription = (model: Model) =>
         Subscription.make('notice', model.notice, () =>
           Stream.fromEffect(
             Effect.sleep(
-              undoable(model) === undefined ? NOTICE_FOR : UNDO_FOR,
+              undoable(model) === undefined && !undoablePeople(model)
+                ? NOTICE_FOR
+                : UNDO_FOR,
             ).pipe(Effect.as(Message.DismissedNotice())),
           ),
         ),

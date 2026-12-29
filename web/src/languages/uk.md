@@ -34,7 +34,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 
 | English | Ukrainian |
 | --- | --- |
-| Name | Ім’я |
 | Last name | Прізвище |
 | A name has at most {limit} characters. | В імені може бути щонайбільше {limit} символів. |
 | Save the name | Зберегти ім’я |
@@ -131,7 +130,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Read receipts | Сповіщення про прочитання |
 | Stories | Історії |
 | Show when you’re online | Показувати, коли ви онлайн |
-| Everyone | Усі |
 | Nobody | Ніхто |
 | Always allowed | Завжди дозволено |
 | Never allowed | Ніколи не дозволено |
@@ -350,51 +348,47 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | group | група |
 | channel | канал |
 
-## Contacts and people
+## Contacts: connecting an account
+
+| English | Ukrainian |
+| --- | --- |
+| Similar names | Схожі імена |
+| Everyone | Усі |
+| With {name} | Разом із: {name} |
+| Connect {name}, {where} | Під’єднати: {name}, {where} |
+| Connect an account to {name} | Під’єднати обліковий запис до контакту {name} |
+| Whose account is this? | Чий це обліковий запис? |
+| Search people | Пошук людей |
+| Search contacts | Пошук контактів |
+| New contact | Новий контакт |
+| Nobody by that name | Нікого з таким ім’ям |
+| Profile on {network} | Профіль у {network} |
+| Their accounts | Облікові записи цієї людини |
+| Contact page | Сторінка контакту |
+| Connect to contact | Під’єднати до контакту |
+
+## Contacts: importing, notices
 
 | English | Ukrainian |
 | --- | --- |
 | The file could not be read. | Не вдалося прочитати файл. |
 | {member} has no chat on this account. | {member}: у цьому обліковому записі немає чату. |
+| Connected *(people)* | Під’єднано |
+| Disconnected *(people)* | Від’єднано |
+| Kept as different people | Залишено як різних людей |
 | Contacts access is off for this app. Allow it in Android's settings to import the phone's contacts. | Програмі заборонено доступ до контактів. Дозвольте його в налаштуваннях Android, щоб імпортувати контакти телефона. |
 | {member} has no chat here yet. | {member}: тут ще немає чату. |
-| {member} on {network} ({account}) | {member} у {network} ({account}) |
-| {member} on {network} | {member} у {network} |
-| Open {member} | Відкрити: {member} |
-| The same number | Той самий номер |
-| The same email address | Та сама електронна адреса |
-| The same name, a username alike | Те саме ім’я, схоже ім’я користувача |
-| Not the same | Це різні люди |
-| Join *(people)* | Об’єднати |
-| Split {person} | Роз’єднати: {person} |
-| Split | Роз’єднати |
-| Contact: {name} | Контакт: {name} |
-| {card} is on {network} as {person} | {card} є в {network} як {person} |
-| On {network} | У {network} |
 | Import a .vcf file | Імпортувати файл .vcf |
-| Read phone contacts again | Прочитати контакти телефона знову |
-| Import phone contacts | Імпортувати контакти телефона |
-| Turn on the contacts of an account’s phone in Settings → Contacts, or import a .vcf file: they stay on this device. | Увімкніть контакти телефона облікового запису в розділі «Налаштування → Контакти» або імпортуйте файл .vcf: вони лишаються на цьому пристрої. |
-| Import your phone’s contacts or a .vcf file: they stay on this device. Settings → Contacts says which networks may look for them. | Імпортуйте контакти телефона або файл .vcf: вони лишаються на цьому пристрої. У розділі «Налаштування → Контакти» видно, які мережі можуть їх шукати. |
-| Import a .vcf file: its contacts stay on this device. Settings → Contacts says which networks may look for them. | Імпортуйте файл .vcf: контакти лишаються на цьому пристрої. У розділі «Налаштування → Контакти» видно, які мережі можуть їх шукати. |
-| {value} more: search to find them | Ще {value}: скористайтеся пошуком |
-| Contacts | Контакти |
-| Close | Закрити |
-| Maybe the same person | Можливо, це одна людина |
-| Suggestions | Підказки |
-| People | Люди |
-| Contacts ({length}) | Контакти ({length}) |
-| On your networks | У ваших мережах |
-| Nobody by that name | Нікого з таким ім’ям |
-| Nobody yet. The people your networks know show here once you have a chat with them. | Ще нікого немає. Люди, яких знають ваші мережі, з’являться тут, щойно у вас буде чат із ними. |
 | Off. On, your contacts' numbers go to {name} to see who is on it. | Вимкнено. Якщо ввімкнути, номери ваших контактів буде передано в {name}, щоб дізнатися, хто там є. |
 | {network} could not be asked: {error} | Не вдалося запитати {network}: {error} |
 | Your contacts' numbers go to {network}. {count} contacts are on it. | Номери ваших контактів передаються в {network}. Там є {count} контакт. / Номери ваших контактів передаються в {network}. Там є {count} контакти. / Номери ваших контактів передаються в {network}. Там є {count} контактів. / Номери ваших контактів передаються в {network}. Там є {count} контакту. |
-| Chats with someone you joined across networks show as one row, with their networks to switch between in the chat. | Чати з людиною, яку ви об’єднали між мережами, показано одним рядком; мережу можна перемкнути в чаті. |
+| Chats with a person whose accounts are connected show as one row, with their networks to switch between in the chat. | Чати з людиною, чиї облікові записи під’єднано, показано одним рядком; мережу можна перемкнути в чаті. |
 | One row per person | Один рядок на людину |
 | From the phone: {phone}. From files: {files}. They are sent nowhere unless a switch below is on. | З телефона: {phone}. З файлів: {files}. Їх нікуди не надсилають, доки не ввімкнено перемикач нижче. |
 | From the phone: {phone}. From accounts: {accounts}. From files: {files}. They are sent nowhere unless a switch below is on. | З телефона: {phone}. З облікових записів: {accounts}. З файлів: {files}. Їх нікуди не надсилають, доки не ввімкнено перемикач нижче. |
 | {count} contacts on this device | {count} контакт на цьому пристрої / {count} контакти на цьому пристрої / {count} контактів на цьому пристрої / {count} контакту на цьому пристрої |
+| Read phone contacts again | Прочитати контакти телефона знову |
+| Import phone contacts | Імпортувати контакти телефона |
 | Forget phone contacts | Забути контакти телефона |
 | Forget imported files | Забути імпортовані файли |
 | Contacts of {account} | Контакти облікового запису {account} |
@@ -403,9 +397,8 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Find contacts on networks | Пошук контактів у мережах |
 | None of your accounts’ networks can look for contacts. | Жодна з мереж ваших облікових записів не вміє шукати контакти. |
 | Find contacts on {account} | Шукати контакти через {account} |
-| Also on | Також є в |
-| Not the same person | Це інша людина |
 | Networks | Мережі |
+| Open {member} | Відкрити: {member} |
 
 ## Contacts: notices
 
@@ -413,6 +406,88 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | --- | --- |
 | No new contacts: they were all here already | Нових контактів немає: усі вже були тут |
 | {count} contacts added | Додано {count} контакт / Додано {count} контакти / Додано {count} контактів / Додано {count} контакту |
+
+## Contacts: the list and the page of each
+
+| English | Ukrainian |
+| --- | --- |
+| Letters | Літери |
+| Go to {letter} | Перейти до {letter} |
+| Contacts | Контакти |
+| All | Усі |
+| {count} possible matches | {count} можливий збіг / {count} можливі збіги / {count} можливих збігів / {count} можливого збігу |
+| Nobody yet. The people you write with show here, and the contacts you make or import. | Ще нікого немає. Тут будуть люди, з якими ви листуєтеся, і контакти, які ви створите чи імпортуєте. |
+| Close contacts | Закрити контакти |
+| Connected by the same number | Під’єднано за однаковим номером |
+| Connected by the same email address | Під’єднано за однаковою електронною адресою |
+| Connected by name | Під’єднано за іменем |
+| Connected by username | Під’єднано за іменем користувача |
+| The same number | Той самий номер |
+| The same email address | Та сама електронна адреса |
+| A similar name | Схоже ім’я |
+| A similar username | Схоже ім’я користувача |
+| Message *(write)* | Написати |
+| Write on {network} | Написати в {network} |
+| Call *(verb)* | Зателефонувати |
+| Call {number} | Зателефонувати на {number} |
+| Edit | Редагувати |
+| Edit the contact | Редагувати контакт |
+| Disconnect {network} | Від’єднати {network} |
+| Accounts | Облікові записи |
+| Connect an account | Під’єднати обліковий запис |
+| Added here | Додано тут |
+| From the phone | З телефона |
+| From an account’s phone | З телефона облікового запису |
+| From a file | З файлу |
+| Copy {value} | Копіювати {value} |
+| Numbers and addresses | Номери й адреси |
+| In the phone’s contacts | У контактах телефона |
+| In the contacts of an account’s phone | У контактах телефона облікового запису |
+| From an imported file | З імпортованого файлу |
+| Contact entries | Записи контакту |
+| Disconnect the entry {name} | Від’єднати запис {name} |
+| Open the contact {name} | Відкрити контакт {name} |
+| Not the same | Це різні люди |
+| Connect *(people)* | Під’єднати |
+| Maybe the same person | Можливо, це одна людина |
+| Private note | Приватна нотатка |
+| Only on this device. Nobody else sees it. | Лише на цьому пристрої. Більше ніхто її не бачить. |
+| The change is kept here. The phone’s own contact was not changed: this app may not write to the phone’s contacts. | Зміну збережено тут. Контакт у самому телефоні не змінено: програмі не дозволено записувати в контакти телефона. |
+| The change is kept here. The phone’s own contact was not changed: Android does not show it to this app. | Зміну збережено тут. Контакт у самому телефоні не змінено: Android не показує його цій програмі. |
+| The change is kept here. The phone’s own contact was not changed: the phone did not take it. | Зміну збережено тут. Контакт у самому телефоні не змінено: телефон її не прийняв. |
+| The phone did not delete its contact. | Телефон не видалив свій контакт. |
+| Delete the contact | Видалити контакт |
+| No more possible matches | Можливих збігів більше немає |
+| Possible matches | Можливі збіги |
+| Connecting is kept on this device and can be undone. Nobody is told. | З’єднання зберігаються на цьому пристрої, і їх можна скасувати. Нікого про це не сповіщають. |
+| Back | Назад |
+| This contact is no longer here. | Цього контакту тут більше немає. |
+| Choose somebody to see their contact page | Виберіть людину, щоб побачити сторінку контакту |
+| Photo | Фото |
+| Photo from {network} | Фото з {network} |
+| Name | Ім’я |
+| Phone number | Номер телефону |
+| Add a number | Додати номер |
+| Take the number off | Прибрати номер |
+| Email address | Електронна адреса |
+| Add an address | Додати адресу |
+| Take the address off | Прибрати адресу |
+| Save to the phone’s contacts too | Зберегти й у контактах телефона |
+| What you change here is changed in the phone’s own contact too. | Те, що ви зміните тут, зміниться й у контакті самого телефона. |
+| Delete {name} from the phone’s contacts? Every app loses the contact. | Видалити {name} з контактів телефона? Контакт зникне в усіх програмах. |
+| Delete the contact {name}? The name, the note and the connections kept here go. The chats stay. | Видалити контакт {name}? Ім’я, нотатку та з’єднання, збережені тут, буде видалено. Чати залишаться. |
+| Delete from the phone | Видалити з телефона |
+| Delete here and from the phone | Видалити тут і з телефона |
+| Delete here only | Видалити лише тут |
+| Delete | Видалити |
+
+## Contacts: where an account is
+
+| English | Ukrainian |
+| --- | --- |
+| {network} ({account}) | {network} ({account}) |
+| {member} on {network} | {member} у {network} |
+| {member} on {network} ({account}) | {member} у {network} ({account}) |
 
 ## Dates and timers
 
@@ -512,7 +587,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | English | Ukrainian |
 | --- | --- |
 | There are no messages here | Тут немає повідомлень |
-| All | Усі |
 | Photos and videos | Фото й відео |
 | Files | Файли |
 | Links | Посилання |
@@ -1103,7 +1177,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | English | Ukrainian |
 | --- | --- |
 | Country | Країна |
-| Phone number | Номер телефону |
 
 ## Media behind a link
 
@@ -1147,7 +1220,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Reactions | Реакції |
 | Reply | Відповісти |
 | Quote and reply | Цитувати й відповісти |
-| Edit | Редагувати |
 | Retract vote | Забрати голос |
 | Stop poll | Зупинити опитування |
 | Copy text | Копіювати текст |
@@ -1962,16 +2034,14 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | English | Ukrainian |
 | --- | --- |
 | {contact} is not on {network} | {contact}: немає в {network} |
-| Message *(write)* | Написати |
+| Contact: {name} | Контакт: {name} |
 | Copy | Копіювати |
 | Send contact | Надіслати контакт |
 | From the phone… | З телефона… |
-| Search contacts | Пошук контактів |
 | Loading contacts… | Завантаження контактів… |
 | No contacts here. | Тут немає контактів. |
 | No contact found. | Контакт не знайдено. |
 | Send {contact}? | Надіслати контакт «{contact}»? |
-| Back | Назад |
 
 ## Settings: appearance
 
@@ -2204,6 +2274,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Note on {name} | Нотатка: {name} |
 | Your name in {chat} | Ваше ім’я в чаті «{chat}» |
 | New thread | Нова гілка |
+| Close | Закрити |
 | Community | Спільнота |
 
 ## Sounds of a chat, notes, events, communities: notices
@@ -2326,7 +2397,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Enter the code | Ввести код |
 | Enter your e-mail address | Введіть свою електронну адресу |
 | Enter your password | Введіть свій пароль |
-| Photo | Фото |
 | Video | Відео |
 | Sticker | Стікер |
 | Voice message | Голосове повідомлення |
@@ -2783,7 +2853,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Delete topic | Видалити тему |
 | No groups yet | Груп ще немає |
 | Name of the group {name} | Назва групи {name} |
-| Delete | Видалити |
 | The topics of a deleted group stay. | Теми видаленої групи залишаються. |
 | New group’s name | Назва нової групи |
 | Delete {name} with all that is written in it? It goes for everyone, and cannot be brought back. | Видалити {name} з усім, що там написано? Тема зникне для всіх, і повернути її не можна. |
@@ -2837,7 +2906,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Choose chats | Вибрати чати |
 | Mark all as read | Позначити все прочитаним |
 | Refresh chats | Оновити чати |
-| Accounts | Облікові записи |
 | Settings | Налаштування |
 | Day mode | Денний режим |
 | Menu | Меню |
@@ -3032,6 +3100,9 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | There is nothing in this message to send. | У цьому повідомленні немає що надсилати. |
 | This sticker cannot be sent from the browser. | Цей стікер не можна надіслати з браузера. |
 | No contacts were found in this file. | У цьому файлі контактів не знайдено. |
+| This file is from a newer version of the app. Update the app here first. | Цей файл із новішої версії програми. Спершу оновіть програму тут. |
+| This contacts file is damaged. | Цей файл контактів пошкоджений. |
+| This contact is no longer here. | Цього контакту тут більше немає. |
 | This network has no contacts of a phone. | Ця мережа не має контактів телефона. |
 | This network cannot say which contacts it has. | Ця мережа не може сказати, які контакти в неї є. |
 | The saved login cannot be read. Log in again | Не вдалося прочитати збережений вхід. Увійдіть знову |

@@ -421,3 +421,19 @@ fn thousands_of_contacts_are_matched_quickly() {
     let took = started.elapsed();
     assert!(took.as_secs() < 5, "it took {took:?}");
 }
+
+#[test]
+fn a_contact_of_nobody_is_deleted_too_but_the_phones_only_with_the_phone() {
+    let mut stored = Stored::default();
+    let file = add_card(&mut stored, card("Ann", &["+1 555 0101"]));
+    stored.contacts.push(Kept {
+        id: "phone".to_owned(),
+        ..on_phone("k", "Bob", &["+1 555 0102"])
+    });
+    delete(&mut stored, &whom_card(&file), false);
+    delete(&mut stored, &whom_card("phone"), false);
+    let left: Vec<_> = stored.contacts.iter().map(|kept| &kept.card.name).collect();
+    assert_eq!(left, ["Bob"]);
+    delete(&mut stored, &whom_card("phone"), true);
+    assert!(stored.contacts.is_empty());
+}

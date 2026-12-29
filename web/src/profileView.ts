@@ -11,7 +11,6 @@ import * as Option from 'effect/Option'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { alsoOn } from './addressBookView'
 import { profileAside, statusFact } from './asideView'
 import {
   type ChatLine,
@@ -21,6 +20,7 @@ import {
   faceFor,
 } from './chatFace'
 import { chatKeyButton } from './chatKey'
+import { profileAccounts } from './contactConnect'
 import { exportButton } from './export'
 import type { Chat } from './generated/core'
 import { ghostSection } from './ghostView'
@@ -538,6 +538,17 @@ export const profilePanel = (page: Model, h: Html.H<Message>) => {
             ),
           subtitle === '' ? null : h.div.class(TYPE.hint).children(subtitle),
           relation === '' ? null : h.div.class(TYPE.hint).children(relation),
+          // The same person elsewhere, and their contact page.
+          chat.kind === 'Dialog'
+            ? profileAccounts(
+                model,
+                {
+                  account: accountOfChat(model.accounts, chat.id)?.id ?? '',
+                  chat: chat.id,
+                },
+                h,
+              )
+            : null,
           // A group's or channel's photo, where the network changes it
           // (ownPhotos.ts); the network says when the account may not.
           chatPhotosOn(model, chat)
@@ -588,8 +599,6 @@ export const profilePanel = (page: Model, h: Html.H<Message>) => {
         [...rooms.rows, ...profileAside(model, chat, h)],
         h,
       ),
-      // Their other accounts, once joined (addressBookView.ts).
-      alsoOn(model, chat.id, h),
       ghostSection(model, chat, h),
       profileGroup(
         { key: 'chat' },

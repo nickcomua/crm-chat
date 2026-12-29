@@ -5,6 +5,7 @@
 import * as Option from 'effect/Option'
 import type { Html } from 'effect/ui/html'
 
+import { profileAccounts } from './contactConnect'
 import type { Model } from './main'
 import { Message } from './message'
 import { networkName, networkOfChat } from './networks'
@@ -69,6 +70,11 @@ const content = (model: Model, page: PersonPage, h: Html.H<Message>) => {
               .filter(part => part !== '')
               .join(' · '),
           ),
+        profileAccounts(
+          model,
+          { account: accountId, user: person?.user ?? who.id },
+          h,
+        ),
       ),
     status === 'Loading'
       ? h.p

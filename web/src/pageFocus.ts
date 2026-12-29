@@ -91,6 +91,29 @@ const onArrow = (event: KeyboardEvent, row: Element) => {
   }
 }
 
+/** Up and Down go through the rows of contacts, from the search too. */
+const onContactArrow = (event: KeyboardEvent, dialog: HTMLElement) => {
+  const { activeElement } = dialog.ownerDocument
+  const rows = [...dialog.querySelectorAll<HTMLElement>('.contact-row')].filter(
+    shows,
+  )
+  const at = rows.findIndex(row => row === activeElement)
+  const down = event.key === 'ArrowDown'
+  if (
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    (at < 0 && !(down && activeElement?.matches('[type="search"]') === true))
+  ) {
+    return
+  }
+  const next = rows[at + (down ? 1 : -1)]
+  if (next !== undefined) {
+    event.preventDefault()
+    next.focus()
+  }
+}
+
 /** The menu on top, if one is open. */
 const topMenu = (page: Document) =>
   [...page.querySelectorAll<HTMLElement>('[role="menu"]')].at(-1)
@@ -171,6 +194,8 @@ const onKey = (page: Document, event: KeyboardEvent) => {
   if (dialog !== undefined) {
     if (event.key === 'Tab') {
       onTab(event, dialog)
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      onContactArrow(event, dialog)
     }
     return
   }

@@ -650,12 +650,13 @@ fn saved_on_phone(stored: &mut Stored, who: &Whom, cards: Vec<PhoneCard>) -> Opt
 /// Forgets what is kept of someone. Their chats stay, and so does a contact
 /// in an address book, unless the phone deleted it (`phone`).
 fn delete(stored: &mut Stored, who: &Whom, phone: bool) {
-    let Some(at) = persons::person_at(stored, who) else {
-        return;
+    let cards = match persons::person_at(stored, who) {
+        Some(at) => stored.people.remove(at).cards,
+        // A contact that is nobody's yet.
+        None => vec![who.card.clone()],
     };
-    let person = stored.people.remove(at);
     stored.contacts.retain(|kept| {
-        !person.cards.contains(&kept.id)
+        !cards.contains(&kept.id)
             || match kept.source {
                 Source::File => false,
                 Source::Phone => !phone && !kept.gone,

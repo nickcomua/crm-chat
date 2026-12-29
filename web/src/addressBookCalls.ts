@@ -29,6 +29,16 @@ const inTurn = <A>(work: () => Promise<A>): Promise<A> => {
 
 const decodeBook = Schema.decodeUnknownSync(Book)
 
+/** Only what is to be another. */
+const given = (
+  request: Extract<PeopleRequest, { readonly _tag: 'Add' | 'Change' }>,
+): Record<string, unknown> =>
+  Object.fromEntries(
+    (['name', 'note', 'photo', 'phones', 'emails'] as const).flatMap(field =>
+      request[field] === undefined ? [] : [[field, request[field]]],
+    ),
+  )
+
 /** The command and its arguments for a request. */
 const commandOf = (
   request: PeopleRequest,
@@ -56,17 +66,29 @@ const commandOf = (
         { network: request.network, account: request.account, on: request.on },
       ]
     case 'Join':
-      return ['people_join', { members: request.members }]
+      return ['people_join', { whom: request.whom }]
     case 'Split':
       return [
         'people_split',
         {
           person: request.person,
-          ...(request.member === undefined ? {} : { member: request.member }),
+          ...(request.off === undefined ? {} : { off: request.off }),
         },
       ]
-    case 'Dismiss':
-      return ['people_dismiss', { key: request.key }]
+    case 'Apart':
+      return ['people_apart', { whom: request.whom }]
+    case 'Add':
+      return ['people_add', { ...given(request), whom: request.whom }]
+    case 'Change':
+      return ['people_change', { ...given(request), who: request.who }]
+    case 'Saved':
+      return ['people_saved', { who: request.who, cards: request.cards }]
+    case 'Delete':
+      return ['people_delete', { who: request.who, phone: request.phone }]
+    case 'Undo':
+      return ['people_undo', {}]
+    case 'Export':
+      return ['people_export', {}]
   }
 }
 
@@ -111,10 +133,7 @@ export const phoneAnswer = (
 ): Option.Option<typeof PhoneAnswer.Type> =>
   Schema.decodeUnknownOption(PhoneAnswer)(detail)
 
-const bridgeCall = (
-  name: string,
-  ...args: ReadonlyArray<string>
-): boolean => {
+const bridgeCall = (name: string, ...args: ReadonlyArray<string>): boolean => {
   const bridge: unknown = Reflect.get(globalThis, 'CrmAndroid')
   if (typeof bridge !== 'object' || bridge === null) {
     return false

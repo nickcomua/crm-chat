@@ -258,7 +258,7 @@ export const closeProfile = ($: Step, steps: WhoSteps): Step => {
 
 /** Opens whoever a name is of. */
 export const openWho =
-  (steps: WhoSteps) =>
+  (steps: WhoSteps, clear: ($: Step) => Step = leave) =>
   ($: Step, who: Who): Step => {
     const { model } = $
     const accountId =
@@ -286,7 +286,7 @@ export const openWho =
               ),
       })
     }
-    const left = leave($)
+    const left = clear($)
     if (chat !== undefined) {
       return steps.openChatProfile(left, chat.id)
     }
@@ -393,6 +393,21 @@ export const whoUpdates = (steps: WhoSteps) => {
     // The open chat's own, from its header.
     ClickedChatInfo: ($: Step, { chatId }: Of<'ClickedChatInfo'>): Step =>
       steps.openChatProfile(leave($), chatId),
+    // Another account of theirs, in this one's place: Back leads to where
+    // the first was opened.
+    SwitchedProfile: ($: Step, { member }: Of<'SwitchedProfile'>): Step =>
+      openWho(steps, step =>
+        step.evolve({
+          profile: Option.none(),
+          stories: stories => ({ ...stories, shown: Option.none() }),
+          who: who => ({ ...who, page: Option.none() }),
+        }),
+      )($, {
+        accountId: member.account,
+        id: member.user ?? '',
+        name: member.name,
+        ...(member.chat === undefined ? {} : { chatId: member.chat }),
+      }),
     ClosedProfile: ($: Step): Step => closeProfile($, steps),
     ClosedProfiles: ($: Step): Step =>
       $.evolve({ profile: Option.none(), who: noWho }),
