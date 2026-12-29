@@ -1417,6 +1417,14 @@ impl State {
                 }
                 _ => None,
             },
+            by_id: match last {
+                Some(m) if m.service.is_none() => {
+                    ChatPreview::by_id(&chat.kind, m.from == who.user, || {
+                        format!("user:{}", m.from)
+                    })
+                }
+                _ => String::new(),
+            },
             date,
             unread,
             unread_at_least,

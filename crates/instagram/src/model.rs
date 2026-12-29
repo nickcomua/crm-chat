@@ -87,6 +87,9 @@ pub struct Chat {
     /// says it ("" when unknown, or when it is a reaction's line).
     #[serde(default)]
     pub last_by: String,
+    /// Their user id; "" for this account too.
+    #[serde(default)]
+    pub last_by_id: String,
     /// How many of its unread messages name this account, of those this
     /// device was told of. Only while it is unread.
     #[serde(default)]

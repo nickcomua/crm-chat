@@ -448,6 +448,9 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
         by: core::ChatPreview::by(&kind(chat.kind), chat.last_outgoing, || {
             chat.last_by.clone()
         }),
+        by_id: core::ChatPreview::by_id(&kind(chat.kind), chat.last_outgoing, || {
+            chat.last_by_id.clone()
+        }),
         date: seconds(chat.last_activity_ms),
         unread: i32::try_from(chat.unread.max(0)).unwrap_or(i32::MAX),
         unread_at_least: false,
@@ -2555,6 +2558,7 @@ mod tests {
             peer_id: Some("7".into()),
             last_outgoing,
             last_by: String::new(),
+            last_by_id: String::new(),
             archived: false,
             marked_unread: false,
         };
@@ -2770,6 +2774,7 @@ mod tests {
                     peer_id: None,
                     last_outgoing: false,
                     last_by: String::new(),
+                    last_by_id: String::new(),
                     archived: false,
                     marked_unread: false,
                 })

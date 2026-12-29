@@ -224,6 +224,7 @@ fn sample_preview() -> crate::ChatPreview {
         text: "hello".to_owned(),
         label: false,
         by: Some("Ann".to_owned()),
+        by_id: "user:42".to_owned(),
         date: 1_700_000_001,
         unread: 2,
         unread_at_least: false,

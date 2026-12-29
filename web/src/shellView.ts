@@ -31,7 +31,7 @@ import {
   kindStatus,
   shownText,
 } from './chatFace'
-import { isTitled, senderIn } from './contactBook'
+import { contactNameOf, isTitled, senderIn } from './contactBook'
 import { timerLabel } from './dates'
 import { canDeleteChat, deleteChatLabel } from './deleteChat'
 import { deletedMenuItem } from './deletedView'
@@ -1136,8 +1136,10 @@ const searchResults = (
         ? null
         : h.div.children(
             sectionTitle(t('Global search')),
-            ...chats.map(found =>
-              h.button
+            ...chats.map(found => {
+              const title =
+                contactNameOf(model, found.face.id) ?? found.face.title
+              return h.button
                 .key(found.face.id)
                 .class(
                   `${resultRowBase} tg-found-chat mx-2 w-[calc(100%-1rem)] cursor-pointer border-0 bg-transparent text-left text-tg-text hover:bg-tg-hover`,
@@ -1145,7 +1147,7 @@ const searchResults = (
                 .attrs({
                   type: 'button',
                   'aria-label': t('Open {chat}', {
-                    chat: found.face.title ?? t('chat'),
+                    chat: title ?? t('chat'),
                   }),
                 })
                 .on('click', Message.ClickedFoundChat({ face: found.face }))
@@ -1154,7 +1156,7 @@ const searchResults = (
                     model,
                     {
                       id: found.face.id,
-                      title: found.face.title ?? t('Chat'),
+                      title: title ?? t('Chat'),
                       kind: found.face.kind ?? 'Dialog',
                     },
                     'size-[3rem] text-[1.1rem]',
@@ -1165,7 +1167,7 @@ const searchResults = (
                     .children(
                       h.div
                         .class('truncate text-[15px] font-medium')
-                        .children(found.face.title ?? t('Chat')),
+                        .children(title ?? t('Chat')),
                       h.div
                         .class(`${rowMetaClass} truncate text-[14px]`)
                         .children(
@@ -1175,8 +1177,8 @@ const searchResults = (
                                 t('Chat'),
                         ),
                     ),
-                ),
-            ),
+                )
+            }),
           ),
       current && search.messages.length > 0
         ? h.div.children(

@@ -15,7 +15,7 @@ import {
   fileKey,
   shownText,
 } from './chatFace'
-import { entryOfChat, senderIn, whomOf } from './contactBook'
+import { calledIn, entryOfChat, senderIn, whomOf } from './contactBook'
 /**
  * What opens over the chat shell: a message's context menu (with its
  * reactions), the delete dialog, the forward picker, a chat row's menu, the
@@ -163,6 +163,7 @@ const reactionsShown = (
  * it was forwarded (a tap goes to the original).
  */
 const profilesOf = (
+  model: Model,
   chatId: string,
   line: ChatLine,
   sender: Sender | undefined,
@@ -179,7 +180,13 @@ const profilesOf = (
     seen.add(who.id)
     return who.name === ''
       ? []
-      : [{ id: who.id, name: who.name, accountId: chatId.split(':')[0] ?? '' }]
+      : [
+          {
+            id: who.id,
+            name: calledIn(model, chatId, who.id, who.name),
+            accountId: chatId.split(':')[0] ?? '',
+          },
+        ]
   })
 }
 
@@ -361,7 +368,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
                 Message.ClickedCopyText({ chatId, messageId }),
                 h,
               ),
-          ...profilesOf(chatId, line, sender).map(who =>
+          ...profilesOf(model, chatId, line, sender).map(who =>
             item(
               personIcon(h),
               t('Profile of {name}', { name: who.name }),

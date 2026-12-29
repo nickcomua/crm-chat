@@ -1146,6 +1146,10 @@ impl Inner {
                 .snippet_sender
                 .and_then(|sender| self.contacts.get(&sender)?.name.clone())
                 .unwrap_or_default(),
+            last_by_id: thread
+                .snippet_sender
+                .map(|sender| sender.to_string())
+                .unwrap_or_default(),
             archived: thread.folder.as_deref() == Some("archived"),
             marked_unread: self.marked_unread.contains(&thread.thread_key),
         })

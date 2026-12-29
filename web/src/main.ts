@@ -91,7 +91,6 @@ import { ChatKeyPanel } from './chatKeySchema'
 import * as Clone from './cloneLogin'
 import { CloneDialog } from './cloneLoginSchema'
 import * as Commands from './commands'
-import { withNames } from './contactBook'
 import { connectDialog } from './contactConnect'
 import * as ContactShared from './contactShared'
 import { contactDialog, contactsPage } from './contactsPage'
@@ -102,6 +101,7 @@ import * as Deleted from './deleted'
 import { deletedPanel } from './deletedView'
 import * as Details from './details'
 import { diag } from './diag'
+import { drawnNames } from './drawnNames'
 import * as Duplicates from './duplicates'
 import * as Effects from './effects'
 import * as Packs from './emojiPacks'
@@ -227,7 +227,13 @@ import { PlacesState, initialPlaces } from './places'
 import * as Places from './placesView'
 import * as PlayFiles from './playFiles'
 import { PlayFilesState, initialPlayFiles } from './playFilesState'
-import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
+import {
+  PLAYBACK_RATES,
+  adjacentTrack,
+  currentPlayer,
+  trackOf,
+  trackTitle,
+} from './player'
 import { PollState, initialPolls, pollMedia } from './poll'
 import * as Polls from './pollView'
 import * as Proxies from './proxy'
@@ -2889,7 +2895,7 @@ const nowPlayingArgs = (model: Model, { track, ...player }: Player) => {
   return {
     title:
       song?.title ?? (voice ? t('Voice message') : (track.title ?? t('Audio'))),
-    artist: song?.artist ?? (voice ? (track.title ?? '') : ''),
+    artist: song?.artist ?? (voice ? trackTitle(model, track) : ''),
     cover: song?.cover ?? '',
     playing: player.playing,
     time: player.time,
@@ -5011,6 +5017,7 @@ const addSentLine = (
         unread: 0,
         receipt: 'sent' as const,
         by: inGroup ? 'You' : undefined,
+        byId: undefined,
       }
       const index = current.findIndex(face => face.id === id)
       if (index < 0) {
@@ -9004,7 +9011,7 @@ const themeToggle = (model: Model, h: Html.H<Message>) =>
 export const view = (h: Html.H<Message>, kept: Model) => {
   speak(kept.settings.language)
   // People by the names the person has for them; the Model keeps the networks'.
-  const model = withNames(kept)
+  const model = drawnNames(kept)
   return h.div
     .class(model.theme === 'Night' ? 'theme-night' : 'theme-day')
     .attrs({ lang: locale(), 'data-style': styleNow(model) })

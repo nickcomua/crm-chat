@@ -2324,6 +2324,7 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
         text,
         label,
         by: None,
+        by_id: String::new(),
         date,
         unread: chat.unread_count.max(0),
         unread_at_least: false,
@@ -2550,7 +2551,7 @@ fn comments_of(message: &types::Message) -> Option<i32> {
 }
 
 /// `user:<id>` or `chat:<id>`, as `Sender::id` names an author.
-fn sender_ref(sender: &enums::MessageSender) -> String {
+pub(crate) fn sender_ref(sender: &enums::MessageSender) -> String {
     match sender {
         enums::MessageSender::User(user) => format!("user:{}", user.user_id),
         enums::MessageSender::Chat(chat) => format!("chat:{}", chat.chat_id),
@@ -3168,6 +3169,7 @@ mod tests {
             text: "see you".into(),
             label: false,
             by: None,
+            by_id: String::new(),
             date: 1_700_000_000,
             unread: 2,
             unread_at_least: false,

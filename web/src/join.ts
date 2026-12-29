@@ -8,6 +8,7 @@ import type { Html } from 'effect/ui/html'
 import { accountsWith, forAccount } from './accountManager'
 import { StoredFace, fileKey, markFor, shownText, tintFor } from './chatFace'
 import { OpenLink } from './commands'
+import { contactNameOf } from './contactBook'
 /**
  * Joining chats, and Telegram's links to them, as Telegram's apps have
  * them (the client's side: `joinLink.ts`, crates/telegram's `join.rs`).
@@ -674,7 +675,7 @@ export const requestsList = (model: Model, h: Html.H<Message>) =>
       ),
       h.ul.class('m-0 list-none p-0').children(
         model.requests.faces.map(face => {
-          const title = face.title ?? ''
+          const title = contactNameOf(model, face.id) ?? face.title ?? ''
           return h.li
             .key(face.id)
             .class('flex items-start gap-3 rounded-tg-row px-3 py-2')

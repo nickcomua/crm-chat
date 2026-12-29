@@ -152,6 +152,7 @@ pub(crate) fn chat_list(
             peer_id: Some(peer),
             last_outgoing: last.outgoing,
             last_by: String::new(),
+            last_by_id: String::new(),
             archived: false,
             marked_unread: false,
         });

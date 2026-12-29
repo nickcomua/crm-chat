@@ -28,7 +28,13 @@ import { ghostSection } from './ghostView'
 import { closeIcon, showInChatIcon } from './icons'
 import { chatThemeRow } from './look'
 import { type Model, loadedFile } from './main'
-import { avatar, fileOrPlayer, gridPicture, listen, stillOf } from './mediaView'
+import {
+  fileOrPlayer,
+  gridPicture,
+  listen,
+  ownAvatar,
+  stillOf,
+} from './mediaView'
 import { membersTab } from './membersView'
 import { Message } from './message'
 import { accountOfChat, canInChat, ofAccount } from './networks'
@@ -545,9 +551,9 @@ export const profilePanel = (page: Model, h: Html.H<Message>) => {
                 })
                 .on('click', Message.ClickedProfilePhotos())
                 .children(
-                  avatar(model, chat, 'size-[6.5rem] text-[2.25rem]', h),
+                  ownAvatar(model, chat, 'size-[6.5rem] text-[2.25rem]', h),
                 )
-            : avatar(model, chat, 'size-[6.5rem] text-[2.25rem]', h),
+            : ownAvatar(model, chat, 'size-[6.5rem] text-[2.25rem]', h),
           h.div
             .class('tg-profile-name mt-2 text-[20px] font-semibold')
             .children(

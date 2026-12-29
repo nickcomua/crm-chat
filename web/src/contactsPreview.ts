@@ -4,7 +4,8 @@
  * somebody's page; `contacts-few` somebody with one chat; `contacts-matches`,
  * `contacts-form`, `contacts-connect`, `contacts-whose`, `contacts-delete`,
  * `contacts-none`; `contacts-profile` a chat's profile with their other
- * accounts; `contacts-many` ten thousand of them.
+ * accounts; `contacts-many` ten thousand of them; `contacts-group` a group and
+ * `contacts-chat` a chat, by the names and the photo the person chose.
  */
 import * as Option from 'effect/Option'
 import { UiStruct } from 'effect/ui'
@@ -239,17 +240,133 @@ const sharedOfAda = (tab: SharedOfAll['tab']): SharedOfAll => {
   }
 }
 
+const GROUP = 'telegram:900'
+
+/** What a group says of Ada, whom the network calls "Ada W". */
+const groupLines: ReadonlyArray<ChatLine> = [
+  {
+    id: '20',
+    mine: false,
+    text: 'Who brings the cups on Sunday?',
+    time: '10:02',
+    date: 1_790_000_000,
+    sender: { id: 'user:3', name: 'Anna Kovalenko' },
+  },
+  {
+    id: '21',
+    mine: false,
+    text: 'I do, as I said',
+    time: '10:04',
+    date: 1_790_000_120,
+    sender: { id: 'user:3', name: 'Anna Kovalenko' },
+    // Not loaded: only its id says whose it is.
+    reply: {
+      messageId: '4',
+      sender: 'Ada W',
+      senderId: 'user:0',
+      text: 'Somebody please bring cups',
+    },
+  },
+  {
+    id: '22',
+    mine: false,
+    text: 'Then I bring ginger tea',
+    time: '10:05',
+    date: 1_790_000_180,
+    sender: { id: 'user:0', name: 'Ada W' },
+  },
+]
+
+/** The chats with the group open, and somebody's voice message playing. */
+const chatsOf = (model: Model, chatId: string): Model =>
+  UiStruct.evolve(model, {
+    accounts: accounts =>
+      accounts.map(account =>
+        account.id === 'telegram'
+          ? {
+              ...account,
+              chats: [
+                { id: GROUP, title: 'Tea on Sunday', kind: 'Group' as const },
+                ...account.chats,
+              ],
+            }
+          : account,
+      ),
+    faces: faces => [
+      {
+        ...emptyFace,
+        id: GROUP,
+        time: '10:05',
+        date: 1_990_000_000,
+        preview: 'Then I bring ginger tea',
+        by: 'Ada W',
+        byId: 'user:0',
+        pinned: true,
+        lines: groupLines,
+        history: 'Loaded' as const,
+      },
+      ...faces.map(one =>
+        /:(?:0|400|401|402)$/u.test(one.id)
+          ? { ...one, date: 1_980_000_000, history: 'Loaded' as const }
+          : one,
+      ),
+    ],
+    maybeOpenChatId: () => Option.some(chatId),
+    addressBook: kept => ({
+      ...kept,
+      open: false,
+      book: {
+        ...kept.book,
+        people: kept.book.people.map(person =>
+          person.id === 'p1'
+            ? { ...person, photo: 'signal/signal/c:signal:402' }
+            : person,
+        ),
+      },
+    }),
+    audio: () =>
+      Option.some({
+        track: {
+          chatId: GROUP,
+          messageId: '19',
+          fileId: 1,
+          mime: 'audio/ogg',
+          duration: 14,
+          kind: 'voice' as const,
+          title: 'Ada W',
+          senderId: 'user:0',
+        },
+        playing: false,
+        time: 5,
+        duration: 14,
+        seekAt: 0,
+        seekNonce: 0,
+      }),
+  })
+
 const shown = (screen: string): Partial<Model['addressBook']> => {
   const ada: Whom = { person: 'p1' }
   switch (screen) {
     case 'contacts-page':
       return { open: true, shown: Option.some(ada) }
     case 'contacts-media':
-      return { open: true, shown: Option.some(ada), shared: sharedOfAda('media') }
+      return {
+        open: true,
+        shown: Option.some(ada),
+        shared: sharedOfAda('media'),
+      }
     case 'contacts-files':
-      return { open: true, shown: Option.some(ada), shared: sharedOfAda('files') }
+      return {
+        open: true,
+        shown: Option.some(ada),
+        shared: sharedOfAda('files'),
+      }
     case 'contacts-links':
-      return { open: true, shown: Option.some(ada), shared: sharedOfAda('links') }
+      return {
+        open: true,
+        shown: Option.some(ada),
+        shared: sharedOfAda('links'),
+      }
     case 'contacts-export':
       return { exporting: true }
     case 'contacts-few':
@@ -395,6 +512,9 @@ export const contactsPreview = (
         }
       : {}),
   })
+  if (screen === 'contacts-group' || screen === 'contacts-chat') {
+    return chatsOf(next, screen === 'contacts-group' ? GROUP : 'telegram:0')
+  }
   return screen === 'contacts-form'
     ? UiStruct.evolve(next, {
         addressBook: kept => ({

@@ -348,6 +348,11 @@ impl Overview {
             Some(writer) => writer.shown_name().to_owned(),
             None => String::new(),
         };
+        chat.last_by_id = if message.service.is_some() || message.outgoing {
+            String::new()
+        } else {
+            message.sender.clone()
+        };
         if message.outgoing || !chat.unread {
             chat.mentions = 0;
         }
@@ -812,6 +817,7 @@ fn preview(account: &str, chat: &Chat, unread: i32, photo: Option<i32>) -> core:
         text: chat.text.clone(),
         label: chat.label,
         by: core::ChatPreview::by(&chat_kind(chat.kind), false, || chat.last_by.clone()),
+        by_id: core::ChatPreview::by_id(&chat_kind(chat.kind), false, || chat.last_by_id.clone()),
         date: clamp(chat.date),
         unread: if chat.unread { unread.max(1) } else { 0 },
         unread_at_least: false,
@@ -3125,6 +3131,7 @@ mod tests {
             read_at_ms: 0,
             last_outgoing: false,
             last_by: String::new(),
+            last_by_id: String::new(),
             mentions: 0,
             admins: None,
             legacy_id: String::new(),

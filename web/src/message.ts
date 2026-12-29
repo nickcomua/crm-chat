@@ -105,6 +105,8 @@ export const AudioTrack = Schema.Struct({
   // video message, and who sent it (or the file's name).
   kind: Schema.optional(Schema.Literals(['voice', 'audio', 'videoNote'])),
   title: Schema.optional(Schema.String),
+  // The `Sender.id` of who `title` names.
+  senderId: Schema.optional(Schema.String),
 })
 export type AudioTrack = typeof AudioTrack.Type
 

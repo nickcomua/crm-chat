@@ -312,6 +312,7 @@ mod tests {
             peer_id: Some(peer.to_owned()),
             last_outgoing: false,
             last_by: String::new(),
+            last_by_id: String::new(),
             archived: false,
             marked_unread: false,
         };

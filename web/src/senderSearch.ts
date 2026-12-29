@@ -219,13 +219,25 @@ export const memberSearchSubscriptions = (model: Model) => {
       ]
 }
 
+const memberName = (model: Model, member: Sender): string =>
+  senderIn(
+    model,
+    Option.getOrElse(model.maybeOpenChatId, () => ''),
+    member,
+  )
+
 /** The members the picker lists: Telegram's for the words, matched here too. */
 export const pickerMembers = (model: Model): ReadonlyArray<Sender> => {
   const words = model.chatSearch.query.trim().toLowerCase()
   const members = model.chatSearch.members ?? []
   return words === ''
     ? members
-    : members.filter(member => member.name.toLowerCase().includes(words))
+    : members.filter(member =>
+        // By either name.
+        [member.name, memberName(model, member)].some(name =>
+          name.toLowerCase().includes(words),
+        ),
+      )
 }
 
 const personIcon = (h: Html.H<Message>) =>
@@ -311,8 +323,9 @@ export const memberPicker = (model: Model, h: Html.H<Message>) => {
               .class('m-0 px-4 py-3 text-[14px] text-tg-muted')
               .children(asked ? t('No members found') : t('Loading members…')),
           ]
-        : members.map(member =>
-            h.button
+        : members.map(member => {
+            const name = memberName(model, member)
+            return h.button
               .key(member.id)
               .class(
                 'flex w-full cursor-pointer items-center gap-3 border-0 bg-transparent px-4 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover',
@@ -328,9 +341,9 @@ export const memberPicker = (model: Model, h: Html.H<Message>) => {
                   .class(
                     'flex size-8 shrink-0 items-center justify-center rounded-tg-avatar bg-tg-primary text-[14px] font-medium text-tg-primary-text',
                   )
-                  .children([...member.name][0]?.toUpperCase() ?? '?'),
-                h.span.class('truncate').children(...emojiText(member.name, h)),
-              ),
-          )),
+                  .children([...name][0]?.toUpperCase() ?? '?'),
+                h.span.class('truncate').children(...emojiText(name, h)),
+              )
+          })),
     )
 }

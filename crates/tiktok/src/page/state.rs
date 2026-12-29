@@ -458,6 +458,9 @@ impl State {
             by: core::ChatPreview::by(&kind(&chat.info), mine, || {
                 self.name(last.sender).unwrap_or_default()
             }),
+            by_id: core::ChatPreview::by_id(&kind(&chat.info), mine, || {
+                format!("user:{}", last.sender)
+            }),
             date: seconds(last.created),
             unread: i32::try_from(chat.info.unread).unwrap_or(i32::MAX),
             mentions: 0,

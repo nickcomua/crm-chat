@@ -2570,6 +2570,11 @@ fn convert_preview(
         .as_ref()
         .and_then(|last| Some((last.outgoing, last.sender.clone()?)))
         .and_then(|(outgoing, name)| ChatPreview::by(&kind, outgoing, || name));
+    let by_id = last
+        .as_ref()
+        .filter(|_| by.is_some())
+        .map(|last| ChatPreview::by_id(&kind, last.outgoing, || last.sender_id.clone()))
+        .unwrap_or_default();
     let label = last.as_ref().is_some_and(|last| last.label);
     let (text, receipt) = match last {
         Some(last) => (
@@ -2594,6 +2599,7 @@ fn convert_preview(
         text,
         label,
         by,
+        by_id,
         date: i32::try_from(chat.date).unwrap_or(0),
         unread: unread.number(),
         unread_at_least: unread.at_least,

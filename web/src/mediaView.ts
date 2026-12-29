@@ -15,6 +15,7 @@ import {
   sizeLabel,
   tintFor,
 } from './chatFace'
+import { photoChatOf } from './contactBook'
 import type { Chat } from './generated/core'
 import {
   closeIcon,
@@ -106,16 +107,29 @@ export const ShowAvatar = Mount.makeStream(
   (_node: HTMLElement, _first, changes) => changes,
 )
 
-/** A chat's round avatar: its photo, a blurred inline preview, or its letter. */
+/**
+ * A chat's round avatar: its photo, a blurred inline preview, or its letter.
+ * Of the photo chosen for a contact, where there is one (contactBook.ts).
+ */
 export const avatar = (
   model: Model,
   chat: Chat,
   sizeClass: string,
   h: Html.H<Message>,
+) => ownAvatar(model, chat, sizeClass, h, photoChatOf(model, chat.id))
+
+/** The same with the network's own photo, whatever was chosen. */
+export const ownAvatar = (
+  model: Model,
+  chat: Chat,
+  sizeClass: string,
+  h: Html.H<Message>,
+  // The chat whose photo it is.
+  photoOf: string = chat.id,
 ) => {
-  const face = faceFor(model.faces, chat.id)
+  const face = faceFor(model.faces, photoOf)
   // Every account's chats share the list: the photo is its account's file.
-  const accountId = accountOfChat(model.accounts, chat.id)?.id
+  const accountId = accountOfChat(model.accounts, photoOf)?.id
   const photo = loaded(model, face.photo, accountId)
   const blur = photo === undefined ? miniUrl(face.mini) : undefined
   const image = photo ?? blur

@@ -271,6 +271,9 @@ pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
         by: core::ChatPreview::by(&kind(chat.kind), chat.last_outgoing, || {
             chat.last_by.clone()
         }),
+        by_id: core::ChatPreview::by_id(&kind(chat.kind), chat.last_outgoing, || {
+            chat.last_by_id.clone()
+        }),
         date: clamp(chat.date),
         unread: i32::try_from(chat.unread).unwrap_or(i32::MAX),
         unread_at_least: false,
@@ -2195,6 +2198,7 @@ mod tests {
             kind: ChatKind::Dialog,
             text: "hi".into(),
             last_by: String::new(),
+            last_by_id: String::new(),
             last_outgoing: false,
             date: 1_700_000_000,
             unread: 2,

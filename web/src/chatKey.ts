@@ -5,6 +5,7 @@ import { Command, type Component, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { ChatKey, type ChatKeyPanel } from './chatKeySchema'
+import { contactNameOf } from './contactBook'
 /**
  * A chat's end-to-end encryption (`chatKeys`, `secretChats`,
  * crates/network/src/settings.rs): its key, for both people to compare, and
@@ -125,7 +126,7 @@ export const chatKeyUpdates = {
       : $.evolve({
           chatKey: Option.some({
             chatId,
-            title: chat.title,
+            title: contactNameOf($.model, chatId) ?? chat.title,
             status: 'Loading' as const,
             key: Option.none(),
             note: '',

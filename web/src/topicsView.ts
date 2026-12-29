@@ -7,6 +7,7 @@ import type { Html } from 'effect/ui/html'
 import { VirtualList } from 'effect/ui/kit'
 
 import type { ChatFace, ChatLine } from './chatFace'
+import { calledIn, senderIn } from './contactBook'
 import type { Chat } from './generated/core'
 import { type SwipeEvent, SwipeGestures } from './gestures'
 import {
@@ -81,6 +82,8 @@ const topicIcon = (model: Model, topic: ForumTopic, h: Html.H<Message>) => {
 
 /** What a topic's row says under its name: a draft, or its newest message. */
 const topicPreview = (
+  model: Model,
+  chatId: string,
   topic: ForumTopic,
   h: Html.H<Message>,
 ): ReadonlyArray<View.Input<Message>> => {
@@ -96,9 +99,7 @@ const topicPreview = (
   }
   const who = last.mine
     ? t('You')
-    : last.sender?.name === undefined || last.sender.name === ''
-      ? undefined
-      : last.sender.name
+    : senderIn(model, chatId, last.sender) || undefined
   return [
     who === undefined
       ? null
@@ -168,7 +169,7 @@ const topicRow = (
               (topic.draft ?? '') === '' &&
               topic.group !== undefined
                 ? emojiText(topic.group, h)
-                : topicPreview(topic, h)),
+                : topicPreview(model, chatId, topic, h)),
             ),
           h.span.class('flex shrink-0 items-center gap-1').children(
             topic.mentions > 0
@@ -548,7 +549,10 @@ export const rowPreview = (
               'tg-row-by text-tg-text group-[.chat-row-selected]/row:text-tg-selected-text',
             )
             .children(
-              ...emojiText(`${face.by === 'You' ? t('You') : face.by}: `, h),
+              ...emojiText(
+                `${face.by === 'You' ? t('You') : calledIn(model, chatId, face.byId ?? '', face.by)}: `,
+                h,
+              ),
             ),
           ...said,
         ]

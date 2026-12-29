@@ -58,6 +58,9 @@ pub struct Chat {
     /// Who wrote it, in a group ("" for this account, and when unknown).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub last_by: String,
+    /// Their id, as [`Sender`]'s.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub last_by_id: String,
     /// It is this account's.
     #[serde(default)]
     pub last_outgoing: bool,

@@ -1009,6 +1009,14 @@ impl Hub {
                 }
                 _ => None,
             },
+            by_id: match last.as_ref() {
+                Some(last) if last.service.is_none() => {
+                    core::ChatPreview::by_id(&chat.kind(), last.outgoing, || {
+                        format!("user:{}", last.sender)
+                    })
+                }
+                _ => String::new(),
+            },
             date: i32::try_from(at / 1000).unwrap_or(0),
             unread,
             unread_at_least: false,

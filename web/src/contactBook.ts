@@ -33,7 +33,7 @@ export type Known = Pick<
 type Account = Model['accounts'][number]
 
 /** Remembers the last answers, by what they were worked out from. */
-const kept = <Of extends ReadonlyArray<unknown>, A>(
+export const kept = <Of extends ReadonlyArray<unknown>, A>(
   work: (...of: Of) => A,
   most = 2,
 ): ((...of: Of) => A) => {
@@ -748,11 +748,23 @@ export const matchesOf = (model: Known): ReadonlyArray<Match> =>
 
 // Names
 
-/** What a contact is called, by their chats and by their ids. */
+/** What a contact is called, by their chats and by their ids, and the chat
+ *  whose photo was chosen for them, by their others. */
 const namesOf = kept((book: Book) => {
   const chats = new Map<string, string>()
   const users = new Map<string, string>()
+  const photos = new Map<string, string>()
   for (const person of book.people) {
+    const chosen = person.members.find(
+      member => (member.chat ?? '') !== '' && photoKey(member) === person.photo,
+    )?.chat
+    if (chosen !== undefined) {
+      for (const { chat = '' } of person.members) {
+        if (chat !== '' && chat !== chosen) {
+          photos.set(chat, chosen)
+        }
+      }
+    }
     if (person.name !== '') {
       for (const member of person.members) {
         if ((member.chat ?? '') !== '') {
@@ -762,10 +774,13 @@ const namesOf = kept((book: Book) => {
       }
     }
   }
-  return { chats, users }
+  return { chats, users, photos }
 })
 
 type Books = { readonly addressBook: Pick<AddressBookState, 'book'> }
+
+/** Whether anybody is called something by their contact. */
+export const namesAnyone = (book: Book): boolean => namesOf(book).users.size > 0
 
 /** A chat's contact's name, where there is one. */
 export const contactNameOf = (
@@ -793,6 +808,37 @@ export const nameOfSender = (
       ) ?? name)
 }
 
+/**
+ * What somebody named in a chat is called. In a private chat the other's own
+ * name is known without an id too: not every network's chats are named by
+ * their person's.
+ */
+export const calledIn = (
+  model: Books & Pick<Model, 'accounts'>,
+  chatId: string,
+  id: string,
+  name: string,
+): string => {
+  const known = nameOfSender(
+    model,
+    accountOfChat(model.accounts, chatId)?.id,
+    id,
+    name,
+  )
+  if (known !== name || name === '') {
+    return known
+  }
+  const contact = contactNameOf(model, chatId)
+  return contact !== undefined &&
+    networkTitle(model, { id: chatId, title: titleOf(model, chatId) }) === name
+    ? contact
+    : name
+}
+
+const titleOf = (model: Pick<Model, 'accounts'>, chatId: string): string =>
+  accountOfChat(model.accounts, chatId)?.chats.find(({ id }) => id === chatId)
+    ?.title ?? ''
+
 /** Who wrote a message, by their contact's name first; "" for nobody said. */
 export const senderIn = (
   model: Books & Pick<Model, 'accounts'>,
@@ -801,12 +847,24 @@ export const senderIn = (
 ): string =>
   sender === undefined || sender.name === ''
     ? ''
-    : nameOfSender(
-        model,
-        accountOfChat(model.accounts, chatId)?.id,
-        sender.id,
-        sender.name,
-      )
+    : calledIn(model, chatId, sender.id, sender.name)
+
+/**
+ * The chat whose photo stands for a private chat's: where a contact's photo
+ * was chosen, that account's; else its own.
+ */
+export const photoChatOf = (
+  model: Books & Pick<Model, 'faces'>,
+  chatId: string,
+): string => {
+  const chosen = namesOf(model.addressBook.book).photos.get(chatId)
+  const face =
+    chosen === undefined ? undefined : facesById(model.faces).get(chosen)
+  return chosen !== undefined &&
+    (face?.photo !== undefined || face?.mini !== undefined)
+    ? chosen
+    : chatId
+}
 
 /** The accounts as the networks name their chats, by those `withNames` made. */
 const asNamed = new WeakMap<Model['accounts'], Model['accounts']>()

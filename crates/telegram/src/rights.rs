@@ -329,6 +329,15 @@ pub(crate) fn row(
         }
         _ => None,
     };
+    let by_id = match &chat.last_message {
+        Some(last) if by.is_some() => {
+            let kind = crate::chat_kind(&chat.r#type, me);
+            ChatPreview::by_id(&kind, last.is_outgoing, || {
+                crate::sender_ref(&last.sender_id)
+            })
+        }
+        _ => String::new(),
+    };
     let badge = (chat_kind(&chat.r#type, me) != ChatKind::Saved)
         .then(|| shared.told.badge(&chat.r#type, chat.id))
         .flatten();
@@ -341,6 +350,7 @@ pub(crate) fn row(
         label: words.is_some() || row.label,
         text: words.unwrap_or(row.text),
         by,
+        by_id,
         ..row
     }
 }

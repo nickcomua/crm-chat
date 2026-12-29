@@ -18,6 +18,7 @@ import { Command, type Component, Subscription } from 'effect/ui'
 import { accountsWith } from './accountManager'
 import { plainForward } from './across'
 import { type ChatLine, Sender, fileKey } from './chatFace'
+import { contactNameOf, nameOfSender } from './contactBook'
 import type { Model } from './main'
 import { Message } from './message'
 import { accountOfChat, can } from './networks'
@@ -1022,7 +1023,12 @@ export const storyUpdates = (steps: StorySteps) => ({
         LoadProfilePhotos.make({
           accountId: page.accountId,
           chatId: key,
-          title: page.person.name,
+          title: nameOfSender(
+            model,
+            page.accountId,
+            page.person.user,
+            page.person.name,
+          ),
           dialog: true,
           known: page.person.user,
         }),
@@ -1044,7 +1050,7 @@ export const storyUpdates = (steps: StorySteps) => ({
       LoadProfilePhotos.make({
         accountId: account.id,
         chatId: profile.chatId,
-        title: chat.title,
+        title: contactNameOf(model, chat.id) ?? chat.title,
         dialog: chat.kind === 'Dialog',
         ...(known === undefined ? {} : { known }),
       }),
@@ -1118,6 +1124,7 @@ export const storyUpdates = (steps: StorySteps) => ({
       return $
     }
     const title =
+      contactNameOf($.model, shown.chatId) ??
       accountOfChat($.model.accounts, shown.chatId)?.chats.find(
         chat => chat.id === shown.chatId,
       )?.title ??

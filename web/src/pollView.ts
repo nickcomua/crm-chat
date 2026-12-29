@@ -5,6 +5,7 @@ import { Command, type Component, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import type { ChatLine, LiveEvent, Media, StoredFace } from './chatFace'
+import { senderIn } from './contactBook'
 /**
  * Polls and quizzes in the thread, as Telegram's apps show them: the
  * question, "Anonymous poll", "Public poll" or "Quiz", and the options. A
@@ -932,7 +933,12 @@ export const pollView = (
                             .children(
                               ...whoIn(
                                 t('Added by {name}', { name: option.by.name }),
-                                [option.by],
+                                [
+                                  {
+                                    ...option.by,
+                                    called: senderIn(model, chatId, option.by),
+                                  },
+                                ],
                                 h,
                               ),
                             ),

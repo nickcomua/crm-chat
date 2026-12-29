@@ -200,6 +200,11 @@ pub fn chat_from(thread: &api::Thread, people: &mut People) -> Chat {
                 Some(user.shown_name().to_owned())
             })
             .unwrap_or_default(),
+        last_by_id: last
+            .filter(|m| !m.is_reaction_log() && !m.is_service() && m.sender_fbid != people.me)
+            .and_then(|m| people.users.get(&m.sender_fbid))
+            .map(|user| user.id.clone())
+            .unwrap_or_default(),
         mentions: 0,
         admins: thread.admin_user_ids.clone(),
         legacy_id: thread.thread_id.clone().unwrap_or_default(),

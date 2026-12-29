@@ -13,6 +13,7 @@ import type { Html } from 'effect/ui/html'
 import { articleBubble } from './articleView'
 import { evolveExtras } from './bots'
 import { type ChatLine, type Media, clockTime, dayLabel } from './chatFace'
+import { senderIn } from './contactBook'
 import { diceView } from './effects'
 import type { Card, Checklist } from './extrasSchema'
 import { playIcon } from './icons'
@@ -437,18 +438,25 @@ const checklistView = (
                   done: !task.done,
                 }),
               ),
-            h.span
-              .class('min-w-0 flex-1 [overflow-wrap:anywhere]')
-              .children(
-                h.span
-                  .class(task.done ? 'line-through opacity-70' : '')
-                  .children(...emojiText(task.text, h)),
-                task.by === undefined || task.by.name === ''
-                  ? null
-                  : h.span
-                      .class('block text-[13px] opacity-70')
-                      .children(...whoIn(task.by.name, [task.by], h)),
-              ),
+            h.span.class('min-w-0 flex-1 [overflow-wrap:anywhere]').children(
+              h.span
+                .class(task.done ? 'line-through opacity-70' : '')
+                .children(...emojiText(task.text, h)),
+              task.by === undefined || task.by.name === ''
+                ? null
+                : h.span.class('block text-[13px] opacity-70').children(
+                    ...whoIn(
+                      task.by.name,
+                      [
+                        {
+                          ...task.by,
+                          called: senderIn(model, chatId, task.by),
+                        },
+                      ],
+                      h,
+                    ),
+                  ),
+            ),
           ),
       ),
       list.canMark || !ours

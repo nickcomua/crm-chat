@@ -31,7 +31,7 @@ import {
   shortCount,
   shownText,
 } from './chatFace'
-import { senderIn } from './contactBook'
+import { calledIn, senderIn } from './contactBook'
 import { contactsView } from './contactsView'
 import { effectMark } from './effects'
 import { onlyEmoji } from './emoji'
@@ -355,7 +355,7 @@ const senderName = (
   line.sender === undefined || line.sender.name === ''
     ? null
     : whoButton(
-        { id: line.sender.id, name: line.sender.name },
+        { id: line.sender.id, name: senderIn(model, chatId, line.sender) },
         `tg-sender block w-fit max-w-full truncate border-0 bg-transparent px-0.5 pt-0 pb-0.5 text-left text-[14px] font-semibold leading-[1.2] hover:underline ${senderColor(line.sender.id)} group-[.tg-bubble-visual]/bubble:px-[0.625rem] group-[.tg-bubble-visual]/bubble:pt-[0.375rem]`,
         h,
       ).children(senderIn(model, chatId, line.sender))
@@ -372,7 +372,12 @@ const forwardedBy = (forward: ForwardInfo): string | undefined =>
  * "Forwarded from", as Telegram shows it; a tap goes to the original
  * message, or the sender's profile, or says why it cannot.
  */
-const forwardedFrom = (line: ChatLine, h: Html.H<Message>) => {
+const forwardedFrom = (
+  model: Model,
+  chatId: string,
+  line: ChatLine,
+  h: Html.H<Message>,
+) => {
   const forward = line.forward
   if (forward === undefined) {
     return null
@@ -385,7 +390,9 @@ const forwardedFrom = (line: ChatLine, h: Html.H<Message>) => {
       )
       .children(forwardIcon(h), t('Forwarded'))
   }
-  const name = forward.from || t('a hidden user')
+  const name =
+    calledIn(model, chatId, forward.source ?? '', forward.from) ||
+    t('a hidden user')
   const by = forwardedBy(forward)
   return h.button
     .class(
@@ -422,14 +429,19 @@ const replyQuote = (
   if (reply === undefined) {
     return null
   }
-  // The clients call this account so.
+  // By the id it came with; else by the message, where it is loaded.
   const answered = lineIn(model, chatId, reply.messageId)?.sender
   const sender =
+    // The clients call this account so.
     reply.sender === 'You'
       ? t('You')
-      : answered?.name === reply.sender
-        ? senderIn(model, chatId, answered)
-        : reply.sender
+      : calledIn(
+          model,
+          reply.chatId || chatId,
+          reply.senderId ||
+            (answered?.name === reply.sender ? answered.id : ''),
+          reply.sender,
+        )
   // A message of another chat opens there, as "Forwarded from" does: the
   // client says where, or why it cannot.
   const target =
@@ -623,7 +635,7 @@ const headerOf = (
   chat.kind === 'Group' && !line.mine && first
     ? senderName(model, chat.id, line, h)
     : null,
-  forwardedFrom(line, h),
+  forwardedFrom(model, chat.id, line, h),
   replyQuote(model, chat.id, line, h),
 ]
 
@@ -1003,7 +1015,12 @@ const serviceClass =
   'tg-service mx-auto my-1 block w-fit max-w-[90%] rounded-tg-service border-0 bg-tg-pill px-[0.625rem] py-1 text-center text-[13px] text-tg-pill-text [overflow-wrap:anywhere]'
 
 /** What happened in the chat, as a grey line; a pin's goes to its message. */
-const serviceLine = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
+const serviceLine = (
+  model: Model,
+  chatId: string,
+  line: ChatLine,
+  h: Html.H<Message>,
+) => {
   const pinned = line.service?.messageId ?? ''
   const people = [
     ...(line.service?.who ?? []).map(({ id, name }) => ({
@@ -1011,7 +1028,11 @@ const serviceLine = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
       name,
     })),
     ...(line.sender === undefined ? [] : [line.sender]),
-  ]
+  ].map(({ id, name }) => ({
+    id,
+    name,
+    called: calledIn(model, chatId, id, name),
+  }))
   // The names lead to their profiles, a pin's other words to its message.
   return h.div.class(serviceClass).children(
     ...whoIn(
@@ -1057,7 +1078,7 @@ const rowView = (
   if (line.service !== undefined) {
     return [
       newDay && line.date !== undefined ? dayPill(line.date, h) : null,
-      serviceLine(chat.id, line, h),
+      serviceLine(model, chat.id, line, h),
     ]
   }
   // RCS or the carrier, where the messages before it went the other way.

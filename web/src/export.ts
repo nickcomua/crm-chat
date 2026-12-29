@@ -6,6 +6,7 @@ import * as Stream from 'effect/Stream'
 import { Command, type Component, Subscription, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { contactNameOf } from './contactBook'
 /**
  * "Save chat to files": the open chat, with or without its photos, videos
  * and files, to a folder the person picks (desktop/src/export.rs). For
@@ -144,7 +145,7 @@ export const exportUpdates = {
             accountId: account.id,
             network: account.network,
             chatId,
-            title: chat.title,
+            title: contactNameOf($.model, chatId) ?? chat.title,
             media: true,
             status: 'Asking' as const,
             progress: noProgress,

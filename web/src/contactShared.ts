@@ -20,7 +20,7 @@ import {
   type SharedOfAll,
 } from './addressBookState'
 import { ChatLine, SharedTab } from './chatFace'
-import { type Entry, entryOf } from './contactBook'
+import { type Entry, contactNameOf, entryOf } from './contactBook'
 import { DIALOG } from './dialogParts'
 import { emptyState } from './emptyParts'
 import { photoIcon, usersIcon } from './icons'
@@ -324,7 +324,7 @@ export const sharedUpdates = ({ loadAssets, viewGallery }: SharedSteps) => ({
         return viewGallery(
           openGallery($, {
             chatId: event.chatId,
-            title: chat?.title ?? '',
+            title: contactNameOf($.model, event.chatId) ?? chat?.title ?? '',
             items,
           }),
           event.chatId,

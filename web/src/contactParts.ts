@@ -10,7 +10,7 @@ import { type Member, knownNetwork } from './addressBookState'
 import { type Entry, photoMember } from './contactBook'
 import { networkIcon } from './icons'
 import type { Model } from './main'
-import { avatar } from './mediaView'
+import { ownAvatar } from './mediaView'
 import type { Message } from './message'
 import { type Network, networkName } from './networks'
 import { whoFace } from './whoButton'
@@ -91,7 +91,7 @@ export const memberFace = (
     member === undefined ? undefined : chatOf(model, member.chat ?? '')
   return chat === undefined
     ? whoFace(model, member?.account ?? '', { name }, sizeClass, h)
-    : avatar(model, { ...chat, title: name }, sizeClass, h)
+    : ownAvatar(model, { ...chat, title: name }, sizeClass, h)
 }
 
 /** A contact's picture: the chosen account's, else the first there is. */

@@ -2,6 +2,7 @@ import * as Option from 'effect/Option'
 import type { Html } from 'effect/ui/html'
 
 import { accountName } from './accountManager'
+import { contactNameOf } from './contactBook'
 /**
  * What people.ts shows: "Search on networks" and the people it found, the
  * same in the New chat dialog, the people asking with the message requests, a private chat's person in its
@@ -411,7 +412,7 @@ export const deleteRequestDialog = (model: Model, h: Html.H<Message>) => {
   if (chatId === undefined || face === undefined) {
     return null
   }
-  const name = face.title ?? t('this person')
+  const name = contactNameOf(model, chatId) ?? face.title ?? t('this person')
   const network = networkName[networkOfChat(model, chatId)]
   return h.div.class(DIALOG.backdrop).children(
     h.div

@@ -10,6 +10,7 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { type ChatLine, type Media, durationLabel, faceFor } from './chatFace'
+import { calledIn } from './contactBook'
 import {
   closeIcon,
   nextTrackIcon,
@@ -52,7 +53,17 @@ export const trackOf = (
       : line.mine
         ? t('You')
         : (line.sender?.name ?? ''),
+  ...(media.kind === 'audio' || line.mine || line.sender === undefined
+    ? {}
+    : { senderId: line.sender.id }),
 })
+
+/** What the bar calls it: a file's name, or its sender by their contact's. */
+export const trackTitle = (
+  model: Pick<Model, 'accounts' | 'addressBook'>,
+  { chatId, senderId, title = '' }: AudioTrack,
+): string =>
+  senderId === undefined ? title : calledIn(model, chatId, senderId, title)
 
 /**
  * The track after (step 1) or before (step -1) one in its chat, of its
@@ -138,7 +149,7 @@ const playerBar = (model: Model, h: Html.H<Message>) => {
   const chat = model.accounts
     .flatMap(account => account.chats)
     .find(known => known.id === track.chatId)
-  const title = track.title || chat?.title || kindLabel(track)
+  const title = trackTitle(model, track) || chat?.title || kindLabel(track)
   const duration = current.duration > 0 ? current.duration : track.duration
   const progress = duration > 0 ? Math.min(1, current.time / duration) : 0
   const previous = adjacentTrack(model, track, -1)

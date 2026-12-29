@@ -40,6 +40,36 @@ Feature: A contact, and the accounts that are them
     And A presses B's account on the contact page
     Then the profile of B shows
 
+  # The quoted message is further back than what a chat opens with: only the
+  # id that came with the quote says whose it is.
+  @needs:groups
+  Scenario: The name shows in a group: in its row, over a message and in a quote
+    Given A names the contact "B" "Uncle Bob"
+    And the chat with B is listed as "Uncle Bob"
+    When B sends "early words" in the group "Test group"
+    Then the preview of the group "Test group" reads "Uncle Bob: early words"
+    When B sends 70 numbered messages "between" in the group "Test group"
+    And B replies to "early words" in the group "Test group" with "still so"
+    And A opens the group "Test group"
+    Then the quote over "still so" is of "Uncle Bob"
+    And "early words" is not among the messages loaded
+
+  @needs:groups @needs:voice
+  Scenario: The player names who sent a voice message by the contact's name
+    Given A names the contact "B" "Uncle Bob"
+    And the chat with B is listed as "Uncle Bob"
+    And B sends a voice message in the group "Test group"
+    When A opens the group "Test group"
+    And A plays the first voice message
+    Then the player says "Uncle Bob"
+
+  @needs:groups @needs:typing
+  Scenario: Who is typing in a group goes by the contact's name
+    Given A names the contact "B" "Uncle Bob"
+    And the chat with B is listed as "Uncle Bob"
+    When B starts typing in the group "Test group"
+    Then the chat list says "Uncle Bob is typing…" of the group "Test group"
+
   Scenario: The private note is kept
     When A notes "Likes ginger tea" about the contact "B"
     And A restarts the app
@@ -77,6 +107,7 @@ Feature: A contact, and the accounts that are them
 
   Scenario: Deleting a contact leaves the chat
     Given A names the contact "B" "Uncle Bob"
+    And the chat with B is listed as "Uncle Bob"
     When A deletes the contact "Uncle Bob"
     Then the chat with B is listed as "B"
 
@@ -100,6 +131,7 @@ Feature: A contact, and the accounts that are them
 
   Scenario: Contacts go to a file and come back from it
     Given A names the contact "B" "Uncle Bob"
+    And the chat with B is listed as "Uncle Bob"
     And A notes "Likes ginger tea" about the contact "Uncle Bob"
     When A saves the contacts to a file
     And A deletes the contact "Uncle Bob"

@@ -35,6 +35,11 @@ pub struct ChatPreview {
     /// say.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
+    /// That member's [`crate::Sender::id`], as their messages have it: the page
+    /// shows the name the person gave them. "" for this account, and where
+    /// the network does not say.
+    #[serde(rename = "byId", skip_serializing_if = "String::is_empty")]
+    pub by_id: String,
     pub date: i32,
     pub unread: i32,
     /// `unread` is only how many there are at least: the network does not
@@ -146,6 +151,14 @@ impl ChatPreview {
             ChatKind::Group if outgoing => Some(Self::ME.to_owned()),
             ChatKind::Group => Some(name()).filter(|name| !name.is_empty()),
             _ => None,
+        }
+    }
+
+    /// [`ChatPreview::by_id`] for a chat's newest message.
+    pub fn by_id(kind: &ChatKind, outgoing: bool, id: impl FnOnce() -> String) -> String {
+        match kind {
+            ChatKind::Group if !outgoing => id(),
+            _ => String::new(),
         }
     }
 }

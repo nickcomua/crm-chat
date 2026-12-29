@@ -91,11 +91,16 @@ export const whoFace = (
 
 /**
  * A line of the app's own words with people in it ("Ann added Bob"): each
- * name a button to its profile. `around` draws the words between them.
+ * name a button to its profile. `around` draws the words between them, and
+ * `called` is shown for the name the words have.
  */
 export const whoIn = (
   text: string,
-  people: ReadonlyArray<{ readonly id: string; readonly name: string }>,
+  people: ReadonlyArray<{
+    readonly id: string
+    readonly name: string
+    readonly called?: string
+  }>,
   h: Html.H<Message>,
   around: (words: string) => ReadonlyArray<View.Input<Message>> = words =>
     emojiText(words, h),
@@ -121,6 +126,7 @@ export const whoIn = (
       break
     }
     const { person, at } = next
+    const called = person.called ?? person.name
     if (at > 0) {
       parts.push(...around(rest.slice(0, at)))
     }
@@ -128,12 +134,12 @@ export const whoIn = (
       whoButton(
         {
           id: person.id,
-          name: person.name,
+          name: called,
           ...(accountId === undefined ? {} : { accountId }),
         },
         `${NAME} inline font-semibold`,
         h,
-      ).children(...emojiText(person.name, h)),
+      ).children(...emojiText(called, h)),
     )
     rest = rest.slice(at + person.name.length)
     // Each is named once.

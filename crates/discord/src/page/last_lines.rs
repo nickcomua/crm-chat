@@ -24,6 +24,9 @@ pub(super) struct LastLine {
     /// Who wrote it; None for a line about the chat, which nobody wrote.
     #[serde(default)]
     pub sender: Option<String>,
+    /// Their id, as a message's `Sender::id`.
+    #[serde(default)]
+    pub sender_id: String,
     /// The newest message Discord named when this was the newest there was:
     /// not `id` where that one is deleted, or nothing may be read there.
     #[serde(default)]
@@ -94,6 +97,12 @@ impl AccountInner {
                     let sender = last.sender.as_ref();
                     sender.map(|sender| sender.name.clone()).unwrap_or_default()
                 }),
+                sender_id: last
+                    .sender
+                    .as_ref()
+                    .filter(|_| last.service.is_none())
+                    .map(|sender| sender.id.clone())
+                    .unwrap_or_default(),
             });
         }
         if end > 0 && read >= end {

@@ -450,6 +450,8 @@ export const StoredFace = Schema.Struct({
   // Who wrote what the preview says, in a group: "You" for this account.
   // Absent where the row names nobody.
   by: Schema.optional(Schema.String),
+  // That author's `Sender.id`, where the network says.
+  byId: Schema.optional(Schema.String),
   unread: Schema.Number,
   // There may be more unread than `unread` (unreadBadge.ts).
   unreadAtLeast: Schema.optional(Schema.Boolean),
@@ -535,6 +537,7 @@ export type ChatFace = {
   readonly preview: string
   readonly label?: boolean | undefined
   readonly by?: string | undefined
+  readonly byId?: string | undefined
   readonly unread: number
   readonly unreadAtLeast?: boolean | undefined
   readonly receipt: 'none' | 'sent' | 'delivered' | 'read'

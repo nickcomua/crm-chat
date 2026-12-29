@@ -172,7 +172,7 @@ const entryRow = (model: Model, entry: Entry, chosen: boolean, h: H) =>
     .class(
       `contact-row cursor-pointer ${LOOK_OF_ROW} ${PRESS_WHOLE} ${
         chosen
-          ? 'bg-transparent text-tg-text hover:bg-tg-hover md:bg-tg-selected md:text-tg-selected-text'
+          ? 'bg-transparent text-tg-text hover:bg-tg-hover md:bg-tg-selected md:text-tg-selected-text md:hover:bg-tg-selected'
           : 'bg-transparent text-tg-text hover:bg-tg-hover'
       }`,
     )

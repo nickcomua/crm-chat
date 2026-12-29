@@ -72,7 +72,117 @@ const listedAs = (w, name, bound = DEFAULT) =>
     return seen.includes(name) || { seen }
   }, `the chat with B is listed as ${name}`)
 
+/** The pictures of the chats with B, each with its network, once all are here. */
+const photosOfB = async w =>
+  (await w.page.evaluate(() =>
+    [...document.querySelectorAll('.chat-row')].map(row => {
+      const img = row.querySelector('.tg-avatar img')
+      return {
+        title: row.querySelector('.min-w-0.flex-1 .truncate')?.textContent.trim() ?? '',
+        network: row.querySelector('.tg-network-badge')?.getAttribute('aria-label') ?? '',
+        src: (img?.naturalWidth ?? 0) > 0 && img.src.startsWith('data:') === false ? img.src : '',
+      }
+    }),
+  )).filter(({ title }) => title === 'B')
+
+const isOther = (w, { network }) => network !== NETWORK_NAMES[w.pose]
+
+const photoIn = (w, place) =>
+  w.page.locator(place).first().evaluate(img => ((img.naturalWidth ?? 0) > 0 ? img.src : ''), undefined, { timeout: DEFAULT })
+
 export const contactPageSteps = [
+  [
+    /^the quote over "([^"]*)" is of "([^"]*)"$/u,
+    async (w, a) =>
+      eventually(a.bound(), async () => {
+        const seen = (await w.thread())?.messages.find(({ text }) => text === a.text(0))?.quote
+        return seen?.startsWith(a.text(1)) === true || { seen }
+      }, `the quote is of ${a.text(1)}`),
+  ],
+  [
+    /^"([^"]*)" is not among the messages loaded$/u,
+    async (w, a) => {
+      const seen = (await w.thread())?.messages.filter(({ text }) => text === a.text(0)) ?? []
+      if (seen.length > 0) throw new Error('it is loaded: the quote could take the name from there')
+    },
+  ],
+  [
+    /^B sends a voice message in the group "([^"]*)"$/u,
+    async (w, a) => w.peer('b', 'send_media', { chat: { group: a.text(0) }, kind: 'voice' }),
+  ],
+  [
+    /^the player says "([^"]*)"$/u,
+    async (w, a) =>
+      eventually(a.bound(), async () => {
+        const seen = await w.page.locator('.tg-player-title span').first().textContent()
+        return seen === a.text(0) || { seen }
+      }, `the player says ${a.text(0)}`),
+  ],
+  [
+    /^the chat list says "([^"]*)" of the group "([^"]*)"$/u,
+    async (w, a) => {
+      await w.back()
+      await eventually(a.bound(), async () => {
+        const seen = (await w.row({ kind: 'group', name: a.text(1) }))?.activity
+        return seen === a.text(0) || { seen }
+      }, `the row says ${a.text(0)}`)
+    },
+  ],
+  [
+    /^the chats with B show two photos$/u,
+    async w => {
+      await toChats(w)
+      await eventually(DEFAULT, async () => {
+        const seen = await photosOfB(w)
+        const photos = new Set(seen.map(({ src }) => src))
+        w.notes.photos = seen
+        return (seen.length === 2 && photos.size === 2 && !photos.has('')) || { seen }
+      }, 'each chat has its own photo')
+    },
+  ],
+  [
+    /^A chooses the photo of B's second account for the contact "([^"]*)"$/u,
+    async (w, a) => {
+      const form = await editing(w, a.text(0))
+      const second = form.getByRole('radio', { name: new RegExp(NETWORK_NAMES[w.also], 'u') })
+      await second.first().click()
+      await form.getByRole('button', { name: 'Save', exact: true }).click()
+      await form.waitFor({ state: 'detached', timeout: DEFAULT })
+    },
+  ],
+  [
+    /^the chats with B show the photo of the second account$/u,
+    async w => {
+      await toChats(w)
+      const other = w.notes.photos.find(one => isOther(w, one))?.src
+      await eventually(DEFAULT, async () => {
+        const seen = await photosOfB(w)
+        return (seen.length === 2 && seen.every(({ src }) => src === other)) || { seen, other }
+      }, 'both chats have the chosen photo')
+    },
+  ],
+  [
+    /^the chat with B has that photo at its top$/u,
+    async w => {
+      const other = w.notes.photos.find(one => isOther(w, one))?.src
+      await w.open(B_ROW)
+      await eventually(DEFAULT, async () => {
+        const seen = await photoIn(w, '.tg-open-chat header .tg-avatar img')
+        return seen === other || { seen, other }
+      }, 'the header has the chosen photo')
+    },
+  ],
+  [
+    /^the profile of B has the network's own photo$/u,
+    async w => {
+      const own = w.notes.photos.find(one => !isOther(w, one))?.src
+      await w.page.getByRole('button', { name: 'Chat info', exact: true }).click()
+      await eventually(DEFAULT, async () => {
+        const seen = await photoIn(w, '.tg-profile .tg-avatar img')
+        return seen === own || { seen, own }
+      }, "the profile has the network's photo")
+    },
+  ],
   [
     /^A connects B's account on the page of the contact "([^"]*)"$/u,
     async (w, a) => {
@@ -225,6 +335,8 @@ export const contactPageSteps = [
       await note(w).fill(a.text(0))
       // Kept as it is left.
       await note(w).evaluate(el => el.blur())
+      // Whoever is only a chat has nothing kept to delete: now they have.
+      await contactPage(w).getByRole('button', { name: 'Delete the contact', exact: true }).waitFor({ timeout: DEFAULT })
       await w.calm(500)
     },
   ],

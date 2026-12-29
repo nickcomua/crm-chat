@@ -25,8 +25,13 @@ could not be connected to a chat, and the panel was four lists in one window.
   network's profile in place. "Contact page" is there too.
 - **The contact's name shows everywhere** for all their accounts: chat list,
   chat header, notifications, search, share targets, and as the author in
-  groups where the network says who wrote. The network's own name stays in
-  the profile, and the search finds both.
+  groups where the network says who wrote: over a message, in the group's row,
+  in quotes, the player, lists of people and "is typing". The network's own
+  name stays in the profile and in a message's details, and the search finds
+  both. Written text is nobody's name to change: a mention stays as sent.
+- **The photo chosen for a contact** is in the rows and over the chat of all
+  their accounts. Where none was chosen each chat has its own; the profile
+  always has the network's.
 - **One row per person** in the chat list stays a setting, off at first.
 - **By itself** the app connects only what has the same phone number or e-mail
   address; it can be undone, and is then not done again. A similar name or

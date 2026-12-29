@@ -37,3 +37,10 @@ Feature: One person on two networks
     When A chooses the photo of the other network for the contact "B"
     And A restarts the app
     Then the photo of the other network is the one chosen for the contact "B"
+
+  Scenario: The chosen photo is in the chat list and over the chat, not in the profile
+    Given the chats with B show two photos
+    When A chooses the photo of B's second account for the contact "B"
+    Then the chats with B show the photo of the second account
+    And the chat with B has that photo at its top
+    And the profile of B has the network's own photo

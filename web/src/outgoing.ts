@@ -165,6 +165,9 @@ const lineOf = (
           reply: {
             messageId: picked.replyTo,
             sender: answered.mine ? 'You' : (answered.sender?.name ?? ''),
+            ...(answered.mine || answered.sender === undefined
+              ? {}
+              : { senderId: answered.sender.id }),
             text: picked.options?.quote?.text ?? answered.text,
             ...(picked.options?.replyChat === undefined
               ? {}

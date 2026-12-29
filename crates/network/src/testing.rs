@@ -54,6 +54,7 @@ pub fn preview(id: &str, unread: i32, muted: bool) -> ChatPreview {
         text: "last line".into(),
         label: false,
         by: None,
+        by_id: String::new(),
         date: 100,
         unread,
         unread_at_least: false,
