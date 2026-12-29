@@ -769,7 +769,10 @@ async fn what_is_read_in_ghost_mode_is_marked_at_slack() {
     let setup = Setup::online(with_ann().await).await;
     setup.network.set_ghost("a", true).await.expect("ghost");
     setup.fake.post("D1", said("ann", 40, "seen?"));
-    setup.row("D1", |row| row.unread == 1).await;
+    // Not the number alone: the older one is unread too.
+    setup
+        .held("D1", |held| held.iter().any(|one| one.text == "seen?"))
+        .await;
     let quiet = setup.network.private_reading().expect("privateReading");
     quiet.read_privately("a", "a:D1", &[]).await.expect("read");
     assert_eq!(setup.row("D1", |_| true).await.unread, 0);
