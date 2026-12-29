@@ -1,16 +1,20 @@
 //! The person's own contacts and the people they talk to on several
-//! networks (`docs/plans/people.md`): contacts from the phone's address
-//! book and from `.vcf` files, which of them each network has (only where
-//! the person switched that on), and people joined across accounts. All of
-//! it stays in one file on this device (`Hub::people`); nothing here is
-//! sent anywhere but to the networks the person chose to ask.
+//! networks (`docs/plans/contacts.md`): contacts from the phone's address
+//! book and from files, which of them each network has (only where the
+//! person switched that on), and who is one person with which accounts and
+//! contacts. All of it stays in one file on this device (`Hub::people`);
+//! nothing here is sent anywhere but to the networks the person chose to ask.
 //!
-//! The page passes its private chats (`chats`) with every command, so the
-//! suggestions are over what it shows now.
+//! The page passes its private chats, and whom the networks' own lists have
+//! (`chats`), with every command: who has the same number is connected by
+//! what it shows now, and the suggestions are over them.
 
+pub mod moving;
+pub mod persons;
 pub mod suggest;
 pub mod vcard;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crm_chat_core::{Contact, ContactMatch, Person, Relation};
@@ -18,10 +22,12 @@ use crm_chat_network::{Error, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::{aside, Hub};
+pub use persons::Joined;
+use persons::{change_values, End, Everyone, Undo, ValueChange, Whom};
 pub use suggest::Reason;
 
 /// A contact as the app keeps it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Card {
     pub name: String,
@@ -53,6 +59,29 @@ pub struct Kept {
     pub source: Source,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub account: String,
+    /// This app's own, which stays as the contact changes.
+    pub id: String,
+    /// What the address book knows it by: Android's lookup key, or a
+    /// network's id of the person.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key: String,
+    /// Android's number of it, by which it is known when its key changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contact: Option<i64>,
+    /// No longer in the address book, but connected to somebody: should it
+    /// come back, it is theirs again.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
+}
+
+/// A contact as the phone hands it over.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PhoneCard {
+    #[serde(flatten)]
+    card: Card,
+    key: String,
+    contact: Option<i64>,
 }
 
 /// An account of a network.
@@ -96,7 +125,23 @@ pub struct Member {
     pub phones: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub emails: Vec<String>,
+    /// Why the app connected them by itself; none where the person did, or
+    /// where it is the same user of the network.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<Reason>,
 }
+
+/// One of the ids someone has on an account.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct MemberId {
+    pub network: String,
+    account: String,
+    pub id: String,
+}
+
+/// The ids of these networks are one device's alone: the same id on another
+/// account is somebody else, and a chat's is not its person's.
+const LOCAL_IDS: &[&str] = &["googlemessages"];
 
 impl Member {
     /// Who they are on their account: the chat, else the user.
@@ -108,12 +153,57 @@ impl Member {
         }
     }
 
+    /// The chat's id without its account: on most networks the other's own.
+    pub fn peer(&self) -> &str {
+        self.chat
+            .strip_prefix(&self.account)
+            .and_then(|rest| rest.strip_prefix(':'))
+            .unwrap_or(&self.chat)
+    }
+
+    pub fn has_local_ids(&self) -> bool {
+        LOCAL_IDS.contains(&self.network.as_str())
+    }
+
+    /// What they are known by on their account: by their chat, and by their
+    /// user, which some networks say as `user:42` in one place and `42` in
+    /// another.
+    pub fn ids(&self) -> impl Iterator<Item = MemberId> + '_ {
+        let user = self.user.strip_prefix("user:").unwrap_or(&self.user);
+        let local = self.has_local_ids();
+        [("chat ", self.peer()), ("user ", user)]
+            .into_iter()
+            .filter(|(_, id)| !id.is_empty())
+            .map(move |(kind, id)| MemberId {
+                network: self.network.clone(),
+                account: self.account.clone(),
+                id: if local {
+                    format!("{kind}{id}")
+                } else {
+                    id.to_owned()
+                },
+            })
+    }
+
     /// Whether both are one account's same someone.
     pub fn same(&self, other: &Self) -> bool {
         self.network == other.network
             && self.account == other.account
-            && ((!self.chat.is_empty() && self.chat == other.chat)
-                || (!self.user.is_empty() && self.user == other.user))
+            && self.ids().any(|id| other.ids().any(|own| own == id))
+    }
+
+    /// The number WhatsApp's id of someone is.
+    fn number_in_id(&self) -> Option<String> {
+        if self.network != "whatsapp" {
+            return None;
+        }
+        [self.peer(), &self.user].into_iter().find_map(|id| {
+            let digits = id.strip_suffix("@s.whatsapp.net")?;
+            digits
+                .chars()
+                .all(|c| c.is_ascii_digit())
+                .then(|| format!("+{digits}"))
+        })
     }
 
     /// What the other knows and this does not.
@@ -159,6 +249,7 @@ impl Member {
             username: username.clone(),
             phones: phones.clone(),
             emails: emails.clone(),
+            by: None,
         };
         let by = found.by.trim();
         let list = if by.contains('@') {
@@ -173,30 +264,27 @@ impl Member {
     }
 }
 
-/// People the person joined: one someone on several accounts.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Joined {
-    pub id: String,
-    pub name: String,
-    pub members: Vec<Member>,
-}
-
-/// Accounts that may be one person.
+/// Who may be one person: one account or contact of each.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Suggestion {
-    /// What `people_dismiss` takes.
+    /// The same for the same people, whatever the order.
     pub key: String,
     pub reason: Reason,
     pub name: String,
     pub members: Vec<Member>,
+    pub cards: Vec<String>,
+    /// Those of them who are kept as people already.
+    pub people: Vec<String>,
 }
 
 /// What the file keeps.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Stored {
+    /// [`VERSION`]; 0 in a file from before the people could be connected by
+    /// hand.
+    pub version: u32,
     pub contacts: Vec<Kept>,
     /// The accounts whose network may be asked which contacts it has.
     pub matching: Vec<Place>,
@@ -204,21 +292,42 @@ pub struct Stored {
     pub books: Vec<Place>,
     pub matches: Vec<Matched>,
     pub people: Vec<Joined>,
-    /// Suggestions the person said are not one person.
+    /// Who is not one person, as the person said: the app neither connects
+    /// nor suggests them.
+    pub apart: Vec<(End, End)>,
+    /// Of the file's old form: turned-down suggestions whose keys could not
+    /// be read.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub dismissed: Vec<String>,
+    /// What the last change of who is who can be taken back with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub undo: Option<Undo>,
     pub next: u64,
 }
 
+const VERSION: u32 = 2;
+
 /// What every command answers.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Book {
-    #[serde(flatten)]
-    pub stored: Stored,
+    pub contacts: Vec<Kept>,
+    pub matching: Vec<Place>,
+    pub books: Vec<Place>,
+    pub matches: Vec<Matched>,
+    pub people: Vec<Joined>,
     pub suggestions: Vec<Suggestion>,
+    /// Whether `people_undo` has something to take back.
+    pub undo: bool,
     /// How many contacts a file added.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub added: Option<usize>,
+    /// The person a command was about, as they are kept now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+    /// `people_export`: the file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 /// The commands, by name.
@@ -231,59 +340,96 @@ pub const COMMANDS: &[&str] = &[
     "people_account",
     "people_join",
     "people_split",
-    "people_dismiss",
+    "people_apart",
+    "people_add",
+    "people_change",
+    "people_saved",
+    "people_delete",
+    "people_undo",
+    "people_export",
 ];
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Args {
-    /// The page's private chats now.
+    /// The page's private chats now, and whom the networks' lists have.
     chats: Vec<Member>,
     /// `people_import`: the file's text.
     text: String,
-    /// `people_phone`: the address book.
-    cards: Vec<Card>,
+    /// `people_phone`: the address book. `people_saved`: a contact the phone
+    /// has now, new or with another key.
+    cards: Vec<PhoneCard>,
     /// `people_forget`: one source, or all.
     source: Option<Source>,
     /// `people_matching`, `people_account`.
     network: String,
     account: String,
     on: bool,
-    /// `people_join`, and `people_split` of one member.
-    members: Vec<Member>,
-    member: Option<Member>,
-    /// `people_split`: the person.
+    /// `people_join` and `people_apart`: who; `people_add`: whom the new
+    /// contact is.
+    whom: Vec<Whom>,
+    /// `people_change`, `people_saved`, `people_delete`.
+    who: Whom,
+    /// `people_split`: the person, and what comes off them; everything off
+    /// each other without it.
     person: String,
-    /// `people_dismiss`.
-    key: String,
+    off: Option<End>,
+    /// `people_add`, `people_change`: only what is to be another.
+    name: Option<String>,
+    note: Option<String>,
+    photo: Option<String>,
+    phones: Vec<ValueChange>,
+    emails: Vec<ValueChange>,
+    /// `people_delete`: the phone deleted its contact too.
+    phone: bool,
+}
+
+/// Whether a command says who is who, which can be taken back.
+fn is_undone(command: &str) -> bool {
+    matches!(
+        command,
+        "people_join" | "people_split" | "people_apart" | "people_add" | "people_delete"
+    )
 }
 
 /// Runs one of [`COMMANDS`]. `now` is in milliseconds.
 pub async fn run(hub: &dyn Hub, command: &str, args: Args, now: i64) -> Result<Book> {
     let path = hub.people()?;
     // One change at a time, from reading the file to writing it: a second
-    // one would write over what the first added.
+    // one would write over what the first added. Reading may connect people
+    // too.
     static CHANGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _one = match command {
-        "people_book" => None,
-        _ => Some(CHANGING.lock().await),
-    };
-    let mut stored = load(path.clone()).await?;
+    let _one = CHANGING.lock().await;
+    let read = load(path.clone()).await?;
+    let mut stored = read.clone();
+    if stored.version < VERSION {
+        persons::from_old(&mut stored);
+        stored.version = VERSION;
+    }
+    let chats = args.chats;
+    persons::settle(&mut stored, &chats);
+    let before = stored.clone();
+    let mut person: Option<String> = None;
+    let mut file: Option<String> = None;
     let mut added = None;
     let rematch = match command {
         "people_book" => false,
         "people_import" => {
-            let cards = vcard::parse(&args.text);
-            if cards.is_empty() {
-                return Err(Error::new("No contacts were found in this file."));
-            }
-            added = Some(add_cards(&mut stored, cards, Source::File));
+            added = Some(match moving::read(&args.text) {
+                Some(moved) => moving::take_in(&mut stored, moved?),
+                None => {
+                    let cards = vcard::parse(&args.text);
+                    if cards.is_empty() {
+                        return Err(Error::new("No contacts were found in this file."));
+                    }
+                    add_cards(&mut stored, cards)
+                }
+            });
             true
         }
         "people_phone" => {
-            stored.contacts.retain(|kept| kept.source != Source::Phone);
-            add_cards(&mut stored, args.cards, Source::Phone);
-            true
+            let cards = args.cards.into_iter().map(Kept::of_phone).collect();
+            replace_cards(&mut stored, Source::Phone, "", cards)
         }
         "people_forget" => {
             stored
@@ -303,6 +449,9 @@ pub async fn run(hub: &dyn Hub, command: &str, args: Args, now: i64) -> Result<B
             };
             stored.matching.retain(|p| *p != place);
             forget_matches(&mut stored, &place);
+            if !args.on {
+                persons::forget_told(&mut stored, &place.network, &place.account);
+            }
             if args.on {
                 stored.matching.push(place.clone());
                 rematch_place(hub, &mut stored, &place, now).await;
@@ -323,17 +472,82 @@ pub async fn run(hub: &dyn Hub, command: &str, args: Args, now: i64) -> Result<B
             take_book(&mut stored, &place, args.on.then_some(found), now)
         }
         "people_join" => {
-            join(&mut stored, args.members);
+            person = persons::join(&mut stored, &args.whom);
             false
         }
         "people_split" => {
-            split(&mut stored, &args.person, args.member.as_ref());
+            persons::split(&mut stored, &args.person, args.off.as_ref());
+            person = Some(args.person);
             false
         }
-        "people_dismiss" => {
-            if !stored.dismissed.contains(&args.key) {
-                stored.dismissed.push(args.key);
+        "people_apart" => {
+            persons::not_the_same(&mut stored, &args.whom);
+            false
+        }
+        "people_add" => {
+            let id = persons::next_id(&mut stored);
+            stored.people.push(Joined {
+                id: id.clone(),
+                ..Joined::default()
+            });
+            let new = Whom {
+                person: id,
+                ..Whom::default()
+            };
+            let whom: Vec<Whom> = std::iter::once(new).chain(args.whom).collect();
+            person = persons::join(&mut stored, &whom);
+            if let Some(at) = whom
+                .first()
+                .and_then(|w| persons::person_at(&mut stored, w))
+            {
+                change(
+                    &mut stored,
+                    at,
+                    &Change {
+                        name: args.name,
+                        note: args.note,
+                        photo: args.photo,
+                        phones: args.phones,
+                        emails: args.emails,
+                    },
+                );
             }
+            true
+        }
+        "people_change" => {
+            let at = persons::person_at(&mut stored, &args.who)
+                .ok_or_else(|| Error::new("This contact is no longer here."))?;
+            person = Some(stored.people[at].id.clone());
+            let numbers = !args.phones.is_empty();
+            change(
+                &mut stored,
+                at,
+                &Change {
+                    name: args.name,
+                    note: args.note,
+                    photo: args.photo,
+                    phones: args.phones,
+                    emails: args.emails,
+                },
+            );
+            numbers
+        }
+        "people_saved" => {
+            person = saved_on_phone(&mut stored, &args.who, args.cards);
+            false
+        }
+        "people_delete" => {
+            delete(&mut stored, &args.who, args.phone);
+            true
+        }
+        "people_undo" => {
+            if let Some(undo) = stored.undo.take() {
+                undo.apply(&mut stored);
+            }
+            false
+        }
+        "people_export" => {
+            file = Some(moving::write(&stored)?);
             false
         }
         _ => return Err(Error::unsupported(command)),
@@ -343,32 +557,260 @@ pub async fn run(hub: &dyn Hub, command: &str, args: Args, now: i64) -> Result<B
             rematch_place(hub, &mut stored, &place, now).await;
         }
     }
-    if command != "people_book" {
+    persons::settle(&mut stored, &chats);
+    persons::connect_alike(&mut stored, &chats);
+    persons::settle(&mut stored, &chats);
+    if is_undone(command) {
+        stored.undo = Some(Undo::between(&before, &stored));
+    } else if !matches!(command, "people_book" | "people_export") {
+        // What came after it would be lost with it.
+        stored.undo = None;
+    }
+    if stored != read {
         save(path, stored.clone()).await?;
     }
-    let suggestions = suggestions_of(&stored, &args.chats);
+    let mut everyone = Everyone::of(&stored, &chats);
+    let mut suggestions = suggest::suggestions(&mut everyone);
+    suggestions.retain(|suggestion| !stored.dismissed.contains(&suggestion.key));
+    let person = person.filter(|id| stored.people.iter().any(|p| p.id == *id));
     Ok(Book {
-        stored,
+        contacts: stored.contacts.into_iter().filter(|c| !c.gone).collect(),
+        matching: stored.matching,
+        books: stored.books,
+        matches: stored.matches,
+        people: stored.people,
         suggestions,
+        undo: stored.undo.is_some(),
         added,
+        person,
+        file,
     })
 }
 
-/// Adds the cards not kept yet; answers how many.
-fn add_cards(stored: &mut Stored, cards: Vec<Card>, source: Source) -> usize {
+struct Change {
+    name: Option<String>,
+    note: Option<String>,
+    photo: Option<String>,
+    phones: Vec<ValueChange>,
+    emails: Vec<ValueChange>,
+}
+
+fn change(stored: &mut Stored, at: usize, to: &Change) {
+    let cards: Vec<&Card> = stored
+        .contacts
+        .iter()
+        .filter(|kept| stored.people[at].cards.contains(&kept.id))
+        .map(|kept| &kept.card)
+        .collect();
+    let phones: Vec<String> = cards.iter().flat_map(|c| c.phones.clone()).collect();
+    let emails: Vec<String> = cards.iter().flat_map(|c| c.emails.clone()).collect();
+    let person = &mut stored.people[at];
+    if let Some(name) = &to.name {
+        name.trim().clone_into(&mut person.own_name);
+    }
+    if let Some(note) = &to.note {
+        note.trim().clone_into(&mut person.note);
+    }
+    if let Some(photo) = &to.photo {
+        person.photo.clone_from(photo);
+    }
+    change_values(&mut person.phones, &mut person.hidden, &phones, &to.phones);
+    change_values(&mut person.emails, &mut person.hidden, &emails, &to.emails);
+}
+
+/// The phone has the change: its contact goes by another key, or is new and
+/// the person's.
+fn saved_on_phone(stored: &mut Stored, who: &Whom, cards: Vec<PhoneCard>) -> Option<String> {
+    let new = Kept::of_phone(cards.into_iter().next()?);
+    let known = stored
+        .contacts
+        .iter_mut()
+        .find(|kept| kept.source == Source::Phone && kept.id == who.card);
+    let card = match known {
+        Some(kept) => {
+            kept.key = new.key;
+            kept.id.clone()
+        }
+        None => {
+            let id = persons::next_card(stored);
+            stored.contacts.push(Kept {
+                id: id.clone(),
+                ..new
+            });
+            id
+        }
+    };
+    let theirs = Whom {
+        card,
+        ..Whom::default()
+    };
+    persons::join(stored, &[who.clone(), theirs])
+}
+
+/// Forgets what is kept of someone. Their chats stay, and so does a contact
+/// in an address book, unless the phone deleted it (`phone`).
+fn delete(stored: &mut Stored, who: &Whom, phone: bool) {
+    let Some(at) = persons::person_at(stored, who) else {
+        return;
+    };
+    let person = stored.people.remove(at);
+    stored.contacts.retain(|kept| {
+        !person.cards.contains(&kept.id)
+            || match kept.source {
+                Source::File => false,
+                Source::Phone => !phone && !kept.gone,
+                Source::Account => true,
+            }
+    });
+}
+
+impl Kept {
+    fn of_phone(card: PhoneCard) -> Self {
+        Self {
+            card: card.card,
+            source: Source::Phone,
+            key: card.key,
+            contact: card.contact,
+            ..Self::default()
+        }
+    }
+}
+
+/// Adds a file's cards not kept yet; answers how many.
+fn add_cards(stored: &mut Stored, cards: Vec<Card>) -> usize {
     let mut added = 0;
     for card in cards {
-        if stored.contacts.iter().any(|kept| kept.card == card) {
-            continue;
+        if card_kept(stored, &card).is_none() {
+            add_card(stored, card);
+            added += 1;
         }
-        stored.contacts.push(Kept {
-            card,
-            source,
-            account: String::new(),
-        });
-        added += 1;
     }
     added
+}
+
+fn card_kept(stored: &Stored, card: &Card) -> Option<String> {
+    let kept = stored.contacts.iter().find(|kept| kept.card == *card)?;
+    Some(kept.id.clone())
+}
+
+fn add_card(stored: &mut Stored, card: Card) -> String {
+    let id = persons::next_card(stored);
+    stored.contacts.push(Kept {
+        card,
+        id: id.clone(),
+        ..Kept::default()
+    });
+    id
+}
+
+/// Puts an address book as it is now in place of what was kept of it. Each
+/// contact is known again by its key, by its number, or by being the same,
+/// so whom it is connected to stays. Answers whether anything changed.
+fn replace_cards(stored: &mut Stored, source: Source, account: &str, new: Vec<Kept>) -> bool {
+    let (old, others): (Vec<Kept>, Vec<Kept>) = std::mem::take(&mut stored.contacts)
+        .into_iter()
+        .partition(|kept| kept.source == source && kept.account == account);
+    stored.contacts = others;
+    let mut by_key: HashMap<&str, usize> = HashMap::new();
+    let mut by_number: HashMap<i64, usize> = HashMap::new();
+    let mut by_card: HashMap<&Card, usize> = HashMap::new();
+    for (at, kept) in old.iter().enumerate() {
+        if !kept.key.is_empty() {
+            by_key.entry(&kept.key).or_insert(at);
+        }
+        if let Some(number) = kept.contact {
+            by_number.entry(number).or_insert(at);
+        }
+        by_card.entry(&kept.card).or_insert(at);
+    }
+    let elsewhere: std::collections::HashSet<Card> = stored
+        .contacts
+        .iter()
+        .map(|kept| kept.card.clone())
+        .collect();
+    let mut taken = vec![false; old.len()];
+    let mut now: Vec<Kept> = Vec::new();
+    // First those that are sure, so that none of them loses its place to one
+    // that only looks like it.
+    let mut places: Vec<Option<usize>> = new
+        .iter()
+        .map(|kept| {
+            let at = by_key.get(kept.key.as_str()).copied()?;
+            (!std::mem::replace(&mut taken[at], true)).then_some(at)
+        })
+        .collect();
+    for (kept, place) in new.iter().zip(&mut places) {
+        if place.is_none() {
+            let number = kept.contact.and_then(|number| by_number.get(&number));
+            let like = |at: &&usize| alike(&old[**at].card, &kept.card);
+            let at = number
+                .filter(like)
+                .into_iter()
+                .chain(by_card.get(&kept.card))
+                .copied()
+                .find(|&at| !taken[at]);
+            if let Some(at) = at {
+                taken[at] = true;
+                *place = Some(at);
+            }
+        }
+    }
+    for (kept, place) in new.into_iter().zip(places) {
+        // One that another address book or a file has just so is kept once.
+        if place.is_none() && elsewhere.contains(&kept.card) {
+            continue;
+        }
+        let id = match place {
+            Some(at) => {
+                follow(&mut stored.people, &old[at], &kept);
+                old[at].id.clone()
+            }
+            None => persons::next_card(stored),
+        };
+        now.push(Kept {
+            id,
+            account: account.to_owned(),
+            ..kept
+        });
+    }
+    let changed = {
+        let mut was: Vec<&Card> = old.iter().filter(|k| !k.gone).map(|k| &k.card).collect();
+        let mut is: Vec<&Card> = now.iter().map(|k| &k.card).collect();
+        was.sort_unstable();
+        is.sort_unstable();
+        was != is
+    };
+    stored.contacts.extend(now);
+    // [`persons::settle`] lets go of those connected to nobody.
+    let gone = old.into_iter().zip(taken).filter(|(_, taken)| !taken);
+    stored
+        .contacts
+        .extend(gone.map(|(kept, _)| Kept { gone: true, ..kept }));
+    changed
+}
+
+/// Whether two cards may be one contact that was changed.
+fn alike(a: &Card, b: &Card) -> bool {
+    a.name == b.name
+        || a.phones.iter().any(|value| b.phones.contains(value))
+        || a.emails.iter().any(|value| b.emails.contains(value))
+}
+
+/// A name or a number that was given here and written to the phone is the
+/// phone's too: changed there, it changes here.
+fn follow(people: &mut [Joined], old: &Kept, new: &Kept) {
+    let Some(person) = people.iter_mut().find(|p| p.cards.contains(&old.id)) else {
+        return;
+    };
+    if !person.own_name.is_empty() && person.own_name == old.card.name {
+        person.own_name.clone_from(&new.card.name);
+    }
+    person
+        .phones
+        .retain(|v| !old.card.phones.contains(v) || new.card.phones.contains(v));
+    person
+        .emails
+        .retain(|v| !old.card.emails.contains(v) || new.card.emails.contains(v));
 }
 
 fn forget_matches(stored: &mut Stored, place: &Place) {
@@ -394,34 +836,31 @@ fn take_book(
     found: Option<Vec<ContactMatch>>,
     now: i64,
 ) -> bool {
-    let of = |stored: &Stored| -> Vec<Card> {
-        let kept = stored.contacts.iter();
-        kept.filter(|kept| kept.account == place.account)
-            .map(|kept| kept.card.clone())
-            .collect()
-    };
-    let before = of(stored);
-    stored.contacts.retain(|kept| kept.account != place.account);
     stored.books.retain(|book| book != place);
     forget_matches(stored, place);
     let Some(found) = found else {
-        return !before.is_empty();
+        let count = stored.contacts.len();
+        stored.contacts.retain(|kept| kept.account != place.account);
+        persons::forget_told(stored, &place.network, &place.account);
+        return stored.contacts.len() != count;
     };
+    let mut cards: Vec<Kept> = Vec::new();
     for one in &found {
         let card = Card {
             name: one.person.name.clone(),
             phones: one.person.phones.clone(),
             emails: one.person.emails.clone(),
         };
-        let known = stored.contacts.iter().any(|kept| kept.card == card);
-        if one.person.relation == Relation::Friend && !known {
-            stored.contacts.push(Kept {
+        // One contact comes once for each of its numbers.
+        if one.person.relation == Relation::Friend && !cards.iter().any(|kept| kept.card == card) {
+            cards.push(Kept {
                 card,
                 source: Source::Account,
-                account: place.account.clone(),
+                ..Kept::default()
             });
         }
     }
+    let changed = replace_cards(stored, Source::Account, &place.account, cards);
     stored.books.push(place.clone());
     stored.matches.push(Matched {
         network: place.network.clone(),
@@ -430,7 +869,7 @@ fn take_book(
         error: String::new(),
         when: now,
     });
-    of(stored) != before
+    changed
 }
 
 /// Asks one account's network which contacts it has, and keeps the answer
@@ -439,7 +878,7 @@ async fn rematch_place(hub: &dyn Hub, stored: &mut Stored, place: &Place, now: i
     let contacts: Vec<Contact> = stored
         .contacts
         .iter()
-        .filter(|kept| !kept.card.phones.is_empty())
+        .filter(|kept| !kept.gone && !kept.card.phones.is_empty())
         .map(|kept| Contact {
             name: kept.card.name.clone(),
             phones: kept.card.phones.clone(),
@@ -473,128 +912,6 @@ async fn ask(hub: &dyn Hub, place: &Place, contacts: &[Contact]) -> Result<Vec<C
     matcher.match_contacts(&place.account, contacts).await
 }
 
-/// Joins the members into one person: a new one, or the person some of
-/// them are in already (and the others' people with it).
-fn join(stored: &mut Stored, members: Vec<Member>) {
-    if members.len() < 2 {
-        return;
-    }
-    let mut person = Joined::default();
-    stored.people.retain(|joined| {
-        let shares = joined
-            .members
-            .iter()
-            .any(|m| members.iter().any(|n| m.same(n)));
-        if shares {
-            if person.id.is_empty() {
-                person.id.clone_from(&joined.id);
-                person.name.clone_from(&joined.name);
-            }
-            person.members.extend(joined.members.iter().cloned());
-        }
-        !shares
-    });
-    for member in members {
-        match person.members.iter_mut().find(|m| m.same(&member)) {
-            Some(known) => known.absorb(&member),
-            None => person.members.push(member),
-        }
-    }
-    if person.id.is_empty() {
-        stored.next += 1;
-        person.id = format!("p{}", stored.next);
-    }
-    if person.name.is_empty() {
-        person.name = person
-            .members
-            .iter()
-            .map(|m| m.name.trim())
-            .find(|name| !name.is_empty())
-            .unwrap_or_default()
-            .to_owned();
-    }
-    stored.people.push(person);
-}
-
-/// Takes one member out of a person, or splits the person up altogether.
-/// A person of one is no person.
-fn split(stored: &mut Stored, person: &str, member: Option<&Member>) {
-    for joined in &mut stored.people {
-        if joined.id == person {
-            match member {
-                Some(member) => joined.members.retain(|m| !m.same(member)),
-                None => joined.members.clear(),
-            }
-        }
-    }
-    stored.people.retain(|joined| joined.members.len() >= 2);
-}
-
-/// Every someone the suggestions are over, each once: the page's chats,
-/// those the networks found, and those already joined.
-fn candidates(stored: &Stored, chats: &[Member]) -> Vec<Member> {
-    let mut all: Vec<Member> = Vec::new();
-    let mut add = |member: Member| match all.iter_mut().find(|m| m.same(&member)) {
-        Some(known) => known.absorb(&member),
-        None => all.push(member),
-    };
-    for joined in &stored.people {
-        joined.members.iter().cloned().for_each(&mut add);
-    }
-    chats.iter().cloned().for_each(&mut add);
-    for place in &stored.matches {
-        for found in &place.found {
-            let mut member = Member::of_match(place, found);
-            // Everything the contact has: a network found it by one
-            // number, another by its other.
-            if let Some(card) = card_of(stored, &found.by) {
-                member.absorb(&Member {
-                    phones: card.phones.clone(),
-                    emails: card.emails.clone(),
-                    ..Member::default()
-                });
-            }
-            add(member);
-        }
-    }
-    all
-}
-
-/// The contact a number or address belongs to.
-fn card_of<'a>(stored: &'a Stored, by: &str) -> Option<&'a Card> {
-    stored.contacts.iter().map(|kept| &kept.card).find(|card| {
-        card.phones.iter().any(|p| suggest::same_phone(p, by))
-            || card.emails.iter().any(|e| {
-                suggest::email_key(e).is_some() && suggest::email_key(e) == suggest::email_key(by)
-            })
-    })
-}
-
-fn suggestions_of(stored: &Stored, chats: &[Member]) -> Vec<Suggestion> {
-    let all = candidates(stored, chats);
-    let person_of = |member: &Member| {
-        stored
-            .people
-            .iter()
-            .find(|joined| joined.members.iter().any(|m| m.same(member)))
-            .map(|joined| joined.id.clone())
-    };
-    let mut found = suggest::suggestions(&all, person_of, &stored.dismissed);
-    // A contact's own name, where the person has one for them.
-    for suggestion in &mut found {
-        let card = suggestion.members.iter().find_map(|m| {
-            m.phones
-                .iter()
-                .chain(&m.emails)
-                .find_map(|by| card_of(stored, by))
-        });
-        if let Some(card) = card {
-            suggestion.name.clone_from(&card.name);
-        }
-    }
-    found
-}
-
 async fn load(path: PathBuf) -> Result<Stored> {
     aside(move || match std::fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
@@ -621,110 +938,4 @@ async fn save(path: PathBuf, stored: Stored) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn member(network: &str, chat: &str, name: &str) -> Member {
-        Member {
-            network: network.to_owned(),
-            account: "a".to_owned(),
-            chat: chat.to_owned(),
-            name: name.to_owned(),
-            ..Member::default()
-        }
-    }
-
-    #[test]
-    fn joining_merges_people_and_splitting_undoes_it() {
-        let mut stored = Stored::default();
-        let (a, b, c) = (
-            member("telegram", "a:1", "Jane"),
-            member("whatsapp", "a:2", "Jane"),
-            member("discord", "a:3", "Jane"),
-        );
-        join(&mut stored, vec![a.clone(), b.clone()]);
-        assert_eq!(stored.people.len(), 1);
-        assert_eq!(stored.people[0].id, "p1");
-        assert_eq!(stored.people[0].name, "Jane");
-        // A third joined to one of them is the same person.
-        join(&mut stored, vec![b.clone(), c.clone()]);
-        assert_eq!(stored.people.len(), 1);
-        assert_eq!(stored.people[0].members.len(), 3);
-        split(&mut stored, "p1", Some(&c));
-        assert_eq!(stored.people[0].members, [a.clone(), b.clone()]);
-        // Two left: one more out, and no person is left.
-        split(&mut stored, "p1", Some(&b));
-        assert!(stored.people.is_empty());
-        join(&mut stored, vec![a, b]);
-        assert_eq!(stored.people[0].id, "p2");
-        split(&mut stored, "p2", None);
-        assert!(stored.people.is_empty());
-    }
-
-    #[test]
-    fn matches_carry_the_contacts_other_numbers_into_suggestions() {
-        let mut stored = Stored::default();
-        add_cards(
-            &mut stored,
-            vec![Card {
-                name: "Jane from work".into(),
-                phones: vec!["+1 555 0101".into(), "+1 555 0109".into()],
-                emails: vec![],
-            }],
-            Source::File,
-        );
-        let found = |by: &str, user: &str| ContactMatch {
-            by: by.to_owned(),
-            person: Person {
-                user: user.to_owned(),
-                name: "Jane".to_owned(),
-                ..Person::default()
-            },
-        };
-        stored.matches = vec![
-            Matched {
-                network: "telegram".into(),
-                account: "t".into(),
-                found: vec![found("+1 555 0101", "11")],
-                ..Matched::default()
-            },
-            Matched {
-                network: "whatsapp".into(),
-                account: "w".into(),
-                found: vec![found("+1 555 0109", "22")],
-                ..Matched::default()
-            },
-        ];
-        let suggestions = suggestions_of(&stored, &[]);
-        assert_eq!(suggestions.len(), 1);
-        assert_eq!(suggestions[0].reason, Reason::Phone);
-        assert_eq!(suggestions[0].name, "Jane from work");
-        // The page's chat with the same someone adds its chat to them.
-        let chat = Member {
-            network: "telegram".into(),
-            account: "t".into(),
-            chat: "t:11".into(),
-            user: "11".into(),
-            name: "Jane".into(),
-            ..Member::default()
-        };
-        let suggestions = suggestions_of(&stored, &[chat]);
-        assert_eq!(suggestions[0].members.len(), 2);
-        assert!(suggestions[0].members.iter().any(|m| m.chat == "t:11"));
-    }
-
-    #[test]
-    fn the_same_card_is_kept_once() {
-        let mut stored = Stored::default();
-        let card = Card {
-            name: "One".into(),
-            phones: vec!["1".into()],
-            emails: vec![],
-        };
-        assert_eq!(
-            add_cards(&mut stored, vec![card.clone(), card.clone()], Source::File),
-            1
-        );
-        assert_eq!(add_cards(&mut stored, vec![card], Source::Phone), 0);
-    }
-}
+mod tests;

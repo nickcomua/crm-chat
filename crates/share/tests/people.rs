@@ -90,7 +90,7 @@ fn found(book: &Value, network: &str) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn contacts_are_matched_where_switched_on_and_suggest_one_person() {
+async fn contacts_are_matched_where_switched_on_and_are_one_person() {
     let hub = two("match").await;
     let book = hub
         .call(
@@ -107,36 +107,39 @@ async fn contacts_are_matched_where_switched_on_and_suggest_one_person() {
     let book = hub.switch("whatsapp", "w", true).await;
     assert_eq!(found(&book, "telegram"), ["user:b"]);
     assert_eq!(found(&book, "whatsapp"), ["user:b"]);
-    let suggestions = book["suggestions"].as_array().expect("suggestions");
-    assert_eq!(suggestions.len(), 1);
-    assert_eq!(suggestions[0]["reason"], "phone");
-    assert_eq!(suggestions[0]["name"], "Bee");
-    let members = suggestions[0]["members"].clone();
+    // The same number: one person by itself, by the contact's name.
+    let people = book["people"].as_array().expect("people");
+    assert_eq!(people.len(), 1);
+    assert_eq!(people[0]["name"], "Bee");
+    assert_eq!(people[0]["cards"].as_array().expect("cards").len(), 1);
+    let members = people[0]["members"].as_array().expect("members");
     let chats: Vec<&str> = members
-        .as_array()
-        .expect("members")
         .iter()
         .map(|m| m["chat"].as_str().unwrap_or_default())
         .collect();
     assert_eq!(chats, ["a:b", "w:b"]);
+    assert_eq!(members[1]["by"], "phone");
 
-    // Joined: one person, no suggestion. Split: the suggestion is back.
-    let book = hub.call("people_join", json!({ "members": members })).await;
-    assert_eq!(book["people"].as_array().expect("people").len(), 1);
-    assert_eq!(book["people"][0]["name"], "B");
-    assert!(book["suggestions"]
-        .as_array()
-        .expect("suggestions")
-        .is_empty());
-    let person = book["people"][0]["id"].clone();
-    let book = hub.call("people_split", json!({ "person": person })).await;
-    assert!(book["people"].as_array().expect("people").is_empty());
-    let key = book["suggestions"][0]["key"].clone();
-    let book = hub.call("people_dismiss", json!({ "key": key })).await;
-    assert!(book["suggestions"]
-        .as_array()
-        .expect("suggestions")
-        .is_empty());
+    // One off: it stays off. Taken back: one person again.
+    let person = people[0]["id"].clone();
+    let off = json!({ "person": person, "off": members[1] });
+    let book = hub.call("people_split", off).await;
+    assert_eq!(
+        book["people"][0]["members"].as_array().map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(book["undo"], true);
+    let book = hub.call("people_book", json!({})).await;
+    assert_eq!(
+        book["people"][0]["members"].as_array().map(Vec::len),
+        Some(1)
+    );
+    let book = hub.call("people_undo", json!({})).await;
+    assert_eq!(
+        book["people"][0]["members"].as_array().map(Vec::len),
+        Some(2)
+    );
+    assert_eq!(book["undo"], false);
 
     // A new contact is matched at once where matching is on.
     let book = hub
@@ -148,11 +151,60 @@ async fn contacts_are_matched_where_switched_on_and_suggest_one_person() {
     hub.switch("whatsapp", "w", false).await;
     let book = hub.call("people_book", json!({})).await;
     assert!(found(&book, "whatsapp").is_empty());
+    let left = serde_json::to_string(&book["people"]).expect("people");
+    assert!(left.contains("a:b") && !left.contains("w:b"));
     assert_eq!(
         book["matching"],
         json!([{ "network": "telegram", "account": "a" }])
     );
     assert_eq!(book["contacts"].as_array().expect("contacts").len(), 3);
+}
+
+#[tokio::test]
+async fn a_contact_is_made_changed_written_to_the_phone_and_deleted() {
+    let hub = two("change").await;
+    let chat = json!({ "network": "telegram", "account": "a", "chat": "a:c", "name": "C" });
+    let chats = json!([chat]);
+    let with = |mut args: Value| {
+        args["chats"] = chats.clone();
+        args
+    };
+    let new = json!({
+        "name": " Cee Example ",
+        "phones": [{ "to": "+1 555 0133" }],
+        "whom": [{ "member": chat }],
+    });
+    let book = hub.call("people_add", with(new)).await;
+    let person = &book["people"][0];
+    assert_eq!(book["person"], person["id"]);
+    assert_eq!(person["name"], "Cee Example");
+    assert_eq!(person["members"][0]["chat"], "a:c");
+
+    // The phone has it now, by its own key.
+    let who = json!({ "person": person["id"] });
+    let card = json!({ "name": "Cee Example", "phones": ["+1 555 0133"], "key": "k1" });
+    let saved = json!({ "who": who, "cards": [card] });
+    let book = hub.call("people_saved", with(saved)).await;
+    assert_eq!(book["contacts"][0]["source"], "phone");
+    assert_eq!(book["people"][0]["cards"][0], book["contacts"][0]["id"]);
+
+    let note = json!({ "who": who, "note": "from the choir" });
+    let book = hub.call("people_change", with(note)).await;
+    assert_eq!(book["people"][0]["note"], "from the choir");
+    assert_eq!(book["people"][0]["name"], "Cee Example");
+
+    let file = hub.call("people_export", with(json!({}))).await["file"].clone();
+    assert!(file.as_str().expect("text").contains("from the choir"));
+
+    let gone = json!({ "who": who, "phone": true });
+    let book = hub.call("people_delete", with(gone)).await;
+    assert!(book["people"].as_array().expect("people").is_empty());
+    assert!(book["contacts"].as_array().expect("contacts").is_empty());
+    let book = hub
+        .call("people_import", with(json!({ "text": file })))
+        .await;
+    assert_eq!(book["added"], 1);
+    assert_eq!(book["people"][0]["note"], "from the choir");
 }
 
 #[tokio::test]
@@ -226,9 +278,9 @@ async fn an_accounts_phone_hands_over_its_contacts_and_takes_them_along() {
     assert_eq!(first["contacts"][0]["account"], "g");
     // The other network was asked for them, and it is one person on both.
     assert_eq!(found(&first, "telegram"), ["user:b"]);
-    let suggested = &first["suggestions"][0];
-    assert_eq!(suggested["reason"], "phone");
-    assert_eq!(suggested["members"].as_array().expect("members").len(), 2);
+    let bee = &first["people"][0];
+    assert_eq!(bee["name"], "Bee");
+    assert_eq!(bee["members"].as_array().expect("members").len(), 2);
 
     // Renamed and deleted on the phone.
     phone(json!([{ "name": "Bee Two", "phones": [B_PHONE] }])).expect("changed");
