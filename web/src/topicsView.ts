@@ -32,7 +32,8 @@ import { customEmojiView, emojiText, richText } from './richText'
 import { forumRule, may } from './rooms'
 import type { ForumTopic } from './topicSchema'
 import { baseChatId, commentsLabel, rowTopicName, topicRowKeys } from './topics'
-import { unreadDot, unreadLabel, unreadSaid } from './unreadBadge'
+import { topicHere } from './topicsHere'
+import { newBadge, unreadLabel, unreadSaid } from './unreadBadge'
 import { t, tCount } from './words'
 
 const iconButtonClass =
@@ -180,7 +181,7 @@ const topicRow = (
               : null,
             topic.unread > 0 &&
               unreadLabel(topic.unread, topic.unreadAtLeast) === ''
-              ? unreadDot(
+              ? newBadge(
                   unreadSaid(topic.unread, topic.unreadAtLeast),
                   topic.muted === true,
                   h,
@@ -228,7 +229,9 @@ const topicRow = (
 const topicsBody = (model: Model, chatId: string, h: Html.H<Message>) => {
   const list = model.topics[chatId]
   // The General topic, when hidden, is not listed (as in Telegram).
-  const topics = (list?.topics ?? []).filter(topic => topic.hidden !== true)
+  const topics = (list?.topics ?? [])
+    .filter(topic => topic.hidden !== true)
+    .map(topic => topicHere(model.readHere, chatId, topic))
   if (topics.length === 0) {
     if (list?.status === 'Failed') {
       return h.div

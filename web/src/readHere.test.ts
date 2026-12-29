@@ -3,13 +3,13 @@ import * as Option from 'effect/Option'
 import * as Scope from 'effect/Scope'
 import { UiStruct } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 
 import { type Connection, LiveEvent, type StoredFace } from './chatFace'
 import { App, Message, type Model, initialModel } from './main'
 import { NETWORKS, type Network } from './networks'
 import { waiting } from './notices'
-import { shownFace } from './readHere'
+import { kept, keptSubscriptions, shownFace } from './readHere'
 
 const CHAT = 'a:1'
 
@@ -138,7 +138,7 @@ test('with ghost mode on meanwhile nothing goes out and the number stays away', 
     messageIds: ['1', '2', '3'],
     retried: false,
   })
-  const ghost = ghostOn(after(readOffline(), failed).model)
+  const ghost = ghostOn(after(readOffline('telegram'), failed).model)
   const again = after(ghost, ready)
   expect(again.commands).not.toContain('MarkRead')
   expect(shown(after(again.model, live(counts(2))).model)).toBe(0)
@@ -146,7 +146,7 @@ test('with ghost mode on meanwhile nothing goes out and the number stays away', 
   expect(more.commands).not.toContain('MarkRead')
   expect(shown(more.model)).toBe(1)
   // Without ghost mode it is told, and still has no number.
-  const told = after(after(readOffline(), failed).model, ready)
+  const told = after(after(readOffline('telegram'), failed).model, ready)
   expect(told.commands).toContain('MarkRead')
   expect(shown(told.model)).toBe(0)
 })
@@ -225,7 +225,8 @@ test('marked unread after it was read, it stays so once the read mark went', () 
   expect(shownFace(reopened.model, CHAT).markedUnread).toBe(false)
   expect(after(reopened.model, went).commands).not.toContain('ChangeChat')
   // A read mark kept here by ghost mode undid nothing.
-  expect(after(ghostOn(marked.model), went).commands).toEqual([])
+  const here = after(readOffline('telegram'), unread)
+  expect(after(ghostOn(here.model), went).commands).toEqual([])
 })
 
 test('opened again, nothing in it is new', () => {
@@ -233,4 +234,117 @@ test('opened again, nothing in it is new', () => {
   expect(Option.isNone(reopened.unreadMark)).toBe(true)
   const fresh = after(readOffline(), live(comes('4'), counts(3)), open).model
   expect(Option.getOrThrow(fresh.unreadMark)).toMatchObject({ messageId: '4' })
+})
+
+/** What the network, or its client on this device, is asked in ghost mode. */
+const asked = (from: Model, message: Message) =>
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(from).send(message)
+    return {
+      model: s.model,
+      reads: s.pending
+        .filter(item => item.command.name === 'MarkRead')
+        .map(item => Object(item.command.args)),
+      changes: s.pending.filter(item => item.command.name === 'ChangeChat')
+        .length,
+    }
+  }).pipe(
+    Effect.provideService(Scope.Scope, Scope.makeUnsafe()),
+    Effect.runSync,
+  )
+const read = Message.ClickedMarkRead({ chatId: CHAT, read: true })
+/** Where reading always tells the sender: the page keeps it by itself. */
+const TELLS: ReadonlyArray<Network> = [
+  'telegram',
+  'instagram',
+  'messenger',
+  'tiktok',
+]
+
+test('in ghost mode a chat opened or marked read is read, and nobody is told', () => {
+  for (const network of NETWORKS) {
+    const ghost = ghostOn(
+      list(network, 'Ready', face(2, { markedUnread: true })),
+    )
+    for (const [how, message] of [
+      ['opened', open],
+      ['marked', read],
+    ] as const) {
+      const done = asked(ghost, message)
+      const said = `${network} ${how}`
+      expect(shown(done.model), said).toBe(0)
+      expect(shownFace(done.model, CHAT).markedUnread, said).not.toBe(true)
+      expect(waiting(done.model), said).toBe(0)
+      expect(done.changes, said).toBe(0)
+      if (TELLS.includes(network)) {
+        expect(done.reads, said).toEqual([])
+      } else {
+        expect(done.reads.length, said).toBeGreaterThan(0)
+        expect(
+          done.reads.every(one => one.quiet === true),
+          said,
+        ).toBe(true)
+      }
+      // The next message is new again.
+      const more = after(
+        done.model,
+        back,
+        live(counts(3, { date: 1_700_000_500 })),
+      ).model
+      expect(shown(more), said).toBeGreaterThan(0)
+    }
+  }
+})
+
+test('that it stays on this device is said once, and not where it does not', () => {
+  const said = asked(ghostOn(list('telegram', 'Ready')), read).model
+  expect(said.notice).toContain('Telegram')
+  const again = asked({ ...said, notice: '' }, read).model
+  expect(again.notice).toBe('')
+  const discord = asked(ghostOn(list('discord', 'Ready')), read).model
+  expect(discord.notice).toBe('')
+})
+
+test('what was read here is kept over a restart, until the network says otherwise', () => {
+  const before = after(
+    ghostOn(list('telegram', 'Ready', face(5, { date: 100 }))),
+    read,
+  ).model
+  const store = new Map<string, string>()
+  const storage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => void store.set(key, value),
+  }
+  vi.stubGlobal('localStorage', storage)
+  try {
+    const [subscription] = keptSubscriptions({
+      ...before,
+      starting: false,
+      fixturePreview: false,
+    })
+    expect(subscription).toBeDefined()
+    store.set('crm-chat.read-here', JSON.stringify(before.readHere))
+    const started = (row: StoredFace) =>
+      after(
+        {
+          ...ghostOn(list('telegram', 'Ready', row)),
+          faces: [],
+          readHere: kept(),
+        },
+        live(LiveEvent.Preview({ face: row })),
+      ).model
+    const row = (unread: number, date: number) =>
+      face(unread, { lines: [], date })
+    expect(shown(started(row(5, 100)))).toBe(0)
+    expect(shown(started(row(6, 200)))).toBe(1)
+    // Read elsewhere, and written to since: as many as before, or fewer.
+    expect(shown(started(row(5, 200)))).toBe(1)
+    expect(shown(started(row(2, 200)))).toBe(1)
+    expect(started(row(0, 100)).readHere).toEqual({})
+    store.set('crm-chat.read-here', '{"a:1":')
+    expect(kept()).toEqual({})
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

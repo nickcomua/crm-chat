@@ -40,6 +40,7 @@ mod network;
 mod outbox;
 mod people;
 pub mod polls;
+mod private;
 mod protocol;
 mod push;
 mod renewal;

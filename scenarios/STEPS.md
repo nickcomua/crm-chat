@@ -876,6 +876,8 @@ From the vocabulary:
 | `archive` | archive a chat | `Archive` |
 | `mute` | mute a chat | `Mute` |
 | `markUnread` | mark a chat unread by hand | `MarkUnread` |
+| `privateReading` | reading that nobody else is told of, in ghost mode too, kept by the network's client | `PrivateReading` |
+| `privateReadingSync` | the account's other devices show it read as well | `PrivateReading::syncs` |
 | `autoDelete` | a chat timer that deletes new messages | `AutoDelete` |
 | `search` | search messages in a chat, across chats, by sender | `Search` |
 | `wholeSearch` | the search asks the network itself, not this device's messages alone | `Search::whole` |

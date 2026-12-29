@@ -264,6 +264,15 @@ impl Store {
             .map_err(sql)
     }
 
+    /// The received messages newer than `read`, oldest first.
+    pub fn received_after(&self, chat: &str, read: i64) -> Result<Vec<Message>> {
+        self.list(
+            "SELECT body FROM messages
+             WHERE chat = ?1 AND gone = 0 AND outgoing = 0 AND at > ?2 ORDER BY at, id",
+            params![chat, read],
+        )
+    }
+
     /// How many received messages newer than `read` mention `me`.
     pub fn mentions(&self, chat: &str, read: i64, me: &str) -> Result<i32> {
         let unread = self.list(

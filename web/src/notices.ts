@@ -161,10 +161,10 @@ export const waiting = (model: Model): number => {
     ),
   )
   return model.faces.reduce((sum, face) => {
-    const { unread } = faceHere(model.readHere, face)
+    const { unread, markedUnread } = faceHere(model.readHere, face)
     return !shown.has(face.id) || quiet(model, face)
       ? sum
-      : sum + (unread > 0 ? unread : face.markedUnread ? 1 : 0)
+      : sum + (unread > 0 ? unread : markedUnread ? 1 : 0)
   }, 0)
 }
 

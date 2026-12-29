@@ -632,6 +632,10 @@ impl Client {
             .read_to(&channel.to_string(), message_id);
         let _ = self.rest.ack(target_id, &upto).await?;
         let _ = self.rest.keep_session(&self.store).await;
+        self.state
+            .write()
+            .await
+            .on_read(&channel.to_string(), &upto);
         Ok(())
     }
 
@@ -644,6 +648,34 @@ impl Client {
             Some(message) => self.ack(target_id, &message).await,
             None => Ok(()),
         }
+    }
+
+    /// What of a chat is unread, or of `channel` of a server alone: each
+    /// channel and the newest message in it.
+    pub async fn unread_ends(&self, chat: &str, channel: Option<&str>) -> Vec<(String, String)> {
+        self.state.read().await.unread_ends(chat, channel)
+    }
+
+    /// Marks each channel read up to the message named with it, in one
+    /// request where there are several.
+    pub async fn ack_all(&self, ends: &[(String, String)]) -> Result<()> {
+        if let [(channel, message)] = ends {
+            let _ = self.rest.ack(channel, message).await?;
+            let _ = self.rest.keep_session(&self.store).await;
+            self.state.write().await.on_read(channel, message);
+            return Ok(());
+        }
+        for (at, some) in ends.chunks(crate::rest::ACKS_AT_ONCE).enumerate() {
+            if at > 0 {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+            self.rest.ack_many(some).await?;
+            let mut state = self.state.write().await;
+            for (channel, message) in some {
+                state.on_read(channel, message);
+            }
+        }
+        Ok(())
     }
 
     /// The newest message this account has read in a Dialog, Group, or

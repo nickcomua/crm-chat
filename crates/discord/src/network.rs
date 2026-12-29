@@ -35,7 +35,8 @@ use crm_chat_network::RunForums;
 use crm_chat_network::{
     chats_named, Albums, DeleteChats, Deletes, Edits, Error, Forums, GroupAdmin, GroupMembers,
     Joining, Jump, LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread, MessagePins, Mute,
-    Network, OwnBio, People, Polls, ProfilePhotos, Result, Search, Typing, WindowLogin,
+    Network, OwnBio, People, Polls, PrivateReading, ProfilePhotos, Result, Search, Typing,
+    WindowLogin,
 };
 
 use crate::page::{valid_id, Accounts};
@@ -458,6 +459,10 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn private_reading(&self) -> Option<&dyn PrivateReading> {
+        Some(self)
+    }
+
     fn people(&self) -> Option<&dyn People> {
         Some(self)
     }
@@ -560,6 +565,20 @@ impl DeleteChats for Accounts {
 impl MarkUnread for Accounts {
     async fn set_chat_read(&self, id: &str, chat_id: &str, read: bool) -> Result<()> {
         Ok(Accounts::set_chat_read(self, id, chat_id, read).await?)
+    }
+}
+
+/// Nobody sees what one reads on Discord: an ack goes to the account's own
+/// devices alone.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl PrivateReading for Accounts {
+    async fn read_privately(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<()> {
+        Ok(Accounts::read_privately(self, id, chat_id, message_ids).await?)
+    }
+
+    fn syncs(&self) -> bool {
+        true
     }
 }
 
@@ -880,6 +899,8 @@ mod tests {
                 "silent",
                 "mute",
                 "markUnread",
+                "privateReading",
+                "privateReadingSync",
                 "photos",
                 "files",
                 "voice",

@@ -681,11 +681,15 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
                 .set_muted(&a.id()?, &a.chat()?, a.req("muted")?)
                 .await?,
         ),
-        "set_chat_read" => json(
-            has(n.mark_unread(), v::MARK_UNREAD)?
-                .set_chat_read(&a.id()?, &a.chat()?, a.req("read")?)
-                .await?,
-        ),
+        "set_chat_read" => {
+            let (id, chat, read) = (a.id()?, a.chat()?, a.req("read")?);
+            match n.mark_unread() {
+                Some(marks) => json(marks.set_chat_read(&id, &chat, read).await?),
+                // Every network reads a chat, by its newest messages.
+                None if read => json(n.read_from_notice(&id, &chat).await?),
+                None => Err(Error::unsupported(v::MARK_UNREAD)),
+            }
+        }
         "set_auto_delete" => json(
             has(n.auto_delete(), v::AUTO_DELETE)?
                 .set_auto_delete(&a.id()?, &a.chat()?, a.req("seconds")?)

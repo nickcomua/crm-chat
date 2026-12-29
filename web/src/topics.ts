@@ -24,7 +24,7 @@ import {
   type TopicState,
 } from './chatFace'
 import type { Chat } from './generated/core'
-import { isGhost } from './ghost'
+import { readHow } from './ghost'
 import type { Model } from './main'
 import { Message } from './message'
 import { rowKeys } from './rowKeys'
@@ -35,6 +35,7 @@ import {
   type ThreadInfo,
   type TopicList,
 } from './topicSchema'
+import { readTopicHere, settledTopics, topicHere } from './topicsHere'
 import { isPast } from './unreadMark'
 import { t, tCount } from './words'
 
@@ -408,23 +409,43 @@ const mapTopics = (
         },
       })
 
-/** What a forum's list says is unread of a topic, by its thread's chat id. */
+/** What this device shows unread of a topic, by its thread's chat id. */
 export const unreadRow = (
   model: Model,
   id: string,
 ): Pick<ForumTopic, 'unread' | 'unreadAtLeast' | 'readInbox'> | undefined => {
   const base = baseChatId(id)
-  return isTopic(id)
+  const topic = isTopic(id)
     ? model.topics[base]?.topics.find(
-        topic => topicThreadId(base, topic.id) === id,
+        known => topicThreadId(base, known.id) === id,
       )
     : undefined
+  return topic === undefined
+    ? undefined
+    : topicHere(model.readHere, base, topic)
+}
+
+/** Whether what comes to a topic is taken as read by the network's count: it
+ *  is open, and its network is told so (else topicsHere.ts has it). */
+const readsOpen = (model: Model, threadId: string): boolean =>
+  Option.contains(model.maybeOpenChatId, threadId) &&
+  readHow(model, threadId) !== 'here'
+
+/** After the network counted topics anew (topicsHere.ts). */
+const settledHere = (step: Step, chatId: string): Step => {
+  const readHere = settledTopics(step.model, chatId)
+  return readHere === step.model.readHere
+    ? step
+    : step.evolve({ readHere: () => readHere })
 }
 
 /** A topic opened and read here: its unread count goes, as in Telegram. */
 const readTopic = (step: Step, chatId: string, topicId: number): Step =>
-  isGhost(step.model, topicThreadId(chatId, topicId))
-    ? step
+  readHow(step.model, topicThreadId(chatId, topicId)) === 'here'
+    ? step.evolve({
+        readHere: () =>
+          readTopicHere(step.model, topicThreadId(chatId, topicId)),
+      })
     : mapTopics(step, chatId, topics =>
         topics.map(topic =>
           topic.id === topicId
@@ -531,9 +552,7 @@ const topicMessage = (
     return step
   }
   const id = topicThreadId(chatId, topicId)
-  const read =
-    line.mine ||
-    (Option.contains(model.maybeOpenChatId, id) && !isGhost(model, id))
+  const read = line.mine || readsOpen(model, id)
   return mapTopics(step, chatId, topics =>
     sortTopics(
       topics.map(item =>
@@ -644,9 +663,7 @@ export const topicEvent = (
   const { chatId, topicId, info, state } = event
   const list = step.model.topics[chatId]
   const thread = topicThreadId(chatId, topicId)
-  const open =
-    Option.contains(step.model.maybeOpenChatId, thread) &&
-    !isGhost(step.model, thread)
+  const open = readsOpen(step.model, thread)
   const named =
     info === undefined
       ? step
@@ -673,7 +690,7 @@ export const topicEvent = (
       ? named
       : named.run(LoadTopic.make({ accountId, chatId, topicId }))
   }
-  return mapTopics(named, chatId, topics =>
+  const changed = mapTopics(named, chatId, topics =>
     sortTopics(
       topics.map(topic =>
         topic.id !== topicId
@@ -694,6 +711,7 @@ export const topicEvent = (
       ),
     ),
   )
+  return settledHere(changed, chatId)
 }
 
 /**
@@ -860,7 +878,7 @@ export const topicUpdates = (steps: Steps) => ({
     { chatId, topics, total, next, more }: Of<'LoadedTopics'>,
   ): Step => {
     const current = $.model.topics[chatId]
-    return askIcons($, steps, topics).evolve({
+    const listed = askIcons($, steps, topics).evolve({
       topics: lists => ({
         ...lists,
         [chatId]: {
@@ -876,6 +894,7 @@ export const topicUpdates = (steps: Steps) => ({
       }),
       threads: threads => withTopicThreads(threads, chatId, topics),
     })
+    return settledHere(listed, chatId)
   },
   FailedTopics: ($: Step, { chatId, more }: Of<'FailedTopics'>): Step =>
     $.evolve({
@@ -924,17 +943,20 @@ export const topicUpdates = (steps: Steps) => ({
     )
   },
   LoadedTopic: ($: Step, { chatId, topic }: Of<'LoadedTopic'>): Step =>
-    mapTopics(
-      askIcons($, steps, [topic]).evolve({
-        threads: threads => withTopicThreads(threads, chatId, [topic]),
-      }),
+    settledHere(
+      mapTopics(
+        askIcons($, steps, [topic]).evolve({
+          threads: threads => withTopicThreads(threads, chatId, [topic]),
+        }),
+        chatId,
+        topics =>
+          sortTopics(
+            topics.some(item => item.id === topic.id)
+              ? topics.map(item => (item.id === topic.id ? topic : item))
+              : [...topics, topic],
+          ),
+      ),
       chatId,
-      topics =>
-        sortTopics(
-          topics.some(item => item.id === topic.id)
-            ? topics.map(item => (item.id === topic.id ? topic : item))
-            : [...topics, topic],
-        ),
     ),
   ClickedComments: (
     $: Step,

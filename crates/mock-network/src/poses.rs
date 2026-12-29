@@ -41,7 +41,8 @@ const PHONE_ONLY: &[&str] = &[
 /// Stories of one's own are not built for it yet. The code it sends is typed
 /// here, not on the phone. What members may write is a whole group's there,
 /// never one topic's. A bot's command is a message there, so it is sent, never
-/// run: with both, the page runs it and the bot's chat never has it.
+/// run: with both, the page runs it and the bot's chat never has it. Reading
+/// always tells the sender there.
 const NOT_TELEGRAMS: &[&str] = &[
     vocabulary::SEARCH_ON_ENTER,
     vocabulary::STAR_MESSAGES,
@@ -50,6 +51,8 @@ const NOT_TELEGRAMS: &[&str] = &[
     vocabulary::TOPIC_RULES,
     vocabulary::RUN_FORUMS,
     vocabulary::RUN_COMMANDS,
+    vocabulary::PRIVATE_READING,
+    vocabulary::PRIVATE_READING_SYNC,
 ];
 
 /// Whether the network has the capability, by its vocabulary name.

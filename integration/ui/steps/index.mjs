@@ -39,6 +39,7 @@ import { shared } from './shared.mjs'
 import { sharing } from './sharing.mjs'
 import { noticeSteps } from './notices.mjs'
 import { shortcutSteps } from './shortcuts.mjs'
+import { ghostReadSteps } from './ghost-read.mjs'
 import { unreadCountSteps } from './unread-count.mjs'
 import { speechSteps, speechUi } from './speech.mjs'
 import { ownStories, ownStoriesUi } from './own-stories.mjs'
@@ -104,7 +105,7 @@ const make = (sentence, run, origin) => ({
 /** Every binding, shared first. */
 export const bindings = [
   ...[...shared, ...stories, ...ownStories, ...ownPhotoSteps, ...bioSteps, ...settingsSteps, ...rightsSteps, ...chatViewSteps, ...foundSteps, ...communitySteps, ...quickReplySteps, ...roomSteps, ...runForumSteps, ...sendingSteps, ...serviceLineSteps, ...speechSteps, ...pairCodeSteps].map(([sentence, run]) => make(sentence, run, 'shared')),
-  ...[...uiOnly, ...chatViewUi, ...ownStoriesUi, ...bioUiSteps, ...serviceLineUiSteps, ...roomUiSteps, ...runForumUiSteps, ...settingsUiSteps, ...ownAppSteps, ...laterSteps, ...extrasSteps, ...edgeSteps, ...olderSteps, ...mistakeSteps, ...pictureSteps, ...offersSteps, ...contactSteps, ...choiceSteps, ...sharing, ...googleMessages, ...carrier, ...sims, ...firstLogin, ...pasting, ...heavySteps, ...chatListSteps, ...shortcutSteps, ...unreadCountSteps, ...noticeSteps, ...speechUi, ...editorSteps, ...whoSteps, ...storyPlaceSteps].map(([sentence, run]) => make(sentence, run, 'ui-only')),
+  ...[...uiOnly, ...chatViewUi, ...ownStoriesUi, ...bioUiSteps, ...serviceLineUiSteps, ...roomUiSteps, ...runForumUiSteps, ...settingsUiSteps, ...ownAppSteps, ...laterSteps, ...extrasSteps, ...edgeSteps, ...olderSteps, ...mistakeSteps, ...pictureSteps, ...offersSteps, ...contactSteps, ...choiceSteps, ...sharing, ...googleMessages, ...carrier, ...sims, ...firstLogin, ...pasting, ...heavySteps, ...chatListSteps, ...shortcutSteps, ...unreadCountSteps, ...ghostReadSteps, ...noticeSteps, ...speechUi, ...editorSteps, ...whoSteps, ...storyPlaceSteps].map(([sentence, run]) => make(sentence, run, 'ui-only')),
 ]
 
 /** The bindings a step's text matches. */

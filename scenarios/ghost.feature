@@ -16,6 +16,15 @@ Feature: Ghost mode
     Then the chat with B shows 0 unread
     And B sees "ghost read" unread
 
+  @needs:privateReading
+  Scenario: What is read in ghost mode is read for A, until the next message
+    Given B sends "read for me"
+    And the chat with B shows 1 unread
+    When A reads the chat with B
+    Then the chat with B shows 0 unread
+    When B sends "after that"
+    Then the chat with B shows 1 unread
+
   @needs:readReceipts
   Scenario: Turning ghost mode off reads as usual again
     Given B sends "ghost off"

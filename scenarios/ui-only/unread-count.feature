@@ -18,7 +18,7 @@ Feature: Unread messages the network does not count to the end
     When B sends "one more"
     Then the row of the chat with B says "3+ unread"
 
-  Scenario: Unread messages nobody counted have a mark and no number
+  Scenario: Unread messages nobody counted say so in a word, until the chat is read
     Given A has the chat with B open
     And B sends "read before"
     Then A sees "read before" in the open thread
@@ -26,7 +26,9 @@ Feature: Unread messages the network does not count to the end
     And the network counts what is unread in the chat with B no further than 0
     And B sends 2 numbered messages "new"
     Then the row of the chat with B says "Unread", without a number
-    And the unread mark of the chat with B is a dot
+    And the unread badge of the chat with B is "New"
+    When A marks the chat with B read
+    Then the chat with B has no unread mark
 
   # Discord names a chat's newest message and not its words: until they are
   # read, the row says what is known.
@@ -44,7 +46,7 @@ Feature: Unread messages the network does not count to the end
     And A starts the app
     Then the last line of the group "Test forum" is "Test topic · New messages"
     And the row of the group "Test forum" says "Unread", without a number
-    And the unread mark of the group "Test forum" is a dot
+    And the unread badge of the group "Test forum" is "New"
     When the network says what is written last in the group "Test forum"
     Then the last line of the group "Test forum" is "Test topic · B: while closed"
 

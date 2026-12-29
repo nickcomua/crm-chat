@@ -56,7 +56,6 @@ import { type Feature, accountOfChat, canInChat } from './networks'
 import { emojiText } from './richText'
 import {
   ADMIN_RIGHTS,
-  CHOSEN_NEEDS,
   FOLDER_KINDS,
   FOLDER_LESS,
   LINK_LIMITS,
@@ -78,6 +77,7 @@ import {
   rightsToChoose,
   runs,
   submission,
+  takesChange,
   viewTitle,
 } from './rooms'
 import type {
@@ -1704,7 +1704,7 @@ export const chosenBar = (model: Model, h: H) => {
   // What no chat in the list can take is not there, as in a chat's own menu;
   // what only the chosen ones cannot is dimmed until another is chosen.
   const changes = all.filter(([change]) =>
-    model.faces.some(face => canInChat(model, face.id, CHOSEN_NEEDS[change])),
+    model.faces.some(face => takesChange(model, face.id, change)),
   )
   return h.div
     .key('chosen')
@@ -1728,9 +1728,7 @@ export const chosenBar = (model: Model, h: H) => {
           .key(change)
           .class(barButton)
           .attrs({ type: 'button', 'aria-label': label, title: label })
-          .disabled(
-            !chosen.some(id => canInChat(model, id, CHOSEN_NEEDS[change])),
-          )
+          .disabled(!chosen.some(id => takesChange(model, id, change)))
           .on('click', Message.ClickedChosenChange({ change }))
           .children(icon),
       ),

@@ -26,7 +26,7 @@ use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::vocabulary as v;
 use crm_chat_network::{
     notices, DialogKind, Error, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, Network,
-    Result, WindowLogin,
+    PrivateReading, Result, WindowLogin,
 };
 use tokio::sync::Notify;
 
@@ -1500,6 +1500,9 @@ impl Network for MockNetwork {
     fn mark_unread(&self) -> Option<&dyn MarkUnread> {
         self.has(v::MARK_UNREAD).then_some(self as _)
     }
+    fn private_reading(&self) -> Option<&dyn PrivateReading> {
+        self.has(v::PRIVATE_READING).then_some(self as _)
+    }
     fn auto_delete(&self) -> Option<&dyn AutoDelete> {
         self.has(v::AUTO_DELETE).then_some(self as _)
     }
@@ -2335,6 +2338,26 @@ impl MarkUnread for MockNetwork {
                 state.set_member(A, &key, |m, _| m.marked_unread = true)
             }
         })
+    }
+}
+
+#[async_trait]
+impl PrivateReading for MockNetwork {
+    async fn read_privately(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<()> {
+        let (key, _) = self.chat(id, chat_id)?;
+        let upto = message_ids.iter().filter_map(|m| mid(m).ok()).max();
+        self.write(|state| {
+            let upto = match upto {
+                Some(upto) => upto,
+                None if message_ids.is_empty() => state.newest(&key)?,
+                None => return Ok(()),
+            };
+            state.read_here(id, &key, upto)
+        })
+    }
+
+    fn syncs(&self) -> bool {
+        self.has(v::PRIVATE_READING_SYNC)
     }
 }
 

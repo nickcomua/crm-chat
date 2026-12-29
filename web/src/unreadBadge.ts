@@ -1,7 +1,7 @@
 /*
  * How many messages are unread, as a row says it. A network that does not
  * count to the end (Discord, past one page of history or in a server's
- * channels) is not given a number it did not say: "100+", or a dot.
+ * channels) is not given a number it did not say: "100+", or "New".
  */
 import type { Html } from 'effect/ui/html'
 
@@ -20,19 +20,18 @@ export const unreadSaid = (unread: number, atLeast?: boolean): string => {
 }
 
 /**
- * The mark of a row with something new in it and no number to say: a dot,
- * in every style. A badge without its number looks broken.
+ * The badge of a row with something new in it and no number to say, or marked
+ * unread by hand: a word, as a dot leaves one guessing. Shaped as the number's
+ * badge in every style, and grey where the chat is muted.
  */
-export const unreadDot = <Message>(
+export const newBadge = <Message>(
   said: string,
   muted: boolean,
   h: Html.H<Message>,
 ) =>
   h.span
-    .class('tg-unread-dot flex size-5 shrink-0 items-center justify-center')
-    .attrs({ role: 'img', 'aria-label': said })
-    .children(
-      h.span.class(
-        `size-2.5 rounded-full group-[.chat-row-selected]/row:bg-tg-selected-badge ${muted ? 'bg-tg-badge-muted' : 'bg-tg-primary'}`,
-      ),
+    .class(
+      `tg-new-badge flex h-5 shrink-0 items-center justify-center whitespace-nowrap rounded-tg-badge px-1.5 text-[11px] font-medium group-[.chat-row-selected]/row:bg-tg-selected-badge group-[.chat-row-selected]/row:text-tg-selected-badge-text ${muted ? 'bg-tg-badge-muted text-tg-badge-text' : 'bg-tg-primary text-tg-primary-text'}`,
     )
+    .attrs({ role: 'img', 'aria-label': said })
+    .children(t('New##unread'))

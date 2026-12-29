@@ -917,6 +917,43 @@ async fn what_was_read_is_not_told_once_ghost_mode_is_on() {
     assert_eq!(pair.server.read_marks(), 0);
 }
 
+/// In ghost mode a chat is read for its owner, by this device, and nobody else
+/// is told: not later either.
+#[tokio::test]
+async fn what_is_read_privately_is_read_here_and_told_to_nobody() {
+    let pair = pair().await;
+    for text in ["one", "two"] {
+        pair.b.send(&DIRECT, text).await.expect("sent");
+    }
+    let all = pair.until(|all| all.len() == 2).await;
+    let rules: GhostRules = Arc::new(|_| true);
+    pair.a.ghost_rules("a", rules);
+    let quiet = pair.a.private_reading().expect("privateReading");
+    row_until(&pair, "a:b", |row| row.unread == 2).await;
+    // Up to a message, then all of it, a mark made by hand too.
+    let first = [all[0].id.clone()];
+    quiet
+        .read_privately("a", "a:b", &first)
+        .await
+        .expect("read");
+    row_until(&pair, "a:b", |row| row.unread < 2).await;
+    quiet.read_privately("a", "a:b", &[]).await.expect("read");
+    row_until(&pair, "a:b", |row| row.unread == 0).await;
+    let marks = pair.a.mark_unread().expect("marks");
+    marks
+        .set_chat_read("a", "a:b", false)
+        .await
+        .expect("marked");
+    row_until(&pair, "a:b", |row| row.marked_unread).await;
+    quiet.read_privately("a", "a:b", &[]).await.expect("read");
+    row_until(&pair, "a:b", |row| !row.marked_unread).await;
+    pair.b.send(&DIRECT, "three").await.expect("sent");
+    row_until(&pair, "a:b", |row| row.unread == 1).await;
+    pair.a.ghost_rules("a", Arc::new(|_| false));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(pair.server.read_marks(), 0);
+}
+
 #[tokio::test]
 async fn a_login_ended_elsewhere_is_said_and_keeps_its_chats() {
     let pair = pair().await;

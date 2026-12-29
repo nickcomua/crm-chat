@@ -335,6 +335,12 @@ const after = (from: Model, message: Message) =>
     return {
       model: s.model,
       commands: s.pending.map(item => item.command.name),
+      // Read marks others would see.
+      tells: s.pending.some(
+        item =>
+          item.command.name === 'MarkRead' &&
+          Object(item.command.args).quiet !== true,
+      ),
       subscriptions: [...s.subscriptions],
     }
   }).pipe(
@@ -352,7 +358,7 @@ const told = (from: Model) => {
     Message.ClickedMarkRead({ chatId: 'a:1', read: true }),
   )
   return {
-    read: opened.commands.includes('MarkRead'),
+    read: opened.tells || marked.tells,
     typing: typed.subscriptions.some(name => name.startsWith('chat-action')),
     marked: marked.commands.includes('ChangeChat'),
   }
@@ -391,8 +397,7 @@ test('a chat with only own lines left is read when it is unread, but not in ghos
   expect(open(ownLeft({}, 1)).commands).toContain('MarkRead')
   expect(open(ownLeft({}, 0)).commands).not.toContain('MarkRead')
   const ghost = open(ownLeft({ ghost: true }, 1))
-  expect(ghost.commands).not.toContain('MarkRead')
-  expect(ghost.model.readHere).toMatchObject({ 'a:1': { count: 1 } })
+  expect(ghost.tells).toBe(false)
 })
 
 test('until the page knows who is joined with whom nobody is told', () => {

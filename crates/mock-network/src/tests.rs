@@ -942,8 +942,10 @@ async fn the_mock_has_every_capability() {
             continue;
         }
         // A topic's rules are Discord's, and so are commands that are run:
-        // Telegram's are messages.
+        // Telegram's are messages. Reading there always tells the sender.
         if [
+            vocabulary::PRIVATE_READING,
+            vocabulary::PRIVATE_READING_SYNC,
             vocabulary::TOPIC_RULES,
             vocabulary::RUN_FORUMS,
             vocabulary::RUN_COMMANDS,

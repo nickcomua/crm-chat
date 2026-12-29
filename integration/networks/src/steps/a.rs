@@ -409,7 +409,7 @@ pub async fn has_open(w: &mut World, a: Args) -> Result<()> {
     let history = w.history(&chat).await?;
     let ids = incoming(&history);
     if w.ghost_in(&chat).await {
-        w.read_here.insert(chat);
+        reads_quietly(w, chat, &ids).await?;
     } else if !ids.is_empty() {
         w.a.mark_read(&w.aid, &chat, &ids).await?;
     }
@@ -418,6 +418,16 @@ pub async fn has_open(w: &mut World, a: Args) -> Result<()> {
         if w.a.online_status().is_some() {
             told?;
         }
+    }
+    Ok(())
+}
+
+/// Reading in ghost mode: by the network's client where nobody else learns of
+/// it, else on the page alone, which no network shows.
+async fn reads_quietly(w: &mut World, chat: String, ids: &[String]) -> Result<()> {
+    match w.a.private_reading() {
+        Some(quiet) => quiet.read_privately(&w.aid, &chat, ids).await?,
+        None => drop(w.read_here.insert(chat)),
     }
     Ok(())
 }
@@ -477,11 +487,10 @@ pub async fn reads(w: &mut World, a: Args) -> Result<()> {
     let own = w.a.network() == crm_chat_core::Network::Telegram
         && w.ghost_with_b.is_none()
         && w.ghost_here.is_empty();
-    if ghost && !own {
-        w.read_here.insert(chat);
-        return Ok(());
-    }
     let ids = incoming(&history);
+    if ghost && !own {
+        return reads_quietly(w, chat, &ids).await;
+    }
     if w.network_lost {
         // Not before the client knows its connection is gone.
         let _ = eventually!(Duration::from_secs(3), {

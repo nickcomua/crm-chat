@@ -157,6 +157,7 @@ static FEATURES: Features = Features {
     archive: true,
     pin: true,
     mark_unread: true,
+    private_sync: true,
     requests: true,
     read_receipts: true,
     delivery_receipts: true,
@@ -545,7 +546,13 @@ impl Client for SignalClient {
 
     async fn read(&self, chat: &str, _newest: &Message, read: &[Message]) -> Result<()> {
         let (chat, read, asked) = (chat.to_owned(), read.to_vec(), self.hub.asked());
-        self.on(move |worker| async move { worker.mark_read(&chat, &read, asked).await })
+        self.on(move |worker| async move { worker.mark_read(&chat, &read, Some(asked)).await })
+            .await
+    }
+
+    async fn read_privately(&self, chat: &str, _: &Message, read: &[Message]) -> Result<()> {
+        let (chat, read) = (chat.to_owned(), read.to_vec());
+        self.on(move |worker| async move { worker.mark_read(&chat, &read, None).await })
             .await
     }
 
@@ -2494,7 +2501,8 @@ impl Worker {
         messages.iter().try_for_each(|message| self.forget(message))
     }
 
-    async fn mark_read(&self, chat: &str, read: &[Message], asked: Asked) -> Result<()> {
+    /// Tells of messages read: as `asked`, or only the own devices.
+    async fn mark_read(&self, chat: &str, read: &[Message], asked: Option<Asked>) -> Result<()> {
         let now = chrono::Utc::now().timestamp_millis();
         let mut senders = told::Senders::new();
         // A grey line is no message: nobody waits for its receipt.
@@ -2514,7 +2522,10 @@ impl Worker {
             Ok(manager.settings().read_receipts)
         };
         let tell = async |part| self.tell_read(part).await;
-        told::read(&self.hub, chat, asked, senders, connected, tell).await
+        match asked {
+            Some(asked) => told::read(&self.hub, chat, asked, senders, connected, tell).await,
+            None => told::read_privately(senders, connected, tell).await,
+        }
     }
 
     async fn tell_read(&self, part: told::Part) -> Result<()> {

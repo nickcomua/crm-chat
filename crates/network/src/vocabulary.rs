@@ -29,6 +29,8 @@
 //! | `muteFor` | [`Mute::for_a_time`](crate::Mute::for_a_time) | yes |
 //! | `noticeLevels` | [`Mute::levels`](crate::Mute::levels) not empty | yes |
 //! | `markUnread` | [`MarkUnread`](crate::MarkUnread) | yes |
+//! | `privateReading` | [`PrivateReading`](crate::PrivateReading) | yes |
+//! | `privateReadingSync` | [`PrivateReading::syncs`](crate::PrivateReading::syncs) | yes |
 //! | `autoDelete` | [`AutoDelete`](crate::AutoDelete) | yes |
 //! | `search` | [`Search`](crate::Search) | yes |
 //! | `wholeSearch` | [`Search::whole`](crate::Search::whole) | yes |
@@ -252,6 +254,8 @@ pub const MUTE: &str = "mute";
 pub const MUTE_FOR: &str = "muteFor";
 pub const NOTICE_LEVELS: &str = "noticeLevels";
 pub const MARK_UNREAD: &str = "markUnread";
+pub const PRIVATE_READING: &str = "privateReading";
+pub const PRIVATE_READING_SYNC: &str = "privateReadingSync";
 pub const AUTO_DELETE: &str = "autoDelete";
 pub const SEARCH: &str = "search";
 pub const WHOLE_SEARCH: &str = "wholeSearch";
@@ -501,6 +505,8 @@ pub const ALL: &[&str] = &[
     MUTE_FOR,
     NOTICE_LEVELS,
     MARK_UNREAD,
+    PRIVATE_READING,
+    PRIVATE_READING_SYNC,
     AUTO_DELETE,
     SEARCH,
     WHOLE_SEARCH,
@@ -692,6 +698,8 @@ pub const PAGE_FEATURES: &[&str] = &[
     PIN_CHATS,
     MUTE,
     MARK_UNREAD,
+    PRIVATE_READING,
+    PRIVATE_READING_SYNC,
     SAVED_MESSAGES,
     PHOTOS,
     FILES,
@@ -870,6 +878,11 @@ impl Capabilities {
                 network.mute().is_some_and(|mute| !mute.levels().is_empty()),
             ),
             (MARK_UNREAD, network.mark_unread().is_some()),
+            (PRIVATE_READING, network.private_reading().is_some()),
+            (
+                PRIVATE_READING_SYNC,
+                network.private_reading().is_some_and(|quiet| quiet.syncs()),
+            ),
             (AUTO_DELETE, network.auto_delete().is_some()),
             (SEARCH, network.search().is_some()),
             (

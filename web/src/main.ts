@@ -278,6 +278,7 @@ import {
   loadPresence,
   keepSecret,
   markRead,
+  readPrivately,
   resendMessages,
   openSecret,
   pinnedMessage,
@@ -302,6 +303,7 @@ import {
 import { inAndroidApp, telegramApp } from './telegramApp'
 import { topicModel } from './topicSchema'
 import * as Topics from './topics'
+import { readTopicHere } from './topicsHere'
 import { activityHandlers, activitySubscriptions } from './typing'
 import { Undoable, toldArchived, undoable } from './undo'
 import {
@@ -339,6 +341,8 @@ export const Settings = Schema.Struct({
   // Whether the last message deleted went for the others too, where there
   // was a choice: the next one's box is as it was left. Not for whole chats.
   deleteForAll: Schema.optional(Schema.Boolean),
+  // It was said that "Mark as read" in ghost mode stays on this device.
+  toldReadHere: Schema.optional(Schema.Boolean),
   // Hide the app from screen capture where the shell can.
   streamer: Schema.Boolean,
   // Download every chat's whole history in the background.
@@ -992,9 +996,10 @@ export const openChatStep = (
     id,
   )
   // Opening a chat marked unread by hand clears the mark, as in Telegram.
+  const how = Ghost.readHow(model, id)
   const asked = Unseen.askUnseen(presence, id)
   const next =
-    face?.markedUnread === true && !isGhost(model, id)
+    face?.markedUnread === true && how === 'told'
       ? asked
           .evolve({
             faces: faces =>
@@ -1010,7 +1015,11 @@ export const openChatStep = (
               archived: face.archived === true,
             }),
           )
-      : asked
+      : face?.markedUnread !== true
+        ? asked
+        : how === 'here'
+          ? readOnlyHere(asked, id)
+          : readWhole(asked, accountId, id)
   return known
     ? // Messages that came while another account was selected have not
       // loaded their files or asked about their links yet.
@@ -1651,10 +1660,17 @@ export const MarkRead = Command.make(
       messageIds: Schema.Array(Schema.String),
       // The one retry after the account reconnected.
       retry: Schema.optional(Schema.Boolean),
+      // Read for this account alone, in ghost mode: the whole chat when no
+      // messages are named.
+      quiet: Schema.optional(Schema.Boolean),
     },
   },
-  ({ accountId, chatId, messageIds, retry }) =>
-    Effect.tryPromise(() => markRead(accountId, chatId, messageIds)).pipe(
+  ({ accountId, chatId, messageIds, retry, quiet }) =>
+    Effect.tryPromise(() =>
+      quiet === true
+        ? readPrivately(accountId, chatId, messageIds)
+        : markRead(accountId, chatId, messageIds),
+    ).pipe(
       Effect.match({
         onSuccess: (): Message =>
           Message.CompletedMarkRead({ accountId, chatId }),
@@ -2503,12 +2519,15 @@ export const markOpenRead = (
         accountId: model.selectedAccountId,
         chatId,
         messageIds: ids.slice(-100),
+        ...(Ghost.readHow(model, chatId) === 'quiet' ? { quiet: true } : {}),
       }),
     )
   }
   // Read here in ghost mode: the row shows it read.
   const read =
-    skipped !== '' && isGhost(model, chatId) ? readOnlyHere($, chatId) : $
+    skipped !== '' && Ghost.readHow(model, chatId) === 'here'
+      ? readOnlyHere($, chatId)
+      : $
   // Telegram's own unread count shows a skip; the other networks' rows
   // stay unread with nothing in the log but this.
   const network = accountOfChat(model.accounts, chatId)?.network
@@ -2517,12 +2536,35 @@ export const markOpenRead = (
     : read.run(NoteReadSkipped.make({ network, reason: skipped }))
 }
 
-/** The open chat's number goes, on this device (readHere.ts). */
+/** The whole chat is read for this account alone, its hand-made mark too. */
+const readWhole = (
+  $: Component.Step<Model, Message, never>,
+  accountId: string,
+  chatId: string,
+): Component.Step<Model, Message, never> =>
+  $.evolve({
+    faces: faces =>
+      faces.map(face =>
+        face.id === chatId ? { ...face, unread: 0, markedUnread: false } : face,
+      ),
+    readHere: reads => {
+      const { [chatId]: _was, ...rest } = reads
+      return rest
+    },
+  }).run(MarkRead.make({ accountId, chatId, messageIds: [], quiet: true }))
+
+/**
+ * The open chat's number goes, on this device (readHere.ts); with `all` that
+ * of a chat marked read in the list.
+ */
 const readOnlyHere = (
   $: Component.Step<Model, Message, never>,
   chatId: string,
+  all = false,
 ): Component.Step<Model, Message, never> => {
-  const readHere = ReadHere.readNow($.model, chatId)
+  const readHere = Topics.isTopic(chatId)
+    ? readTopicHere($.model, chatId)
+    : ReadHere.readNow($.model, chatId, all)
   return readHere === $.model.readHere
     ? $
     : $.evolve({ readHere: () => readHere })
@@ -2598,8 +2640,11 @@ const readSkipped = (
   if (model.selectedAccountId === '') {
     return 'no account selected'
   }
-  // Ghost mode sends no read receipts.
-  const ghost = Ghost.ghostWhy(model, chatId)
+  // Ghost mode sends no read receipts; reading nobody else sees goes on.
+  const ghost =
+    Ghost.readHow(model, chatId) === 'here'
+      ? Ghost.ghostWhy(model, chatId)
+      : undefined
   if (ghost !== undefined) {
     return {
       everywhere: 'ghost mode is on everywhere',
@@ -2614,7 +2659,7 @@ const readSkipped = (
 /**
  * An account connected again: its mark-reads that failed are tried once
  * more. Their chats were opened, so they count as read even if closed
- * since. Not where ghost mode was turned on meanwhile.
+ * since. Where ghost mode was turned on meanwhile only what nobody else sees.
  */
 const retryReads = (
   $: Component.Step<Model, Message, never>,
@@ -2628,8 +2673,15 @@ const retryReads = (
           unsent.filter(read => read.accountId !== accountId),
       }).run(
         ...reads
-          .filter(read => !isGhost($.model, read.chatId))
-          .map(read => MarkRead.make({ ...read, retry: true })),
+          .map(read => [read, Ghost.readHow($.model, read.chatId)] as const)
+          .filter(([, how]) => how !== 'here')
+          .map(([read, how]) =>
+            MarkRead.make({
+              ...read,
+              retry: true,
+              ...(how === 'quiet' ? { quiet: true } : {}),
+            }),
+          ),
       )
 }
 /** News of this account's message may be of one on its way (outgoing.ts). */
@@ -4504,6 +4556,44 @@ const takenBack = (change: ChatChange): Partial<StoredFace> => {
   }
 }
 
+/**
+ * "Mark as read" in ghost mode: read for the person, and nobody else is told.
+ * Where the network cannot tell their own other devices either, that is said
+ * once.
+ */
+const readInGhost = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  const accountId = accountIdOf(model, chatId)
+  const shut = $.evolve({
+    chatMenu: Option.none(),
+    headerMenuOpen: false,
+    unreadAgain: chats => chats.filter(id => id !== chatId),
+  })
+  const read =
+    model.fixturePreview ||
+    accountId === '' ||
+    Ghost.readHow(model, chatId) === 'here'
+      ? readOnlyHere(shut, chatId, true)
+      : readWhole(shut, accountId, chatId)
+  const seen =
+    accountId === '' ? read : closeNotifications(read, accountId, chatId)
+  return model.settings.toldReadHere === true ||
+    canInChat(model, chatId, 'privateReadingSync')
+    ? seen
+    : storeSettings(
+        seen.evolve({
+          notice: t(
+            'Read on this device only. In ghost mode {network} is not told, so your other devices still show it as unread.',
+            { network: networkName[networkOfChat(model, chatId)] },
+          ),
+        }),
+        { ...model.settings, toldReadHere: true },
+      )
+}
+
 /** Pin, archive, mute or read, for a chat of the list: as its menu does. */
 const changeListed = (
   $: Component.Step<Model, Message, never>,
@@ -4533,14 +4623,15 @@ const changeListed = (
       }))
     case 'Read':
     case 'Unread':
-      // Nothing is told read from a chat in ghost mode.
-      return isGhost($.model, chatId) && change === 'Read'
-        ? $.evolve({ chatMenu: Option.none(), headerMenuOpen: false })
+      return change === 'Read' && isGhost($.model, chatId)
+        ? readInGhost($, chatId)
         : changeChat(
             $.evolve({
               readHere: reads => {
                 const { [chatId]: _was, ...rest } = reads
-                return change === 'Read' ? rest : reads
+                return change === 'Read'
+                  ? rest
+                  : ReadHere.unreadAgain(reads, chatId)
               },
               unreadAgain: chats => [
                 ...chats.filter(id => id !== chatId),
@@ -4652,6 +4743,7 @@ const loggedOut = (
     cloneDialog: Option.filter(dialog => dialog.accountId !== accountId),
     folders,
     faces: faces => faces.filter(face => !face.id.startsWith(`${accountId}:`)),
+    readHere: reads => ReadHere.without(reads, accountId),
     requests: requests => Join.withoutRequests(requests, accountId),
     // What it played stops: its files are gone.
     audio: Option.filter(
@@ -6285,7 +6377,7 @@ export const update = AppDef.update({
       : $.evolve({
           unreadAgain: chats => chats.filter(id => id !== chatId),
         }).run(
-          ...(isGhost($.model, chatId)
+          ...(Ghost.readHow($.model, chatId) === 'here'
             ? []
             : [
                 Commands.ChangeChat.make({
@@ -6308,8 +6400,10 @@ export const update = AppDef.update({
               accountId,
               chatId,
               // One that names no messages takes no other's place.
+              // In ghost mode it stands for the whole chat.
               messageIds:
-                messageIds.length > 0
+                messageIds.length > 0 ||
+                Ghost.readHow($.model, chatId) === 'quiet'
                   ? messageIds
                   : (reads.find(read => read.chatId === chatId)?.messageIds ??
                     []),
@@ -9245,6 +9339,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...Speech.speechSubscriptions(model),
     ...onlineSubscriptions(model),
     ...Ghost.ghostSubscriptions(model),
+    ...ReadHere.keptSubscriptions(model),
     // "typing…" sent and shown (typing.ts); never sent in ghost mode.
     ...activitySubscriptions(model, isGhost),
     ...Notices.noticeSubscriptions(model),
@@ -9329,6 +9424,7 @@ export const App = AppDef.make({
       UiStruct.evolve(initialModel, {
         theme: () => startTheme(storedSettings(), storedTheme()),
         settings: () => storedSettings(),
+        readHere: () => ReadHere.kept(),
         wallpaper: () => storedPicture(),
         recentEmoji: () => storedRecentEmoji(),
         stories: () => initialStories(storedSeen()),

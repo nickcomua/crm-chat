@@ -984,7 +984,14 @@ impl Hub {
             }
             _ => Receipt::None,
         };
-        let unread = state.store.unread(&chat.id, chat.read_in)?.max(chat.unread);
+        let held = state.store.unread(&chat.id, chat.read_in)?;
+        let unread = if chat.read_here == 0 {
+            held.max(chat.unread)
+        } else if held > 0 || chat.date <= chat.read_here {
+            held
+        } else {
+            chat.unread
+        };
         Ok(core::ChatPreview {
             id: self.page_id(&chat.id),
             text: match last.as_ref() {

@@ -2448,21 +2448,16 @@ impl State {
         let user = who.user.to_owned();
         let now = self.now();
         if ghost {
-            let account = who.account.unwrap_or_default().to_owned();
-            let session = self.session_mut(&account)?;
-            let local = session.local_read.entry(key.to_owned()).or_default();
-            *local = (*local).max(upto);
-            self.chat_mut(key)?.member(&user).marked_unread = false;
-        } else {
-            let chat = self.chat_mut(key)?;
-            let member = chat.member(&user);
-            if upto > member.read {
-                member.reads.push((upto, now));
-            }
-            member.read = member.read.max(upto);
-            member.delivered = member.delivered.max(upto);
-            member.marked_unread = false;
+            return self.read_here(who.account.unwrap_or_default(), key, upto);
         }
+        let chat = self.chat_mut(key)?;
+        let member = chat.member(&user);
+        if upto > member.read {
+            member.reads.push((upto, now));
+        }
+        member.read = member.read.max(upto);
+        member.delivered = member.delivered.max(upto);
+        member.marked_unread = false;
         self.refresh(key);
         if user == A && who.account.is_none() {
             self.push(Some(key), "update");
@@ -2470,16 +2465,32 @@ impl State {
         Ok(())
     }
 
-    /// Reads the whole chat.
-    pub fn read_all(&mut self, who: Who, key: &str) -> Result<()> {
+    /// Reads up to `upto` in the chat for device `account` alone: nobody else
+    /// sees it.
+    pub fn read_here(&mut self, account: &str, key: &str, upto: u64) -> Result<()> {
+        let session = self.session_mut(account)?;
+        let local = session.local_read.entry(key.to_owned()).or_default();
+        *local = (*local).max(upto);
+        self.chat_mut(key)?.member(A).marked_unread = false;
+        self.refresh(key);
+        Ok(())
+    }
+
+    /// The newest message of a chat; 0 when it has none.
+    pub fn newest(&self, key: &str) -> Result<u64> {
         let last = self
             .chat(key)?
             .messages
             .iter()
             .filter(|m| m.scheduled.is_none() && !m.pending)
             .map(|m| m.id)
-            .max()
-            .unwrap_or(0);
+            .max();
+        Ok(last.unwrap_or(0))
+    }
+
+    /// Reads the whole chat.
+    pub fn read_all(&mut self, who: Who, key: &str) -> Result<()> {
+        let last = self.newest(key)?;
         self.read(who, key, last)
     }
 

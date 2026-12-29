@@ -42,17 +42,20 @@ export const unreadCountSteps = [
       ),
   ],
   [
-    'the unread mark of {chat} is a dot',
+    'the unread badge of {chat} is {text}',
     async (w, a) => {
       const row = await w.row(a.chat(0))
-      const dot = w.page.locator('.chat-row').nth(row.index).locator('.tg-unread-dot > span')
-      const { width, height, color, round } = await dot.evaluate(el => {
-        const { width, height } = el.getBoundingClientRect()
-        const look = getComputedStyle(el)
-        return { width, height, color: look.backgroundColor, round: parseFloat(look.borderTopLeftRadius) }
+      const line = w.page.locator('.chat-row').nth(row.index)
+      const seen = await line.locator('.tg-new-badge').evaluate(el => {
+        const { left, right, height, width } = el.getBoundingClientRect()
+        const around = el.closest('.chat-row').getBoundingClientRect()
+        const color = getComputedStyle(el).backgroundColor
+        // All of the word shows, inside the row.
+        const whole = el.scrollWidth <= el.clientWidth + 1 && left >= around.left && right <= around.right
+        return { text: el.textContent.trim(), whole, height, width, color }
       })
-      if (width !== height || width < 6 || width > 14 || round < width / 2 || color === 'rgba(0, 0, 0, 0)')
-        throw new Error(`no dot: ${JSON.stringify({ width, height, color, round })}`)
+      if (seen.text !== a.text(1) || !seen.whole || seen.height < 14 || seen.height > 26 || seen.color === 'rgba(0, 0, 0, 0)')
+        throw new Error(`no such badge: ${JSON.stringify(seen)}`)
     },
   ],
   ['the row of {chat} says {text}', async (w, a) => says(w, a.chat(0), a.text(1), a.bound(), true)],
@@ -76,7 +79,7 @@ export const unreadCountSteps = [
             ),
           )
           const row = rows.find(one => one.text.includes(a.text(0)))
-          return row?.marks.some(([said, shown]) => said === a.text(1) && shown === '') === true || { seen: row }
+          return row?.marks.some(([said, shown]) => said === a.text(1) && shown === 'New') === true || { seen: row }
         },
         `the topic's row says ${a.text(1)}`,
       ),

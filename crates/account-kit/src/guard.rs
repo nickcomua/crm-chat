@@ -47,6 +47,10 @@ impl Client for Guard {
         self.client()?.read(chat, newest, read).await
     }
 
+    async fn read_privately(&self, chat: &str, newest: &Message, read: &[Message]) -> Result<()> {
+        self.client()?.read_privately(chat, newest, read).await
+    }
+
     async fn react(&self, message: &Message, emoji: &str, add: bool) -> Result<()> {
         self.client()?.react(message, emoji, add).await
     }

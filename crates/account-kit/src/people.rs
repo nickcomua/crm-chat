@@ -87,7 +87,12 @@ impl<P: Protocol> MarkUnread for Accounts<P> {
         if marked == read {
             live.client.set_marked_unread(chat, !read).await?;
         }
-        live.hub.chat(chat, |row| row.marked_unread = !read)
+        live.hub.chat(chat, |row| {
+            row.marked_unread = !read;
+            if !read {
+                row.read_here = 0;
+            }
+        })
     }
 }
 

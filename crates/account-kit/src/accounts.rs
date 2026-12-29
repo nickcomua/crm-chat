@@ -1243,7 +1243,7 @@ impl<P: Protocol> Accounts<P> {
             row.read_in = row.read_in.max(newest.at);
             row.unread = 0;
         })?;
-        live.outbox.read(chat, newest, read).await
+        live.outbox.read(chat, newest, read, false).await
     }
 
     pub async fn react(

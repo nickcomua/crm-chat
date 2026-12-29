@@ -910,6 +910,15 @@ export const setAutoDelete = async (
   await accountCall(id, 'set_auto_delete', { chatId, seconds })
 }
 
+/** Reads messages, or with none the whole chat, for this account alone. */
+export const readPrivately = async (
+  id: string,
+  chatId: string,
+  messageIds: ReadonlyArray<string>,
+): Promise<void> => {
+  await accountCall(id, 'read_privately', { chatId, messageIds })
+}
+
 /** Marks a chat read, or unread as Telegram's "Mark as unread" does. */
 export const setChatRead = async (
   id: string,

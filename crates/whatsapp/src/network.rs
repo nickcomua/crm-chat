@@ -46,9 +46,9 @@ use crm_chat_network::{
     GroupAdmin, GroupEvents, GroupMembers, InviteLinks, Joining, Jump, LinkCards, Listened,
     Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, Markup, MatchContacts, Members,
     MessagePins, Moderation, Mute, NamePeople, Network, OnlineStatus, OwnBio, OwnPhotos,
-    OwnProfile, OwnStories, People, PinChats, Polls, Privacy, ProfilePhotos, Profiles,
-    QuickReplies, Readers, Result, SavedMessages, Search, Stars, Stickers, Stories, Typing,
-    WriteRules,
+    OwnProfile, OwnStories, People, PinChats, Polls, Privacy, PrivateReading, ProfilePhotos,
+    Profiles, QuickReplies, Readers, Result, SavedMessages, Search, Stars, Stickers, Stories,
+    Typing, WriteRules,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -479,6 +479,10 @@ impl Network for Accounts {
     }
 
     fn mark_unread(&self) -> Option<&dyn MarkUnread> {
+        Some(self)
+    }
+
+    fn private_reading(&self) -> Option<&dyn PrivateReading> {
         Some(self)
     }
 
@@ -1317,6 +1321,14 @@ impl MarkUnread for Accounts {
     }
 }
 
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl PrivateReading for Accounts {
+    async fn read_privately(&self, id: &str, chat_id: &str, _: &[String]) -> Result<()> {
+        Ok(Accounts::read_privately(self, id, chat_id).await?)
+    }
+}
+
 /// Groups are made with members' JIDs (`<number>@s.whatsapp.net`).
 /// WhatsApp has no deleting a group: [`delete_group`](GroupAdmin::delete_group)
 /// removes every other member and leaves, which leaves the group with no
@@ -1696,6 +1708,7 @@ mod tests {
                 "pinChats",
                 "mute",
                 "markUnread",
+                "privateReading",
                 "savedMessages",
                 "photos",
                 "files",

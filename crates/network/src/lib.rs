@@ -87,6 +87,7 @@ pub mod paste;
 #[cfg(any(test, feature = "testing"))]
 pub mod peer;
 pub mod people;
+mod private;
 pub mod quick;
 mod recent;
 pub mod renewal;
@@ -114,6 +115,7 @@ pub use login::{
 };
 pub use markup::Markup;
 pub use people::*;
+pub use private::PrivateReading;
 pub use quick::*;
 pub use recent::Recent;
 pub use rooms::*;
@@ -813,6 +815,11 @@ pub trait Network: MaybeSendSync {
         None
     }
     fn mark_unread(&self) -> Option<&dyn MarkUnread> {
+        None
+    }
+
+    /// [`PrivateReading`] (`privateReading`).
+    fn private_reading(&self) -> Option<&dyn PrivateReading> {
         None
     }
     fn auto_delete(&self) -> Option<&dyn AutoDelete> {

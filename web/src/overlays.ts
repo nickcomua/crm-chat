@@ -938,7 +938,8 @@ export const chatMenuItems = (
         )
       : null,
     muteItem(model, chatId, false, h),
-    canInChat(model, chatId, 'markUnread')
+    // Every network's chats can be read; marking them unread is some ones'.
+    unread || canInChat(model, chatId, 'markUnread')
       ? item(
           unreadIcon(h),
           unread ? t('Mark as read') : t('Mark as unread'),

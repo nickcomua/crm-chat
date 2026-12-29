@@ -383,7 +383,7 @@ export const muteBy = async (w, chat, choice) => {
   await w.calm(0)
 }
 
-const rowAction = async (w, chat, name) => {
+export const rowAction = async (w, chat, name) => {
   await w.rowMenu(chat)
   await w.entry(name, w.page.getByRole('menu', { name: 'Chat actions' })).click()
   await w.calm(0)
