@@ -55,6 +55,7 @@ import {
   panelButton,
   panelNote,
 } from './panelParts'
+import { pictureSettings } from './pictureLog'
 import { quickReactionSetting } from './reactions'
 import { folderAccounts, replyAccounts } from './rooms'
 import {
@@ -342,6 +343,7 @@ const dataPage = (model: Model, h: H) => {
             h,
           ),
       crashSettings(model, h),
+      pictureSettings(model, h),
     ],
     h,
   )

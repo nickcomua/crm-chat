@@ -225,5 +225,12 @@ preview stays under it. HEIC and AVIF where the web view knows neither say that
 they cannot be shown here, and a tap saves them. The Android app's log has a
 line for each failure: its kind and the network, nothing else.
 
+The app keeps the last 50 failures itself (`web/src/pictureLog.ts`), since that
+log is gone within minutes: when, the network, the kind of failure, how often,
+and whether the picture came again, was given up, or the app closed first. A
+photo of one's own is told apart: its preview, or its sending. They stay over a
+restart, on this device, and "Pictures that failed" in Settings, Data and
+downloads, copies them; it shows only when there are any.
+
 Scenarios: `scenarios/ui-only/photos-stay.feature`, with the mock's
 `file_fault`.

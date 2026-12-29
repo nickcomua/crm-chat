@@ -52,6 +52,7 @@ import { ownBioMessages } from './ownBioSchema'
 import { ownPhotoMessages } from './ownPhotosSchema'
 import { peopleMessages } from './people'
 import { photoAppMessages } from './photoAppsSchema'
+import { pictureLogMessages } from './pictureLogSchema'
 import { pinMessages } from './pinsSchema'
 import { contactMessages, placesMessages } from './places'
 import { playFilesMessages } from './playFilesState'
@@ -202,6 +203,8 @@ export const Message = UiSchema.TaggedEnum({
   ...appLockMessages,
   // The last crash's report (crash.ts).
   ...crashMessages,
+  // The pictures that failed lately (pictureLog.ts).
+  ...pictureLogMessages,
   // What loads by itself (autoLoad.ts).
   ...autoLoadMessages,
   // A chat's encryption (chatKeySchema.ts).

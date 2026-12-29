@@ -99,11 +99,12 @@ const places: ReadonlyArray<
   [base, 'Data', 'combobox', 'GIFs'],
   [base, 'Data', 'switch', 'Download all chats in the background'],
   [base, 'Data', 'button', 'Storage of Me, Telegram'],
+  [{ ...base, crashReport: 'signal 6' }, 'Data', 'button', 'Copy the report'],
   [
-    { ...base, crashReport: 'signal 6' },
+    { ...base, pictureReport: { count: 2, text: 'two lines' } },
     'Data',
     'button',
-    'Copy the report',
+    'Copy the report about pictures',
   ],
   [base, 'Language', 'radiogroup', 'Language'],
 ]

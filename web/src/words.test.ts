@@ -91,6 +91,7 @@ const MOVED = [
   'people',
   'peopleView',
   'photoApps',
+  'pictureLog',
   'pins',
   'places',
   'placesCalls',
@@ -682,9 +683,9 @@ describe('the texts in the code', () => {
 
   it('are all said through t in the files moved over', () => {
     // CSS, what the shell calls things, keys, a name, the log, and the core's
-    // own English that a text is compared with.
+    // own English that a text is compared with, and a report to be copied.
     const kept =
-      /gradient|safe-area|rgba|\b[a-z]+-(?:\d|\[|full|none|tg-)|: (?:All|Alt|Page (?:Up|Down)|Choose…|Somebody who stays unnamed|Can't go|Google Chat|voice: .*|send : .*|: mark read .*)$/u
+      /gradient|safe-area|rgba|\b[a-z]+-(?:\d|\[|full|none|tg-)|: (?:All|Alt|Page (?:Up|Down)|Choose…|Somebody who stays unnamed|Can't go|Google Chat|voice: .*|send : .*|: mark read .*|the app closed first)$/u
     expect(MOVED.flatMap(bare).filter(line => !kept.test(line))).toEqual([])
   })
 

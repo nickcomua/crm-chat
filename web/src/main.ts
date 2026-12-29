@@ -208,6 +208,9 @@ import { PeopleState, noPeople } from './people'
 import * as PeopleView from './peopleView'
 import * as PhotoAppsView from './photoApps'
 import { PhotoApps, Picked, noPhotoApps } from './photoAppsSchema'
+import { notSent, sendKey, whyOf } from './pictureFailure'
+import { LoadPictureReport, cameAgain } from './pictureLog'
+import { PictureReport } from './pictureLogSchema'
 import * as Pictures from './pictures'
 import * as Pins from './pins'
 import { PinsState, initialPins } from './pinsSchema'
@@ -604,6 +607,8 @@ export const Model = Schema.Struct({
   mobileData: Schema.Boolean,
   // What the last crash left, or nothing (crash.ts).
   crashReport: Schema.String,
+  // The pictures that failed lately (pictureLog.ts).
+  pictureReport: PictureReport,
   // A chat's encryption (chatKey.ts).
   chatKey: Schema.Option(ChatKeyPanel),
   // A network's proxies (proxy.ts).
@@ -1524,6 +1529,7 @@ export const SendMedia = Command.make(
         { duration, waveform, side, still, covered, timer, batch, options },
       )
       forget(sending === undefined ? [] : [sending])
+      cameAgain(sendKey(sending))
       return message
     }).pipe(
       Effect.map(message =>
@@ -1537,14 +1543,17 @@ export const SendMedia = Command.make(
         }),
       ),
       Effect.catch(error =>
-        Effect.succeed(
-          Message.FailedSend({
+        Effect.sync(() => {
+          if (kind === 'photo') {
+            notSent(accountId, error, sending)
+          }
+          return Message.FailedSend({
             id: chatId,
             text: caption,
             error: desktopFailure(error.cause),
             sending,
-          }),
-        ),
+          })
+        }),
       ),
     ),
 )
@@ -1562,12 +1571,15 @@ export const LoadFile = Command.make(
   ({ accountId, fileId, mime, key }) =>
     Effect.tryPromise(() => Pictures.pictureUrl(accountId, fileId, mime)).pipe(
       Effect.match({
-        onSuccess: url => Message.LoadedFile({ key, url }),
+        onSuccess: url => {
+          cameAgain(key)
+          return Message.LoadedFile({ key, url })
+        },
         onFailure: error =>
           Message.FailedFile({
             key,
             mime,
-            why: Pictures.whyOf(error),
+            why: whyOf(error),
             at: Date.now(),
           }),
       }),
@@ -3541,7 +3553,17 @@ const applyLive = (
     case 'SendFailed': {
       const { chatId, oldId, line } = event
       return tookNewId(
-        WritingRules.notSent($, chatId),
+        WritingRules.notSent(
+          line.media?.kind === 'photo'
+            ? $.run(
+                Pictures.NoteUnsent.make({
+                  accountId,
+                  error: line.failed?.error ?? '',
+                }),
+              )
+            : $,
+          chatId,
+        ),
         chatId,
         oldId,
         line,
@@ -5560,7 +5582,7 @@ export const update = AppDef.update({
       case 'Transcription':
         return Speech.openedTab(next)
       case 'Data':
-        return next.run(LoadCrashReport.make())
+        return next.run(LoadCrashReport.make(), LoadPictureReport.make())
       default:
         return next
     }
@@ -5568,6 +5590,9 @@ export const update = AppDef.update({
   LoadedCrashReport: ($, { report }) => $.evolve({ crashReport: report }),
   ClickedCopyCrashReport: $ =>
     $.run(Commands.CopyText.make({ text: $.model.crashReport })),
+  LoadedPictureReport: ($, { report }) => $.evolve({ pictureReport: report }),
+  ClickedCopyPictureReport: $ =>
+    $.run(Commands.CopyText.make({ text: $.model.pictureReport.text })),
   UpdatedSettingsQuery: ($, { value }) => $.evolve({ settingsQuery: value }),
   ClosedAccountChooser: $ => $.evolve({ accountChooser: Option.none() }),
   ChoseAccount: ($, { accountId }) => {
@@ -8525,6 +8550,7 @@ export const initialModel: Model = {
   proxyPanel: Option.none(),
   mobileData: false,
   crashReport: '',
+  pictureReport: { count: 0, text: '' },
   exporting: Option.none(),
   shared: Option.none(),
   photoApps: noPhotoApps,

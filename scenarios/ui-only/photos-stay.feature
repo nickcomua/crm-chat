@@ -99,3 +99,20 @@ Feature: Pictures that fail come after all
     When the network gives its pictures again
     And A taps the story to load it again
     Then the story shows its photo
+
+  # The app keeps the last failures itself: the phone's log is gone long before
+  # anybody looks.
+  Scenario: The settings tell of a picture that failed, also after a restart
+    Given each picture's first request meets an expired address
+    When B sends a photo
+    Then B's last photo shows by itself
+    And the settings tell that a picture was refused and came again
+    When A restarts the app
+    Then the settings tell that a picture was refused and came again
+
+  @needs:photos
+  Scenario: The settings tell of a photo that was not sent
+    Given the network refuses A's next message at once
+    When A sends a small photo through the paper clip
+    Then A's last photo is marked not sent
+    And the settings tell that a photo was not sent

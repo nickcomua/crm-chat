@@ -21,6 +21,8 @@ import {
   keepSend,
 } from './outgoingKept'
 import { albumArgs, outgoingAlone, outgoingKey } from './outgoingSchema'
+import { notSent, sendKey } from './pictureFailure'
+import { cameAgain } from './pictureLog'
 import {
   PushUnavailable,
   closeChatNotifications,
@@ -891,6 +893,7 @@ export const SendAlbum = Command.make(
         { batch, covered, options },
       )
       forget(sending === undefined ? [] : [sending])
+      cameAgain(sendKey(sending))
       return messages
     }).pipe(
       Effect.match({
@@ -900,13 +903,17 @@ export const SendAlbum = Command.make(
             lines: messages.map(lineFrom),
             sending,
           }),
-        onFailure: error =>
-          Message.FailedSend({
+        onFailure: error => {
+          if (files.some(file => kindForFile(file) === 'photo')) {
+            notSent(accountId, error, sending)
+          }
+          return Message.FailedSend({
             id: chatId,
             text: caption,
             error: desktopFailure(error.cause),
             sending,
-          }),
+          })
+        },
       }),
     ),
 )
