@@ -3053,6 +3053,12 @@ export const words: Words = {
   // membersView
   Owner: 'Власник',
 
+  // crash
+  'The app closed unexpectedly': 'Програма несподівано закрилася',
+  'The report is on this device only. It names places in the app, nothing from your chats.':
+    'Звіт є лише на цьому пристрої. У ньому названо місця в програмі і нічого з ваших чатів.',
+  'Copy the report': 'Копіювати звіт',
+
   // outgoing
   'The app closed before it was sent':
     'Програму закрито, перш ніж це було надіслано',

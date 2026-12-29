@@ -1371,6 +1371,7 @@ dependencies = [
  "javascriptcore-rs",
  "jni 0.21.1",
  "ksni",
+ "libc",
  "serde",
  "serde_json",
  "sha2 0.10.9",

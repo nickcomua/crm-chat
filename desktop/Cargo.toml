@@ -76,6 +76,10 @@ getrandom = "0.3"
 ksni = "0.3"
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 
+# Signals, for the report a crash leaves (src/crash.rs).
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+libc = "0.2"
+
 # Android's push service calls the Telegram client from Kotlin (src/push.rs).
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
