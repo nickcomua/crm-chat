@@ -32,3 +32,8 @@ Feature: One person on two networks
   Scenario: One name for both chats
     When A names the contact "B" "Uncle Bob"
     Then the chats with B on both networks are listed as "Uncle Bob"
+
+  Scenario: The photo of the account A chooses stands for them
+    When A chooses the photo of the other network for the contact "B"
+    And A restarts the app
+    Then the photo of the other network is the one chosen for the contact "B"

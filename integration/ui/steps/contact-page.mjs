@@ -41,6 +41,17 @@ const note = w => contactPage(w).getByRole('textbox', { name: 'Private note', ex
 
 const theirAccounts = w => w.page.locator('.tg-profile').getByRole('group', { name: 'Their accounts', exact: true })
 
+/** The form of a contact, and in it the photos to choose from. */
+const editing = async (w, name) => {
+  await pageOf(w, name)
+  await contactPage(w).getByRole('button', { name: 'Edit the contact', exact: true }).click()
+  const form = dialog(w, 'Edit the contact')
+  await form.waitFor({ timeout: DEFAULT })
+  return form
+}
+
+const chosenPhoto = async form => (await form.locator('[role=radio][aria-checked=true]').evaluateAll(all => all.map(one => one.getAttribute('aria-label')))).join('|')
+
 const matchesLine = w => contactsOf(w).getByRole('button', { name: /possible match/u })
 
 const answerMatch = async (w, names, answer) => {
@@ -172,6 +183,27 @@ export const contactPageSteps = [
       const profile = w.page.locator('.tg-profile')
       await profile.getByText('b_mock').first().waitFor({ timeout: DEFAULT })
       await profile.getByRole('button', { name: 'Close profile', exact: true }).click()
+    },
+  ],
+  [
+    /^A chooses the photo of the other network for the contact "([^"]*)"$/u,
+    async (w, a) => {
+      const form = await editing(w, a.text(0))
+      const other = form.locator('[role=radio][aria-checked=false]').first()
+      w.notes.photoFrom = await other.getAttribute('aria-label')
+      await other.click()
+      await form.getByRole('button', { name: 'Save', exact: true }).click()
+      await form.waitFor({ state: 'detached', timeout: DEFAULT })
+    },
+  ],
+  [
+    /^the photo of the other network is the one chosen for the contact "([^"]*)"$/u,
+    async (w, a) => {
+      const form = await editing(w, a.text(0))
+      await eventually(a.bound(), async () => {
+        const seen = await chosenPhoto(form)
+        return seen === w.notes.photoFrom || { seen }
+      }, 'the choice is kept')
     },
   ],
   [/^A opens Contacts$/u, async w => openPanel(w)],
