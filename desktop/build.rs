@@ -140,6 +140,8 @@ fn main() {
             "desktop_close_notice",
             "desktop_waiting",
             "desktop_window",
+            "opened_files",
+            "read_opened_file",
             "desktop_lock_state",
             "desktop_language",
             "telegram_open_content",

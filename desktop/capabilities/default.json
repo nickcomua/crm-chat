@@ -93,6 +93,8 @@
     "allow-desktop-close-notice",
     "allow-desktop-waiting",
     "allow-desktop-window",
+    "allow-opened-files",
+    "allow-read-opened-file",
     "allow-desktop-lock-state",
     "allow-desktop-language",
     "allow-telegram-open-content",
