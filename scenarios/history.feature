@@ -30,11 +30,10 @@ Feature: A chat's history
     When A pages the chat with B back to its first message
     Then A has the same first message of the chat with B as B
     And B sees "before paging" unread
-    # Opening the chat to page it takes its number off on this device alone
-    # (ui-only/read-offline.feature): the network's comes with a restart.
+    # That it stays read here is ui-only/ghost-read.feature: this number is
+    # each device's own.
     When A restarts the app
-    Then the chat with B shows 1 unread
-    And B sees "before paging" unread
+    Then B sees "before paging" unread
 
   @needs:firstMessage
   Scenario: The whole history is kept once paged

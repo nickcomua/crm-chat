@@ -105,16 +105,19 @@ const STILL_MS = 5_000
 const LOADING_MS = 30_000
 const AGAIN_MS = 60_000
 
+const decodeKey = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      targets: Schema.Array(Target),
+      loading: Schema.Boolean,
+    }),
+  ),
+)
+
 const publish = (key: string) =>
   Effect.gen(function* () {
-    const { targets, loading } = Schema.decodeUnknownSync(
-      Schema.fromJsonString(
-        Schema.Struct({
-          targets: Schema.Array(Target),
-          loading: Schema.Boolean,
-        }),
-      ),
-    )(key)
+    // The key is the one made below: another cannot come.
+    const { targets, loading } = yield* Effect.orDie(decodeKey(key))
     // What must go goes now.
     if (!loading || targets.length === 0) {
       app('keepShareTargets', JSON.stringify(targets.map(({ chat }) => chat)))
