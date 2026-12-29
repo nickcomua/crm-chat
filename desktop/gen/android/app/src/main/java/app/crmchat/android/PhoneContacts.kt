@@ -19,7 +19,9 @@ import org.json.JSONObject
  * contacts" (`ask`); after that the app reads the names, numbers and
  * addresses, and again whenever they change, while it is allowed to. Each
  * reading goes to the page as `crm:phone-contacts`: `{ allowed, cards }`,
- * `cards` as the page's `Card` (`name`, `phones`, `emails`). Nothing is
+ * `cards` as the page's `Card` (`name`, `phones`, `emails`), and `key`, by
+ * which PhoneContactWriter.kt finds the contact again, and `contact`, its
+ * number, which stays when a new name changes the key. Nothing is
  * sent anywhere from here.
  *
  * Made with the activity, as Android wants its result handlers.
@@ -109,7 +111,9 @@ class PhoneContacts(
       ContactsContract.Data.DISPLAY_NAME,
       ContactsContract.Data.MIMETYPE,
       ContactsContract.Data.DATA1,
+      ContactsContract.Data.LOOKUP_KEY,
     )
+    val keys = HashMap<Long, String>()
     val byContact = LinkedHashMap<Long, Triple<String, LinkedHashSet<String>, LinkedHashSet<String>>>()
     activity.contentResolver.query(
       ContactsContract.Data.CONTENT_URI,
@@ -121,6 +125,7 @@ class PhoneContacts(
       while (row.moveToNext()) {
         val value = row.getString(3)?.trim().orEmpty()
         if (value.isEmpty()) continue
+        row.getString(4)?.let { keys[row.getLong(0)] = it }
         val card = byContact.getOrPut(row.getLong(0)) {
           Triple(row.getString(1).orEmpty(), LinkedHashSet(), LinkedHashSet())
         }
@@ -128,10 +133,13 @@ class PhoneContacts(
       }
     }
     val cards = JSONArray()
-    for ((name, phones, emails) in byContact.values) {
+    for ((id, found) in byContact) {
+      val (name, phones, emails) = found
       cards.put(
         JSONObject()
           .put("name", name.ifEmpty { phones.firstOrNull() ?: emails.firstOrNull().orEmpty() })
+          .put("key", keys[id].orEmpty())
+          .put("contact", id)
           .put("phones", JSONArray(phones.toList()))
           .put("emails", JSONArray(emails.toList())),
       )

@@ -39,6 +39,8 @@ class MainActivity : TauriActivity() {
   private val contactPick = ContactPick(this) { contact -> tellPage("crm:contact", contact) }
   private val addressBook =
     PhoneContacts(this) { detail -> tellPage("crm:phone-contacts", detail) }
+  private val contactWriter =
+    PhoneContactWriter(this) { detail -> tellPage("crm:phone-contact", detail) }
 
   private val photoApps = PhotoApps(this) { tellPage("crm:picked", "null") }
 
@@ -324,6 +326,7 @@ class MainActivity : TauriActivity() {
     // The page and its player go with the activity.
     if (isFinishing) {
       addressBook.close()
+      contactWriter.close()
       PlaybackService.onButton = null
       PlaybackService.close(this)
     }
@@ -489,6 +492,22 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun phoneContacts() {
       runOnUiThread { addressBook.refresh() }
+    }
+
+    /**
+     * What the person changed on a contact's page goes to the phone's own
+     * contact, or makes a new one (PhoneContactWriter.kt). Answered as
+     * `crm:phone-contact`, with the same `id`.
+     */
+    @JavascriptInterface
+    fun savePhoneContact(id: String, change: String) {
+      runOnUiThread { contactWriter.save(id, change) }
+    }
+
+    /** Takes the contact off the phone; answered in the same way. */
+    @JavascriptInterface
+    fun deletePhoneContact(id: String, key: String) {
+      runOnUiThread { contactWriter.delete(id, key) }
     }
 
     /** The phone's "new contact" form, filled in. */
