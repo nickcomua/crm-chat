@@ -121,6 +121,11 @@ export const FEATURES = [
   'mute',
   // Mark as unread.
   'markUnread',
+  // Reading that others are not told of: in ghost mode too, the network's
+  // client keeps what was read. Elsewhere the page does (`readHere.ts`).
+  'privateReading',
+  // ... and the account's other devices show it read as well.
+  'privateReadingSync',
   // Saved Messages.
   'savedMessages',
   // Sending photos and videos, and any other file.
@@ -411,6 +416,9 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     feature =>
       ![
         'requests',
+        // Reading always tells the sender.
+        'privateReading',
+        'privateReadingSync',
         'carrierTexts',
         'simCards',
         // Saved Messages are its stars.
@@ -463,6 +471,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'archive',
     'pinChats',
     'markUnread',
+    'privateReading',
     'kept',
     'ghost',
     'presence',
@@ -577,6 +586,8 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'stickers',
     'mute',
     'markUnread',
+    'privateReading',
+    'privateReadingSync',
     'voice',
     'ghost',
     'presence',
@@ -634,6 +645,8 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'files',
     'pictureFiles',
     'voice',
+    'privateReading',
+    'privateReadingSync',
     'ghost',
     'search',
     'profile',
@@ -648,6 +661,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'archive',
     'mute',
     'markUnread',
+    'privateReading',
     'photos',
     'files',
     'pictureFiles',
@@ -679,6 +693,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'photos',
     'files',
     'pictureFiles',
+    'privateReading',
     'ghost',
     'search',
     'profile',
@@ -693,6 +708,8 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'anyReaction',
     'voice',
     'mute',
+    'privateReading',
+    'privateReadingSync',
     'ghost',
     'search',
     'profile',
@@ -707,6 +724,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'files',
     'pictureFiles',
     'mute',
+    'privateReading',
     'ghost',
     'search',
     'profile',
@@ -717,6 +735,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // listed, and to be read in X.
   x: [
     'photos',
+    'privateReading',
     'ghost',
     'search',
     'profile',

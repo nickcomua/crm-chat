@@ -321,6 +321,7 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `archive` | `Archive` | **`archive`** |
 | `mute` | `Mute` | **`mute`** |
 | `mark_unread` | `MarkUnread` | **`markUnread`** |
+| `private_reading` | `PrivateReading` (`read_privately`: read for this account alone, what ghost mode uses; nobody else is told; `syncs`: the account's other devices are) | **`privateReading`**; **`privateReadingSync`** |
 | `auto_delete` | `AutoDelete` | **`autoDelete`** |
 | `search` | `Search` (`find_messages` takes a `SearchQuery`: kind, sender, days, public posts; `whole` and `on_enter` say how it is asked: the names `wholeSearch`, `searchOnEnter`) | **`search`**; **`searchFilters`**, **`publicPosts`** |
 | `jump` | `Jump` (`messages_around`, `messages_after`, `message_at`) | `jump`; **`jumpToDate`** where `by_date` |

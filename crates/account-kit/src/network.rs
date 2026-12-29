@@ -12,8 +12,8 @@ use crm_chat_network::{
     GroupMembers, InviteLinks, Joining, Jump, LoginInput, LoginKind, LoginMethod, LoginPage,
     MarkUnread, Markup, MatchContacts, Members, MessagePins, Moderation, Mute, NamePeople, Network,
     OwnBio, OwnPhotos, OwnProfile, People, PersonNotes, PhoneBook, PinChats, Polls, Posts,
-    ProfilePhotos, Profiles, Related, Requests, Resend, Result, SavedMessages, Search, SimCards,
-    Stickers, Stories, Typing, WhoReacted, WindowLogin, WriteRules,
+    PrivateReading, ProfilePhotos, Profiles, Related, Requests, Resend, Result, SavedMessages,
+    Search, SimCards, Stickers, Stories, Typing, WhoReacted, WindowLogin, WriteRules,
 };
 
 use crate::accounts::{local, Accounts};
@@ -379,6 +379,10 @@ impl<P: Protocol> Network for Accounts<P> {
 
     fn mark_unread(&self) -> Option<&dyn MarkUnread> {
         self.protocol.features().mark_unread.then_some(self as _)
+    }
+
+    fn private_reading(&self) -> Option<&dyn PrivateReading> {
+        Some(self)
     }
 
     fn delete_chats(&self) -> Option<&dyn DeleteChats> {

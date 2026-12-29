@@ -35,6 +35,9 @@ use crate::snowflake;
 use crate::tls;
 use crate::voice;
 
+/// How many channels one request marks read, at most.
+pub(crate) const ACKS_AT_ONCE: usize = 100;
+
 pub const API_BASE: &str = "https://discord.com/api/v9";
 
 /// Where in its app the web client says a change of a relationship was made.
@@ -924,6 +927,28 @@ impl RestClient {
             }
         }
         Ok(resp.token)
+    }
+
+    /// Marks each channel read up to the message named with it, at most
+    /// [`ACKS_AT_ONCE`] of them (`POST /api/v9/read-states/ack-bulk`): what
+    /// "Mark As Read" on a server sends.
+    pub async fn ack_many(&self, ends: &[(String, String)]) -> Result<()> {
+        let mut states = Vec::with_capacity(ends.len());
+        for (channel, message) in ends {
+            states.push(serde_json::json!({
+                "channel_id": snowflake::parse_id(channel)?.to_string(),
+                "message_id": snowflake::parse_id(message)?.to_string(),
+                "read_state_type": 0,
+            }));
+        }
+        self.request_empty(
+            Method::POST,
+            "POST /read-states/ack-bulk",
+            "/read-states/ack-bulk",
+            Some(&serde_json::json!({ "read_states": states })),
+            true,
+        )
+        .await
     }
 
     /// A channel's pinned messages, newest pinned first

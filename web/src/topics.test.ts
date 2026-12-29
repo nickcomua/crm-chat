@@ -9,7 +9,7 @@ import { expect, test } from 'vitest'
 
 import { LoadBots } from './botCalls'
 import { type ChatLine, LiveEvent, type StoredFace } from './chatFace'
-import { LoadAround, SearchInChat } from './commands'
+import { LoadAround, SearchInChat, StoreSettings } from './commands'
 import { EmojiField } from './emojiField'
 import { SwipeGestures } from './gestures'
 import {
@@ -21,6 +21,7 @@ import {
   SendMessage,
   initialModel,
 } from './main'
+import { shownFace } from './readHere'
 import { RecordButton } from './recordButton'
 import { shownAfter } from './rowsOnScreen'
 import { WatchThread } from './threadWatch'
@@ -39,6 +40,7 @@ import {
   threadRoot,
   topicFrom,
   topicRowKeys,
+  unreadRow,
 } from './topics'
 
 const quiet = Message.CompletedQuietly()
@@ -321,9 +323,53 @@ test('in ghost mode a topic opens without read receipts', () => {
       Message.LoadedHistory({ id: 'a:5~t3', lines: [line('4194304', 'soon')] }),
     )
     expect(pendingArgs(s, 'MarkRead')).toEqual([])
+    // The network counts it still; here it is read, and its forum with it.
     expect(
       s.model.topics['a:5']?.topics.find(item => item.id === 3)?.unread,
     ).toBe(2)
+    expect(unreadRow(s.model, 'a:5~t3')?.unread).toBe(0)
+    expect(shownFace(s.model, 'a:5').unread).toBe(0)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a forum marked read in ghost mode is read with all its topics', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(
+      UiStruct.evolve(topicsOpen, {
+        settings: settings => ({ ...settings, ghost: true }),
+        faces: faces =>
+          faces.map(one =>
+            one.id === 'a:5' ? { ...one, unread: 7, date: 1_700_000_100 } : one,
+          ),
+      }),
+    ).send(Message.ClickedMarkRead({ chatId: 'a:5', read: true }))
+    s.resolve(StoreSettings, Message.CompletedQuietly())
+    expect(pendingArgs(s, 'MarkRead')).toEqual([])
+    expect(shownFace(s.model, 'a:5').unread).toBe(0)
+    expect(unreadRow(s.model, 'a:5~t3')?.unread).toBe(0)
+    // One that was not loaded then was read too; what is newer is not.
+    const late = (id: number, date: number) =>
+      topic(id, `Late ${id}`, {
+        unread: 3,
+        last: line(String(id), 'words', { thread: `t${id}`, date }),
+      })
+    for (const [id, date, unread] of [
+      [8, 1_700_000_050, 0],
+      [9, 1_700_000_200, 3],
+    ] as const) {
+      s.send(Message.LoadedTopic({ chatId: 'a:5', topic: late(id, date) }))
+      expect(unreadRow(s.model, `a:5~t${id}`)?.unread).toBe(unread)
+    }
+    // The network counting less was read elsewhere: the next one is new.
+    s.send(
+      Message.LoadedTopic({ chatId: 'a:5', topic: { ...plans, unread: 0 } }),
+    )
+    expect(unreadRow(s.model, 'a:5~t3')?.unread).toBe(0)
+    s.send(
+      Message.LoadedTopic({ chatId: 'a:5', topic: { ...plans, unread: 1 } }),
+    )
+    expect(unreadRow(s.model, 'a:5~t3')?.unread).toBe(1)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

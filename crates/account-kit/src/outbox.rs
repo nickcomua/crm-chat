@@ -50,6 +50,9 @@ struct Read {
     chat: String,
     newest: Message,
     read: Vec<Message>,
+    /// Only this account may know ([`Client::read_privately`]), so ghost
+    /// mode does not hold it.
+    private: bool,
     /// Told, or tried once.
     done: oneshot::Sender<()>,
 }
@@ -142,12 +145,18 @@ async fn tell(client: Arc<dyn Client>, hub: Hub, one: Read, waits: [Duration; 3]
             return;
         }
         // Who asked went by ghost mode as it was then.
-        if late && hub.ghost_in(&one.chat) {
+        if late && !one.private && hub.ghost_in(&one.chat) {
             return;
         }
         late = true;
-        let telling = client.read(&one.chat, &one.newest, &one.read);
-        let told = hub.telling(&one.chat, telling).await;
+        let told = if one.private {
+            client
+                .read_privately(&one.chat, &one.newest, &one.read)
+                .await
+        } else {
+            let telling = client.read(&one.chat, &one.newest, &one.read);
+            hub.telling(&one.chat, telling).await
+        };
         if let Some(done) = done.take() {
             let _ = done.send(());
         }
@@ -225,12 +234,20 @@ impl Outbox {
 
     /// Tells the network that `read` was read, now or once it can be told. The
     /// chat is read here either way, so a failure is nothing to the person.
-    pub async fn read(&self, chat: &str, newest: Message, read: Vec<Message>) -> Result<()> {
+    /// With `private` only this account learns of it.
+    pub async fn read(
+        &self,
+        chat: &str,
+        newest: Message,
+        read: Vec<Message>,
+        private: bool,
+    ) -> Result<()> {
         let (done, tried) = oneshot::channel();
         let read = Read {
             chat: chat.to_owned(),
             newest,
             read,
+            private,
             done,
         };
         self.reads.send(read).map_err(closed)?;
@@ -418,6 +435,7 @@ mod tests {
             server.refuse(true);
             let (done, tried) = oneshot::channel();
             let one = Read {
+                private: false,
                 chat: "b".to_owned(),
                 newest: Message::default(),
                 read: Vec::new(),

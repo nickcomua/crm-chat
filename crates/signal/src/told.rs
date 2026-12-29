@@ -21,6 +21,17 @@ pub enum Part {
     Person(Uuid, Vec<u64>),
 }
 
+/// Tells this account's other devices what was read in ghost mode, and nobody
+/// else.
+pub async fn read_privately(
+    senders: Senders,
+    connected: impl Future<Output = Result<bool>>,
+    tell: impl AsyncFnOnce(Part) -> Result<()>,
+) -> Result<()> {
+    connected.await?;
+    tell(Part::Devices(senders)).await
+}
+
 /// Tells of messages read. `connected` answers, once there is a connection,
 /// whether the person lets others see what they read.
 pub async fn read(
@@ -157,6 +168,20 @@ mod tests {
     async fn read_receipts_turned_off_on_the_phone_tell_only_the_own_devices() {
         let account = Account::new("receipts");
         assert_eq!(told(&account, false, &[], &[]).await, all()[..1]);
+    }
+
+    #[tokio::test]
+    async fn a_private_read_tells_only_the_own_devices() {
+        let told = RefCell::new(Vec::new());
+        let tell = async |part| {
+            told.borrow_mut().push(part);
+            Ok(())
+        };
+        // Receipts are on.
+        read_privately(senders(), async { Ok(true) }, tell)
+            .await
+            .expect("reads");
+        assert_eq!(told.into_inner(), all()[..1]);
     }
 
     #[tokio::test]

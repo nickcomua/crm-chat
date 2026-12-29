@@ -2564,6 +2564,9 @@ export const words: Words = {
   'Draft: ': 'Чернетка: ',
   Mentioned: 'Вас згадано',
   'Marked unread': 'Позначено непрочитаним',
+  'New##unread': 'Нове',
+  'Read on this device only. In ghost mode {network} is not told, so your other devices still show it as unread.':
+    'Прочитано лише на цьому пристрої. У режимі привида {network} про це не дізнається, тож на інших ваших пристроях чат лишиться непрочитаним.',
   Pinned: 'Закріплено',
   'Press Enter to search {names}.': 'Натисніть Enter, щоб шукати в {names}.',
   'Could not search {names}.': 'Не вдалося виконати пошук у {names}.',

@@ -1552,6 +1552,14 @@ impl Accounts {
             .unwrap_or(Ok(()))
     }
 
+    /// Reads a chat on this device alone; nobody is told.
+    pub async fn read_privately(&self, id: &str, chat_id: &str) -> Result<(), String> {
+        let live = self.live(id).await?;
+        live.whatsapp
+            .read_privately(local(id, chat_id)?)
+            .map_err(|error| error.to_string())
+    }
+
     async fn chat_read_now(&self, id: &str, chat_id: &str, read: bool) -> Result<(), String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;

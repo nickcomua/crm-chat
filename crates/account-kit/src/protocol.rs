@@ -99,6 +99,8 @@ pub struct Features {
     pub pin: bool,
     /// A chat can be marked unread.
     pub mark_unread: bool,
+    /// [`Client::read_privately`] tells the account's other devices.
+    pub private_sync: bool,
     /// A whole chat can be deleted ([`Chat::delete_both`](crate::model::Chat)
     /// says where for both sides).
     pub delete_chat: bool,
@@ -201,6 +203,7 @@ impl Features {
         undo_story_reactions: false,
         pin: false,
         mark_unread: false,
+        private_sync: false,
         delete_chat: false,
         requests: false,
         groups: false,
@@ -463,6 +466,13 @@ pub trait Client: Send + Sync {
     /// Marks the chat read up to `newest`; `ids` are the messages newly
     /// read, oldest first.
     async fn read(&self, chat: &str, newest: &Message, read: &[Message]) -> Result<()>;
+
+    /// Messages were read, and only this account may know: tells its other
+    /// devices, where that tells nobody else. By default nothing is told.
+    async fn read_privately(&self, chat: &str, newest: &Message, read: &[Message]) -> Result<()> {
+        let _ = (chat, newest, read);
+        Ok(())
+    }
 
     async fn react(&self, message: &Message, emoji: &str, add: bool) -> Result<()>;
 

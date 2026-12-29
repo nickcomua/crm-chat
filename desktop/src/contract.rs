@@ -238,6 +238,7 @@ pub const COMMANDS: &[&str] = &[
     // `crm_chat_network::calls`.
     "unseen",
     "see_all",
+    "read_privately",
     "mentionable",
     "hashtags",
     "who_reacted",

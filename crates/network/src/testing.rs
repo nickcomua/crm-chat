@@ -45,7 +45,7 @@ use crate::settings::{
     Proxies, SecretChats, SpamReports, Storage,
 };
 use crate::speech::SpeechToText;
-use crate::{Error, LoginInput, LoginKind, LoginMethod, Network, Result};
+use crate::{Error, LoginInput, LoginKind, LoginMethod, Network, PrivateReading, Result};
 
 /// A chat row with a title, a line and an unread count.
 pub fn preview(id: &str, unread: i32, muted: bool) -> ChatPreview {
@@ -714,6 +714,9 @@ impl Network for Everything {
     fn mark_unread(&self) -> Option<&dyn MarkUnread> {
         Some(self)
     }
+    fn private_reading(&self) -> Option<&dyn PrivateReading> {
+        Some(self)
+    }
     fn auto_delete(&self) -> Option<&dyn AutoDelete> {
         Some(self)
     }
@@ -989,6 +992,17 @@ impl Mute for Everything {
 impl MarkUnread for Everything {
     async fn set_chat_read(&self, _: &str, _: &str, _: bool) -> Result<()> {
         Err(no())
+    }
+}
+
+#[async_trait]
+impl PrivateReading for Everything {
+    async fn read_privately(&self, _: &str, _: &str, _: &[String]) -> Result<()> {
+        Err(no())
+    }
+
+    fn syncs(&self) -> bool {
+        true
     }
 }
 

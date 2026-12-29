@@ -4088,49 +4088,6 @@ impl Accounts {
             .map_err(|err| err.to_string())
     }
 
-    /// Marks the chat read up to the newest of `message_ids`.
-    pub async fn mark_read(
-        &self,
-        id: &str,
-        chat_id: &str,
-        message_ids: &[String],
-    ) -> Result<(), String> {
-        let telling = self.read_now(id, chat_id, message_ids);
-        self.ghosts
-            .during(id, chat_id, telling)
-            .await
-            .unwrap_or(Ok(()))
-    }
-
-    async fn read_now(
-        &self,
-        id: &str,
-        chat_id: &str,
-        message_ids: &[String],
-    ) -> Result<(), String> {
-        let rt = self.active(id).await?;
-        let target = rt.resolve_target(chat_id)?;
-        let newest = message_ids
-            .iter()
-            .map(|mid| base_id(mid))
-            .filter_map(|mid| snowflake::parse_id(mid).ok().map(|n| (n, mid)))
-            .max_by_key(|(n, _)| *n)
-            .map(|(_, s)| s);
-        if let Ok(channel) = strip_account_prefix(id, chat_id) {
-            rt.inner
-                .lock()
-                .expect("discord account lock")
-                .marked
-                .remove(channel);
-        }
-        let client = rt.connected().await?;
-        match newest {
-            Some(newest) => client.ack(&target.discord_target, newest).await,
-            None => client.ack_deleted(&target.discord_target).await,
-        }
-        .map_err(|err| err.to_string())
-    }
-
     /// Keeps the composer's text with the chat, on this device
     /// (`drafts.json`); "" clears it.
     pub async fn set_draft(&self, id: &str, chat_id: &str, text: &str) -> Result<(), String> {
@@ -4252,43 +4209,6 @@ impl Accounts {
             .close_chat(&channel)
             .await
             .map_err(|err| err.to_string())
-    }
-
-    /// "Mark Unread", or read up to the newest message.
-    pub async fn set_chat_read(&self, id: &str, chat_id: &str, read: bool) -> Result<(), String> {
-        let rt = self.active(id).await?;
-        let (channel, _) = self.private_channel(&rt, id, chat_id).await?;
-        let client = rt.client()?.clone();
-        if read {
-            let newest = client
-                .chats()
-                .await
-                .map_err(|err| err.to_string())?
-                .into_iter()
-                .find(|chat| chat.id == channel)
-                .and_then(|chat| chat.last_message_id);
-            match newest {
-                Some(newest) => self.mark_read(id, chat_id, &[newest]).await?,
-                None => {
-                    rt.inner
-                        .lock()
-                        .expect("discord account lock")
-                        .marked
-                        .remove(&channel);
-                }
-            }
-            return Ok(());
-        }
-        client
-            .mark_unread(&channel)
-            .await
-            .map_err(|err| err.to_string())?;
-        rt.inner
-            .lock()
-            .expect("discord account lock")
-            .marked
-            .insert(channel);
-        Ok(())
     }
 
     /// Someone as the page shows them, from what this account knows.
@@ -4724,6 +4644,7 @@ mod joining;
 mod last_lines;
 mod making;
 mod members;
+mod reading;
 mod rows;
 mod rules;
 mod servers;
@@ -4856,26 +4777,6 @@ mod tests {
             let after = attempts.load(Ordering::SeqCst);
             tokio::time::sleep(Duration::from_millis(100)).await;
             assert_eq!(attempts.load(Ordering::SeqCst), after, "not tried again");
-            let _ = tokio::fs::remove_dir_all(&root).await;
-        });
-    }
-
-    #[test]
-    fn a_read_that_waits_for_the_connection_goes_by_ghost_mode() {
-        block_on(async {
-            let root = saved_account("ghost-read").await;
-            let connect: Connector = Arc::new(|_dir| Box::pin(std::future::pending()));
-            let st = Accounts::with_connector(root.clone(), None, connect, SOON);
-            st.restore().await.expect("listed");
-            let read = ["4194304000".to_owned()];
-            let turned_on = async {
-                tokio::time::sleep(Duration::from_millis(200)).await;
-                st.ghosts.set("dc-1", Arc::new(|chat| chat == "dc-1:100"));
-            };
-            let both = async { tokio::join!(st.mark_read("dc-1", "dc-1:100", &read), turned_on) };
-            // Not waiting any more, let alone sent once connected.
-            let both = tokio::time::timeout(Duration::from_secs(5), both).await;
-            assert_eq!(both.expect("over at once").0, Ok(()));
             let _ = tokio::fs::remove_dir_all(&root).await;
         });
     }

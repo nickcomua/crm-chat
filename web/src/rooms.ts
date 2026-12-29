@@ -1629,7 +1629,7 @@ export const roomUpdates = (steps: RoomSteps) => ({
     { change }: Of<'ClickedChosenChange'>,
   ): Step => {
     const chosen = Option.getOrElse($.model.rooms.chosen, () => []).filter(
-      chatId => canInChat($.model, chatId, CHOSEN_NEEDS[change]),
+      chatId => takesChange($.model, chatId, change),
     )
     const changed = chosen.reduce(
       (step, chatId) => steps.change(step, chatId, change),
@@ -1678,6 +1678,14 @@ export const CHOSEN_NEEDS: Readonly<Record<ChosenChange, Feature>> = {
   Unpin: 'pinChats',
 }
 
+/** Whether a chat takes the change: every network's chats can be read. */
+export const takesChange = (
+  model: Model,
+  chatId: string,
+  change: ChosenChange,
+): boolean =>
+  change === 'Read' || canInChat(model, chatId, CHOSEN_NEEDS[change])
+
 /** Whether choosing this chat leads anywhere: its network can take one of the
  *  changes the bar of chosen chats has. TikTok's takes none. */
 export const canBeChosen = (model: Model, chatId: string): boolean =>
@@ -1688,9 +1696,7 @@ export const unreadChats = (model: Model): ReadonlyArray<string> =>
   model.faces
     .filter(
       face =>
-        isUnread(faceHere(model.readHere, face)) &&
-        face.archived !== true &&
-        canInChat(model, face.id, 'markUnread'),
+        isUnread(faceHere(model.readHere, face)) && face.archived !== true,
     )
     .map(face => face.id)
 

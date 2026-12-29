@@ -1212,3 +1212,90 @@ async fn last_of(accounts: &Accounts) -> String {
         .max()
         .unwrap_or_default()
 }
+
+/// "Mark as read" on a server, which goes in ghost mode too, as nobody else
+/// sees an ack: every channel with something unread, a muted one as well, in
+/// one request; and a DM by its own.
+#[test]
+fn a_server_is_read_with_all_its_channels_in_ghost_mode_too() {
+    block_on(async {
+        let root = saved_account("read-server").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        let channel = |id: &str, last: &str| {
+            json!({ "id": id, "type": 0, "name": format!("room-{id}"), "position": 0,
+                "guild_id": "30", "last_message_id": last })
+        };
+        *gateway.ready.lock().unwrap() = json!({
+            "private_channels": [{ "id": "6", "type": 1, "last_message_id": "905",
+                "recipients": [{ "id": "2", "username": "ann", "discriminator": "0",
+                    "global_name": null, "avatar": null }] }],
+            "guilds": [{ "id": "30",
+                "properties": { "id": "30", "name": "Club", "icon": null },
+                "channels": [channel("31", "500"), channel("32", "400"), channel("33", "300")] }],
+            "user_guild_settings": { "version": 1, "partial": false, "entries": [
+                { "guild_id": "30", "channel_overrides": [
+                    { "channel_id": "32", "muted": true }] }] },
+            "read_state": { "version": 1, "partial": false, "entries": [
+                { "id": "6", "last_message_id": "900", "mention_count": 0 },
+                { "id": "31", "last_message_id": "499", "mention_count": 1 },
+                { "id": "32", "last_message_id": "10", "mention_count": 0 },
+                { "id": "33", "last_message_id": "300", "mention_count": 0 }] },
+        });
+        let bulk = "POST /read-states/ack-bulk";
+        let one = "POST /channels/6/messages/905/ack";
+        for (what, answer) in [
+            (bulk, ("204 No Content", json!({}), None)),
+            (one, ("200 OK", json!({ "token": null }), None)),
+        ] {
+            let answers = &gateway.answers;
+            answers.lock().unwrap().insert(what.to_owned(), answer);
+        }
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        accounts.ghosts.set("dc-1", Arc::new(|_| true));
+        let unread = async |chat: &str| {
+            let rows = accounts.chat_previews("dc-1").await.expect("rows");
+            let row = rows.into_iter().find(|row| row.id == chat).expect("a row");
+            (row.unread, row.marked_unread)
+        };
+        assert!(unread("dc-1:30").await.0 > 0);
+
+        let read = accounts.read_privately("dc-1", "dc-1:30", &[]).await;
+        read.expect("read");
+        assert_eq!(unread("dc-1:30").await, (0, false));
+        let page = accounts.forum_topics("dc-1", "dc-1:30", None).await;
+        let topics = page.expect("topics").topics;
+        assert!(topics.iter().all(|topic| topic.unread == 0), "{topics:?}");
+        let asked = gateway.requests.lock().unwrap()[0].body.clone();
+        let mut states = asked["read_states"].as_array().expect("states").clone();
+        states.sort_by_key(|state| state["channel_id"].to_string());
+        let state = |channel: &str, message: &str| json!({ "channel_id": channel, "message_id": message, "read_state_type": 0 });
+        assert_eq!(states, [state("31", "500"), state("32", "400")]);
+
+        // Read already: nothing is asked again.
+        let read = accounts.set_chat_read("dc-1", "dc-1:30", true).await;
+        read.expect("read");
+        assert_eq!(gateway.requests.lock().unwrap().len(), 1);
+
+        // By hand, on this device; reading takes it off.
+        let marked = accounts.set_chat_read("dc-1", "dc-1:30", false).await;
+        marked.expect("marked");
+        assert_eq!(unread("dc-1:30").await, (0, true));
+        let read = accounts.set_chat_read("dc-1", "dc-1:30", true).await;
+        read.expect("read");
+        assert_eq!(unread("dc-1:30").await, (0, false));
+
+        assert_eq!(unread("dc-1:6").await.0, 1);
+        let newest = ["905".to_owned()];
+        let read = accounts.mark_read("dc-1", "dc-1:6", &newest).await;
+        read.expect("read");
+        assert_eq!(unread("dc-1:6").await.0, 0);
+        let told = gateway.told.lock().unwrap().clone();
+        assert!(told[0].contains("/read-states/ack-bulk"), "{told:?}");
+        assert!(told[1].contains("/channels/6/messages/905/ack"), "{told:?}");
+        assert_eq!(told.len(), 2, "{told:?}");
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}

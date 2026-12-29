@@ -1031,6 +1031,16 @@ impl WhatsApp {
         Ok(())
     }
 
+    /// Marks a chat read on this device and tells nobody. The account's other
+    /// devices are not told either: whether WhatsApp keeps the mark they would
+    /// get from the sender is not known.
+    pub fn read_privately(&self, chat_id: &str) -> Result<(), Error> {
+        self.change_chat(chat_id, |row| {
+            row.unread = 0;
+            row.marked_unread = false;
+        })
+    }
+
     /// Tells the sender of a voice or video message that it was played, once.
     pub async fn mark_played(&self, chat_id: &str, message_id: &str) -> Result<(), Error> {
         let row = self.message_row(chat_id, message_id)?;

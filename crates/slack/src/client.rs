@@ -13,7 +13,7 @@ use crm_chat_account_kit::{
 use crm_chat_core::{
     BioRule, ChatProfile, Entity, MediaKind, MemberPage, Person, PhotoPage, Relation,
 };
-use crm_chat_network::{Asked, Error, LoginKind, LoginMethod, Recent, Result};
+use crm_chat_network::{Error, LoginKind, LoginMethod, Recent, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, Notify};
@@ -83,6 +83,7 @@ static FEATURES: Features = Features {
     delivery_receipts: false,
     // The read mark goes back to before the newest message.
     mark_unread: true,
+    private_sync: true,
     // A private channel of chosen people; left with `conversations.leave`.
     groups: true,
     // The workspace's members; nobody is befriended or followed in Slack.
@@ -271,8 +272,9 @@ struct Online {
     behind: Notify,
     /// Chats with nothing missed any more, since the connection stands.
     caught: Mutex<HashSet<String>>,
-    /// Read marks still to be sent, by chat: Slack wants few of them.
-    marks: Mutex<HashMap<String, (String, Asked)>>,
+    /// Read marks still to be sent, by chat: Slack wants few of them. Nobody
+    /// else ever sees one, so ghost mode holds none back.
+    marks: Mutex<HashMap<String, String>>,
     marked: Notify,
     /// Files on their way, and the message each came in once Slack says it.
     uploads: Mutex<HashMap<String, Option<String>>>,
@@ -868,11 +870,7 @@ impl Online {
     /// read brings another.
     async fn send_marks(&self) {
         let marks = std::mem::take(&mut *lock(&self.marks));
-        for (chat, (ts, asked)) in marks {
-            // Ghost mode came on while it waited.
-            if self.hub.untold(asked, &chat) {
-                continue;
-            }
+        for (chat, ts) in marks {
             let with = [("channel", chat.as_str()), ("ts", &ts)];
             if let Err(failed) = self.api.call("conversations.mark", &with).await {
                 tracing::debug!("a read mark was not sent: {}", Error::from(failed));
@@ -1198,11 +1196,15 @@ impl Client for Online {
     async fn read(&self, chat: &str, newest: &Message, _: &[Message]) -> Result<()> {
         let ts = place_of(newest);
         let mut marks = lock(&self.marks);
-        if marks.get(chat).is_none_or(|(old, _)| after(&ts, old)) {
-            marks.insert(chat.to_owned(), (ts, self.hub.asked()));
+        if marks.get(chat).is_none_or(|old| after(&ts, old)) {
+            marks.insert(chat.to_owned(), ts);
         }
         self.marked.notify_one();
         Ok(())
+    }
+
+    async fn read_privately(&self, chat: &str, newest: &Message, read: &[Message]) -> Result<()> {
+        self.read(chat, newest, read).await
     }
 
     async fn react(&self, message: &Message, emoji: &str, add: bool) -> Result<()> {

@@ -762,23 +762,20 @@ async fn in_ghost_mode_nothing_is_told() {
     }
 }
 
-/// Slack is told of what was read some seconds later, all at once: not where
-/// ghost mode came on meanwhile.
+/// Nobody sees a read mark on Slack: read in ghost mode, a chat is read on the
+/// account's other devices too, and stays so here.
 #[tokio::test]
-async fn a_read_mark_that_waits_goes_by_ghost_mode() {
+async fn what_is_read_in_ghost_mode_is_marked_at_slack() {
     let setup = Setup::online(with_ann().await).await;
-    let on: crm_chat_network::GhostRules = Arc::new(|chat| chat == "a:D1");
-    let elsewhere: crm_chat_network::GhostRules = Arc::new(|chat| chat == "a:D9");
-    let turned = [(elsewhere.clone(), 1), (on, 1), (elsewhere, 2)];
-    for (n, (rules, told)) in (40..).zip(turned) {
-        setup.network.ghost_rules("a", Arc::new(|_| false));
-        setup.fake.post("D1", said("ann", n, "seen?"));
-        let all = setup.held("D1", |all| all.iter().any(|m| m.id == ts(n)));
-        let ids: Vec<String> = all.await.iter().map(|one| one.id.clone()).collect();
-        let read = setup.network.mark_read("a", "a:D1", &ids);
-        read.await.expect("read here");
-        setup.network.ghost_rules("a", rules);
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        assert_eq!(setup.fake.calls("conversations.mark").len(), told);
-    }
+    setup.network.set_ghost("a", true).await.expect("ghost");
+    setup.fake.post("D1", said("ann", 40, "seen?"));
+    setup.row("D1", |row| row.unread == 1).await;
+    let quiet = setup.network.private_reading().expect("privateReading");
+    quiet.read_privately("a", "a:D1", &[]).await.expect("read");
+    assert_eq!(setup.row("D1", |_| true).await.unread, 0);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let marks = setup.fake.calls("conversations.mark");
+    assert_eq!((marks.len(), &marks[0]["ts"]), (1, &ts(40)));
+    setup.fake.post("D1", said("ann", 41, "and this?"));
+    setup.row("D1", |row| row.unread == 1).await;
 }

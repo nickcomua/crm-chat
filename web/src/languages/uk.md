@@ -2332,6 +2332,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Telegram refused it | Telegram відмовив |
 | Enter your phone number | Введіть свій номер телефону |
 | That message could not be found in this chat. | Цього повідомлення в чаті не знайдено. |
+| Read on this device only. In ghost mode {network} is not told, so your other devices still show it as unread. | Прочитано лише на цьому пристрої. У режимі привида {network} про це не дізнається, тож на інших ваших пристроях чат лишиться непрочитаним. |
 | This message cannot be edited | Це повідомлення не можна редагувати |
 | Video messages cannot be recorded here | Тут не можна записувати відеоповідомлення |
 | Could not download the file. | Не вдалося завантажити файл. |
@@ -2518,6 +2519,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | --- | --- |
 | Unread *(messages)* | Є непрочитані |
 | {count} unread | Непрочитаних: {count} |
+| New *(unread)* | Нове |
 
 ## Video player
 

@@ -151,6 +151,7 @@ pub(crate) const TELEGRAM_ON_TRAIT: &[&str] = &[
     "own_user_id",
     "unseen",
     "see_all",
+    "read_privately",
     "mentionable",
     "hashtags",
     "who_reacted",

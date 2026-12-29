@@ -1235,6 +1235,40 @@ impl ClientStateCache {
     }
 
     /// Updates cached read state on `MESSAGE_ACK`.
+    /// This device read a channel up to `message`.
+    pub fn on_read(&mut self, channel: &str, message: &str) {
+        self.on_ack(&MessageAckEvent {
+            channel_id: channel.to_owned(),
+            message_id: Some(message.to_owned()),
+            mention_count: Some(0),
+        });
+    }
+
+    /// What of a chat is unread, or of `channel` of a server alone: each
+    /// channel and the newest message in it.
+    pub fn unread_ends(&self, chat: &str, channel: Option<&str>) -> Vec<(String, String)> {
+        let end = |id: &str, last: &Option<String>, waits: bool| {
+            Some((id.to_owned(), last.clone().filter(|_| waits)?))
+        };
+        if let Some(server) = self.forums.get(chat) {
+            let asked = |topic: &&Topic| channel.is_none_or(|channel| channel == topic.id);
+            let topics = server.topics.iter().filter(asked);
+            return topics
+                .filter_map(|topic| {
+                    let waits = topic.unread || topic.mentions > 0;
+                    end(&topic.id, &topic.last_message_id, waits)
+                })
+                .collect();
+        }
+        let chat = self.dialogs_and_groups.get(chat);
+        chat.and_then(|chat| {
+            let waits = chat.unread || chat.mentions > 0;
+            end(&chat.id, &chat.last_message_id, waits)
+        })
+        .into_iter()
+        .collect()
+    }
+
     pub fn on_ack(&mut self, ack: &MessageAckEvent) -> (String, Option<String>) {
         let entry = self.read_states.entry(ack.channel_id.clone()).or_default();
         if ack.message_id.is_some() {

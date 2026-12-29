@@ -134,7 +134,7 @@ import {
   threadStatus,
 } from './topics'
 import { hasNew, rowPreview, topicListPane } from './topicsView'
-import { unreadDot, unreadLabel, unreadSaid } from './unreadBadge'
+import { newBadge, unreadLabel, unreadSaid } from './unreadBadge'
 import { RecordVideo, VIDEO_NOTE_LIMIT_S } from './videoRecorder'
 import { type RecordEvent, RecordVoice } from './voiceRecorder'
 import { silent } from './webKitGtk'
@@ -500,7 +500,7 @@ const receipt = (
   if (unread > 0) {
     const label = unreadLabel(unread, atLeast)
     if (label === '') {
-      return unreadDot(unreadSaid(unread, atLeast), muted, h)
+      return newBadge(unreadSaid(unread, atLeast), muted, h)
     }
     // Muted chats count in grey, as Telegram does.
     return h.div
@@ -1024,7 +1024,7 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
             : null,
           face.unread === 0 && face.markedUnread === true
             ? // Marked unread by hand.
-              unreadDot(t('Marked unread'), face.muted === true, h)
+              newBadge(t('Marked unread'), face.muted === true, h)
             : ((unread > 0 ? undefined : unsent(face, h)) ??
                 receipt(
                   unread,

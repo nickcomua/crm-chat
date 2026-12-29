@@ -1,5 +1,5 @@
 /**
- * Ghost mode: no read marks, played marks, typing or online status. Three
+ * Ghost mode: no read marks others see, no played marks, typing or online status. Three
  * switches say where, the nearer before the farther:
  *
  * 1. the chat's own ("Only in this chat"), on in that chat whatever the rest;
@@ -13,8 +13,9 @@
  * joined person who is split keeps it in every part, and people who are
  * joined share it: "always" wins over "never", as the quieter.
  *
- * The page asks no network for marks or typing in a ghost chat, so this
- * holds on every network. What the shells do without the page (answering
+ * The page asks no network for marks others see, or typing, in a ghost chat,
+ * so this holds on every network. For the person themselves it is read
+ * (`readHow`). What the shells do without the page (answering
  * from a notification) follows `ghostRules`, which `ghostSubscriptions` hands
  * them (crates/share's `ghost`).
  *
@@ -66,8 +67,7 @@ export type GhostModel = {
 
 // A thread's id is its chat's with `~` and the thread's (topics.ts).
 const SEPARATOR = '~'
-const chatOfThread = (chatId: string): string =>
-  chatId.split(SEPARATOR)[0] ?? chatId
+const baseOf = (chatId: string): string => chatId.split(SEPARATOR)[0] ?? chatId
 
 /** Every private chat with the person a chat is with, that one included. */
 export const chatsWith = (
@@ -118,7 +118,7 @@ export const ghostWhy = (
     // The forum, the discussion group, or the channel whose post it is.
     const parent = model.threads[chatId]?.chatId
     if (
-      ghostChats.includes(chatOfThread(chatId)) ||
+      ghostChats.includes(baseOf(chatId)) ||
       (parent !== undefined && ghostChats.includes(parent))
     ) {
       return 'thread'
@@ -137,6 +137,25 @@ export const ghostWhy = (
 /** Whether ghost mode is on for a chat. */
 export const isGhost = (model: GhostModel, chatId: string): boolean =>
   ghostWhy(model, chatId) !== undefined
+
+/**
+ * What reading a chat does. Ghost mode hides the person from the others, and
+ * the chat is read for themselves all the same:
+ *
+ * - `told`: no ghost mode, the network is told (`mark_read`);
+ * - `quiet`: its client reads it for this account alone (`read_privately`);
+ * - `here`: it cannot without telling the others, so this page keeps what
+ *   was read (readHere.ts).
+ */
+export const readHow = (
+  model: GhostModel & Parameters<typeof canInChat>[0],
+  chatId: string,
+): 'told' | 'quiet' | 'here' =>
+  !isGhost(model, chatId)
+    ? 'told'
+    : canInChat(model, baseOf(chatId), 'privateReading')
+      ? 'quiet'
+      : 'here'
 
 /** The person's switches with one for the person `chatId` is with. */
 export const chooseGhostWith = (

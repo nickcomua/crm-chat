@@ -24,6 +24,7 @@ pub const COMMANDS: &[&str] = &[
     // The chat view.
     "unseen",
     "see_all",
+    "read_privately",
     "mentionable",
     "hashtags",
     "who_reacted",
@@ -553,6 +554,11 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
         "see_all" => json(
             has(n.unseen_marks(), v::UNSEEN_MENTIONS)?
                 .see_all(&a.id()?, &a.chat()?, a.req("kind")?)
+                .await?,
+        ),
+        "read_privately" => json(
+            has(n.private_reading(), v::PRIVATE_READING)?
+                .read_privately(&a.id()?, &a.chat()?, &a.req::<Vec<String>>("messageIds")?)
                 .await?,
         ),
         "mentionable" => json(

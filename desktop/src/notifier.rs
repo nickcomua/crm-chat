@@ -148,7 +148,7 @@ pub(crate) async fn unread_since(
 }
 
 /// Reply from a chat's notification; its notification comes down. In a chat
-/// in `ghost` mode the text goes and nothing is marked read.
+/// in `ghost` mode the text goes and nobody is told that it was read.
 pub(crate) async fn replied(
     network: &dyn Network,
     account: &str,
@@ -163,13 +163,16 @@ pub(crate) async fn replied(
     // Asked only now: sending may have waited for a connection.
     if !ghost(chat_id) {
         network.read_from_notice(account, chat_id).await?;
+    } else if let Some(quiet) = network.private_reading() {
+        quiet.read_privately(account, chat_id, &[]).await?;
     }
     shown_mut(|shown| shown.dismiss(account, chat_id));
     Ok(())
 }
 
-/// Mark read from a chat's notification; its notification comes down, and in
-/// `ghost` mode that is all.
+/// Mark read from a chat's notification; its notification comes down. In
+/// `ghost` mode it is read for this account alone, where the network's client
+/// can keep that.
 pub(crate) async fn read(
     network: &dyn Network,
     account: &str,
@@ -181,6 +184,12 @@ pub(crate) async fn read(
         // Opening the accounts may have taken a while.
         if !ghost(chat_id) {
             network.read_from_notice(account, chat_id).await?;
+        }
+    }
+    if ghost(chat_id) {
+        if let Some(quiet) = network.private_reading() {
+            network.restore().await?;
+            quiet.read_privately(account, chat_id, &[]).await?;
         }
     }
     shown_mut(|shown| shown.dismiss(account, chat_id));

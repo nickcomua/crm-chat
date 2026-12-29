@@ -42,6 +42,10 @@ pub struct Chat {
     /// Up to when this account has read.
     #[serde(default)]
     pub read_in: i64,
+    /// Up to when this account has read without telling the network of it:
+    /// the network's own count still has those.
+    #[serde(default)]
+    pub read_here: i64,
     /// The network's own count, for unread messages not held here.
     #[serde(default)]
     pub unread: i32,
@@ -94,6 +98,7 @@ impl Chat {
             delete_both: false,
             date: 0,
             read_in: 0,
+            read_here: 0,
             unread: 0,
             read_out: 0,
             delivered: 0,
