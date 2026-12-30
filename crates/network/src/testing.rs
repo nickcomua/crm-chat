@@ -204,6 +204,7 @@ impl Network for Bare {
             chats: Vec::new(),
             user: String::new(),
             handle: String::new(),
+            reach: crm_chat_core::Reach::default(),
             added: 0,
         })
     }

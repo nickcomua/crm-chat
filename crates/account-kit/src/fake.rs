@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use crm_chat_core::{
     Activity, ChatKind, Contact, EditRule, Entity, FolderRules, GroupRules, InviteInfo, InviteLink,
-    MediaKind, MemberFilter, MemberRight, Network, Person, Role, Sender, StickerItem, StickerPack,
-    StickerSpec, Story, StoryAuthor, WriteRule,
+    MediaKind, MemberFilter, MemberRight, Network, Person, Reach, Role, Sender, StickerItem,
+    StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
 };
 use crm_chat_network::{Error, LoginKind, LoginMethod, LoginPage, Markup, Result, WindowLogin};
 use serde_json::json;
@@ -254,6 +254,7 @@ impl Server {
         let identity = Identity {
             title: id.to_uppercase(),
             me: id.to_owned(),
+            reach: Reach::default(),
         };
         files::write_json(&root.join(id), crate::ACCOUNT_FILE, &identity).expect("saved");
     }
@@ -281,6 +282,7 @@ impl Protocol for Fake {
                 return Ok(Identity {
                     title: "New".into(),
                     me: "new".into(),
+                    reach: Reach::by_username("new"),
                 });
             }
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
@@ -312,6 +314,7 @@ impl Protocol for Fake {
                     Ok(Identity {
                         title: "New".into(),
                         me: "new".into(),
+                        reach: Reach::by_username("new"),
                     })
                 } else {
                     Err(Error::new("Another emoji was tapped"))

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use crm_chat_core as core;
 use crm_chat_core::{
     Activity, ChatActivity, Connection, GroupMember, LinkPreview, LiveEvent, MediaKind, Person,
-    ReadMark, Receipt, Relation, Sending,
+    Reach, ReadMark, Receipt, Relation, Sending,
 };
 use crm_chat_network::pace::Pacer;
 use crm_chat_network::{news::News, sound, Asked, Error, Ghosts, Result};
@@ -57,6 +57,8 @@ struct Inner {
 const FOLDERS: &str = "folders";
 /// What the store keeps [`Hub::hidden`] under.
 const HIDDEN: &str = "stays hidden";
+/// Where others find the account ([`Hub::know_reach`]).
+const REACH: &str = "reach";
 
 /// One account's chats, as its client fills them in. Cheap to clone.
 #[derive(Clone)]
@@ -101,8 +103,8 @@ impl Hub {
     /// A hub of its own for a client's tests, with no network behind it.
     #[cfg(feature = "testing")]
     pub fn for_test(account: &str, dir: &Path, me: &str) -> Result<Self> {
-        let (title, me) = (String::new(), me.to_owned());
-        Self::open(account, dir, Identity { title, me })
+        let (title, me, reach) = (String::new(), me.to_owned(), Reach::default());
+        Self::open(account, dir, Identity { title, me, reach })
     }
 
     /// Where ghost mode is on, for a test to change.
@@ -139,8 +141,27 @@ impl Hub {
         &self.0.identity
     }
 
-    pub(crate) fn title(&self) -> &str {
+    pub fn title(&self) -> &str {
         &self.0.identity.title
+    }
+
+    /// Where others find this account, as last told.
+    pub fn reach(&self) -> Reach {
+        self.kept(REACH)
+            .and_then(|kept| serde_json::from_str(&kept).ok())
+            .unwrap_or_else(|| self.0.identity.reach.clone())
+    }
+
+    /// The network said where others find this account. Kept for when it is
+    /// offline, and told where it is news.
+    pub fn know_reach(&self, reach: Reach) -> Result<()> {
+        if self.reach() == reach {
+            return Ok(());
+        }
+        let kept = serde_json::to_string(&reach).map_err(|error| Error::new(error.to_string()))?;
+        self.keep(REACH, &kept)?;
+        self.emit(&mut self.state(), LiveEvent::Reach { reach });
+        Ok(())
     }
 
     fn emit(&self, state: &mut State, event: LiveEvent) {
@@ -1391,6 +1412,29 @@ impl Batch<'_> {
 #[cfg(all(test, feature = "testing"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn where_others_find_the_account_is_told_once_and_kept() {
+        let dir = std::env::temp_dir().join(format!("crm-kit-reach-{}", std::process::id()));
+        let hub = Hub::for_test("a", &dir, "me").expect("a hub");
+        assert_eq!(hub.reach(), Reach::default());
+        let told = |hub: &Hub| {
+            std::mem::take(&mut hub.state().events)
+                .into_iter()
+                .filter(|event| matches!(event, LiveEvent::Reach { .. }))
+                .count()
+        };
+        told(&hub);
+        let reach = Reach::by_username("@ann").with_number("+15550100");
+        hub.know_reach(reach.clone()).expect("kept");
+        hub.know_reach(reach.clone()).expect("kept");
+        assert_eq!(told(&hub), 1);
+        assert_eq!(hub.reach(), reach);
+        drop(hub);
+        let again = Hub::for_test("a", &dir, "me").expect("a hub");
+        assert_eq!(again.reach(), reach, "known offline too");
+        std::fs::remove_dir_all(&dir).expect("removed");
+    }
 
     #[test]
     fn a_download_is_told_now_and_then_and_ends_once() {

@@ -203,6 +203,58 @@ impl Network {
     }
 }
 
+/// Where others find an account: its person gives it to those who are to
+/// write to them. Each is empty where the network has no such thing or does
+/// not say it. Kept with the session, so it is known offline too; never in
+/// a log.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(default)]
+pub struct Reach {
+    /// Without an `@`.
+    pub username: String,
+    /// Phone numbers, as they are dialled: a phone may have two cards.
+    pub numbers: Vec<String>,
+    /// An e-mail address, or that of the account's page.
+    pub address: String,
+}
+
+impl std::fmt::Debug for Reach {
+    /// What is there, not what it is: this may get into a log.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Reach")
+            .field("username", &!self.username.is_empty())
+            .field("numbers", &self.numbers.len())
+            .field("address", &!self.address.is_empty())
+            .finish()
+    }
+}
+
+impl Reach {
+    /// What tells the account from another with the same title: its
+    /// `@username`, else its number, else its address; "" with none.
+    pub fn handle(&self) -> String {
+        if self.username.is_empty() {
+            self.numbers.first().unwrap_or(&self.address).clone()
+        } else {
+            format!("@{}", self.username)
+        }
+    }
+
+    pub fn by_username(username: &str) -> Self {
+        Self {
+            username: username.trim_start_matches('@').to_owned(),
+            ..Self::default()
+        }
+    }
+
+    pub fn with_number(mut self, number: &str) -> Self {
+        if !number.is_empty() && !self.numbers.iter().any(|known| known == number) {
+            self.numbers.push(number.to_owned());
+        }
+        self
+    }
+}
+
 /// One person's login on one network, with its chats.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct Account {
@@ -217,7 +269,10 @@ pub struct Account {
     pub user: String,
     /// What tells the account from another with the same title: its
     /// `@username` or phone number. "" when there is nothing to add.
+    /// The first of what `reach` has ([`Reach::handle`]).
     pub handle: String,
+    /// Where others find the account: for the person's own card.
+    pub reach: Reach,
     /// When the account was added here, unix seconds; 0 when unknown.
     #[ts(type = "number")]
     pub added: i64,
@@ -320,6 +375,17 @@ mod json_samples;
 #[cfg(test)]
 mod json_shape {
     use super::json_expected::EXPECTED;
+
+    #[test]
+    fn what_tells_an_account_apart_is_no_part_of_a_log() {
+        let both = Reach::by_username("@ann").with_number("+15550100");
+        assert_eq!(both.handle(), "@ann");
+        let number = Reach::default().with_number("+15550100");
+        assert_eq!(number.clone().with_number("+15550100").numbers.len(), 1);
+        assert_eq!(number.handle(), "+15550100");
+        let logged = format!("{both:?}");
+        assert!(!logged.contains("ann") && !logged.contains("555"), "{logged}");
+    }
     use super::json_samples::samples;
 
     #[test]
@@ -357,7 +423,7 @@ mod json_shape {
 
 #[cfg(test)]
 mod generated_types {
-    use super::{Account, Chat, ChatId, ChatKind, Network};
+    use super::{Account, Chat, ChatId, ChatKind, Network, Reach};
     use std::path::PathBuf;
     use ts_rs::TS;
 
@@ -368,11 +434,12 @@ mod generated_types {
     fn generated_types() -> String {
         let cfg = ts_rs::Config::new();
         format!(
-            "export {}\n\nexport {}\n\nexport {}\n\nexport {}\n\nexport {}\n",
+            "export {}\n\nexport {}\n\nexport {}\n\nexport {}\n\nexport {}\n\nexport {}\n",
             ChatId::decl(&cfg),
             ChatKind::decl(&cfg),
             Chat::decl(&cfg),
             Network::decl(&cfg),
+            Reach::decl(&cfg),
             Account::decl(&cfg),
         )
     }

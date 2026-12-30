@@ -11,7 +11,7 @@ use crm_chat_account_kit::{
     LoginDesk, OutFile, Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{
-    BioRule, ChatProfile, Entity, MediaKind, MemberPage, Person, PhotoPage, Relation,
+    BioRule, ChatProfile, Entity, MediaKind, MemberPage, Person, PhotoPage, Reach, Relation,
 };
 use crm_chat_network::{Error, LoginKind, LoginMethod, Recent, Result};
 use serde::{Deserialize, Serialize};
@@ -227,12 +227,14 @@ impl Protocol for Slack {
             team: text_of(&who, "team_id").to_owned(),
         };
         files::write_json(desk.dir(), SESSION, &session)?;
-        Ok(Identity { title, me })
+        let reach = Reach::by_username(&session.handle);
+        Ok(Identity { title, me, reach })
     }
 
     async fn open(&self, dir: &Path, hub: Hub) -> Result<Arc<dyn Client>> {
         let session: Session = files::read_json(dir, SESSION)?
             .ok_or_else(|| Error::new("The login of this account is not on this device"))?;
+        hub.know_reach(Reach::by_username(&session.handle))?;
         Ok(Arc::new(Online {
             api: Api::new(&self.base, &session.person, &session.app)?,
             hub,

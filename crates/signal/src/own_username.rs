@@ -10,6 +10,7 @@
 
 use base64::Engine;
 use crm_chat_account_kit::Hub;
+use crm_chat_core::Reach;
 use crm_chat_network::{Error, Result};
 use presage::libsignal_service::configuration::{ServiceConfiguration, SignalServers};
 use presage::libsignal_service::grpc::proto::chat::account as asks;
@@ -30,6 +31,8 @@ use base64::prelude::BASE64_URL_SAFE_NO_PAD as BASE64URL;
 
 /// Where a change that is not in the shared record yet is kept.
 const WAITS: &str = "own-username";
+/// The account's number.
+const NUMBER: &str = "own-number";
 /// The account's record, and in it: the username, that the phone need not
 /// explain usernames any more, and the link with its key and its place.
 const ACCOUNT: u32 = 4;
@@ -154,6 +157,23 @@ pub fn username(hub: &Hub) -> (String, String) {
         }
         None => phone::username(hub),
     }
+}
+
+/// The account's own number, for [`know_reach`].
+pub fn note_number(hub: &Hub, number: &str) -> Result<()> {
+    hub.keep(NUMBER, number)?;
+    know_reach(hub)
+}
+
+/// Where others find the account: its number, and the username the devices
+/// share.
+pub fn know_reach(hub: &Hub) -> Result<()> {
+    let number = hub.kept(NUMBER).unwrap_or_default();
+    if number.is_empty() {
+        // Not opened yet: the login's word stands.
+        return Ok(());
+    }
+    hub.know_reach(Reach::by_username(&username(hub).0).with_number(&number))
 }
 
 fn refused_name(error: UsernameError) -> Error {

@@ -33,6 +33,7 @@ use crate::client::Worker;
 use crate::convert::{chat_id, hex};
 use crate::folders;
 use crate::numbers;
+use crate::own_username;
 use crate::rules;
 use crate::vault::{Manifest, Vault, Write};
 use crate::wire;
@@ -153,7 +154,8 @@ pub fn known(hub: &Hub) -> Known {
 }
 
 pub fn keep(hub: &Hub, known: &Known) -> Result<()> {
-    hub.keep(KEPT, &json!(known).to_string())
+    hub.keep(KEPT, &json!(known).to_string())?;
+    own_username::know_reach(hub)
 }
 
 /// What a chat is to this account, once the phone has shared anything.

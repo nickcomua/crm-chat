@@ -333,7 +333,8 @@ impl<P: Protocol> Accounts<P> {
                 })
                 .collect(),
             user: self.protocol.user(live.hub.dir(), live.hub.identity()),
-            handle: String::new(),
+            handle: live.hub.reach().handle(),
+            reach: live.hub.reach(),
             added: renewal::added(live.hub.dir()),
         })
     }

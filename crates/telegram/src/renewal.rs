@@ -20,7 +20,7 @@
 
 use std::path::Path;
 
-use crm_chat_core::{Account, AuthStep};
+use crm_chat_core::{Account, AuthStep, Reach};
 use crm_chat_network::renewal;
 use tdlib_rs::{enums, functions, types};
 
@@ -28,11 +28,12 @@ use crate::{clone, public_error, rt, valid_account_id, Client, Phase, CHAT_LIMIT
 
 /// What the account list tells two accounts of one name apart by: the user
 /// name, else the phone number.
-pub(crate) fn handle(names: Option<&types::Usernames>, phone: &str) -> String {
-    match names.and_then(|names| names.active_usernames.first()) {
-        Some(name) => format!("@{name}"),
-        None if phone.is_empty() => String::new(),
-        None => format!("+{}", phone.trim_start_matches('+')),
+pub(crate) fn reach(names: Option<&types::Usernames>, phone: &str) -> Reach {
+    let name = names.and_then(|names| names.active_usernames.first());
+    let reach = Reach::by_username(name.map_or("", String::as_str));
+    match phone.trim_start_matches('+') {
+        "" => reach,
+        digits => reach.with_number(&format!("+{digits}")),
     }
 }
 
@@ -190,8 +191,10 @@ mod tests {
             active_usernames: vec!["ann".into()],
             ..Default::default()
         };
-        assert_eq!(handle(Some(&names), "15550100"), "@ann");
-        assert_eq!(handle(None, "15550100"), "+15550100");
-        assert_eq!(handle(None, ""), "");
+        let both = reach(Some(&names), "15550100");
+        assert_eq!(both.handle(), "@ann");
+        assert_eq!(both.numbers, ["+15550100"]);
+        assert_eq!(reach(None, "15550100").handle(), "+15550100");
+        assert_eq!(reach(None, "").handle(), "");
     }
 }

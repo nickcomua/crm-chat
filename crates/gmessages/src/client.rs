@@ -267,6 +267,7 @@ impl Protocol for GoogleMessages {
         let session = Session::load(dir)?;
         let relay = google::relay(&self.hosts, dir)?;
         sims::settle_chats(&hub)?;
+        sims::know_numbers(&hub)?;
         Ok(Arc::new(Phone {
             google: Arc::clone(relay.google()),
             hosts: self.hosts.clone(),

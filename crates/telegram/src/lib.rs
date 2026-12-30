@@ -110,7 +110,7 @@ pub use typing::{Activity, ChatActivity};
 // naming every type the shells pass to the page.
 pub use crm_chat_core::{
     Account, AuthStep, Chat, ChatKind, ChatPreview, Forward, Later, LaterChange, LaterFile,
-    Message, Network, Reaction, Receipt, Reminder, Reply, Sender, Sending,
+    Message, Network, Reach, Reaction, Receipt, Reminder, Reply, Sender, Sending,
 };
 
 /// Browser only: runs a queued task that may suspend on the file system. The
@@ -454,9 +454,9 @@ pub fn require_desktop_authorized(account: &Account) -> Result<(), String> {
         .get("account")
         .and_then(Value::as_object)
         .ok_or("Authorized is missing the account".to_owned())?;
-    // id, title, network, chats, user, handle and added
+    // id, title, network, chats, user, handle, reach and added
     // (crm_chat_core::Account).
-    if encoded.len() != 7 {
+    if encoded.len() != 8 {
         return Err("Authorized account does not match the desktop shape".into());
     }
     if encoded.get("network").and_then(Value::as_str) != Some(Network::Telegram.as_str()) {
@@ -2038,6 +2038,7 @@ impl Client {
                         chats: Vec::new(),
                         user: me.get(&client_id).map(i64::to_string).unwrap_or_default(),
                         handle: String::new(),
+                        reach: Reach::default(),
                         added,
                     },
                 })
@@ -2085,13 +2086,15 @@ impl Client {
                 });
             }
         }
+        let reach = renewal::reach(me.usernames.as_ref(), &me.phone_number);
         Ok(Account {
             id: id.to_owned(),
             title,
             network: Network::Telegram,
             chats: parsed,
             user: me.id.to_string(),
-            handle: renewal::handle(me.usernames.as_ref(), &me.phone_number),
+            handle: reach.handle(),
+            reach,
             added: renewal::added(&self.root.join(id)).await,
         })
     }
@@ -2710,7 +2713,7 @@ mod tests {
         chat_tdlib_id, content_text, database_root_from, phase_from_authorization, public_error,
         publish, publish_authorization, require_desktop_authorized, send_parameters,
         silence_tdlib_logs, valid_account_id, Account, AuthStep, Chat, ChatKind, Client, Phase,
-        Shared, Slot,
+        Reach, Shared, Slot,
     };
     use super::{receipt, ChatPreview, Receipt};
     use std::path::Path;
@@ -3037,6 +3040,7 @@ mod tests {
             ],
             user: "7".to_owned(),
             handle: "@ada".to_owned(),
+            reach: Reach::by_username("ada"),
             added: 1,
         };
         require_desktop_authorized(&account).unwrap();

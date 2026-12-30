@@ -308,6 +308,7 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
         }],
         user: "42".to_owned(),
         handle: "@ann".to_owned(),
+        reach: crate::Reach::by_username("ann").with_number("+15550100"),
         added: 1_700_000_000,
     };
     let upload: crate::Upload = serde_json::from_str(
@@ -834,6 +835,9 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                 crate::LiveEvent::Trouble {
                     text: "Discord wants a phone number.".to_owned(),
                     page: Some("https://discord.com/channels/@me".to_owned()),
+                },
+                crate::LiveEvent::Reach {
+                    reach: crate::Reach::by_username("ann"),
                 },
                 crate::LiveEvent::Contacts,
                 crate::LiveEvent::Stories,

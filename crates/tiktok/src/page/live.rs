@@ -372,11 +372,7 @@ impl Live {
     pub fn account(&self) -> core::Account {
         let me = self.im().me().clone();
         let user = me.user_id;
-        let handle = if me.unique_id.is_empty() {
-            String::new()
-        } else {
-            format!("@{}", me.unique_id)
-        };
+        let reach = core::Reach::by_username(&me.unique_id);
         let me = Person {
             nickname: me.nickname,
             unique_id: me.unique_id,
@@ -388,7 +384,8 @@ impl Live {
             network: core::Network::TikTok,
             chats: self.with(|state, viewer| state.chats(viewer)),
             user,
-            handle,
+            handle: reach.handle(),
+            reach,
             added: renewal::added(&self.dir),
         }
     }

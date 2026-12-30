@@ -11,7 +11,7 @@ use crm_chat_account_kit::{
     async_trait, crowd, files, Accounts, Client, DeleteScope, End, Features, Hub, Identity,
     OutFile, Outgoing, Protocol, Sent,
 };
-use crm_chat_core::{Activity, Entity, MediaKind, MemberPage, Person, PhotoPage, Relation};
+use crm_chat_core::{Activity, Entity, MediaKind, MemberPage, Person, PhotoPage, Reach, Relation};
 use crm_chat_network::paste::Wanted;
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::{now, Session};
@@ -196,6 +196,7 @@ impl Protocol for LinkedIn {
                 name => name.to_owned(),
             },
             me,
+            reach: reach_of(profile),
         }))
     }
 
@@ -233,6 +234,18 @@ fn end(failed: Failed) -> End {
         Failed::LoggedOut => End::LoggedOut,
         Failed::Action(page) => End::ActionRequired { page },
         failed => End::Lost(Error::from(failed).to_string()),
+    }
+}
+
+/// The address of the page of whoever the profile is.
+fn reach_of(profile: &Value) -> Reach {
+    let address = match text_of(profile, "publicIdentifier") {
+        "" => String::new(),
+        name => format!("linkedin.com/in/{name}"),
+    };
+    Reach {
+        address,
+        ..Reach::default()
     }
 }
 
@@ -289,6 +302,15 @@ impl Online {
         self.doubt.store(false, Ordering::Relaxed);
         self.hub.keep(VERSION, &self.web.version())?;
         self.hub.keep(OPENED, &now().to_string())?;
+        if self.hub.reach() == Reach::default() {
+            // A login from before it was kept. Without it the account works
+            // all the same.
+            match self.web.get("/voyager/api/me").await {
+                Ok(who) => self.hub.know_reach(reach_of(&who["miniProfile"]))?,
+                Err(Failed::LoggedOut) => return Err(Failed::LoggedOut),
+                Err(_) => tracing::info!("the page's address was not told"),
+            }
+        }
         Ok(())
     }
 

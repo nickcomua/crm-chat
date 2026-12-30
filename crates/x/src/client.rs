@@ -11,7 +11,7 @@ use crm_chat_account_kit::{
     Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{
-    Activity, BioRule, MediaKind, MemberPage, Person, PersonAction, PhotoPage, Relation,
+    Activity, BioRule, MediaKind, MemberPage, Person, PersonAction, PhotoPage, Reach, Relation,
 };
 use crm_chat_network::paste::Wanted;
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
@@ -201,11 +201,17 @@ impl Protocol for X {
                 (name, handle) => format!("{name} (@{handle})"),
             },
             me,
+            reach: Reach::by_username(text_of(&user, "screen_name")),
         }))
     }
 
     async fn open(&self, dir: &Path, hub: Hub) -> Result<Arc<dyn Client>> {
         let session = Session::load(dir)?;
+        // A login from before the name was kept by itself has it in its title.
+        let (_, name) = hub.title().rsplit_once(" (@").unwrap_or_default();
+        if let (true, Some(name)) = (hub.reach() == Reach::default(), name.strip_suffix(')')) {
+            hub.know_reach(Reach::by_username(name))?;
+        }
         Ok(Arc::new(Online {
             web: Web::new(self.sites.clone(), session, dir.to_owned())?,
             hub,
@@ -637,6 +643,10 @@ impl Online {
             for (id, user) in users {
                 self.know(id, user)?;
                 self.hub.person(id, convert::name_of(user))?;
+                let name = text_of(user, "screen_name");
+                if id == self.hub.me() && !name.is_empty() {
+                    self.hub.know_reach(Reach::by_username(name))?;
+                }
                 let picture = text_of(user, "profile_image_url_https");
                 if !picture.is_empty() {
                     let source = json!({ "url": convert::picture(picture) });
