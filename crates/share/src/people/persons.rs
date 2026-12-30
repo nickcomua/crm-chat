@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use super::suggest::{email_key, name_key, phone_key, same_phone, Reason};
-use super::{Kept, Member, MemberId, Source, Stored};
+use super::{mine, Kept, Member, MemberId, Source, Stored};
 
 /// Someone, on any number of accounts and in any number of address books.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -277,7 +277,7 @@ fn together_again(apart: &mut Vec<(End, End)>, one: &Joined, other: &Joined) {
     }
 }
 
-fn absorb(person: &mut Joined, other: Joined) {
+pub(super) fn absorb(person: &mut Joined, other: Joined) {
     if person.own_name.is_empty() {
         person.own_name = other.own_name;
     }
@@ -443,6 +443,7 @@ pub fn change_values(
 /// Puts the people in order after any change: each account and contact with
 /// one person only, those with nothing to keep gone, and everyone's name.
 pub fn settle(stored: &mut Stored, chats: &[Member]) {
+    mine::take_own(stored);
     // The accounts as the page knows them now.
     let mut now: HashMap<MemberId, &Member> = HashMap::new();
     for chat in chats {
@@ -453,6 +454,11 @@ pub fn settle(stored: &mut Stored, chats: &[Member]) {
     let cards: HashMap<&str, &Kept> = stored.contacts.iter().map(|c| (c.id.as_str(), c)).collect();
     let mut taken_cards: HashSet<String> = HashSet::new();
     let mut taken: HashSet<MemberId> = HashSet::new();
+    if let Some(me) = &mut stored.me {
+        me.cards
+            .retain(|card| cards.contains_key(card.as_str()) && taken_cards.insert(card.clone()));
+        me.name.clone_from(&me.own_name);
+    }
     for person in &mut stored.people {
         person
             .cards
@@ -554,7 +560,8 @@ impl Everyone {
             .iter()
             .flat_map(|p| p.cards.iter().map(move |card| (card.as_str(), p)))
             .collect();
-        for kept in &stored.contacts {
+        let of_me = |card: &String| stored.me.as_ref().is_some_and(|me| me.cards.contains(card));
+        for kept in stored.contacts.iter().filter(|kept| !of_me(&kept.id)) {
             // What was taken off a person here says nothing of them.
             let left = |values: &[String]| -> Vec<String> {
                 let off = hidden.get(kept.id.as_str()).map(|p| p.hidden.as_slice());
@@ -647,8 +654,9 @@ impl Everyone {
                 .map(move |found| Member::of_match(place, found))
         });
         for member in chats.iter().cloned().chain(told) {
-            // Someone without an id could not be found again.
-            if member.ids().next().is_some() {
+            // Someone without an id could not be found again; an account
+            // logged in here is nobody's but the person's own.
+            if member.ids().next().is_some() && !mine::is_member(&stored.own, &member) {
                 add(&member, &mut nodes, &mut parent);
             }
         }

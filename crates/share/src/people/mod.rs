@@ -9,6 +9,7 @@
 //! (`chats`), with every command: who has the same number is connected by
 //! what it shows now, and the suggestions are over them.
 
+pub mod mine;
 pub mod moving;
 pub mod names;
 pub mod persons;
@@ -298,6 +299,13 @@ pub struct Stored {
     pub books: Vec<Place>,
     pub matches: Vec<Matched>,
     pub people: Vec<Joined>,
+    /// The person who uses the app, once a contact held an account of theirs
+    /// or something was given to them here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub me: Option<Joined>,
+    /// The accounts logged in here, as the page says them; not kept.
+    #[serde(skip)]
+    pub own: Vec<mine::Own>,
     /// Who is not one person, as the person said: the app neither connects
     /// nor suggests them.
     pub apart: Vec<(End, End)>,
@@ -325,6 +333,9 @@ pub struct Book {
     pub books: Vec<Place>,
     pub matches: Vec<Matched>,
     pub people: Vec<Joined>,
+    /// The person's own name, photo and note, and what else was theirs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub me: Option<Joined>,
     pub suggestions: Vec<Suggestion>,
     /// Whether `people_undo` has something to take back.
     pub undo: bool,
@@ -363,6 +374,8 @@ pub const COMMANDS: &[&str] = &[
 pub struct Args {
     /// The page's private chats now, and whom the networks' lists have.
     chats: Vec<Member>,
+    /// The accounts logged in here.
+    own: Vec<mine::Own>,
     /// `people_import`: the file's text.
     text: String,
     /// `people_phone`: the address book. `people_saved`: a contact the phone
@@ -409,7 +422,8 @@ pub async fn run(hub: &dyn Hub, command: &str, args: Args, now: i64) -> Result<B
     // too.
     static CHANGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _one = CHANGING.lock().await;
-    let read = load(path.clone()).await?;
+    let mut read = load(path.clone()).await?;
+    read.own = args.own;
     let mut stored = read.clone();
     if stored.version < VERSION {
         persons::from_old(&mut stored);
@@ -524,21 +538,22 @@ pub async fn run(hub: &dyn Hub, command: &str, args: Args, now: i64) -> Result<B
             true
         }
         "people_change" => {
-            let at = persons::person_at(&mut stored, &args.who)
-                .ok_or_else(|| Error::new("This contact is no longer here."))?;
-            person = Some(stored.people[at].id.clone());
             let numbers = !args.phones.is_empty();
-            change(
-                &mut stored,
-                at,
-                &Change {
-                    name: args.name,
-                    note: args.note,
-                    photo: args.photo,
-                    phones: args.phones,
-                    emails: args.emails,
-                },
-            );
+            let to = Change {
+                name: args.name,
+                note: args.note,
+                photo: args.photo,
+                phones: args.phones,
+                emails: args.emails,
+            };
+            if args.who.person == mine::ME {
+                change_me(&mut stored, &to);
+            } else {
+                let at = persons::person_at(&mut stored, &args.who)
+                    .ok_or_else(|| Error::new("This contact is no longer here."))?;
+                person = Some(stored.people[at].id.clone());
+                change(&mut stored, at, &to);
+            }
             numbers
         }
         "people_saved" => {
@@ -588,6 +603,7 @@ pub async fn run(hub: &dyn Hub, command: &str, args: Args, now: i64) -> Result<B
         books: stored.books,
         matches: stored.matches,
         people: stored.people,
+        me: stored.me,
         suggestions,
         undo: stored.undo.is_some(),
         added,
@@ -604,6 +620,30 @@ struct Change {
     emails: Vec<ValueChange>,
 }
 
+/// "Me" has a name, a photo and a note of its own; its numbers are the
+/// accounts'.
+fn change_me(stored: &mut Stored, to: &Change) {
+    let me = stored.me.get_or_insert_with(|| Joined {
+        id: mine::ME.to_owned(),
+        ..Joined::default()
+    });
+    give(me, to);
+    me.name.clone_from(&me.own_name);
+}
+
+/// The name, the note and the photo.
+fn give(person: &mut Joined, to: &Change) {
+    if let Some(name) = &to.name {
+        name.trim().clone_into(&mut person.own_name);
+    }
+    if let Some(note) = &to.note {
+        note.trim().clone_into(&mut person.note);
+    }
+    if let Some(photo) = &to.photo {
+        person.photo.clone_from(photo);
+    }
+}
+
 fn change(stored: &mut Stored, at: usize, to: &Change) {
     let cards: Vec<&Card> = stored
         .contacts
@@ -614,15 +654,7 @@ fn change(stored: &mut Stored, at: usize, to: &Change) {
     let phones: Vec<String> = cards.iter().flat_map(|c| c.phones.clone()).collect();
     let emails: Vec<String> = cards.iter().flat_map(|c| c.emails.clone()).collect();
     let person = &mut stored.people[at];
-    if let Some(name) = &to.name {
-        name.trim().clone_into(&mut person.own_name);
-    }
-    if let Some(note) = &to.note {
-        note.trim().clone_into(&mut person.note);
-    }
-    if let Some(photo) = &to.photo {
-        person.photo.clone_from(photo);
-    }
+    give(person, to);
     change_values(&mut person.phones, &mut person.hidden, &phones, &to.phones);
     change_values(&mut person.emails, &mut person.hidden, &emails, &to.emails);
 }

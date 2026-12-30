@@ -5,7 +5,10 @@
 use crm_chat_network::{Error, Result};
 use serde::{Deserialize, Serialize};
 
-use super::persons::{change_values, join, keep_apart, next_id, End, Joined, ValueChange, Whom};
+use super::mine::ME;
+use super::persons::{
+    absorb, change_values, join, keep_apart, next_id, End, Joined, ValueChange, Whom,
+};
 use super::{add_card, card_kept, Card, Stored};
 
 /// Says what the file is, before anything else in it.
@@ -21,6 +24,9 @@ pub struct Moved {
     /// Contacts connected to nobody.
     contacts: Vec<Card>,
     apart: Vec<(End, End)>,
+    /// The person's own card.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    me: Option<Joined>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -65,6 +71,10 @@ pub fn write(stored: &Stored) -> Result<String> {
             .filter(|(a, b)| !a.network.is_empty() && !b.network.is_empty())
             .cloned()
             .collect(),
+        me: stored.me.clone().map(|me| Joined {
+            cards: Vec::new(),
+            ..me
+        }),
     };
     serde_json::to_string_pretty(&moved).map_err(|error| Error::new(error.to_string()))
 }
@@ -189,5 +199,13 @@ pub fn take_in(stored: &mut Stored, moved: Moved) -> usize {
         }
     }
     keep_apart(stored, moved.apart);
+    if let Some(me) = moved.me {
+        // What was given here stays.
+        let mine = stored.me.get_or_insert_with(|| Joined {
+            id: ME.to_owned(),
+            ..Joined::default()
+        });
+        absorb(mine, me);
+    }
     added
 }

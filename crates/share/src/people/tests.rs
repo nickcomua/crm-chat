@@ -469,3 +469,144 @@ fn a_contact_renamed_on_an_accounts_phone_is_the_same_one() {
     let names: Vec<_> = stored.contacts.iter().filter(|k| !k.gone).collect();
     assert_eq!(names.len(), 2);
 }
+
+fn own(network: &str, user: &str, number: &str) -> mine::Own {
+    mine::Own {
+        network: network.to_owned(),
+        user: user.to_owned(),
+        numbers: vec![number.to_owned()],
+    }
+}
+
+/// The file as an earlier version kept it, once the person had connected
+/// their own accounts to one contact by hand.
+const OWN_IN_A_CONTACT: &str = r#"{
+    "version": 2,
+    "contacts": [
+        {"name": "Me at work", "phones": ["+1 555 0102"], "id": "c1", "source": "phone", "key": "k1"},
+        {"name": "Jane", "phones": ["+1 555 0199"], "id": "c2", "source": "phone", "key": "k2"}
+    ],
+    "people": [
+        {"id": "p3", "name": "Myself", "ownName": "Myself", "note": "all of mine",
+         "photo": "telegram/t1/c:t1:22", "cards": ["c1"], "phones": ["+1 555 0177"],
+         "members": [
+            {"network": "telegram", "account": "t1", "chat": "t1:22", "name": "Work"},
+            {"network": "telegram", "account": "t2", "chat": "t2:11", "name": "Home"},
+            {"network": "telegram", "account": "t1", "user": "user:33", "name": "Third"}]},
+        {"id": "p4", "name": "Jane", "ownName": "Jane", "note": "likes tea", "cards": ["c2"],
+         "members": [{"network": "telegram", "account": "t1", "chat": "t1:77", "name": "jd"}]}
+    ],
+    "next": 9
+}"#;
+
+#[test]
+fn a_contact_of_ones_own_accounts_becomes_me_and_loses_nothing() {
+    let mut stored: Stored = serde_json::from_str(OWN_IN_A_CONTACT).expect("read");
+    // Before the accounts are known nothing is moved.
+    let jane = chat("telegram", "t1", "77", "jd");
+    after(&mut stored, std::slice::from_ref(&jane));
+    assert_eq!((stored.people.len(), &stored.me), (2, &None));
+
+    stored.own = vec![
+        own("telegram", "11", "+1 555 0101"),
+        own("telegram", "22", "+1 555 0102"),
+        own("telegram", "33", "+1 555 0103"),
+    ];
+    after(&mut stored, std::slice::from_ref(&jane));
+    let me = stored.me.clone().expect("me");
+    assert_eq!((me.id.as_str(), me.name.as_str()), ("me", "Myself"));
+    assert_eq!(me.note, "all of mine");
+    assert_eq!(me.photo, "telegram/t1/c:t1:22");
+    assert_eq!((me.members.len(), me.cards.len()), (3, 1));
+    assert_eq!(me.phones, ["+1 555 0177"]);
+    // Somebody else's contact is as it was.
+    assert_eq!(stored.people.len(), 1);
+    assert_eq!(stored.people[0].name, "Jane");
+    assert_eq!(stored.people[0].note, "likes tea");
+    // Once more, and after it was kept: nothing twice.
+    let kept = serde_json::to_string(&stored).expect("written");
+    assert!(!kept.contains("\"own\""), "the accounts are not kept");
+    let mut again: Stored = serde_json::from_str(&kept).expect("read");
+    again.own.clone_from(&stored.own);
+    after(&mut again, &[jane]);
+    assert_eq!(again, stored);
+}
+
+#[test]
+fn other_peoples_accounts_in_it_stay_a_contact() {
+    let mut stored: Stored = serde_json::from_str(OWN_IN_A_CONTACT).expect("read");
+    let all = [
+        Whom {
+            person: "p3".to_owned(),
+            ..Whom::default()
+        },
+        Whom {
+            person: "p4".to_owned(),
+            ..Whom::default()
+        },
+    ];
+    join(&mut stored, &all).expect("one person");
+    stored.own = vec![
+        own("telegram", "11", "+1 555 0101"),
+        own("telegram", "22", "+1 555 0102"),
+        own("telegram", "33", "+1 555 0103"),
+    ];
+    let jane = chat("telegram", "t1", "77", "jd");
+    after(&mut stored, std::slice::from_ref(&jane));
+    let me = stored.me.clone().expect("me");
+    assert_eq!(
+        (me.members.len(), me.cards.as_slice()),
+        (3, &["c1".to_owned()][..])
+    );
+    assert_eq!(me.photo, "telegram/t1/c:t1:22");
+    assert_eq!(stored.people.len(), 1);
+    let left = &stored.people[0];
+    assert_eq!(left.members.len(), 1);
+    assert_eq!(left.members[0].chat, "t1:77");
+    assert_eq!(left.cards, ["c2"]);
+    // It had one name, one note and one number for both.
+    for kept in [&me, left] {
+        assert_eq!(kept.own_name, "Myself");
+        assert!(kept.note.contains("all of mine") && kept.note.contains("likes tea"));
+    }
+    assert_eq!(left.phones, ["+1 555 0177"]);
+    assert_eq!(left.photo, "");
+}
+
+#[test]
+fn ones_own_number_connects_nobody_and_is_no_contact() {
+    let mut stored = Stored {
+        own: vec![own("telegram", "11", "+44 1 555 0101")],
+        ..Stored::default()
+    };
+    let mine = add_card(&mut stored, card("Kay", &["0044 1 555 0101", "+44 1 555 0101"]));
+    let shared = add_card(&mut stored, card("Home", &["+44 1 555 0101", "+44 1 555 0150"]));
+    let seen = with_phone(chat("telegram", "t2", "11", "Kay"), "+4415550101");
+    let other = with_phone(chat("whatsapp", "w", "x", "Kay"), "+4415550101");
+    after(&mut stored, &[seen, other]);
+    let me = stored.me.clone().expect("me");
+    assert_eq!(me.cards, [mine]);
+    assert!(stored.people.is_empty(), "{shared} has another number too");
+    assert!(suggested(&stored, &[]).is_empty());
+}
+
+#[test]
+fn the_own_name_and_note_go_to_another_device() {
+    let mut there = Stored::default();
+    let to = Change {
+        name: Some(" Kay ".to_owned()),
+        note: Some("mine".to_owned()),
+        photo: None,
+        phones: Vec::new(),
+        emails: Vec::new(),
+    };
+    change_me(&mut there, &to);
+    let text = moving::write(&there).expect("written");
+    let mut here = Stored::default();
+    for _ in 0..2 {
+        let moved = moving::read(&text).expect("such a file").expect("read");
+        assert_eq!(moving::take_in(&mut here, moved), 0);
+        after(&mut here, &[]);
+        assert_eq!(here.me, there.me);
+    }
+}
