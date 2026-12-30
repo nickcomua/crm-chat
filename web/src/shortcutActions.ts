@@ -25,7 +25,7 @@ import {
 import { Message } from './message'
 import { canHere, networkOfChat } from './networks'
 import { ChatSearchField } from './overlays'
-import { isUnread, shownFace } from './readHere'
+import { isUnread } from './readHere'
 import {
   ListSearchField,
   activeFolder,
@@ -43,6 +43,7 @@ import {
   shortcutsFor,
   withKeys,
 } from './shortcuts'
+import { listedFace } from './shownChat'
 import { invoke, messageActions } from './telegram'
 
 type Step = Component.Step<Model, Message, never>
@@ -157,7 +158,7 @@ const chatStep = (
   const chats = shownChats(model)
   const open = Option.getOrUndefined(model.maybeOpenChatId)
   const at = chats.findIndex(({ id }) => id === open)
-  const counts = (id: string) => isUnread(shownFace(model, id))
+  const counts = (id: string) => isUnread(listedFace(model, id))
   const next = unread
     ? stepped(
         (step > 0

@@ -70,6 +70,7 @@ import { settingsMessages } from './settingsSchema'
 import { shareInMessages } from './shareInSchema'
 import { shareTargetMessages } from './shareTargetsSchema'
 import { shortcutMessages } from './shortcuts'
+import { shownChatMessages } from './shownChatState'
 import { simMessages } from './simsSchema'
 import { spamMessages } from './spamSchema'
 import { speechMessages } from './speech'
@@ -234,6 +235,8 @@ export const Message = UiSchema.TaggedEnum({
   PressedChat: { id: Schema.String },
   // The phone's SIM cards (simsSchema.ts).
   ...simMessages,
+  // Which chats are shown and notify (shownChatState.ts).
+  ...shownChatMessages,
   // Reporting a chat as spam (spamSchema.ts).
   ...spamMessages,
   // What may be written in the open chat (writingSchema.ts).

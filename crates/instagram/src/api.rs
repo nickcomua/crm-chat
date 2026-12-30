@@ -689,6 +689,24 @@ impl SlideMessage {
         matches!(self.content, Some(Content::SlideMessageAdminText { .. }))
     }
 
+    /// Whether it only passes something on, without a word of the sender's
+    /// own: a card (a post, a reel, a story, a mention or a reaction in one),
+    /// a link, a message of another chat.
+    pub fn is_shared(&self) -> bool {
+        let own = match &self.content {
+            Some(Content::SlideMessageText { text_body }) => {
+                self.text_body.as_deref().or(text_body.as_deref())
+            }
+            _ => self.text_body.as_deref(),
+        };
+        let own = own.map(str::trim).unwrap_or_default();
+        let card = matches!(self.content, Some(Content::SlideMessageXMAContent { .. }));
+        !self.is_service()
+            && (self.igd_is_forwarded == Some(true)
+                || (card && own.is_empty())
+                || crm_chat_core::only_links(own))
+    }
+
     /// The log line a reaction leaves. It duplicates the reaction already
     /// shown on its target, so chats skip it.
     pub fn is_reaction_log(&self) -> bool {

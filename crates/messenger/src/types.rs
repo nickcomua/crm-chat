@@ -107,6 +107,16 @@ pub struct Chat {
     /// Marked unread by hand ("Mark as unread").
     #[serde(default)]
     pub marked_unread: bool,
+    /// The newest message is Messenger's own line ("You are now friends").
+    #[serde(default)]
+    pub service_line: bool,
+    /// It is somebody else's, without a word of their own: a post, a story,
+    /// a link, a message sent on.
+    #[serde(default)]
+    pub shared: bool,
+    /// `snippet` is this app's own word for what the message is.
+    #[serde(default)]
+    pub label: bool,
 }
 
 /// What a message's file is.
@@ -181,6 +191,10 @@ pub struct Message {
     pub deleted: bool,
     /// A service line ("You are now friends").
     pub service: bool,
+    /// It only passes something on: a post, a reel, a story, a link, another
+    /// chat's message. Without a word of the sender's own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
     /// Restored from the backup, but not readable by this version: `text`
     /// says so. Without a `sender_id`, it is not known whose it is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

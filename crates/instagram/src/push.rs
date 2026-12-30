@@ -458,6 +458,8 @@ mod tests {
             members,
             text: String::new(),
             label: false,
+            service_line: false,
+            shared: false,
             date: 0,
             unread: false,
             muted: false,

@@ -379,6 +379,8 @@ Some names come from behaviours rather than traits:
 - **`silent`** from `sends_silently`.
 - `serviceLines` from `tells_service`: what happened in a chat is among its
   messages, as grey lines.
+- `talk` from `proves_talk`: `talk(id, chat_id)` can find out whether a
+  private chat was ever answered (`docs/plans/quiet-chats.md`).
 - **`ghost`** from `ghost`.
 - **`voice`** when `MediaKind::Voice` is in `sendable`.
 - **`roundVideo`** when `MediaKind::VideoNote` is in `sendable`.

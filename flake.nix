@@ -326,6 +326,8 @@
             ./desktop/icons
             # Read by crm-chat-slack's tests.
             ./web/src/slackManifest.json
+            # Read by crm-chat-core's tests.
+            ./web/src/shownCases.json
             # Keeps what the browser build lacks out of Telegram's code.
             ./crates/telegram/clippy.toml
           ];
@@ -812,6 +814,8 @@
                 ./web/src/networks.ts
                 # What the page has people make their Slack app from.
                 ./web/src/slackManifest.json
+                # The cases of "is this chat shown", which the page reads too.
+                ./web/src/shownCases.json
                 # Web Push test vectors; the scenarios the harness binds.
                 ./crates/webpush/tests/vectors.json
                 ./crates/chrome-net/tests/fixtures

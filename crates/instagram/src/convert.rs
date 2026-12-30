@@ -181,6 +181,8 @@ pub fn chat_from(thread: &api::Thread, people: &mut People) -> Chat {
         members,
         text,
         label,
+        service_line: newest_shown.is_some_and(api::SlideMessage::is_service),
+        shared: newest_shown.is_some_and(|m| m.sender_fbid != people.me && m.is_shared()),
         date,
         unread: thread.marked_as_unread.unwrap_or(false) || unread_by_receipt,
         muted: thread.is_muted.unwrap_or(false),
@@ -577,6 +579,7 @@ pub fn message_from(message: &api::SlideMessage, chat_id: &str, people: &mut Peo
         unsupported: unsupported(message),
         service: told.map(|text| ServiceEvent::Note { text }),
         forwarded: message.igd_is_forwarded == Some(true),
+        wordless: message.is_shared(),
         mentions,
     }
 }

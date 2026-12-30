@@ -477,6 +477,7 @@ fn social_message(
         extras: None,
         service: None,
         unshown: None,
+        shared: false,
         views: None,
         author: None,
     }

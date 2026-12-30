@@ -128,6 +128,17 @@ fn label(kind: i32) -> &'static str {
     }
 }
 
+/// A LIVE, a profile, a video or a story, and nothing else.
+fn is_shared(message: &Message) -> bool {
+    match &message.text {
+        Some(text) => core::only_links(text),
+        None => matches!(
+            message.kind,
+            11 | 21 | 22 | 25 | 71 | 1021 | 1025 | 1034 | 1809
+        ),
+    }
+}
+
 /// A message's text in its bubble: empty for a photo, which draws itself.
 fn text_of(message: &Message) -> String {
     match &message.text {
@@ -470,6 +481,8 @@ impl State {
             encrypted: false,
             bot: false,
             mute_for_good: false,
+            service_line: false,
+            shared: !mine && is_shared(last),
             thread_name: None,
             unread_at_least: false,
             receipt: match mine {
@@ -556,6 +569,7 @@ impl State {
             id: page_id(message.server_id),
             text: text_of(message),
             label: message.text.is_none() && message.photo.is_none(),
+            shared: is_shared(message),
             outgoing: message.sender == viewer.me,
             date: seconds(message.created),
             media,

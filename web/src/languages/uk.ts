@@ -3263,4 +3263,24 @@ export const words: Words = {
     'Рядок з усіма, хто має історії. Якщо вимкнено, історії видно з кільця навколо фото, і вони є в профілі людини.',
   'Your stories: {account}': 'Ваші історії: {account}',
   'Story, {time}': 'Історія, {time}',
+
+  // shownChat
+  'Not answered yet · {count}': 'Ще без відповіді · {count}',
+  'Not answered yet': 'Ще без відповіді',
+  'People you never answered. They do not notify, and are not told anything. Answer one, and the chat is among the others.':
+    'Люди, яким ви ще не відповідали. Сповіщень від них немає, і їм нічого не повідомляють. Дайте відповідь — і чат буде серед інших.',
+  'Show in chats': 'Показувати серед чатів',
+  'Show {title} in chats': 'Показувати {title} серед чатів',
+  'Delete the chat with {title}': 'Видалити чат із {title}',
+  'Nobody waits here': 'Тут нікого немає',
+  'Hide chats nobody wrote in': 'Ховати чати, де ніхто не писав',
+  '“You are now friends”, “joined Telegram” and other lines a network writes by itself. The chat comes back with the first message; until then the search and Contacts find it.':
+    '«Ви тепер друзі», «тепер у Telegram» та інші рядки, які мережа пише сама. Чат повернеться з першим повідомленням; доти його знайдуть пошук і Контакти.',
+  'Put people I never answered aside': 'Відкладати тих, кому я не відповідаю',
+  'They wait under “Not answered yet” over the chats of their network, without a number or a notification. People in your contacts stay in the list. Other networks do not say whether you ever answered.':
+    'Вони чекають у «Ще без відповіді» над чатами своєї мережі, без числа й сповіщення. Люди з ваших контактів лишаються у списку. Інші мережі не кажуть, чи ви колись відповідали.',
+  'Shared posts and stories don’t notify':
+    'Без сповіщень про поширені дописи й історії',
+  'In private chats: a post, a story, a link or a forwarded message without a word of their own. The chat stays in the list, without a number.':
+    'В особистих чатах: допис, історія, посилання чи переслане повідомлення без жодного власного слова. Чат лишається у списку, без числа.',
 }

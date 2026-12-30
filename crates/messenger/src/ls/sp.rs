@@ -16,6 +16,9 @@ pub struct Thread {
     pub thread_type: i64,
     pub name: Option<String>,
     pub snippet: Option<String>,
+    /// The snippet is Messenger's own line. Only a hint: which chats are
+    /// worth a look ([`crate::mailbox::Mailbox::talk`]).
+    pub snippet_is_admin: bool,
     pub snippet_sender: Option<i64>,
     pub picture_url: Option<String>,
     pub last_activity_ms: i64,
@@ -213,6 +216,7 @@ fn row(call: &Call) -> Option<Row> {
             thread_type: a.i64(9).unwrap_or(0),
             name: a.text(3),
             snippet: a.text(2),
+            snippet_is_admin: a.bool(17),
             snippet_sender: a.i64(18),
             picture_url: a.text(4),
             last_activity_ms: a.i64(0).unwrap_or(0),
@@ -230,6 +234,7 @@ fn row(call: &Call) -> Option<Row> {
             thread_type: a.i64(9).unwrap_or(0),
             name: a.text(3),
             snippet: a.text(2),
+            snippet_is_admin: a.bool(17),
             snippet_sender: a.i64(18),
             picture_url: a.text(4),
             last_activity_ms: a.i64(0).unwrap_or(0),

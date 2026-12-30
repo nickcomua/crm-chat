@@ -266,6 +266,8 @@ import { ShareChats } from './shareTargetsSchema'
 import { chatShell, loadingShell } from './shellView'
 import * as Shortcuts from './shortcutActions'
 import { ShortcutCapture, ShortcutSettings } from './shortcuts'
+import * as ShownChat from './shownChat'
+import { ShownChats, noShownChats, restoredShownChats } from './shownChatState'
 import * as Sims from './sims'
 import { SimPick } from './simsSchema'
 import { LOGIN_KEYS, givesKeys, takesKeys } from './slackLogin'
@@ -405,6 +407,15 @@ export const Settings = Schema.Struct({
   // The chats in Android's share menu; the recent ones unless changed
   // (shareTargets.ts).
   shareChats: Schema.optional(ShareChats),
+  // Which chats are shown and notify (shownChat.ts). Chats with nothing but
+  // a network's own line are hidden unless turned off.
+  hideServiceChats: Schema.optional(Schema.Boolean),
+  // By network, where chosen: strangers never answered wait apart.
+  strangersApart: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
+  // Of those, the chats to show all the same.
+  shownStrangers: Schema.optional(Schema.Array(Schema.String)),
+  // Shared posts and stories do not notify.
+  quietShares: Schema.optional(Schema.Boolean),
   // What a chat loads before a tap (autoLoad.ts).
   autoLoad: Schema.optional(AutoLoad),
 })
@@ -662,6 +673,8 @@ export const Model = Schema.Struct({
   invite: Schema.Option(InviteDialog),
   // The accounts' message requests (join.ts).
   requests: Requests,
+  // Who ever wrote in the private chats (shownChat.ts).
+  shownChats: ShownChats,
   // People on the networks: found, asking, a chat's person, New group
   // (people.ts).
   people: PeopleState,
@@ -3832,6 +3845,7 @@ const applyLive = (
         faces: faces => mergeFaces(faces, [face]),
         // What the network counts unread now, less what was read here.
         readHere: () => ReadHere.settled($.model, [face]),
+        shownChats: known => ShownChat.settled(known, [face]),
         // A chat new to this page (a first message, one unarchived) joins
         // its account's list. One in no list (order 0: deleted or left)
         // does not. A known one may have another name now.
@@ -5163,6 +5177,7 @@ export const update = AppDef.update({
   ...Reactions.reactionUpdates,
   ...Suggest.suggestUpdates,
   ...Notices.noticeUpdates,
+  ...ShownChat.shownChatHandlers,
   ...Formatting.formattingUpdates,
   ...Replying.replyUpdates,
   ...Gifs.gifUpdates,
@@ -5887,9 +5902,13 @@ export const update = AppDef.update({
     const shown = lines[0] ?? line
     return line.scheduled !== undefined
       ? Scheduling.sentScheduled(step, id, line)
-      : own
-        ? addSentLine(step, id, shown, localUrl)
-        : sentLine(step, id, shown, localUrl)
+      : ShownChat.wrote(
+          own
+            ? addSentLine(step, id, shown, localUrl)
+            : sentLine(step, id, shown, localUrl),
+          id,
+          shown,
+        )
   },
   ...Outgoing.outgoingHandlers(),
   // Scheduled messages and polls first (schedule.ts, pollView.ts); a
@@ -5918,7 +5937,12 @@ export const update = AppDef.update({
             event,
           )
           return event._tag === 'NewLine'
-            ? Notices.arrived(next, accountId, event.chatId, event.line)
+            ? Notices.arrived(
+                ShownChat.wrote(next, event.chatId, event.line),
+                accountId,
+                event.chatId,
+                event.line,
+              )
             : event._tag === 'Preview' &&
                 event.face.unread === 0 &&
                 step.model.faces.some(
@@ -6788,6 +6812,7 @@ export const update = AppDef.update({
             faces: current =>
               faces === undefined ? current : mergeFaces(current, faces),
             readHere: () => ReadHere.settled($.model, faces ?? []),
+            shownChats: known => ShownChat.settled(known, faces ?? []),
             later: current => ({
               ...current,
               snoozes: snoozes ?? current.snoozes,
@@ -6954,6 +6979,7 @@ export const update = AppDef.update({
                 faces: current =>
                   faces === undefined ? current : mergeFaces(current, faces),
                 readHere: () => ReadHere.settled($.model, faces ?? []),
+                shownChats: known => ShownChat.settled(known, faces ?? []),
               }),
             ),
           ),
@@ -8593,6 +8619,7 @@ export const initialModel: Model = {
   membership: {},
   invite: Option.none(),
   requests: noRequests,
+  shownChats: noShownChats,
   people: noPeople,
   replacedIds: [],
   messageRows: [],
@@ -9484,6 +9511,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     // "typing…" sent and shown (typing.ts); never sent in ghost mode.
     ...activitySubscriptions(model, isGhost),
     ...Notices.noticeSubscriptions(model),
+    ...ShownChat.shownChatSubscriptions(model),
     HtmlSubscription.onVisibility(visible =>
       Message.ChangedVisibility({ visible, at: Date.now() }),
     ),
@@ -9579,6 +9607,7 @@ export const App = AppDef.make({
         theme: () => startTheme(storedSettings(), storedTheme()),
         settings: () => storedSettings(),
         readHere: () => ReadHere.kept(),
+        shownChats: () => restoredShownChats(),
         wallpaper: () => storedPicture(),
         recentEmoji: () => storedRecentEmoji(),
         stories: () => initialStories(storedSeen()),

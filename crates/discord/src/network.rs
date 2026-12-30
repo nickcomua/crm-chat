@@ -29,7 +29,8 @@
 use crm_chat_core::{
     Account, Activity, AuthStep, BioText, Chat, ChatPreview, Connection, ForumTopic, FoundChat,
     FoundMessage, LiveEvent, MediaKind, MemberPage, Message, MessageActions, NewPoll, Person,
-    PersonAction, PhotoPage, PushAddress, SendOptions, Sender, TopicInfo, TopicPage, Upload,
+    PersonAction, PhotoPage, PushAddress, SendOptions, Sender, Talked, TopicInfo, TopicPage,
+    Upload,
 };
 use crm_chat_network::RunForums;
 use crm_chat_network::{
@@ -430,6 +431,14 @@ impl Network for Accounts {
     }
 
     fn any_reaction(&self) -> bool {
+        true
+    }
+
+    async fn talk(&self, id: &str, chat_id: &str) -> Result<Talked> {
+        Ok(Accounts::talk(self, id, chat_id).await?)
+    }
+
+    fn proves_talk(&self) -> bool {
         true
     }
 
@@ -910,6 +919,7 @@ mod tests {
                 "wholeSearch",
                 "searchOnEnter",
                 "requests",
+                "talk",
                 "deleteChat",
                 "groupAdmin",
                 "people",
@@ -967,6 +977,7 @@ mod tests {
             "presence",
             "customEmoji",
             "serviceLines",
+            "talk",
             "jump",
         ] {
             assert!(capabilities.has(name), "{name}");

@@ -261,6 +261,7 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
     if let Some(answer) = crate::carriage::world_op(network, op, &body)
         .or_else(|| crate::groups::world_op(network, op, &body))
         .or_else(|| crate::service::world_op(network, op, &body))
+        .or_else(|| crate::shown::world_op(network, op, &body))
         .or_else(|| crate::rooms::world_op(network, op, &body))
         .or_else(|| crate::communities::world_op(network, op, &body))
         .or_else(|| crate::quick::world_op(network, op, &body))

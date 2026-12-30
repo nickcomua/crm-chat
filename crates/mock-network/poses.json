@@ -80,6 +80,7 @@
       "startThreads",
       "stickers",
       "suggestMentions",
+      "talk",
       "topicRules",
       "typing",
       "voice",
@@ -162,6 +163,7 @@
       "search",
       "serviceLines",
       "simCards",
+      "talk",
       "topPeople",
       "typing",
       "voice",
@@ -220,6 +222,7 @@
       "stickers",
       "stories",
       "suggestMentions",
+      "talk",
       "translate",
       "typing",
       "voice"
@@ -255,6 +258,7 @@
       "requests",
       "resend",
       "search",
+      "talk",
       "typing"
     ]
   },
@@ -289,6 +293,8 @@
       "readReceipts",
       "requests",
       "search",
+      "serviceLines",
+      "talk",
       "typing",
       "voice"
     ]

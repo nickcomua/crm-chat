@@ -113,6 +113,8 @@ static FEATURES: Features = Features {
     who_reacted: true,
     // "Ann joined", as the phone writes it.
     service_lines: true,
+    // The phone has it.
+    whole_history: true,
     // The phone's; one is sent as a vCard file.
     contacts: true,
     buttons: true,

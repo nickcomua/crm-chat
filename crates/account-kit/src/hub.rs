@@ -49,6 +49,8 @@ struct Inner {
     ghosts: Mutex<Arc<Ghosts>>,
     /// Counts what happened in any account ([`Hub::tells`]).
     news: OnceLock<Arc<News>>,
+    /// [`Features::drops_lines`](crate::Features::drops_lines).
+    drops_lines: OnceLock<()>,
     /// The network is taken away (`Network::lose_network`, for tests).
     cut: watch::Sender<bool>,
 }
@@ -94,6 +96,7 @@ impl Hub {
             connection: watch::Sender::new(Connection::Connecting),
             ghosts: Mutex::default(),
             news: OnceLock::new(),
+            drops_lines: OnceLock::new(),
             cut: watch::Sender::new(false),
         })))
     }
@@ -205,6 +208,11 @@ impl Hub {
         ghosts
             .everywhere(&self.0.account)
             .map_or(Ok(()), |hidden| self.hide(hidden))
+    }
+
+    /// The client keeps none of the network's own lines.
+    pub(crate) fn drops_lines(&self) {
+        let _ = self.0.drops_lines.set(());
     }
 
     /// What happens here counts in `news` from now on.
@@ -1054,6 +1062,19 @@ impl Hub {
             encrypted: chat.encrypted && chat.carriage.is_none_or(|way| !way.by_carrier()),
             bot: false,
             mute_for_good: false,
+            // Nobody did anything: not a call, which is a service message too.
+            // LinkedIn's lines are not kept: its chat with one is empty here.
+            service_line: match &last {
+                Some(last) => !matches!(last.service, None | Some(core::ServiceEvent::Call { .. })),
+                None => self.0.drops_lines.get().is_some(),
+            },
+            shared: last.as_ref().is_some_and(|last| {
+                !last.outgoing
+                    && last.service.is_none()
+                    && (last.forwarded
+                        || (last.link.is_some() && last.text.trim().is_empty())
+                        || core::only_links(&last.text))
+            }),
             thread_name: None,
         })
     }
