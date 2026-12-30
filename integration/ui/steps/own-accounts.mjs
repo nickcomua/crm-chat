@@ -4,6 +4,7 @@
 // accounts told the network is read from the mock's world, not the page.
 import { mockChat } from '../sentence.mjs'
 import { DEFAULT, eventually, stays } from '../world.mjs'
+import { SENDING } from './rights.mjs'
 import { muteBy, rowAction } from './shared.mjs'
 
 const GROUP = { kind: 'group', name: 'Test group' }
@@ -157,7 +158,7 @@ export const ownAccountSteps = [
   [
     'A opens the chat between the own accounts',
     async w => {
-      await w.page.locator('.chat-row').filter({ hasText: BETWEEN }).first().click()
+      await w.page.locator('.chat-row').filter({ hasText: '↔' }).first().click()
       await eventually(DEFAULT, async () => BETWEEN.test((await w.openTitle()) ?? ''), 'it opens')
     },
   ],
@@ -184,7 +185,7 @@ export const ownAccountSteps = [
   ],
   [
     'only B may write in the group both accounts are in',
-    async w => w.world('refused', { chat: mockChat(GROUP), refused: ['Text'] }),
+    async w => w.world('refused', { chat: mockChat(GROUP), refused: SENDING }),
   ],
   [
     'the open chat takes no message',

@@ -2081,7 +2081,9 @@ impl State {
         if let Some(to) = written_to.filter(|_| user == C && !self.world.chats.contains_key(key)) {
             let mut chat = ChatData::new(key, ChatKind::Dialog, "", &[to, C], C);
             chat.dialog = Some("plain".into());
-            chat.request_for = Some(to.into());
+            // Written to two own accounts, it is in both lists at once.
+            let twice = self.world.sessions.contains_key(&format!("{OWN_TOO}{B}"));
+            chat.request_for = (!twice).then(|| to.into());
             self.world.chats.insert(key.into(), chat);
         }
         let now = self.now();

@@ -76,6 +76,7 @@ Feature: The same chat in several accounts of one's own
     When A opens the group "Test group"
     Then the open chat is written as the other account
 
+  @needs:groupRules
   Scenario: Where one account may not write, the other is chosen
     Given only B may write in the group both accounts are in
     When A opens the group "Test group"

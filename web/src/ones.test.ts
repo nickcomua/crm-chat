@@ -204,8 +204,8 @@ test('two own accounts are called by both, from either side', () => {
   const drawn = withNames(base)
   const title = (id: string) =>
     drawn.accounts.flatMap(({ chats }) => chats).find(c => c.id === id)?.title
-  expect(title('a:2')).toBe('@work ↔ @private')
-  expect(title('b:1')).toBe('@work ↔ @private')
+  expect(title('a:2')).toBe('@work ↔\uFE0E @private')
+  expect(title('b:1')).toBe('@work ↔\uFE0E @private')
   expect(title('a:9')).toBe('Bob')
 })
 
@@ -448,5 +448,5 @@ test('they are called by both with nobody in the contacts', () => {
     drawnNames(base)
       .accounts.flatMap(({ chats }) => chats)
       .find(({ id }) => id === 'a:2')?.title,
-  ).toBe('@work ↔ @private')
+  ).toBe('@work ↔\uFE0E @private')
 })

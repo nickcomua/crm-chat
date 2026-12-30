@@ -955,7 +955,7 @@ const betweenOwn = kept(
                     title: [account.id, side.id]
                       .sort((a, b) => order.indexOf(a) - order.indexOf(b))
                       .map(id => ownLabel(accounts, id))
-                      .join(' ↔ '),
+                      .join(' ↔\uFE0E '),
                   }
             }),
           }

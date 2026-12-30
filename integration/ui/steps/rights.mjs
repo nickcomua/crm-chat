@@ -5,7 +5,7 @@
 // the composer's place, and takes back what it said once they return.
 import { DEFAULT, eventually } from '../world.mjs'
 
-const SENDING = ['Text', 'Photos', 'Videos', 'Files', 'Music', 'Voice', 'RoundVideo', 'Stickers', 'Polls']
+export const SENDING = ['Text', 'Photos', 'Videos', 'Files', 'Music', 'Voice', 'RoundVideo', 'Stickers', 'Polls']
 
 const field = w => w.page.getByRole('textbox', { name: 'Message', exact: true })
 const waiting = w => w.page.locator('.tg-slow-mode')
