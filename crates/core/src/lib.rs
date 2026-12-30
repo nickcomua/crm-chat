@@ -384,9 +384,13 @@ mod json_shape {
         assert_eq!(number.clone().with_number("+15550100").numbers.len(), 1);
         assert_eq!(number.handle(), "+15550100");
         let logged = format!("{both:?}");
-        assert!(!logged.contains("ann") && !logged.contains("555"), "{logged}");
+        assert!(
+            !logged.contains("ann") && !logged.contains("555"),
+            "{logged}"
+        );
     }
     use super::json_samples::samples;
+    use super::Reach;
 
     #[test]
     fn json_is_what_the_page_decoded_before() {
