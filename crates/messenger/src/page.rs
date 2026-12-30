@@ -519,6 +519,7 @@ fn account_of(id: &str, live: &Live, dir: &Path) -> core::Account {
         user: source.user_id().to_owned(),
         // Messenger shows no number or user name.
         handle: String::new(),
+        reach: core::Reach::default(),
         added: renewal::added(dir),
     }
 }

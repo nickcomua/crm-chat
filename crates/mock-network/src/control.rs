@@ -335,6 +335,13 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
             })?;
             json!({})
         }
+        "own_account" => {
+            network.write(|state| {
+                state.own_account(whole(&body)?);
+                Ok(())
+            })?;
+            json!({})
+        }
         "seed_heavy" => {
             network.write(|state| state.seed_heavy(&whole(&body)?))?;
             json!({})

@@ -1485,7 +1485,6 @@ export const words: Words = {
   "Contacts access is off for this app. Allow it in Android's settings to import the phone's contacts.":
     'Програмі заборонено доступ до контактів. Дозвольте його в налаштуваннях Android, щоб імпортувати контакти телефона.',
   '{member} has no chat here yet.': '{member}: тут ще немає чату.',
-  '{member} on {network} ({account})': '{member} у {network} ({account})',
   '{member} on {network}': '{member} у {network}',
   'Open {member}': 'Відкрити: {member}',
   'The same number': 'Той самий номер',
@@ -1553,9 +1552,13 @@ export const words: Words = {
   'Connect to contact': 'Під’єднати до контакту',
 
   // contactParts
-  '{network} ({account})': '{network} ({account})',
+  'you as {account}': 'ви як {account}',
 
   // contactsPage
+  'Copy or share': 'Копіювати чи поділитися',
+  'Send as contact card': 'Надіслати як контакт',
+  'Edit your name and photo': 'Ваше ім’я та фото',
+  Me: 'Я',
   Letters: 'Літери',
   'Go to {letter}': 'Перейти до {letter}',
   '{count} possible matches': {
@@ -1636,6 +1639,31 @@ export const words: Words = {
   'Kept as different people': 'Залишено як різних людей',
   'Chats with a person whose accounts are connected show as one row, with their networks to switch between in the chat.':
     'Чати з людиною, чиї облікові записи під’єднано, показано одним рядком; мережу можна перемкнути в чаті.',
+
+  // myCardView
+  'Me, {name}': 'Я, {name}',
+  '{count} accounts': {
+    one: '{count} обліковий запис',
+    few: '{count} облікові записи',
+    many: '{count} облікових записів',
+    other: '{count} облікового запису',
+  },
+  '{network} tells no username and no number.':
+    '{network} не повідомляє ні імені користувача, ні номера.',
+  'My accounts': 'Мої облікові записи',
+  'Tap a username or a number to copy it.':
+    'Торкніться імені користувача чи номера, щоб скопіювати.',
+  'Kept from your own contact': 'Збережено з вашого власного контакту',
+  'Only what is ticked goes in.': 'Буде лише те, що позначено.',
+  'Only what is ticked goes in. Usernames go as text beside the contact.':
+    'Буде лише те, що позначено. Імена користувача надсилаються текстом поруч із контактом.',
+  'What goes in': 'Що ввійде',
+  'Share…': 'Поділитися…',
+  'Save as a file': 'Зберегти як файл',
+  'Send in a chat…': 'Надіслати в чат…',
+
+  // shareOut
+  'It could not be shared': 'Не вдалося поділитися',
 
   // aside
   Topic: 'Тема',

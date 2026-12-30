@@ -15,8 +15,10 @@ import {
   type Joined,
   type Kept,
   type Member,
+  type Own,
   type Suggestion,
   type Whom,
+  isMe,
   photoKey,
 } from './addressBookState'
 import { type StoredFace, facesById } from './chatFace'
@@ -245,6 +247,16 @@ const rawAccounts = kept(
     }),
 )
 
+/** The accounts logged in here, for the shell. */
+export const ownAccounts = kept(
+  (accounts: Model['accounts']): ReadonlyArray<Own> =>
+    accounts.flatMap(({ network, user, reach }) =>
+      (user ?? '') === '' && (reach?.numbers ?? []).length === 0
+        ? []
+        : [{ network, user: user ?? '', numbers: reach?.numbers ?? [] }],
+    ),
+)
+
 /** Everyone on every account: what the shell connects and suggests from. */
 export const everyMember = (model: Known): ReadonlyArray<Member> =>
   members(
@@ -441,7 +453,8 @@ const entries = kept(
             `${member.account} ${(member.user ?? '').slice(BY_NUMBER.length)}`,
           ))
     const cards = new Map(book.contacts.map(card => [card.id, card] as const))
-    const takenCards = new Set<string>()
+    // One's own are on one's own card (myCard.ts).
+    const takenCards = new Set<string>(book.me?.cards ?? [])
     const taken = new Set<string>()
     const all: Array<Entry> = []
     for (const person of book.people) {
@@ -544,6 +557,12 @@ export const entryOf = (model: Known, whom: Whom): Entry | undefined => {
           .find(found => found !== undefined))
   )
 }
+
+/** The private note on somebody, or on oneself. */
+export const noteOf = (model: Known, whom: Whom): string =>
+  (isMe(whom)
+    ? model.addressBook.book.me?.note
+    : entryOf(model, whom)?.person?.note) ?? ''
 
 /** By everything known of them, so that they are found after any change. */
 export const whomOf = (one: Entry): Whom => ({

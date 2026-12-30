@@ -12,6 +12,7 @@ import * as Stream from 'effect/Stream'
 import { Command, type Component, Subscription } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { withoutPage } from './addressBookState'
 import { fileKey } from './chatFace'
 import { pickList, pickSearch, pickable } from './chatPick'
 import { contactNameOf } from './contactBook'
@@ -224,23 +225,46 @@ const isEmpty = (shared: Shared): boolean =>
 const wordsFor = (model: Model, { about }: Shared, chatId: string): string =>
   wordsOf(about, markupOf(networkOfChat(model, chatId), model.reportedFeatures))
 
+/** The contact as a message of its own; none where the chat's network has no
+ *  such message and the share says it as text too. */
+const goesAsContact = (
+  model: Model,
+  { contact, plain }: Shared,
+  chatId: string,
+): Contact | undefined =>
+  plain === undefined || canInChat(model, chatId, 'contacts')
+    ? Option.getOrUndefined(contact)
+    : undefined
+
+/** The words of the share: all of it where the contact cannot go. */
+const plainOr = (model: Model, shared: Shared, chatId: string): string =>
+  shared.plain !== undefined &&
+  goesAsContact(model, shared, chatId) === undefined
+    ? shared.plain
+    : wordsFor(model, shared, chatId)
+
 /** Opens the chat with the share in it, unsent. */
 const open = ($: Step, shared: Shared, chatId: string, steps: ShareSteps) => {
   const opened = steps.openChat(
     finish(
-      $.evolve({ settingsOpen: false, accountPanel: Option.none() }),
+      $.evolve({
+        settingsOpen: false,
+        accountPanel: Option.none(),
+        addressBook: withoutPage,
+      }),
       shared,
     ),
     chatId,
   )
-  if (Option.isSome(shared.contact)) {
-    return chosenContact(opened, chatId, shared.contact.value)
+  const asContact = goesAsContact(opened.model, shared, chatId)
+  if (asContact !== undefined && shared.about.text === '') {
+    return chosenContact(opened, chatId, asContact)
   }
   const place = placeOf(shared.about.text)
   if (place !== undefined) {
     return pickedLocation(opened, chatId, place)
   }
-  const words = wordsFor(opened.model, shared, chatId)
+  const words = plainOr(opened.model, shared, chatId)
   // What was being written there stays, above what was shared.
   const written =
     words === ''
@@ -248,7 +272,9 @@ const open = ($: Step, shared: Shared, chatId: string, steps: ShareSteps) => {
       : opened.evolve({
           draft: draft => (draft.trim() === '' ? words : `${draft}\n${words}`),
         })
-  return steps.previewFiles(written, filesGoing(shared))
+  return asContact === undefined
+    ? steps.previewFiles(written, filesGoing(shared))
+    : chosenContact(written, chatId, asContact)
 }
 
 /** Whether the chat takes these files, as far as is known before it is open. */
@@ -273,7 +299,6 @@ const sendTo = (
   const files = filesGoing(shared)
   const comment = shared.comment.trim()
   const place = placeOf(shared.about.text)
-  const contact = Option.getOrUndefined(shared.contact)
   const [able, unable] = [true, false].map(want =>
     chatIds.filter(chatId => takesFiles($.model, chatId, files) === want),
   )
@@ -285,9 +310,12 @@ const sendTo = (
           step.model.selectedAccountId,
         chatId,
       }
+      const contact = goesAsContact(step.model, shared, chatId)
       if (contact !== undefined || place !== undefined) {
-        const said =
-          comment === '' ? step : steps.sendText(step, chatId, comment)
+        const beside = [comment, contact === undefined ? '' : shared.about.text]
+          .filter(text => text !== '')
+          .join('\n')
+        const said = beside === '' ? step : steps.sendText(step, chatId, beside)
         return step.model.fixturePreview
           ? said
           : contact !== undefined
@@ -296,7 +324,7 @@ const sendTo = (
               ? said
               : said.run(SendLocation.make({ ...args, ...place }))
       }
-      const words = [comment, wordsFor(step.model, shared, chatId)]
+      const words = [comment, plainOr(step.model, shared, chatId)]
         .filter(text => text !== '')
         .join('\n')
       return files.length > 0
@@ -393,6 +421,39 @@ export const sharedCameIn = (
   return card === undefined
     ? goOn(next, steps)
     : next.run(ReadSharedCard.make({ id: incoming.id, file: card }))
+}
+
+/** A contact card of the person's own goes to a chat, picked like any share;
+ *  `plain` is all of it as text. */
+export const sendCard = (
+  $: Step,
+  card: { readonly contact?: Contact; readonly text: string },
+  plain: string,
+): Step => {
+  const id = 'my-card'
+  return $.evolve({
+    shared: Option.some({
+      about: {
+        id,
+        text: card.text,
+        html: '',
+        title: '',
+        chat: '',
+        picture: false,
+        over: 0,
+        refused: 0,
+        files: [],
+      },
+      incoming: incomingOf(id, []),
+      contact: Option.fromNullishOr(card.contact),
+      plain,
+      query: '',
+      picked: [],
+      comment: '',
+      withPicture: false,
+      going: Option.none(),
+    }),
+  })
 }
 
 export const shareInUpdates = (steps: ShareSteps) => ({
@@ -569,7 +630,8 @@ const sharedLines = (shared: Shared, h: H) => {
   const words = wordsOf(about, 'plain')
   const line = Option.match(shared.contact, {
     onNone: () => words,
-    onSome: said,
+    onSome: contact =>
+      [said(contact), words].filter(text => text !== '').join('\n'),
   })
   const failed = failures(shared)
   const wanted = Math.max(0, about.files.length - Number(about.picture))

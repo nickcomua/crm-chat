@@ -32,6 +32,7 @@ import {
   shownText,
 } from './chatFace'
 import { contactNameOf, isTitled, senderIn } from './contactBook'
+import { cutLabel, tellingRow } from './contactParts'
 import { timerLabel } from './dates'
 import { canDeleteChat, deleteChatLabel } from './deleteChat'
 import { deletedMenuItem } from './deletedView'
@@ -943,7 +944,9 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
   const account =
     Option.isSome(joined) || chatsOfOne(model, chat.id).length > 1
       ? undefined
-      : namesakeAccount(model.accounts, () => shownAccounts(model), chat.id)
+      : // Which of a contact's accounts it is with, else whose row it is.
+        (tellingRow(model, chat.id) ??
+        namesakeAccount(model.accounts, () => shownAccounts(model), chat.id))
   const preview =
     face.preview === ''
       ? chat.kind === 'Saved'
@@ -999,9 +1002,9 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
                 ? null
                 : h.span
                     .class(
-                      'tg-row-account mr-1.5 inline-block max-w-[7rem] truncate align-bottom',
+                      'tg-row-account mr-1.5 inline-flex max-w-[8rem] align-bottom',
                     )
-                    .children(...emojiText(account, h)),
+                    .children(cutLabel(account, h)),
               carriageMark(face.carriage) === ''
                 ? null
                 : h.span

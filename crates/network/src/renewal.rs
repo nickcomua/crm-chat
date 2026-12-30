@@ -152,6 +152,7 @@ mod tests {
             chats: Vec::new(),
             user: user.into(),
             handle: String::new(),
+            reach: crm_chat_core::Reach::default(),
             added,
         }
     }

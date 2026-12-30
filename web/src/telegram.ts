@@ -45,6 +45,7 @@ import { isOne } from './one'
 import { Contact, Location } from './places'
 import { HEAD_BYTES } from './playable'
 import { Poll } from './poll'
+import { Reach, noReach } from './reachSchema'
 import { howFields } from './sendHow'
 import { Schedule, type SendOptions, sendOptionsArg } from './sendOptions'
 import { SimCard } from './simsSchema'
@@ -195,6 +196,8 @@ const stringField = (value: Record<string, unknown>, key: string): string => {
 
 const decodeNetwork = Schema.decodeUnknownOption(Network)
 
+const decodeReach = Schema.decodeUnknownOption(Reach)
+
 const decodeAccount = (value: unknown): Account => {
   if (
     !isRecord(value) ||
@@ -238,6 +241,7 @@ const decodeAccount = (value: unknown): Account => {
     chats,
     user: text('user'),
     handle: text('handle'),
+    reach: Option.getOrElse(decodeReach(value['reach']), () => noReach),
     added: typeof value['added'] === 'number' ? value['added'] : 0,
   }
 }
@@ -2316,6 +2320,10 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
             }),
           ]
         : []
+    case 'Reach':
+      return Option.toArray(decodeReach(value['reach'])).map(reach =>
+        LiveEvent.Reach({ reach }),
+      )
     case 'Contacts':
       return [LiveEvent.Contacts()]
     case 'Stories':
@@ -2483,6 +2491,8 @@ export const Account = Schema.Struct({
   user: Schema.optional(Schema.String),
   // Its user name or phone number, which tells two of one name apart.
   handle: Schema.optional(Schema.String),
+  // Where others find it (crates/core's `Reach`).
+  reach: Schema.optional(Reach),
   // When it was added here, unix seconds.
   added: Schema.optional(Schema.Number),
 })

@@ -28,6 +28,9 @@ export const Shared = Schema.Struct({
   incoming: Incoming,
   /** The one contact its only file is, once read. */
   contact: Schema.Option(Contact),
+  /** All of it as text, for a chat whose network has no contact message; the
+   *  text shared with it says then only what the contact does not. */
+  plain: Schema.optional(Schema.String),
   query: Schema.String,
   picked: Schema.Array(Schema.String),
   comment: Schema.String,

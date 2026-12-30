@@ -29,8 +29,8 @@ use crm_chat_core::{
     Account, Activity, AuthStep, BioRule, BioText, Chat, ChatActivity, ChatKind, ChatPreview,
     Connection, Entity, Extras, ForumTopic, Forward, ForwardOrigin, FoundMessage, GroupMember,
     LinkPreview, LiveEvent, Media, MediaKind, MemberPage, MemberRole, Message, MessageActions,
-    Network, NewPoll, One, Person, PersonAction, PhotoPage, Poll, Reaction, Receipt, Relation,
-    Reply, Sender, ServiceEvent, TopicInfo, TopicPage, TopicState, Upload,
+    Network, NewPoll, One, Person, PersonAction, PhotoPage, Poll, Reach, Reaction, Receipt,
+    Relation, Reply, Sender, ServiceEvent, TopicInfo, TopicPage, TopicState, Upload,
 };
 use crm_chat_network::outbox::{Attempt, Outbox};
 use crm_chat_network::pace::{self, wall_clock, Clock, Pacer};
@@ -1060,6 +1060,7 @@ impl AccountRuntime {
                 .collect(),
             user: self.self_user_id.clone(),
             handle: self.handle.clone(),
+            reach: Reach::by_username(&self.handle),
             added: renewal::added(&self.dir),
         }
     }
@@ -1577,6 +1578,7 @@ impl AccountRuntime {
             chats: core_chats,
             user: self.self_user_id.clone(),
             handle: format!("@{}", profile.username),
+            reach: Reach::by_username(&profile.username),
             added: renewal::added(&self.dir),
         })
     }

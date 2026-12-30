@@ -186,6 +186,7 @@ fn shape() -> Result<(), String> {
         ],
         user: "7".to_owned(),
         handle: String::new(),
+        reach: crm_chat_telegram::Reach::default(),
         added: 0,
     };
     crm_chat_telegram::require_desktop_authorized(&account)?;
@@ -1653,6 +1654,7 @@ mod tests {
             chats: Vec::new(),
             user: "7".to_owned(),
             handle: String::new(),
+            reach: crm_chat_telegram::Reach::default(),
             added: 0,
         };
         assert_eq!(
@@ -1674,6 +1676,7 @@ mod tests {
             }],
             user: "7".to_owned(),
             handle: String::new(),
+            reach: crm_chat_telegram::Reach::default(),
             added: 0,
         };
         require_listed_chats(&account).expect("chat list");

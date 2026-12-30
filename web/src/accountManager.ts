@@ -2,6 +2,7 @@ import * as Option from 'effect/Option'
 import type { Component, View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { ownLabel } from './accountLabels'
 import type { AccountChooser } from './accountManagerSchema'
 import { pages as accountPages, pagesOf } from './accountPanel'
 import type { AccountPanel } from './accountPanelSchema'
@@ -100,15 +101,17 @@ export const accountName = (model: Model, account: Account): string => {
       other.network === account.network &&
       other.title === account.title,
   )
+  // Neither a user name nor a number: only a number of its own is left.
+  const nameless = namesake && handle === ''
+  const label = nameless ? ownLabel(model.accounts, account.id) : ''
+  const title = label.startsWith(account.title) ? label : account.title
   const details = [
     ...(namesake && handle !== '' ? [handle] : []),
     ...(networksOf(model.accounts).length > 1
       ? [networkName[account.network]]
       : []),
   ]
-  return details.length === 0
-    ? account.title
-    : `${account.title} (${details.join(', ')})`
+  return details.length === 0 ? title : `${title} (${details.join(', ')})`
 }
 
 /**
@@ -166,7 +169,7 @@ export const accountState = (
  * The account's own photo, where the page has it: a network's chat with
  * oneself (Saved Messages) carries it.
  */
-const photoOf = (model: Model, account: Account): string | undefined => {
+export const photoOf = (model: Model, account: Account): string | undefined => {
   const saved = account.chats.find(chat => chat.kind === 'Saved')
   const face = model.faces.find(known => known.id === saved?.id)
   const url =

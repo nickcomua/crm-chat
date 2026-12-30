@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crm_chat_account_kit::{Identity, LoginDesk};
+use crm_chat_core::Reach;
 use crm_chat_network::{Error, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::{Ask, Browser, Session as Cookies};
 use futures::StreamExt;
@@ -548,9 +549,14 @@ pub async fn pair(
     }
     // The phone notes the pairing first.
     tokio::time::sleep(pace.settle).await;
+    let reach = Reach {
+        address: account.clone(),
+        ..Reach::default()
+    };
     Ok(Identity {
         title: account,
         me: ME.to_owned(),
+        reach,
     })
 }
 

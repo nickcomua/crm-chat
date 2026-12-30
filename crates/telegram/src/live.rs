@@ -616,6 +616,17 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
             }
             return;
         }
+        // The account's own user: its name or number may be another now.
+        Update::User(update)
+            if shared.me.lock().expect("me").get(&client_id) == Some(&update.user.id) =>
+        {
+            Some(LiveEvent::Reach {
+                reach: crate::renewal::reach(
+                    update.user.usernames.as_ref(),
+                    &update.user.phone_number,
+                ),
+            })
+        }
         // A private chat's id is the user's id.
         Update::UserStatus(update) => Some(LiveEvent::Status {
             chat_id: chat(update.user_id),

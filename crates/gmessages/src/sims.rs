@@ -3,7 +3,7 @@
 
 use crm_chat_account_kit::model::Chat;
 use crm_chat_account_kit::Hub;
-use crm_chat_core::{Carriage, Closed, SimCard};
+use crm_chat_core::{Carriage, Closed, Reach, SimCard};
 use crm_chat_network::{Error, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -236,7 +236,22 @@ pub fn learn(hub: &Hub, settings: &wire::Settings, old: bool) -> Result<()> {
     if changed {
         settle_chats(hub)?;
     }
-    Ok(())
+    know_numbers(hub)
+}
+
+/// The numbers of the phone's cards are where others find the account.
+pub fn know_numbers(hub: &Hub) -> Result<()> {
+    let known = Rules::of(hub).cards;
+    let address = Reach {
+        // The title is the Google account's address.
+        address: hub.title().to_owned(),
+        ..Reach::default()
+    };
+    hub.know_reach(
+        known
+            .iter()
+            .fold(address, |reach, card| reach.with_number(&card.number)),
+    )
 }
 
 /// Settles every chat anew.

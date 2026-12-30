@@ -24,7 +24,7 @@ use crm_chat_account_kit::{
 use crm_chat_core::{
     Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, EditRule,
     Entity, FolderRules, GroupRules, InviteLink, MediaKind, MemberFilter, MemberPage, MemberRight,
-    MemberRole, Named, One, OwnDetails, Person, PersonAction, PhotoPage, Role, Sender,
+    MemberRole, Named, One, OwnDetails, Person, PersonAction, PhotoPage, Reach, Role, Sender,
     ServiceEvent, StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
 };
 use crm_chat_network::{Asked, Error, LoginKind, LoginMethod, Markup, Result};
@@ -424,6 +424,7 @@ async fn linked_as(dir: &Path, mut manager: SignalManager) -> Result<Identity> {
             tracing::warn!("no older messages: {error}");
         }
     }
+    let reach = Reach::default().with_number(&number);
     let profile = tokio::time::timeout(Duration::from_secs(15), manager.retrieve_profile()).await;
     let title = match profile {
         Ok(Ok(profile)) => profile.name.map(|name| name.to_string()),
@@ -432,6 +433,7 @@ async fn linked_as(dir: &Path, mut manager: SignalManager) -> Result<Identity> {
     Ok(Identity {
         title: title.filter(|name| !name.is_empty()).unwrap_or(number),
         me: me.to_string(),
+        reach,
     })
 }
 
@@ -1335,6 +1337,10 @@ impl Worker {
             return Ok(manager.clone());
         }
         let manager = Manager::load_registered(self.store.clone()).await?;
+        let number = manager.registration_data().phone_number.to_string();
+        if let Err(error) = own_username::note_number(&self.hub, &number) {
+            tracing::warn!("the account's number was not kept: {error}");
+        }
         Ok(self.manager.borrow_mut().get_or_insert(manager).clone())
     }
 

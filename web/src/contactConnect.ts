@@ -10,6 +10,7 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { VirtualList } from 'effect/ui/kit'
 
+import { networkLabel, usernameShown } from './accountLabels'
 import {
   type Member,
   PeopleRequest,
@@ -30,11 +31,13 @@ import {
   whomOf,
 } from './contactBook'
 import {
+  asOwn,
+  cutLabel,
   entryFace,
   memberFace,
   memberIcon,
-  networkLabel,
   networksOfEntry,
+  shortOf,
   whereOf,
 } from './contactParts'
 import { networkChips } from './contactsPage'
@@ -114,14 +117,16 @@ const accountChoices = (
           entry !== undefined && entry.members.length + entry.cards.length > 1
             ? t('With {name}', { name: entry.name })
             : ''
-        const username = member.username ?? ''
         return {
           _tag: 'Choice' as const,
           key: memberKey(member),
           name: member.name,
           more: [
-            whereOf(model, member),
-            username === '' ? '' : `@${username}`,
+            networkLabel(member.network),
+            // Two of one name on a network are told apart by it.
+            usernameShown(member.network, member.username ?? '') ||
+              (member.phones?.[0] ?? ''),
+            asOwn(model, member),
             taken,
           ]
             .filter(part => part !== '')
@@ -346,7 +351,6 @@ export const connectDialog = (model: Model, h: H) => {
 // In a profile
 
 const accountChip = (model: Model, member: Member, current: boolean, h: H) => {
-  const where = whereOf(model, member)
   return h.button
     .key(memberKey(member))
     .class(
@@ -358,7 +362,9 @@ const accountChip = (model: Model, member: Member, current: boolean, h: H) => {
     )
     .attrs({
       type: 'button',
-      'aria-label': t('Profile on {network}', { network: where }),
+      'aria-label': t('Profile on {network}', {
+        network: whereOf(model, member),
+      }),
       ...(current ? { 'aria-current': 'true' } : {}),
     })
     .on(
@@ -370,7 +376,7 @@ const accountChip = (model: Model, member: Member, current: boolean, h: H) => {
     )
     .children(
       memberIcon(member, h, 'size-4 shrink-0'),
-      h.span.class('truncate').children(where),
+      cutLabel(shortOf(model, member), h),
     )
 }
 

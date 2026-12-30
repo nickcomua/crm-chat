@@ -333,6 +333,7 @@ pub(crate) fn account_of(id: &str, whatsapp: &WhatsApp) -> Option<core::Account>
         id: id.to_owned(),
         user: account.id,
         handle: account.phone.clone(),
+        reach: core::Reach::default().with_number(&account.phone),
         added: renewal::added(&whatsapp.inner.dir),
         title: if account.name.is_empty() {
             account.phone

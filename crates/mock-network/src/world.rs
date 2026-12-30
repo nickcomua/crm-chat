@@ -21,8 +21,8 @@ use crm_chat_core::{
     Account, Activity, Article, AuthStep, BigEmoji, BotMenu, ButtonAnswer, Chat, ChatActivity,
     ChatKeyboard, ChatKind, ChatPreview, Connection, Contact, Entity, Extras, Forward,
     ForwardOrigin, LinkCard, LinkMedia, LinkPreview, LiveEvent, Location, Media, MediaKind,
-    Message, Notice, NoticeGroup, One, Poll, PollOption, Presence, PushAddress, Reaction, Receipt,
-    Reply, Schedule, Sender, Sending,
+    Message, Notice, NoticeGroup, One, Poll, PollOption, Presence, PushAddress, Reach, Reaction,
+    Receipt, Reply, Schedule, Sender, Sending,
 };
 use crm_chat_network::{notices, renewal, Error, Result};
 use serde::{Deserialize, Serialize};
@@ -504,6 +504,9 @@ pub struct SessionData {
     pub user: String,
     #[serde(default)]
     pub title: String,
+    /// Its username and number, where it is not plain A.
+    #[serde(default)]
+    pub reach: Reach,
     #[serde(default)]
     pub folders: Vec<String>,
     /// What the folders made here hold, and the order of all of them
@@ -515,6 +518,15 @@ pub struct SessionData {
     /// Words kept for its answers (`crate::quick`).
     #[serde(default)]
     pub quick_replies: Vec<crm_chat_core::QuickReply>,
+}
+
+/// What [`State::own_account`] makes.
+#[derive(Debug, Clone, Deserialize)]
+pub struct OwnAccount {
+    pub id: String,
+    pub title: String,
+    #[serde(flatten)]
+    pub reach: Reach,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -3026,6 +3038,12 @@ impl State {
 
     pub fn account(&self, account: &str) -> Account {
         let who = Who::device(account);
+        // The mock's phone number for A, unless the session is another's.
+        let reach = match self.world.sessions.get(account) {
+            Some(session) if session.reach != Reach::default() => session.reach.clone(),
+            _ if who.user == A => Reach::default().with_number("+15550100"),
+            _ => Reach::by_username(&format!("{}_mock", who.user)),
+        };
         Account {
             id: account.into(),
             title: match self.world.sessions.get(account) {
@@ -3042,18 +3060,33 @@ impl State {
                     kind: p.kind,
                 })
                 .collect(),
-            // The mock's phone number for A.
             user: match self.world.sessions.get(account) {
                 Some(session) if !session.user.is_empty() => session.user.clone(),
                 _ => who.user.into(),
             },
-            handle: if who.user == A {
-                "+15550100".into()
-            } else {
-                format!("@{}_mock", who.user)
-            },
+            handle: reach.handle(),
+            reach,
             added: self.world.sessions.get(account).map_or(0, |s| s.added),
         }
+    }
+
+    /// One more account of A's own, or what an account of A's is called and
+    /// found by. Before the shell starts: nothing is told.
+    pub fn own_account(&mut self, own: OwnAccount) {
+        let OwnAccount { id, title, reach } = own;
+        let added = i64::try_from(self.world.sessions.len()).unwrap_or_default() + 1;
+        let session = self
+            .world
+            .sessions
+            .entry(id.clone())
+            .or_insert_with(|| SessionData {
+                account: id.clone(),
+                added,
+                user: format!("own-{id}"),
+                ..SessionData::default()
+            });
+        session.title = title;
+        session.reach = reach;
     }
 
     /// Opens a session (restore, or a finished login): connecting, then

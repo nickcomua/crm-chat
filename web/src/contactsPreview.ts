@@ -6,10 +6,15 @@
  * `contacts-none`; `contacts-profile` a chat's profile with their other
  * accounts; `contacts-many` ten thousand of them; `contacts-group` a group and
  * `contacts-chat` a chat, by the names and the photo the person chose.
+ * `contacts-me` one's own card, with four accounts on one network; `-me-form`,
+ * `-me-text` and `-me-card` its form and its two ways out. `contacts-four`
+ * somebody with four accounts on one network; `-four-form`, `-four-connect`,
+ * `-four-profile`, `-four-chats` and `-four-forward` where they are listed.
  */
 import * as Option from 'effect/Option'
 import { UiStruct } from 'effect/ui'
 
+import { plainForward } from './across'
 import type {
   Book,
   Joined,
@@ -176,7 +181,8 @@ const face = (id: string, index: number): StoredFace => ({
   preview: 'See you there',
   time: '10:20',
   date: 1_790_000_000 - index * 3_600,
-  order: String(1_790_000_000 - index * 3_600),
+  // As Telegram's keys: the date, above 32 bits.
+  order: String(BigInt(1_790_000_000 - index * 3_600) << 32n),
   ...(index % 3 === 0 ? { photo: index } : {}),
 })
 
@@ -343,6 +349,204 @@ const chatsOf = (model: Model, chatId: string): Model =>
         seekNonce: 0,
       }),
   })
+
+// Four accounts on one network, one's own and somebody else's
+
+const OWN = [
+  ['olha', '+1 555 0140', 'Olha'],
+  ['olha_reads_and_travels_far', '+1 555 0141', 'Olha Travels'],
+  ['', '+1 555 0142', 'Olha'],
+  ['', '', 'Olha Work'],
+] as const
+
+const THEIRS = [
+  ['bohdan', 'Bohdan'],
+  ['bohdan_photography_studio_kyiv', 'Bohdan Photo'],
+  ['', 'Bohdan'],
+  ['', 'Bohdan'],
+] as const
+
+const theirs = (): ReadonlyArray<Member> => [
+  ...THEIRS.map(([username, name], index): Member => ({
+    network: 'telegram',
+    account: 'telegram',
+    chat: `telegram:${700 + index}`,
+    user: `user:${700 + index}`,
+    name,
+    ...(username === '' ? {} : { username }),
+    ...(index === 2 ? { phones: ['+1 555 0172'] } : {}),
+  })),
+  {
+    network: 'telegram',
+    account: 'telegram1',
+    chat: 'telegram1:700',
+    user: 'user:700',
+    name: 'Bohdan',
+    username: 'bohdan',
+  },
+  {
+    network: 'whatsapp',
+    account: 'whatsapp',
+    chat: 'whatsapp:704',
+    name: 'Bohdan',
+  },
+]
+
+const FOUR: Whom = { person: 'p4' }
+
+const fourOf = (screen: string): Partial<Model['addressBook']> => {
+  const me: Whom = { person: 'me' }
+  switch (screen) {
+    case 'contacts-me':
+    case 'contacts-me-form':
+      return { open: true, shown: Option.some(me) }
+    case 'contacts-me-text':
+    case 'contacts-me-card':
+      return {
+        open: true,
+        shown: Option.some(me),
+        giving: Option.some({
+          as: screen === 'contacts-me-text' ? 'Text' : 'Card',
+          off: [],
+        }),
+      }
+    case 'contacts-four':
+    case 'contacts-four-form':
+      return { open: true, shown: Option.some(FOUR) }
+    case 'contacts-four-connect':
+      return {
+        open: true,
+        shown: Option.some(FOUR),
+        connecting: Option.some({
+          who: FOUR,
+          to: 'account',
+          query: 'bohdan',
+          network: '',
+        }),
+      }
+    default:
+      return { open: false }
+  }
+}
+
+const isFour = (screen: string): boolean =>
+  /^contacts-(?:me|four)(?:-|$)/u.test(screen)
+
+/** The same people, with four accounts of one's own and of Bohdan's. */
+const four = (screen: string, model: Model): Model => {
+  const chats = (account: string) =>
+    [
+      ...theirs(),
+      { chat: 'telegram:705', name: 'Bohdan B', account: 'telegram' },
+    ]
+      .filter(member => member.account === account)
+      .map(({ chat, name }) => ({
+        id: chat ?? '',
+        title: name,
+        kind: 'Dialog' as const,
+      }))
+  const accounts: Model['accounts'] = [
+    ...OWN.map(([username, number, title], index) => {
+      const id = index === 0 ? 'telegram' : `telegram${index}`
+      return {
+        id,
+        title,
+        network: 'telegram' as const,
+        user: String(900 + index),
+        reach: {
+          username,
+          numbers: number === '' ? [] : [number],
+          address: '',
+        },
+        chats: [
+          ...chats(id),
+          ...(model.accounts.find(one => one.id === id)?.chats ?? []),
+        ],
+      }
+    }),
+    ...model.accounts
+      .filter(({ network }) => network !== 'telegram')
+      .map(account => ({
+        ...account,
+        title: 'Olha',
+        reach: {
+          username: account.network === 'signal' ? 'olha.42' : '',
+          numbers: account.network === 'discord' ? [] : ['+1 555 0140'],
+          address: '',
+        },
+        chats: [...chats(account.id), ...account.chats],
+      })),
+  ]
+  const members = theirs()
+  return UiStruct.evolve(model, {
+    accounts: () => accounts,
+    faces: faces => [
+      ...members.map(({ chat }, index) => ({
+        ...face(chat ?? '', index + 2),
+        date: 1_990_000_000 - index * 60,
+        order: String(BigInt(1_990_000_000 - index * 60) << 32n),
+        history: 'Loaded' as const,
+      })),
+      ...faces,
+    ],
+    files: files => ({
+      ...files,
+      ...Object.fromEntries(
+        accounts.flatMap(({ id }, at) =>
+          Array.from(
+            { length: 8 },
+            (_, index) => [fileKey(id, index), picture(index + at)] as const,
+          ),
+        ),
+      ),
+    }),
+    addressBook: kept => ({
+      ...kept,
+      book: {
+        ...kept.book,
+        me: {
+          id: 'me',
+          name: '',
+          ownName: 'Olha Kovalenko',
+          members: [],
+          emails: ['olha@example.com'],
+          note: 'The work number is for the shop.',
+        },
+        people: [
+          ...kept.book.people,
+          { id: 'p4', name: 'Bohdan', ownName: 'Bohdan', members, note: '' },
+        ],
+      },
+      ...fourOf(screen),
+    }),
+    ...(screen === 'contacts-four-forward'
+      ? {
+          forward: () =>
+            Option.some({
+              fromChatId: 'telegram:700',
+              messageIds: ['1'],
+              query: 'bohdan',
+              picked: [],
+              how: plainForward,
+            }),
+        }
+      : {}),
+    ...(screen === 'contacts-four-profile'
+      ? {
+          maybeOpenChatId: () => Option.some('telegram:700'),
+          profile: () =>
+            Option.some({
+              chatId: 'telegram:700',
+              tab: 'media' as const,
+              counts: {},
+              items: [],
+              topics: [],
+              status: 'Loaded' as const,
+            }),
+        }
+      : {}),
+  })
+}
 
 const shown = (screen: string): Partial<Model['addressBook']> => {
   const ada: Whom = { person: 'p1' }
@@ -514,6 +718,23 @@ export const contactsPreview = (
   })
   if (screen === 'contacts-group' || screen === 'contacts-chat') {
     return chatsOf(next, screen === 'contacts-group' ? GROUP : 'telegram:0')
+  }
+  if (isFour(screen)) {
+    const all = four(screen, next)
+    const who: Whom | undefined =
+      screen === 'contacts-me-form'
+        ? { person: 'me' }
+        : screen === 'contacts-four-form'
+          ? FOUR
+          : undefined
+    return who === undefined
+      ? all
+      : UiStruct.evolve(all, {
+          addressBook: kept => ({
+            ...kept,
+            draft: Option.some(draftOf(all, who, undefined)),
+          }),
+        })
   }
   return screen === 'contacts-form'
     ? UiStruct.evolve(next, {

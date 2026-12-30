@@ -10,7 +10,7 @@ use crm_chat_account_kit::{
     async_trait, Accounts, Client, DeleteScope, End, Features, Hub, Identity, Outgoing, Protocol,
     Sent,
 };
-use crm_chat_core::{Activity, Entity, MediaKind, One, Person, PhotoPage, Relation};
+use crm_chat_core::{Activity, Entity, MediaKind, One, Person, PhotoPage, Reach, Relation};
 use crm_chat_network::paste::Wanted;
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use serde_json::{json, Value};
@@ -106,6 +106,13 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl From<Error> for Failed {
     fn from(error: Error) -> Self {
         Self::Other(error.to_string())
+    }
+}
+
+fn reach_of(user: &wire::User) -> Reach {
+    Reach {
+        address: user.email.clone(),
+        ..Reach::default()
     }
 }
 
@@ -258,6 +265,7 @@ impl Protocol for GoogleChat {
                 title.to_owned()
             },
             me,
+            reach: found.first().map(reach_of).unwrap_or_default(),
         }))
     }
 
@@ -863,6 +871,16 @@ impl Client for Online {
         self.hub.updating();
         if let Err(failed) = self.web.refresh().await {
             return end(failed);
+        }
+        // A login from before the address was kept. The account works
+        // without it.
+        if self.hub.reach() == Reach::default() {
+            if let Ok(found) = people(&self.web, &[self.hub.me().to_owned()]).await {
+                let reach = found.first().map(reach_of).unwrap_or_default();
+                if let Err(error) = self.hub.know_reach(reach) {
+                    tracing::warn!("the account's address was not kept: {error}");
+                }
+            }
         }
         tokio::select! {
             end = self.listen() => end,

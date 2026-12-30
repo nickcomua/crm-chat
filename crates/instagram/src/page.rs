@@ -880,11 +880,8 @@ fn account_of(id: &str, live: &Live) -> core::Account {
             })
             .collect(),
         user: overview.user_id.clone(),
-        handle: if overview.username.is_empty() {
-            String::new()
-        } else {
-            format!("@{}", overview.username)
-        },
+        handle: core::Reach::by_username(&overview.username).handle(),
+        reach: core::Reach::by_username(&overview.username),
         added: renewal::added(&live.dir),
     }
 }

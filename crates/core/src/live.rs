@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ChatPreview, Media, Message, Reaction};
+use crate::{ChatPreview, Media, Message, Reach, Reaction};
 
 /// One change the page applies. Chat ids are namespaced like everywhere else
 /// (`account:chat`).
@@ -145,6 +145,9 @@ pub enum LiveEvent {
     /// The account's own note on someone (`PersonNotes`) is another one than
     /// was read: changed on another device, or the first answer was old.
     PersonNote { user: String, text: String },
+    /// Where others find this account is another than was said
+    /// (`Account::reach`): learnt from the network, or changed.
+    Reach { reach: Reach },
     /// The contacts of the phone the account is on changed (`phoneBook`).
     Contacts,
     /// Who has stories changed: one went up, was taken down, or was seen on

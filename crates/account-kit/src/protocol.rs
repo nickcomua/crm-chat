@@ -7,7 +7,7 @@ use crm_chat_core::{
     Activity, BioRule, ButtonAnswer, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList,
     EditRule, Entity, FolderRules, GroupRules, InviteLink, LinkPreview, MediaKind, MemberFilter,
     MemberPage, MemberRight, Named, Network, One, OwnDetails, Person, PersonAction, PhotoPage,
-    PostPage, ReadBy, Role, Sender, SimCard, StickerPack, StickerSpec, Story, StoryAuthor,
+    PostPage, Reach, ReadBy, Role, Sender, SimCard, StickerPack, StickerSpec, Story, StoryAuthor,
     WebPushAddress, WriteRule,
 };
 pub use crm_chat_network::async_trait;
@@ -246,6 +246,10 @@ pub struct Identity {
     pub title: String,
     /// The network's id of this person: their own messages and reactions.
     pub me: String,
+    /// Where others find them, as far as the login told; what the client
+    /// learns later counts more ([`crate::Hub::know_reach`]).
+    #[serde(default)]
+    pub reach: Reach,
 }
 
 /// What the person needs for a login now.

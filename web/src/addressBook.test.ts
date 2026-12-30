@@ -234,6 +234,7 @@ test('Contacts reads the book with the private chats, and Back closes it', () =>
           { network: 'telegram', account: 't', chat: 't:2', name: 'Bob' },
           { network: 'whatsapp', account: 'w', chat: 'w:1', name: 'Ann W' },
         ],
+        own: [],
       },
     ])
     s.resolve(
