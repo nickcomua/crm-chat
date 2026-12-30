@@ -4,7 +4,7 @@
 use crm_chat_core::{
     Account, Activity, AuthStep, ChatPreview, Connection, FoundChat, FoundMessage, LiveEvent,
     MediaKind, Mentionable, Message, MessageActions, PushAddress, Reactor, ReactorPage,
-    SendOptions, Sender, SharedPage, StickerSpec, Upload,
+    SendOptions, Sender, SharedPage, StickerSpec, Talked, Upload,
 };
 use crm_chat_network::{
     async_trait, user_id, Albums, Archive, AutoDelete, BlockedList, CarrierTexts, Contacts,
@@ -367,6 +367,14 @@ impl<P: Protocol> Network for Accounts<P> {
 
     fn sticker_spec(&self) -> Option<StickerSpec> {
         self.protocol.features().stickers
+    }
+
+    async fn talk(&self, id: &str, chat_id: &str) -> Result<Talked> {
+        Accounts::talk(self, id, chat_id).await
+    }
+
+    fn proves_talk(&self) -> bool {
+        self.protocol.features().whole_history
     }
 
     fn tells_service(&self) -> bool {

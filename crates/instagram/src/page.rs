@@ -82,6 +82,21 @@ const RENEW_PAGES: usize = 5;
 /// read for it again, however many of its files are asked for.
 const RENEW_REST: Duration = Duration::from_secs(600);
 const OLDER_PAGE: u32 = 60;
+/// The pages of a chat read to find out whether it was ever answered.
+const TALK_PAGES: usize = 3;
+
+fn said_in(message: &Message) -> core::Said {
+    if message.service.is_some() {
+        core::Said::Service
+    } else if message.outgoing || message.reactions.iter().any(|one| one.chosen) {
+        core::Said::Ours
+    } else if message.wordless {
+        core::Said::Shared
+    } else {
+        core::Said::Theirs
+    }
+}
+
 /// How many message requests are listed, as the web client's requests
 /// folder loads them.
 const REQUEST_PAGE: u32 = 15;
@@ -334,6 +349,8 @@ impl Overview {
         let mut chat = self.chats.remove(at);
         chat.text = text;
         chat.label = message.service.is_some() || message.text.is_empty();
+        chat.service_line = message.service.is_some();
+        chat.shared = message.wordless && !message.outgoing;
         chat.date = chat.date.max(message.date);
         let count = self.unread.entry(chat.id.clone()).or_default();
         chat.last_outgoing = message.outgoing;
@@ -859,6 +876,8 @@ fn preview(account: &str, chat: &Chat, unread: i32, photo: Option<i32>) -> core:
         encrypted: false,
         bot: false,
         mute_for_good: false,
+        service_line: chat.service_line,
+        shared: chat.shared,
         thread_name: None,
         one: one_of(chat),
     }
@@ -1330,6 +1349,7 @@ impl Live {
             service: message.service.clone(),
             // Instagram says that it was sent on, and not whose it was.
             forward: message.forwarded.then(core::Forward::default),
+            shared: message.wordless,
             entities: if message.service.is_none() {
                 mentions::entities(&message.mentions)
             } else {
@@ -2702,6 +2722,31 @@ impl Accounts {
         Ok(())
     }
 
+    /// Whether this account ever wrote in a chat (`Network::talk`): its
+    /// history, back to the start where that is near.
+    pub async fn talk(&self, id: &str, chat_id: &str) -> Result<core::Talked, String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        let client = live.client()?;
+        let mut said = Vec::new();
+        let mut cursor: Option<String> = None;
+        for page in 0..TALK_PAGES {
+            if page > 0 {
+                tokio::time::sleep(live.pause(READ_SPACING)).await;
+            }
+            let read = client.history(chat, cursor.as_deref(), HISTORY_LIMIT);
+            let read = read.await.map_err(shown)?;
+            said.extend(read.messages.iter().map(said_in));
+            cursor = read.cursor;
+            let talked = core::Talked::of(said.iter().copied(), cursor.is_none());
+            let last = page + 1 == TALK_PAGES;
+            if talked.talk != core::Talk::Unknown || cursor.is_none() || last {
+                return Ok(talked);
+            }
+        }
+        Ok(core::Talk::Unknown.into())
+    }
+
     /// The chats waiting among the message requests, newest first.
     pub async fn message_requests(&self, id: &str) -> Result<Vec<core::ChatPreview>, String> {
         let live = self.live(id).await?;
@@ -3130,6 +3175,8 @@ mod tests {
             }],
             text: "hi".into(),
             label: false,
+            service_line: false,
+            shared: false,
             date,
             unread,
             muted: false,

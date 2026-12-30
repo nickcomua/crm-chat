@@ -2310,6 +2310,15 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
         .last_message
         .as_ref()
         .is_some_and(|last| is_label(&last.content));
+    // "Ann joined Telegram": her account's news, in a chat nobody began.
+    let service_line = chat
+        .last_message
+        .as_ref()
+        .is_some_and(|last| matches!(last.content, MessageContent::MessageContactRegistered));
+    let shared = chat
+        .last_message
+        .as_ref()
+        .is_some_and(|last| !last.is_outgoing && message_from_td(last.clone()).is_shared());
     let (text, date, receipt) = match chat.last_message {
         Some(last) => {
             let receipt = receipt(last.is_outgoing, last.id, chat.last_read_outbox_message_id);
@@ -2360,6 +2369,8 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
         encrypted: false,
         bot: false,
         mute_for_good: false,
+        service_line,
+        shared,
         thread_name: None,
         one,
     }
@@ -2533,6 +2544,7 @@ fn message_from_td(message: types::Message) -> Message {
         link_preview: link_preview::link_preview_of(&message.content),
         link_media: None,
         carriage: None,
+        shared: matches!(message.content, MessageContent::MessageStory(_)),
         service,
         unshown,
         views: message
@@ -3219,6 +3231,8 @@ mod tests {
             encrypted: false,
             bot: false,
             mute_for_good: false,
+            service_line: false,
+            shared: false,
             thread_name: None,
             one: None,
         };

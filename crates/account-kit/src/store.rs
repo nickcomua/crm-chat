@@ -206,6 +206,17 @@ impl Store {
         )
     }
 
+    /// Whether this account wrote something in a chat that was deleted here.
+    pub fn wrote_and_deleted(&self, chat: &str) -> Result<bool> {
+        self.db
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM messages
+                 WHERE chat = ?1 AND gone = 1 AND outgoing = 1)",
+            )
+            .and_then(|mut query| query.query_row([chat], |row| row.get(0)))
+            .map_err(sql)
+    }
+
     /// At most `limit` messages older than `before` (all when `None`),
     /// oldest first.
     pub fn page(

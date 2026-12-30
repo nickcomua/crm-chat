@@ -160,7 +160,17 @@ pub async fn unread_since<N: Network + ?Sized>(
     // The chat list first: this is asked at every message, and only the
     // new chats' histories are worth reading.
     let previews = network.chat_previews(account).await?;
-    let all = unread(&previews);
+    unread_among(network, account, since, &previews).await
+}
+
+/// The same of a chat list that was asked for already.
+pub async fn unread_among<N: Network + ?Sized>(
+    network: &N,
+    account: &str,
+    since: i64,
+    previews: &[ChatPreview],
+) -> Result<UnreadSince> {
+    let all = unread(previews);
     let mut groups = Vec::new();
     let mut newest = 0;
     for chat in all.iter().filter(|chat| i64::from(chat.date) >= since) {

@@ -13,6 +13,7 @@ import type { ChatLine, StoredFace } from './chatFace'
 import { LiveEvent } from './chatFace'
 import { ChangeChat, ReadElsewhere } from './commands'
 import { withNames } from './contactBook'
+import { drawnNames } from './drawnNames'
 import { App, Message, type Model, initialModel } from './main'
 import { Network } from './networks'
 import { noticeOf, toldBefore, waiting } from './notices'
@@ -22,6 +23,7 @@ import { chosenChat, oneRowForAll, rowOf } from './ones'
 import { ownChatsSubscriptions, ownChatsTable } from './ownChatsTold'
 import { shareTargets } from './shareTargets'
 import { shownChats } from './shellView'
+import { nextToAsk, notAnswered } from './shownChat'
 import { writerMessage } from './writer'
 import { WriterMessage } from './writerSchema'
 
@@ -393,4 +395,58 @@ test('an account that may not write there is passed over, unless chosen', () => 
     shutChats: ['b:g'],
   }
   expect(ask(both).maybeOpenChatId).toEqual(Option.some('a:g'))
+})
+
+/** Strangers put aside on Telegram, and these chats never answered. */
+const asideFor = (model: Model, ids: ReadonlyArray<string>): Model =>
+  UiStruct.evolve(model, {
+    settings: settings => ({ ...settings, strangersApart: { telegram: true } }),
+    shownChats: known => ({
+      ...known,
+      talks: Object.fromEntries(
+        ids.map(id => [id, { talk: 'unanswered', date: 100 }] as const),
+      ),
+    }),
+  })
+
+test('a stranger who wrote to two own accounts waits once for each', () => {
+  const model = asideFor(base, ['a:9', 'b:9'])
+  expect(rows(model)).toStrictEqual(['a:g', 'a:2'])
+  expect(
+    new Set(notAnswered(model, 'telegram').map(({ id }) => id)),
+  ).toStrictEqual(new Set(['a:9', 'b:9']))
+  // The group alone counts, once.
+  expect(waiting(model)).toBe(3)
+})
+
+test('a stranger one account answered stays in the list by that one', () => {
+  const model = asideFor(base, ['a:9'])
+  expect(rows(model)).toContain('b:9')
+  expect(rows(model)).not.toContain('a:9')
+})
+
+test('two own accounts are never strangers to each other', () => {
+  const model = asideFor(base, ['a:2', 'b:1'])
+  expect(notAnswered(model, 'telegram')).toStrictEqual([])
+  expect(rows(model)).toContain('a:2')
+  // Nor is their history looked at for it.
+  const asked = asideFor(
+    UiStruct.evolve(base, {
+      shownChats: known => ({ ...known, told: true }),
+      reportedFeatures: () => [
+        { network: 'telegram' as const, features: ['talk' as const] },
+      ],
+      faces: faces => faces.filter(({ id }) => id === 'a:2' || id === 'b:1'),
+    }),
+    [],
+  )
+  expect(nextToAsk(asked)).toBeUndefined()
+})
+
+test('they are called by both with nobody in the contacts', () => {
+  expect(
+    drawnNames(base)
+      .accounts.flatMap(({ chats }) => chats)
+      .find(({ id }) => id === 'a:2')?.title,
+  ).toBe('@work ↔ @private')
 })

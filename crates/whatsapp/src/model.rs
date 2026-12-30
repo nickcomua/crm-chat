@@ -64,6 +64,10 @@ pub struct Chat {
     /// It is this account's.
     #[serde(default)]
     pub last_outgoing: bool,
+    /// It is somebody else's and has no word of their own: sent on, or a
+    /// link alone.
+    #[serde(default)]
+    pub last_shared: bool,
     /// The last message's time (Unix seconds), or the chat's own time.
     pub date: i64,
     /// Unread incoming messages, as WhatsApp counts them.

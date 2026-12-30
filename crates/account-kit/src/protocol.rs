@@ -87,6 +87,12 @@ pub struct Features {
     pub pin_messages: bool,
     /// What happened in a chat comes as [`Message::service`].
     pub service_lines: bool,
+    /// [`Client::history`] goes back to a chat's first message and says so,
+    /// whoever's device it was written on.
+    pub whole_history: bool,
+    /// The network's own lines are not kept: a chat with nothing else is
+    /// empty here.
+    pub drops_lines: bool,
     /// A chat's new messages can be set to go after a while
     /// ([`Client::set_timer`]).
     pub auto_delete: bool,
@@ -198,6 +204,8 @@ impl Features {
         delivery_receipts: false,
         pin_messages: false,
         service_lines: false,
+        whole_history: false,
+        drops_lines: false,
         auto_delete: false,
         any_reaction: false,
         undo_story_reactions: false,

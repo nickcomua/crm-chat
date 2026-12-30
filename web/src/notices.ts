@@ -21,6 +21,7 @@ import { contactNameOf, senderIn } from './contactBook'
 import { isExtra } from './duplicates'
 import { type Model, storeSettings } from './main'
 import { Message } from './message'
+import { accountOfChat } from './networks'
 import { chatsOfOne, ownSide } from './oneIndex'
 import {
   chosenChat,
@@ -33,6 +34,7 @@ import {
   rowOf,
 } from './ones'
 import { previewText } from './overlays'
+import { askTalk, mayNotify } from './shownChat'
 import { invoke } from './telegram'
 import { t } from './words'
 
@@ -120,17 +122,35 @@ export const NotifyNew = Command.make(
       one: Schema.optional(
         Schema.Struct({ name: Schema.String, accountId: Schema.String }),
       ),
+      // Of somebody who may never have been answered: the network whose
+      // history says so first (shownChat.ts).
+      ask: Schema.optional(
+        Schema.Struct({ network: Schema.String, account: Schema.String }),
+      ),
     },
   },
-  ({ chatId, title, text, date, open, one }) =>
+  ({ chatId, title, text, date, open, one, ask }) =>
     Effect.suspend(() =>
       (one !== undefined && isTold(one.name, one.accountId, date, text)) ||
       (open && document.visibilityState === 'visible' && document.hasFocus()) ||
       (date > 0 && Date.now() - date * 1_000 > FRESH_MS)
         ? Effect.void
-        : Effect.ignore(
-            Effect.tryPromise(() =>
-              invoke('desktop_notify', { chatId, title, line: text }),
+        : (ask === undefined
+            ? Effect.succeed(undefined)
+            : askTalk({ ...ask, chat: chatId, date }).pipe(
+                Effect.timeoutOption('8 seconds'),
+                Effect.map(Option.getOrUndefined),
+              )
+          ).pipe(
+            // Not known: better one too many than one lost.
+            Effect.flatMap(found =>
+              found?.talk === 'unanswered' || found?.talk === 'service'
+                ? Effect.void
+                : Effect.ignore(
+                    Effect.tryPromise(() =>
+                      invoke('desktop_notify', { chatId, title, line: text }),
+                    ),
+                  ),
             ),
           ),
     ).pipe(Effect.as(Message.CompletedQuietly())),
@@ -176,6 +196,7 @@ export const noticeOf = (
     ownSide(model, chatId) !== undefined ||
     ownWriter(model, chatId, line.sender?.id) !== undefined ||
     quiet(model, face) ||
+    mayNotify(model, chatId, line) === false ||
     isExtra(model, accountId)
   ) {
     return undefined
@@ -217,6 +238,14 @@ export const arrived = (
             Option.exists(model.maybeOpenChatId, open =>
               isSameChat(model, chatId, open),
             ),
+          ...(mayNotify(model, chatId, line) === 'ask'
+            ? {
+                ask: {
+                  network: accountOfChat(model.accounts, chatId)?.network ?? '',
+                  account: accountId,
+                },
+              }
+            : {}),
         }),
       )
 }

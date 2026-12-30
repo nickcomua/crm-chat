@@ -22,10 +22,14 @@ import type { Model } from './main'
 import { accountOfChat } from './networks'
 import { sharesMessageIds } from './one'
 import { type Known, chatsOfOne, indexOf, ownSide } from './oneIndex'
-import { faceHere } from './readHere'
+import { countedFace } from './shownChat'
 import type { Account } from './telegram'
 
-type Rows = Known & Pick<Model, 'readHere' | 'settings' | 'shutChats'>
+type Rows = Known &
+  Pick<
+    Model,
+    'addressBook' | 'readHere' | 'settings' | 'shownChats' | 'shutChats'
+  >
 
 /** Whether these are the same chat of two own accounts, or one of one. */
 export const isSameChat = (
@@ -192,14 +196,14 @@ const joinedFaces = new WeakMap<
 >()
 
 /**
- * A chat's face as its row shows it: what was read here taken off, and what
- * the other own accounts in it say with it.
+ * A chat's face as its row shows it: with the unread messages that count
+ * (shownChat.ts), and what the other own accounts in it say with it.
  */
 export const rowOf = (model: Rows, chatId: string): ChatFace => {
   const byId = facesById(model.faces)
   const here = (id: string): ReadonlyArray<StoredFace> => {
     const face = byId.get(id)
-    return face === undefined ? [] : [faceHere(model.readHere, face)]
+    return face === undefined ? [] : [countedFace(model, face)]
   }
   const own = ownSide(model, chatId) !== undefined
   const ids = chatsOfOne(model, chatId)

@@ -148,6 +148,24 @@ users' ids, whichever side it is seen from.
   notifies for each account there. A chat read as one account on another
   device leaves the other worker's notification up until the page opens.
 
+### With the rule of which chats are shown
+
+`quiet-chats.md` decides per account's chat whether it is in the list, counts
+and notifies; this plan which chats are one. They come in one order, in the
+page and in the pushes: **first what of each account's chat is shown and
+counts, then the joining**.
+
+- The page: `rowOf` joins faces that `countedFace` (shownChat.ts) went over.
+  A row is shown if any of its accounts shows it; its number is the one left
+  after both.
+- Pushes with no page: `hold`, `count` and `sift` (`crates/share/src/shown.rs`,
+  `desktop/src/notifier.rs`) take out what does not notify, then
+  `own_chats::gather` makes one notification of what is left.
+- Two own accounts are no strangers to each other: their chat is never "Not
+  answered yet", and its history is not looked at for it.
+- A stranger who wrote to two own accounts is two chats, so waits twice, each
+  row with the account they wrote to ("To @work").
+
 ### Forums
 
 - A **topic** read as one account is read as the others up to the same

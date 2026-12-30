@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crm_chat_core as core;
-use crm_chat_core::{AuthStep, Connection, LiveEvent, Sending, Upload};
+use crm_chat_core::{AuthStep, Connection, LiveEvent, Said, Sending, Talk, Talked, Upload};
 use crm_chat_network::pace::{self, Pacer};
 use crm_chat_network::renewal;
 use crm_chat_network::typed::{mention_names, typed};
@@ -29,6 +29,9 @@ use crate::protocol::{
 pub const ACCOUNT_FILE: &str = "account.json";
 
 const PAGE: usize = 50;
+/// The pages read to find out what was said in a chat: one nobody answered
+/// is short, and the rest stays shown.
+const TALK_PAGES: usize = 3;
 const UPDATES_TIMEOUT: Duration = Duration::from_secs(25);
 /// How long a login may take to show its first step.
 const FIRST_STEP: Duration = Duration::from_secs(60);
@@ -278,6 +281,9 @@ impl<P: Protocol> Accounts<P> {
             .ok_or_else(|| Error::new("The account is not logged in"))?;
         let hub = Hub::open(id, &dir, identity)?;
         hub.go_by(&self.ghosts)?;
+        if self.protocol.features().drops_lines {
+            hub.drops_lines();
+        }
         hub.tells(&self.news);
         let protocol = Arc::clone(&self.protocol);
         let user = protocol.user(&dir, hub.identity());
@@ -822,6 +828,50 @@ impl<P: Protocol> Accounts<P> {
             }
         }
         Self::show(&live, &found)
+    }
+
+    /// What was said in a chat (`Network::talk`): its history is read back to
+    /// the start, but no further than a few pages.
+    pub async fn talk(&self, id: &str, chat_id: &str) -> Result<Talked> {
+        if !self.protocol.features().whole_history {
+            return Ok(Talk::Unknown.into());
+        }
+        let live = self.live(id)?;
+        let chat = local(id, chat_id)?;
+        let mut oldest: Option<String> = None;
+        for _ in 0..TALK_PAGES {
+            let here = self.talk_here(&live, chat)?;
+            if here.talk != Talk::Unknown {
+                return Ok(here);
+            }
+            let page = self.messages(id, chat_id, oldest.as_deref()).await?;
+            match page.into_iter().next().map(|message| message.id) {
+                Some(first) if oldest.as_ref() != Some(&first) => oldest = Some(first),
+                _ => break,
+            }
+        }
+        self.talk_here(&live, chat)
+    }
+
+    fn talk_here(&self, live: &Live, chat: &str) -> Result<Talked> {
+        let here = {
+            let state = live.hub.state();
+            // One deleted here was an answer all the same.
+            if state.store.wrote_and_deleted(chat)? {
+                return Ok(Talk::Answered.into());
+            }
+            state.store.newest_first(chat)?
+        };
+        let ended = live.hub.kept(&format!("history-end/{chat}")).is_some();
+        let asked = lock(&live.fresh).contains(chat);
+        if here.is_empty() && asked && self.protocol.features().drops_lines {
+            return Ok(Talk::Service.into());
+        }
+        let shown = Self::show(live, &here)?;
+        Ok(Talked::of(
+            shown.iter().map(|message| Said::of(message, |_| true)),
+            ended,
+        ))
     }
 
     pub async fn messages_around(

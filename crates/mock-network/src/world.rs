@@ -59,6 +59,9 @@ pub mod keys {
     pub const ENCRYPTED: &str = "b-e2e";
     /// The direct chat of A and C (made when C first writes).
     pub const STRANGER: &str = "c";
+    /// The direct chat of B and C (made when C first writes): with
+    /// `Setup::b_is_mine` the same stranger wrote to two own accounts.
+    pub const STRANGER_TO_B: &str = "c-b";
     /// "Test group": A and B.
     pub const GROUP: &str = "g";
     /// "Test channel": B owns it, A follows it.
@@ -97,6 +100,8 @@ pub struct Settings {
     /// A phone login asks for an e-mail address first, and sends the code
     /// there.
     pub email: bool,
+    /// Whether a chat was ever answered can be found out (`crate::shown`).
+    pub talk: bool,
 }
 
 impl Default for Settings {
@@ -110,6 +115,7 @@ impl Default for Settings {
             code: "12345".into(),
             password: None,
             email: false,
+            talk: false,
         }
     }
 }
@@ -531,6 +537,9 @@ pub struct OwnAccount {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LoginData {
+    /// The number it began with, as the app sent it.
+    #[serde(default)]
+    pub phone: String,
     /// `qr`, `code`, `email`, `emailCode`, `password`, `window`, `emoji` (to pick on the phone,
     /// after the window), `pair` (`link` is the code to type on the phone),
     /// `failed`.
@@ -1518,6 +1527,9 @@ impl State {
             badge: chat.room.badge,
             bot: self.says_bot(chat),
             mute_for_good: self.mutes_for_good(chat),
+            service_line: newest.is_some_and(crate::shown::is_line),
+            shared: newest
+                .is_some_and(|m| m.from != who.user && self.view_message(chat, m, who).is_shared()),
             one: self.one_of(chat, who.user),
         }
     }
@@ -1750,6 +1762,7 @@ impl State {
             extras: self.extras_of(chat, m, who),
             service: m.service.clone(),
             unshown: m.unshown.clone(),
+            shared: crate::shown::passes_on(m),
             views: chat.room.views.get(&m.id).copied(),
             author: chat.room.signs.then(|| name_of(&m.from).to_owned()),
         };
@@ -2060,10 +2073,15 @@ impl State {
         if self.world.chats.contains_key(key) && !told {
             self.open_for(key, who)?;
         }
-        if !self.world.chats.contains_key(key) && key == keys::STRANGER && user == C {
-            let mut chat = ChatData::new(keys::STRANGER, ChatKind::Dialog, "", &[A, C], C);
+        let written_to = match key {
+            keys::STRANGER => Some(A),
+            keys::STRANGER_TO_B => Some(B),
+            _ => None,
+        };
+        if let Some(to) = written_to.filter(|_| user == C && !self.world.chats.contains_key(key)) {
+            let mut chat = ChatData::new(key, ChatKind::Dialog, "", &[to, C], C);
             chat.dialog = Some("plain".into());
-            chat.request_for = Some(A.into());
+            chat.request_for = Some(to.into());
             self.world.chats.insert(key.into(), chat);
         }
         let now = self.now();

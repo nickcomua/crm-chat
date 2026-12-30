@@ -95,7 +95,6 @@ import { connectDialog } from './contactConnect'
 import * as ContactShared from './contactShared'
 import { contactDialog, contactsPage } from './contactsPage'
 import * as Contacts from './contactsView'
-import { countryByIso, defaultCountryIso, dialFor } from './countries'
 import { LoadCrashReport } from './crash'
 import * as Deleted from './deleted'
 import { deletedPanel } from './deletedView'
@@ -219,6 +218,7 @@ import { hasPaste, isPasting } from './pasteLogin'
 import * as People from './people'
 import { PeopleState, noPeople } from './people'
 import * as PeopleView from './peopleView'
+import * as PhoneForm from './phoneForm'
 import * as PhotoAppsView from './photoApps'
 import { PhotoApps, Picked, noPhotoApps } from './photoAppsSchema'
 import { notSent, sendKey, whyOf } from './pictureFailure'
@@ -271,6 +271,8 @@ import { ShareChats } from './shareTargetsSchema'
 import { chatShell, loadingShell } from './shellView'
 import * as Shortcuts from './shortcutActions'
 import { ShortcutCapture, ShortcutSettings } from './shortcuts'
+import * as ShownChat from './shownChat'
+import { ShownChats, noShownChats, restoredShownChats } from './shownChatState'
 import * as Sims from './sims'
 import { SimPick } from './simsSchema'
 import { LOGIN_KEYS, givesKeys, takesKeys } from './slackLogin'
@@ -415,6 +417,15 @@ export const Settings = Schema.Struct({
   // The chats in Android's share menu; the recent ones unless changed
   // (shareTargets.ts).
   shareChats: Schema.optional(ShareChats),
+  // Which chats are shown and notify (shownChat.ts). Chats with nothing but
+  // a network's own line are hidden unless turned off.
+  hideServiceChats: Schema.optional(Schema.Boolean),
+  // By network, where chosen: strangers never answered wait apart.
+  strangersApart: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
+  // Of those, the chats to show all the same.
+  shownStrangers: Schema.optional(Schema.Array(Schema.String)),
+  // Shared posts and stories do not notify.
+  quietShares: Schema.optional(Schema.Boolean),
   // What a chat loads before a tap (autoLoad.ts).
   autoLoad: Schema.optional(AutoLoad),
 })
@@ -461,7 +472,13 @@ export const Model = Schema.Struct({
   // Voice messages as text (speech.ts).
   speech: SpeechState,
   phone: Secret,
+  // The number a login begins with (phoneForm.ts): its country, '' for none,
+  // and the code's field, digits only.
   countryIso: Schema.String,
+  countryDial: Schema.String,
+  countryQuery: Schema.String,
+  recentCountries: Schema.Array(Schema.String),
+  guessedCountry: Schema.String,
   countryOpen: Schema.Boolean,
   authEntry: Schema.Literals(['Qr', 'Phone']),
   theme: Schema.Literals(['Day', 'Night']),
@@ -683,6 +700,8 @@ export const Model = Schema.Struct({
   invite: Schema.Option(InviteDialog),
   // The accounts' message requests (join.ts).
   requests: Requests,
+  // Who ever wrote in the private chats (shownChat.ts).
+  shownChats: ShownChats,
   // People on the networks: found, asking, a chat's person, New group
   // (people.ts).
   people: PeopleState,
@@ -4003,6 +4022,7 @@ const applyLive = (
         faces: faces => mergeFaces(faces, [face]),
         // What the network counts unread now, less what was read here.
         readHere: () => ReadHere.settled($.model, [face]),
+        shownChats: known => ShownChat.settled(known, [face]),
         // A chat new to this page (a first message, one unarchived) joins
         // its account's list. One in no list (order 0: deleted or left)
         // does not. A known one may have another name now.
@@ -4129,13 +4149,6 @@ const closedMenus = {
   muteMenuOpen: false,
   writerOpen: false,
 } as const
-const phoneForLogin = (model: Model) => {
-  const typed = Redacted.value(model.phone).trim()
-  if (typed === '' || typed.startsWith('+')) {
-    return model.phone
-  }
-  return Redacted.make(`${dialFor(model.countryIso)}${typed}`)
-}
 const startLogin = (
   $: Component.Step<Model, Message, never>,
   qr: boolean,
@@ -4151,11 +4164,15 @@ const startLogin = (
     return $
   }
   // Without a number only the country's code would go to Telegram.
-  if (!qr && !/\d/.test(Redacted.value(model.phone))) {
-    return $.evolve({ error: t('Enter your phone number') })
+  const missing = qr ? '' : PhoneForm.phoneMissing(model)
+  if (missing !== '') {
+    return $.evolve({ error: missing })
   }
-  const begun = $.evolve({ status: 'Busy', error: '' })
-  const phone = phoneForLogin(model)
+  const begun = (qr ? $ : PhoneForm.usedCountry($)).evolve({
+    status: 'Busy',
+    error: '',
+  })
+  const phone = Redacted.make(PhoneForm.phoneToSend(model))
   return byNumber
     ? begun.run(
         BeginNetworkLogin.make({
@@ -5476,6 +5493,7 @@ export const update = AppDef.update({
   ...Reactions.reactionUpdates,
   ...Suggest.suggestUpdates,
   ...Notices.noticeUpdates,
+  ...ShownChat.shownChatHandlers,
   ...Formatting.formattingUpdates,
   ...Replying.replyUpdates,
   ...Gifs.gifUpdates,
@@ -5671,15 +5689,8 @@ export const update = AppDef.update({
           }).run(LoadHistory.make({ accountId, chatId, before: face.oldestId }))
     },
   }),
-  UpdatedPhone: ($, { value }) => $.evolve({ phone: value }),
-  ClickedCountry: $ => $.evolve({ countryOpen: open => !open }),
-  SelectedCountry: ($, { iso }) =>
-    Option.isNone(countryByIso(iso))
-      ? $
-      : $.evolve({
-          countryIso: iso,
-          countryOpen: false,
-        }),
+  // The number of a login (phoneForm.ts).
+  ...PhoneForm.phoneUpdates,
   ClickedPhoneForm: $ => {
     const { model } = $
     if (model.status === 'Busy') {
@@ -6203,9 +6214,13 @@ export const update = AppDef.update({
     const shown = lines[0] ?? line
     return line.scheduled !== undefined
       ? Scheduling.sentScheduled(step, id, line)
-      : own
-        ? addSentLine(step, id, shown, localUrl)
-        : sentLine(step, id, shown, localUrl)
+      : ShownChat.wrote(
+          own
+            ? addSentLine(step, id, shown, localUrl)
+            : sentLine(step, id, shown, localUrl),
+          id,
+          shown,
+        )
   },
   ...Outgoing.outgoingHandlers(),
   // Scheduled messages and polls first (schedule.ts, pollView.ts); a
@@ -6234,7 +6249,12 @@ export const update = AppDef.update({
             event,
           )
           if (event._tag === 'NewLine') {
-            return Notices.arrived(next, accountId, event.chatId, event.line)
+            return Notices.arrived(
+              ShownChat.wrote(next, event.chatId, event.line),
+              accountId,
+              event.chatId,
+              event.line,
+            )
           }
           if (event._tag !== 'Preview') {
             return next
@@ -7093,6 +7113,7 @@ export const update = AppDef.update({
             faces: current =>
               faces === undefined ? current : mergeFaces(current, faces),
             readHere: () => ReadHere.settled($.model, faces ?? []),
+            shownChats: known => ShownChat.settled(known, faces ?? []),
             later: current => ({
               ...current,
               snoozes: snoozes ?? current.snoozes,
@@ -7259,6 +7280,7 @@ export const update = AppDef.update({
                 faces: current =>
                   faces === undefined ? current : mergeFaces(current, faces),
                 readHere: () => ReadHere.settled($.model, faces ?? []),
+                shownChats: known => ShownChat.settled(known, faces ?? []),
               }),
             ),
           ),
@@ -8807,7 +8829,11 @@ export const initialModel: Model = {
   later: initialLater,
   addressBook: initialAddressBook,
   phone: Redacted.make(''),
-  countryIso: defaultCountryIso,
+  countryIso: '',
+  countryDial: '',
+  countryQuery: '',
+  recentCountries: [],
+  guessedCountry: '',
   countryOpen: false,
   authEntry: 'Qr',
   theme: 'Day',
@@ -8900,6 +8926,7 @@ export const initialModel: Model = {
   membership: {},
   invite: Option.none(),
   requests: noRequests,
+  shownChats: noShownChats,
   people: noPeople,
   replacedIds: [],
   messageRows: [],
@@ -9796,6 +9823,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     // "typing…" sent and shown (typing.ts); never sent in ghost mode.
     ...activitySubscriptions(model, isGhost),
     ...Notices.noticeSubscriptions(model),
+    ...ShownChat.shownChatSubscriptions(model),
     HtmlSubscription.onVisibility(visible =>
       Message.ChangedVisibility({ visible, at: Date.now() }),
     ),
@@ -9887,21 +9915,25 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
 export const App = AppDef.make({
   init: $ =>
     $.set(
-      UiStruct.evolve(initialModel, {
-        theme: () => startTheme(storedSettings(), storedTheme()),
-        settings: () => storedSettings(),
-        readHere: () => ReadHere.kept(),
-        wallpaper: () => storedPicture(),
-        recentEmoji: () => storedRecentEmoji(),
-        stories: () => initialStories(storedSeen()),
-        outgoing: () => Outgoing.restored(),
-        unsentOf: () => Unsent.accountsWithTexts(),
-        starting: () => true,
-        status: () => 'Busy' as const,
-        inApp: () => inApp(),
-        androidApp: () => inAndroidApp(),
-        appLock: () => Lock.restoredLock(),
-      }),
+      UiStruct.evolve(
+        { ...initialModel, ...PhoneForm.startCountries() },
+        {
+          theme: () => startTheme(storedSettings(), storedTheme()),
+          settings: () => storedSettings(),
+          readHere: () => ReadHere.kept(),
+          shownChats: () => restoredShownChats(),
+          wallpaper: () => storedPicture(),
+          recentEmoji: () => storedRecentEmoji(),
+          stories: () => initialStories(storedSeen()),
+          outgoing: () => Outgoing.restored(),
+          unsentOf: () => Unsent.accountsWithTexts(),
+          starting: () => true,
+          status: () => 'Busy' as const,
+          inApp: () => inApp(),
+          androidApp: () => inAndroidApp(),
+          appLock: () => Lock.restoredLock(),
+        },
+      ),
     ).pipe(next => {
       const shell = [
         ...Lock.lockStarts(next.model.appLock),

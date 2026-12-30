@@ -39,6 +39,7 @@ import {
   PersonAction,
   Relation,
 } from './peopleSchema'
+import { pastedNumber } from './phone'
 import { accountCall, decodeFace, desktopFailure } from './telegram'
 import { english, t } from './words'
 
@@ -232,7 +233,12 @@ export const findPeople = async (
   query: string,
 ): Promise<ReadonlyArray<Person>> =>
   Option.getOrThrowWith(
-    decodePeople(await accountCall(id, 'find_people', { query })),
+    decodePeople(
+      await accountCall(id, 'find_people', {
+        // "0084 (0)912…" is a whole number, which not every network reads.
+        query: pastedNumber(query) ?? query,
+      }),
+    ),
     failed,
   )
 

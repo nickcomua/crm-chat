@@ -82,3 +82,8 @@ Feature: The same chat in several accounts of one's own
     Then the open chat is written as the other account
     When A chooses to write as the first account
     Then the open chat takes no message
+
+  @only:telegram @only:whatsapp
+  Scenario: Somebody who writes to both accounts has a chat with each
+    When C writes "hello you two" to both accounts
+    Then C is in the chat list twice, each by the account

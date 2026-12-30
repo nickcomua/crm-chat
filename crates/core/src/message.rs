@@ -119,6 +119,10 @@ pub struct Message {
     /// "Checklist"); `text` is what it says besides, or the name again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unshown: Option<String>,
+    /// The network says that it only passes something on: a post, a story, a
+    /// reel. What else tells it is in [`Message::is_shared`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
     /// How many saw a channel's post; absent where the network does not
     /// count.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -126,6 +130,30 @@ pub struct Message {
     /// Who wrote a channel's post, where the channel says so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<String>,
+}
+
+impl Message {
+    /// Whether nobody's own word is in it: something passed on, which is a
+    /// post, a story, a link or another's message. The page has the same rule
+    /// (`web/src/shownChat.ts`), for messages that come while it is open.
+    #[must_use]
+    pub fn is_shared(&self) -> bool {
+        let card = self.link_preview.is_some() || self.link_media.is_some();
+        self.service.is_none()
+            && !self.deleted
+            && (self.shared
+                || self.forward.is_some()
+                || (card && (self.label || self.text.trim().is_empty()))
+                || only_links(&self.text))
+    }
+}
+
+/// Whether a text is web addresses and nothing else.
+#[must_use]
+pub fn only_links(text: &str) -> bool {
+    let mut words = text.split_whitespace().peekable();
+    words.peek().is_some()
+        && words.all(|word| word.starts_with("https://") || word.starts_with("http://"))
 }
 
 /// A message's author. `id` is `user:<id>` or `chat:<id>`; `name` is filled

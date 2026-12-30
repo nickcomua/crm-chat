@@ -818,8 +818,13 @@ impl Network for MockNetwork {
         if let LoginMethod::Keys { keys } = &method {
             return self.paste_login(id, keys);
         }
+        // Kept for the tests: what the form made of the number typed.
+        let number = match &method {
+            LoginMethod::Phone { phone } => phone.clone(),
+            _ => String::new(),
+        };
         self.write(|state| {
-            Ok(match method {
+            let step = match method {
                 LoginMethod::Qr => state.begin_login(id, "qr"),
                 LoginMethod::Phone { .. } if self.has(v::LOGIN_PAIR_CODE) => {
                     state.begin_login(id, "pair")
@@ -830,7 +835,11 @@ impl Network for MockNetwork {
                 LoginMethod::Phone { .. } => state.begin_login(id, "code"),
                 LoginMethod::Window => state.begin_login(id, "window"),
                 LoginMethod::Keys { .. } => return Err(Error::unsupported("loginKeys")),
-            })
+            };
+            if let Some(login) = state.world.logins.get_mut(id) {
+                login.phone = number;
+            }
+            Ok(step)
         })
     }
 
@@ -990,6 +999,11 @@ impl Network for MockNetwork {
         let (key, thread) = self.chat(id, chat_id)?;
         let before = before.map(mid).transpose()?;
         self.read(|state| state.page(&key, thread.as_deref(), Who::device(id), before))
+    }
+
+    async fn talk(&self, id: &str, chat_id: &str) -> Result<crm_chat_core::Talked> {
+        let (key, _) = self.chat(id, chat_id)?;
+        self.read(|state| crate::shown::talk(state, &key, Who::device(id)))
     }
 
     async fn updates(&self, id: &str, first: bool) -> Result<Vec<LiveEvent>> {
@@ -1395,6 +1409,9 @@ impl Network for MockNetwork {
     }
     fn tells_service(&self) -> bool {
         self.has(v::SERVICE_LINES)
+    }
+    fn proves_talk(&self) -> bool {
+        self.has(v::TALK)
     }
     fn ghost(&self) -> bool {
         self.has(v::GHOST)

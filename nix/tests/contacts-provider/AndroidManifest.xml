@@ -1,0 +1,11 @@
+<!-- The app of the test alone: Android's contacts provider and one activity. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.android.providers.contacts">
+    <uses-sdk android:minSdkVersion="37" android:targetSdkVersion="37" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.WRITE_CONTACTS" />
+    <uses-permission android:name="android.permission.GET_ACCOUNTS" />
+    <application>
+        <activity android:name="androidx.activity.ComponentActivity" android:exported="true" />
+    </application>
+</manifest>

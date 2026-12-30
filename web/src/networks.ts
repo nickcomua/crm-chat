@@ -163,6 +163,8 @@ export const FEATURES = [
   'savedTopics',
   // Message requests: a stranger's chats apart from the list.
   'requests',
+  // Whether a private chat was ever answered can be found out.
+  'talk',
   // Delete chat (and Leave group, with groupAdmin).
   'deleteChat',
   // New group with chosen people, and leaving one.
@@ -523,6 +525,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // Instagram's own stickers, its groups' names, people and admins, its chat
   // themes' colours, and notes.
   instagram: [
+    'talk',
     'photos',
     'files',
     'pictureFiles',
@@ -557,6 +560,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // message requests, deleting chats, people (search, cards, friend
   // requests) and their current photos. Next: polls, stickers.
   messenger: [
+    'talk',
     'photos',
     'files',
     'pictureFiles',
@@ -579,6 +583,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // "@" is typed, a quiet server, threads, mentions, kept messages, notes
   // on people and its servers' events. Next: pinChats.
   discord: [
+    'talk',
     'photos',
     'files',
     'polls',
@@ -657,6 +662,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   ],
   // Google Messages: SMS, MMS and RCS through the phone.
   googlemessages: [
+    'talk',
     'contacts',
     'archive',
     'mute',
@@ -720,6 +726,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // LinkedIn: text, files, reactions, edits, deletes, typing. It takes voice
   // messages in one format only, which the page does not record.
   linkedin: [
+    'talk',
     'photos',
     'files',
     'pictureFiles',

@@ -90,6 +90,9 @@ static FEATURES: Features = Features {
     // The picture someone has now: LinkedIn shows no earlier ones.
     photos: true,
     group_members: true,
+    whole_history: true,
+    // "Ann named the group" and the like (`convert::said`).
+    drops_lines: true,
     ..Features::NONE
 };
 

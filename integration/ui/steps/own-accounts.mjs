@@ -4,7 +4,7 @@
 // accounts told the network is read from the mock's world, not the page.
 import { mockChat } from '../sentence.mjs'
 import { DEFAULT, eventually, stays } from '../world.mjs'
-import { rowAction } from './shared.mjs'
+import { muteBy, rowAction } from './shared.mjs'
 
 const GROUP = { kind: 'group', name: 'Test group' }
 // "@b_mock" is the second account, the other has A's number.
@@ -42,7 +42,7 @@ const notices = w => w.page.evaluate(() => globalThis.__TAURI_INTERNALS__.invoke
 const between = async w => (await w.rows()).filter(row => BETWEEN.test(row.title))
 
 const bubble = (w, text) =>
-  eventually(DEFAULT, async () => (await w.thread()).messages.find(message => message.text === text), `${text} shows`).then(async () =>
+  eventually(DEFAULT, async () => (await w.thread()).messages.some(message => message.text === text), `${text} shows`).then(async () =>
     (await w.thread()).messages.find(message => message.text === text),
   )
 
@@ -129,7 +129,7 @@ export const ownAccountSteps = [
       if ((await bubble(w, a.text(0))).mine) throw new Error('it is on the own side')
     },
   ],
-  ['A mutes the row of {chat}', async (w, a) => rowAction(w, a.chat(0), 'Mute')],
+  ['A mutes the row of {chat}', async (w, a) => muteBy(w, a.chat(0), 'Until unmuted')],
   [
     'both accounts have muted {chat}',
     async (w, a) =>
@@ -184,7 +184,7 @@ export const ownAccountSteps = [
   ],
   [
     'only B may write in the group both accounts are in',
-    async w => w.world('refused', { chat: mockChat(GROUP), refused: ['text'] }),
+    async w => w.world('refused', { chat: mockChat(GROUP), refused: ['Text'] }),
   ],
   [
     'the open chat takes no message',
@@ -197,7 +197,7 @@ export const ownAccountSteps = [
     async (w, a) => {
       const once = async () => {
         const { up } = await notices(w)
-        return (up.length === 1 && up[0].at(-1) === a.text(0)) || { seen: up }
+        return (up.length === 1 && up[0].at(-1).endsWith(a.text(0))) || { seen: up }
       }
       await eventually(a.bound(), once, 'one notification')
       await stays(3_000, async () => (await once()) === true, 'no second one comes')
@@ -206,6 +206,45 @@ export const ownAccountSteps = [
   [
     'the desktop shows no notification',
     async w => stays(3_000, async () => (await notices(w)).up.length === 0, 'none comes'),
+  ],
+  [
+    'C writes {text} to both accounts',
+    async (w, a) => {
+      await w.peer('c', 'send', { chat: 'direct', text: a.text(0) })
+      await w.peer('c', 'send', { chat: 'withB', text: a.text(0) })
+    },
+  ],
+  [
+    'C waits twice among the people not answered, each by the account',
+    async w => {
+      await eventually(
+        45_000,
+        async () => {
+          await w.back()
+          const row = w.page.locator('.tg-not-answered')
+          const seen = (await row.count()) === 0 ? '' : await row.first().textContent()
+          return seen.endsWith('· 2') || { seen }
+        },
+        'two wait',
+      )
+      await w.page.locator('.tg-not-answered').first().click()
+      const names = await w.page.locator('.tg-not-answered-account').allTextContents()
+      if (names.length !== 2 || names.filter(isOther).length !== 1) throw new Error(`not one for each account: ${JSON.stringify(names)}`)
+    },
+  ],
+  [
+    'C is in the chat list twice, each by the account',
+    async w =>
+      eventually(
+        DEFAULT,
+        async () => {
+          await w.back()
+          const rows = (await w.rows()).filter(row => row.title.startsWith('C'))
+          const texts = await w.page.locator('.chat-row').filter({ hasText: 'hello you two' }).allTextContents()
+          return (rows.length === 2 && texts.filter(isOther).length === 1) || { seen: texts }
+        },
+        'two rows that look different',
+      ),
   ],
   ['the first account is logged out by the network', async w => w.world('end_session', { account: 'a' })],
 ]

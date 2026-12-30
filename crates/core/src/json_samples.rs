@@ -150,6 +150,7 @@ fn sample_message() -> crate::Message {
         extras: None,
         service: None,
         unshown: None,
+        shared: true,
         views: None,
         author: None,
     }
@@ -218,7 +219,7 @@ fn sample_poll() -> crate::Poll {
     }
 }
 
-fn sample_preview() -> crate::ChatPreview {
+pub(crate) fn sample_preview() -> crate::ChatPreview {
     crate::ChatPreview {
         id: "-1001".to_owned(),
         text: "hello".to_owned(),
@@ -262,6 +263,8 @@ fn sample_preview() -> crate::ChatPreview {
         encrypted: false,
         bot: true,
         mute_for_good: true,
+        service_line: true,
+        shared: true,
         one: crate::One::group("-1001"),
     }
 }

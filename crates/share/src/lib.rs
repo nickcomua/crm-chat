@@ -2,8 +2,9 @@
 //! message again in any chat ([`forward`]), and stickers of one network on
 //! another ([`stickers`]), and the person's contacts and the people they
 //! joined across networks ([`people`]), and where ghost mode is on
-//! ([`ghost`]), and what was read from a notification in it ([`noticed`]), and
-//! which chats of one's own accounts are the same ([`own_chats`]). The desktop and Android shells and
+//! ([`ghost`]), and what was read from a notification in it ([`noticed`]),
+//! which chats of one's own accounts are the same ([`own_chats`]), and
+//! which chats are shown, count and notify ([`shown`]). The desktop and Android shells and
 //! the browser build run the same commands ([`run`]); a [`Hub`] hands over
 //! the networks.
 
@@ -14,6 +15,7 @@ pub mod ghost;
 pub mod noticed;
 pub mod own_chats;
 pub mod people;
+pub mod shown;
 mod song;
 pub mod stickers;
 
@@ -53,6 +55,11 @@ pub trait Hub: crm_chat_network::MaybeSendSync {
     /// ([`own_chats`]).
     fn own_chats(&self) -> Result<PathBuf> {
         Ok(self.stickers()?.with_file_name(own_chats::FILE))
+    }
+
+    /// The file of which chats are shown and notify ([`shown`]).
+    fn shown(&self) -> Result<PathBuf> {
+        Ok(self.stickers()?.with_file_name(shown::FILE))
     }
 }
 
@@ -94,6 +101,8 @@ pub const COMMANDS: &[&str] = &[
     "ghost_rules",
     "read_here",
     "own_chats",
+    "shown_rules",
+    "shown_talk",
 ];
 
 /// Runs one of [`COMMANDS`] with the page's arguments; answers its JSON.
@@ -108,6 +117,8 @@ pub async fn run(hub: &dyn Hub, command: &str, args: Value, now: i64) -> Result<
         "sticker_file" => json(stickers::file(hub, read::<Key>(args)?.key).await?),
         "sticker_send" => json(stickers::send(hub, read(args)?, now).await?),
         "ghost_rules" => json(ghost::set(hub, read(args)?).await?),
+        "shown_rules" => json(shown::rules(hub, read(args)?).await?),
+        "shown_talk" => json(shown::talk(hub, read(args)?).await?),
         "read_here" => json(noticed::run(hub, read(args)?).await?),
         "own_chats" => json(own_chats::run(hub, read(args)?).await?),
         command if people::COMMANDS.contains(&command) => {

@@ -63,6 +63,12 @@ pub struct Chat {
     /// `text` is the app's own words, not what somebody wrote.
     #[serde(default)]
     pub label: bool,
+    /// The newest message is Instagram's own line and nothing anybody wrote.
+    #[serde(default)]
+    pub service_line: bool,
+    /// The newest message is somebody else's, without a word of their own.
+    #[serde(default)]
+    pub shared: bool,
     /// Unix seconds of the last activity.
     pub date: i64,
     /// Unread, as Instagram marks it (it has no count on the web).
@@ -274,6 +280,10 @@ pub struct Message {
     /// Sent on from another chat.
     #[serde(default)]
     pub forwarded: bool,
+    /// A card: a post, a reel, a story, a mention or a reaction in one, a
+    /// link. Whether there are words besides, `text` says.
+    #[serde(default)]
+    pub wordless: bool,
     /// The people the text names.
     #[serde(default)]
     pub mentions: Vec<Named>,

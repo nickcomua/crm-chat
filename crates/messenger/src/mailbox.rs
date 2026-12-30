@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crm_chat_core::{Said, Talk, Talked};
 use serde::Serialize;
 use tokio::sync::{mpsc, Notify};
 
@@ -462,6 +463,50 @@ impl Mailbox {
         // Let the rest of the answer arrive.
         tokio::time::sleep(Duration::from_millis(500)).await;
         self.message(message_id)
+    }
+
+    /// Whether this account ever wrote in a thread, or anybody did: from the
+    /// messages held, and a few older pages while they do not say. It marks
+    /// nothing read.
+    pub async fn talk(&self, thread_key: i64) -> Talked {
+        for _ in 0..TALK_PAGES {
+            let (talked, whole, oldest) = {
+                let inner = self.lock();
+                let (said, whole) = inner.said(thread_key);
+                let held = inner.messages.get(&thread_key);
+                let oldest = held.and_then(|held| held.keys().next().cloned());
+                let oldest = oldest.or_else(|| {
+                    let thread = inner.threads.get(&thread_key)?;
+                    Some((thread.last_activity_ms + 1, String::new()))
+                });
+                (Talked::of(said, whole), whole, oldest)
+            };
+            let (false, Talk::Unknown, Some((at, id))) = (whole, talked.talk, oldest) else {
+                return talked;
+            };
+            let notified = self.changed.notified();
+            self.fetch_before(thread_key, at, &id);
+            if tokio::time::timeout(Duration::from_secs(15), notified)
+                .await
+                .is_err()
+            {
+                break;
+            }
+            // Let the rest of the answer arrive.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        let (said, whole) = self.lock().said(thread_key);
+        Talked::of(said, whole)
+    }
+
+    /// What is held of who wrote in a thread, without asking; `None` where
+    /// the account has no such thread.
+    pub fn said(&self, thread_key: i64) -> Option<(Vec<Said>, bool)> {
+        let inner = self.lock();
+        inner
+            .threads
+            .contains_key(&thread_key)
+            .then(|| inner.said(thread_key))
     }
 
     fn fetch_before(&self, thread_key: i64, timestamp_ms: i64, message_id: &str) {
@@ -976,6 +1021,25 @@ impl Mailbox {
     }
 }
 
+/// Pages of older messages asked for to find out what was said in a chat.
+const TALK_PAGES: usize = 3;
+
+/// A text without the characters of Unicode's private-use areas, which only
+/// Messenger's own font draws and others show as an empty square. The one of
+/// its Like button is a thumb.
+fn readable(text: &str) -> String {
+    const LIKE: char = '\u{f0000}';
+    text.chars()
+        .filter_map(|one| match one {
+            LIKE => Some('👍'),
+            '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{ffffd}' | '\u{100000}'..='\u{10fffd}' => {
+                None
+            }
+            one => Some(one),
+        })
+        .collect()
+}
+
 /// Threads the page lists: the inbox and the archive, not message
 /// requests or spam.
 fn shown(thread: &Thread) -> bool {
@@ -1128,6 +1192,11 @@ impl Inner {
                 }
             }
         });
+        let newest = self
+            .messages
+            .get(&thread.thread_key)
+            .and_then(|messages| messages.values().next_back());
+        let (snippet, label) = self.snippet(thread, newest);
         let unread = thread.unread_count.unwrap_or_else(|| {
             i64::from(thread.last_activity_ms > thread.last_read_ms && thread.last_read_ms >= 0)
         });
@@ -1135,9 +1204,18 @@ impl Inner {
             id,
             kind,
             title,
-            picture_url: thread.picture_url.clone(),
+            // A dialog has the person's.
+            picture_url: thread.picture_url.clone().or_else(|| {
+                let person = self.contacts.get(&peer)?;
+                (kind == ChatKind::Dialog)
+                    .then(|| person.picture_url.clone())
+                    .flatten()
+            }),
             last_activity_ms: thread.last_activity_ms,
-            snippet: thread.snippet.clone().unwrap_or_default(),
+            snippet,
+            label,
+            service_line: newest.map_or(thread.snippet_is_admin, |row| self.is_line(row)),
+            shared: newest.is_some_and(|row| row.sender_id != self.me && self.is_shared(row)),
             unread,
             muted: thread.mute_expire_ms != 0,
             peer_id: (kind == ChatKind::Dialog).then(|| peer.to_string()),
@@ -1153,6 +1231,85 @@ impl Inner {
             archived: thread.folder.as_deref() == Some("archived"),
             marked_unread: self.marked_unread.contains(&thread.thread_key),
         })
+    }
+
+    /// What the row says of the newest message, and whether that is this
+    /// app's own word: what is left of a snippet without the characters only
+    /// Messenger's font has, or what the message holds.
+    fn snippet(&self, thread: &Thread, newest: Option<&MessageRow>) -> (String, bool) {
+        let given = thread.snippet.clone().unwrap_or_default();
+        let shown = readable(&given);
+        if !shown.is_empty() || given.is_empty() {
+            return (shown, false);
+        }
+        let kind = newest
+            .and_then(|row| {
+                self.attachments
+                    .get(&row.message_id)?
+                    .iter()
+                    .find_map(media)
+            })
+            .map(|media| media.kind);
+        let word = match kind {
+            Some(MediaKind::Photo) => "Photo",
+            Some(MediaKind::Video) => "Video",
+            Some(MediaKind::Animation) => "GIF",
+            Some(MediaKind::Sticker) => "Sticker",
+            Some(MediaKind::Voice) => "Voice message",
+            Some(MediaKind::Audio) => "Audio",
+            Some(MediaKind::Document) => "File",
+            None if newest.is_some_and(|row| self.is_shared(row)) => "Shared post",
+            None => "New message",
+        };
+        (word.to_owned(), true)
+    }
+
+    /// Whether a message is only Messenger's own line. One with something
+    /// attached is more than that: a call with its button.
+    fn is_line(&self, row: &MessageRow) -> bool {
+        row.is_admin_message && !self.attachments.contains_key(&row.message_id)
+    }
+
+    /// Whether a message only passes something on: a card with an address (a
+    /// post, a reel, a story, a link) or another chat's message, without a
+    /// word of the sender's own. A card without one may be anything.
+    fn is_shared(&self, row: &MessageRow) -> bool {
+        let text = readable(row.text.as_deref().unwrap_or_default());
+        let attachments = self.attachments.get(&row.message_id);
+        let card = attachments
+            .into_iter()
+            .flatten()
+            .any(|one| one.kind == AttachmentType::Other && one.url.is_some());
+        !row.is_admin_message
+            && !row.is_unsent
+            && (row.is_forwarded
+                || (card && text.trim().is_empty())
+                || crm_chat_core::only_links(&text))
+    }
+
+    /// Everything known of who wrote in a thread, newest first, and whether that is all
+    /// there ever was.
+    fn said(&self, thread_key: i64) -> (Vec<Said>, bool) {
+        let rows = self.messages.get(&thread_key);
+        let said = rows
+            .into_iter()
+            .flat_map(|rows| rows.values().rev())
+            .map(|row| {
+                let reacted = self.reactions.get(&row.message_id);
+                if self.is_line(row) {
+                    Said::Service
+                } else if row.sender_id == self.me
+                    || reacted.is_some_and(|by| by.contains_key(&self.me))
+                {
+                    Said::Ours
+                } else if self.is_shared(row) {
+                    Said::Shared
+                } else {
+                    Said::Theirs
+                }
+            });
+        let whole = self.has_more_before.get(&thread_key) == Some(&false);
+        (said.collect(), whole)
     }
 
     /// The message this device sent under a number of its own, once the
@@ -1227,7 +1384,7 @@ impl Inner {
             sender_id: row.sender_id.to_string(),
             outgoing: row.sender_id == self.me,
             timestamp_ms: row.timestamp_ms,
-            text: row.text.clone().unwrap_or_default(),
+            text: readable(row.text.as_deref().unwrap_or_default()),
             media,
             reply_to: row.reply_source_id.clone().map(|id| ReplyTo {
                 message_id: id,
@@ -1238,6 +1395,7 @@ impl Inner {
             edited: row.edit_count > 0,
             deleted: row.is_unsent,
             service: row.is_admin_message,
+            shared: self.is_shared(row),
             unreadable: false,
             location: None,
             contacts: Vec::new(),
@@ -1733,6 +1891,112 @@ mod tests {
         }
     }
 
+    fn said_by(sender: i64, at: i64, text: &str) -> MessageRow {
+        MessageRow {
+            thread_key: 7,
+            message_id: format!("m{at}"),
+            timestamp_ms: at,
+            sender_id: sender,
+            text: (!text.is_empty()).then(|| text.to_owned()),
+            ..MessageRow::default()
+        }
+    }
+
+    /// A mailbox whose thread with Bob has these messages.
+    fn holding(rows: impl IntoIterator<Item = MessageRow>, whole: bool) -> Inner {
+        let mut inner = inner();
+        let thread = Thread {
+            thread_key: BOB,
+            thread_type: 1,
+            ..Thread::default()
+        };
+        inner.threads.insert(BOB, thread);
+        let held = inner.messages.entry(BOB).or_default();
+        for row in rows {
+            held.insert((row.timestamp_ms, row.message_id.clone()), row);
+        }
+        inner.has_more_before.insert(BOB, !whole);
+        inner
+    }
+
+    fn card(message_id: &str, url: Option<&str>) -> Attachment {
+        Attachment {
+            message_id: message_id.to_owned(),
+            url: url.map(str::to_owned),
+            ..Attachment::default()
+        }
+    }
+
+    #[test]
+    fn a_chat_with_only_messengers_line_is_known_by_its_flag() {
+        let line = || MessageRow {
+            is_admin_message: true,
+            // Whoever accepted counts as its writer, in any language.
+            ..said_by(ME, 1, "Ви тепер друзі")
+        };
+        let talked = |inner: &Inner| {
+            let (said, whole) = inner.said(BOB);
+            Talked::of(said, whole).talk
+        };
+        assert_eq!(talked(&holding([line()], true)), Talk::Service);
+        assert_eq!(talked(&holding([line()], false)), Talk::Unknown);
+        let wrote = [line(), said_by(BOB, 2, "You are now friends")];
+        assert_eq!(talked(&holding(wrote, true)), Talk::Unanswered);
+        let answered = [line(), said_by(BOB, 2, "hi"), said_by(ME, 3, "hello")];
+        assert_eq!(talked(&holding(answered, false)), Talk::Answered);
+        let mut liked = holding([said_by(BOB, 2, "hi")], true);
+        let mine = BTreeMap::from([(ME, "👍".to_owned())]);
+        liked.reactions.insert("m2".to_owned(), mine);
+        assert_eq!(talked(&liked), Talk::Answered);
+    }
+
+    #[test]
+    fn a_card_without_words_is_something_shared() {
+        let shared = |row: MessageRow, url: Option<&str>| {
+            let mut inner = holding([row.clone()], true);
+            let id = row.message_id.clone();
+            let attached = vec![card(&id, url)];
+            inner.attachments.insert(id, attached);
+            inner.is_shared(&row)
+        };
+        let post = Some("https://www.facebook.com/reel/1");
+        assert!(shared(said_by(BOB, 1, ""), post));
+        assert!(!shared(said_by(BOB, 1, "look at this"), post));
+        // It may be anything.
+        assert!(!shared(said_by(BOB, 1, ""), None));
+        let sent_on = MessageRow {
+            is_forwarded: true,
+            ..said_by(BOB, 1, "another's words")
+        };
+        assert!(holding([], true).is_shared(&sent_on));
+        assert!(holding([], true).is_shared(&said_by(BOB, 1, "https://example.com/a")));
+        assert!(!holding([], true).is_shared(&said_by(BOB, 1, "hello")));
+    }
+
+    #[test]
+    fn a_row_says_what_a_message_is_and_shows_no_empty_square() {
+        assert_eq!(readable("\u{f0000}"), "👍");
+        assert_eq!(readable("hi \u{e001}there"), "hi there");
+        assert_eq!(readable("Привіт 👋"), "Привіт 👋");
+        let mut inner = holding([said_by(BOB, 1, "")], true);
+        let thread = Thread {
+            snippet: Some("\u{e123}".to_owned()),
+            ..inner.threads[&BOB].clone()
+        };
+        let newest = said_by(BOB, 1, "");
+        let says = |inner: &Inner| inner.snippet(&thread, Some(&newest)).0;
+        assert_eq!(says(&inner), "New message");
+        let sticker = Attachment {
+            kind: AttachmentType::Sticker,
+            ..card("m1", Some("https://cdn.example/s"))
+        };
+        inner.attachments.insert("m1".to_owned(), vec![sticker]);
+        assert_eq!(says(&inner), "Sticker");
+        let post = card("m1", Some("https://www.facebook.com/1"));
+        inner.attachments.insert("m1".to_owned(), vec![post]);
+        assert_eq!(says(&inner), "Shared post");
+    }
+
     #[test]
     fn who_is_in_a_group_follows_who_comes_and_goes() {
         let mut inner = inner();
@@ -1787,6 +2051,7 @@ mod tests {
             deleted: false,
             service: false,
             unreadable: false,
+            shared: false,
             location: None,
             contacts: Vec::new(),
         };

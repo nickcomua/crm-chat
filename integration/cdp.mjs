@@ -506,7 +506,7 @@ export class Page {
 
   /** Presses a key, or a chord such as `Control+a`. */
   async press(chord) {
-    const names = chord.split('+')
+    const names = chord === '+' ? ['+'] : chord.split('+')
     for (const name of names) await this.keyDown(name)
     for (const name of names.reverse()) await this.keyUp(name)
   }

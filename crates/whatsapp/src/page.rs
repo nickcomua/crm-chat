@@ -305,6 +305,10 @@ pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
         encrypted: false,
         bot: false,
         mute_for_good: crate::channels::is(&chat.id),
+        // Its lines are about groups, calls and timers: none stands for a
+        // chat nobody wrote in, and what is older is on the phone.
+        service_line: false,
+        shared: chat.last_shared,
         thread_name: None,
         one: match chat.kind {
             model::ChatKind::Group | model::ChatKind::Channel => core::One::group(&chat.id),
@@ -2208,6 +2212,7 @@ mod tests {
             last_by: String::new(),
             last_by_id: String::new(),
             last_outgoing: false,
+            last_shared: false,
             date: 1_700_000_000,
             unread: 2,
             marked_unread: false,
