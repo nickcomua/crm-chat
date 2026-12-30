@@ -117,3 +117,33 @@ users' ids, whichever side it is seen from.
   not read by it: the person has not seen that message.
 - Two own accounts' chat is known by the other side's user id, so it stays
   quiet also where only one of the two still has it.
+- Two own accounts' chat keeps its **two sides**: what the chosen account wrote
+  is on its own side, the other's on the other, as in any chat between two. In
+  a group what any own account wrote is on the own side.
+- "Only in this chat" of **ghost mode** goes to the chats of all the row's
+  accounts; Settings' and the person's switch are asked for each as before.
+- The **order of pinned chats** stays each account's; the row stands where the
+  account that has it highest puts it.
+- A **kept place** is found by the message's id where every member has the
+  same, else by its time and words.
+
+### Pushes with no page
+
+- The page hands the app a table (`own_chats`, `crates/share/src/own_chats.rs`):
+  who each account is, and the chats several have, the chosen account first.
+  With the page closed the last one holds. A group two accounts joined since is
+  one all the same, by the name the core gives it.
+- The app keeps, for each such chat, which messages were shown: their time and
+  a hash of their words, no words and no names. A second account's push,
+  minutes later, brings no notification and no sound; one with a newer message
+  adds it to the same notification.
+- It comes down when an account that has the newest message shown says that it
+  is read. One that lags behind takes nothing down.
+- "Mark read" reads it in each account, by ghost mode's rules for each. One
+  that is logged out or offline does not stop the others.
+- "Reply" goes from the account the chat is written as; then all have read it.
+- **The site** has a push worker for each Telegram account, and none sees the
+  others' notifications. So the first to hear of a message shows it, by the
+  message's number, which only supergroups and channels share: a small group
+  notifies for each account there. A chat read as one account on another
+  device leaves the other worker's notification up until the page opens.

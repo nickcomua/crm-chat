@@ -92,7 +92,7 @@ object LiveNotices {
       // TDLib makes the notifications itself; on screen they wait, and
       // those still unread show once the app is left (PushWork.refresh).
       if (!onScreen) {
-        Notices.turn(network) { Notices.show(context, TelegramPush.notices(), network) }
+        Notices.turn(network) { Notices.show(context, TelegramPush.notices(context.applicationInfo.dataDir), network) }
       }
       return
     }
@@ -119,7 +119,8 @@ object LiveNotices {
         Notified.left(context)
         return@turn
       }
-      val answer = TelegramPush.unread(context.applicationInfo.dataDir, network, account, since, catchUp)
+      val there = onScreen
+      val answer = TelegramPush.unread(context.applicationInfo.dataDir, network, account, since, catchUp, there)
       val json = try {
         JSONObject(answer)
       } catch (error: Exception) {
@@ -135,9 +136,8 @@ object LiveNotices {
       }
       val keep = (0 until unread.length()).map { unread.optInt(it) }.toSet()
       // On screen the page shows them; only what was read comes down.
-      val fresh = if (onScreen) "{\"groups\":[]}" else answer
-      Notices.show(context, fresh, network, complete = name, keep = keep, again = false)
-      if (!onScreen) {
+      Notices.show(context, answer, network, complete = name, keep = keep, again = false)
+      if (!there) {
         Notified.until(context, name, json.optLong("newest"))
       }
     }

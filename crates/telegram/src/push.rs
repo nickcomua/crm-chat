@@ -630,6 +630,52 @@ impl Client {
         Ok((here && newest > 0).then_some((chat, newest)))
     }
 
+    /// As [`read_notice`](Self::read_notice), of the chat `chat`, whose
+    /// notification may be another account's: all that TDLib would show of it,
+    /// or, when it has nothing to show, the chat's last messages.
+    pub async fn read_from_chat(
+        &self,
+        id: &str,
+        chat: &str,
+        ghost: &(dyn Fn(&str) -> bool + Send + Sync),
+    ) -> Result<Option<(String, i64)>, String> {
+        let client_id = self.open_for_push(id).await?;
+        let groups: Vec<i32> = {
+            let all = self.shared.notifications.lock().expect("notifications");
+            let groups = all.get(&client_id).into_iter();
+            groups
+                .flat_map(|groups| &groups.groups)
+                .filter(|(_, group)| format!("{id}:{}", group.chat_id) == chat)
+                .map(|(group, _)| *group)
+                .collect()
+        };
+        let mut read = None;
+        for group in &groups {
+            let one = self.read_notice(id, *group, ghost).await?;
+            read = read.max(one);
+        }
+        if groups.is_empty() && !ghost(chat) {
+            let messages = self.messages(id, chat, None).await?;
+            let ids: Vec<String> = messages
+                .iter()
+                .filter(|message| !message.outgoing)
+                .map(|message| message.id.clone())
+                .collect();
+            if !ids.is_empty() {
+                self.mark_read(id, chat, &ids).await?;
+            }
+        }
+        Ok(read)
+    }
+
+    /// Sends `text` to `chat` from a notification that may be another
+    /// account's; it is not marked read.
+    pub async fn answer_in_chat(&self, id: &str, chat: &str, text: &str) -> Result<(), String> {
+        self.open_for_push(id).await?;
+        self.send_message(id, chat, text, None).await?;
+        Ok(())
+    }
+
     /// A notification group's chat, the messages its notifications show, and
     /// when the newest of them came.
     fn group_messages(&self, client_id: i32, group: i32) -> Option<(i64, Vec<i64>, i64)> {

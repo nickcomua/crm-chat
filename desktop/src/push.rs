@@ -11,7 +11,10 @@
 mod android {
     use std::path::PathBuf;
 
+    use crm_chat_network::notices::UnreadSince;
     use crm_chat_share::ghost::Rules;
+    use crm_chat_share::own_chats::{self, Member, Told};
+    use crm_chat_telegram::NoticeGroup;
 
     use jni::objects::{JClass, JString};
     use jni::sys::{jboolean, jint, jlong, jstring};
@@ -43,7 +46,7 @@ mod android {
 
     /// What the notifications say: the app's words in its language, and
     /// people by the contacts' names.
-    fn worded(groups: &mut [crm_chat_telegram::NoticeGroup]) {
+    fn worded(groups: &mut [NoticeGroup]) {
         crate::language::told(groups);
         crate::notifier::named(groups);
     }
@@ -53,13 +56,28 @@ mod android {
         Rules::now(&PathBuf::from(data_dir).join(crm_chat_share::ghost::FILE))
     }
 
-    /// `{"error": …}` or `{"groups": [NoticeGroup…]}`, as JSON.
-    fn groups(outcome: Result<Vec<crm_chat_telegram::NoticeGroup>, String>) -> String {
-        match outcome {
-            Ok(mut groups) => {
-                worded(&mut groups);
-                json!({ "groups": groups }).to_string()
+    fn now() -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |time| i64::try_from(time.as_secs()).unwrap_or(0))
+    }
+
+    /// `groups` as the app shows them: in its language, and one for each
+    /// chat, though several of one's own accounts have it.
+    fn told(data_dir: &str, network: &str, mut groups: Vec<NoticeGroup>) -> Vec<Told> {
+        worded(&mut groups);
+        match serde_json::from_value(json!(network)) {
+            Ok(network) => {
+                own_chats::gather(std::path::Path::new(data_dir), network, groups, now())
             }
+            Err(_) => groups.into_iter().map(own_chats::alone).collect(),
+        }
+    }
+
+    /// `{"error": …}` or `{"groups": [Told…]}`, as JSON.
+    fn groups(data_dir: &str, network: &str, outcome: Result<Vec<NoticeGroup>, String>) -> String {
+        match outcome {
+            Ok(groups) => json!({ "groups": told(data_dir, network, groups) }).to_string(),
             Err(error) => json!({ "error": error }).to_string(),
         }
     }
@@ -101,7 +119,7 @@ mod android {
         let outcome = crate::telegram_at(root(&data_dir)).and_then(|client| {
             tauri::async_runtime::block_on(client.process_push(&account, &payload))
         });
-        let out = groups(outcome);
+        let out = groups(&data_dir, TELEGRAM, outcome);
         answer(&mut env, out)
     }
 
@@ -111,12 +129,14 @@ mod android {
     pub extern "system" fn Java_app_crmchat_android_TelegramPush_notices<'local>(
         mut env: JNIEnv<'local>,
         _class: JClass<'local>,
+        data_dir: JString<'local>,
     ) -> jstring {
+        let data_dir = text(&mut env, &data_dir);
         let outcome = match crate::telegram_open() {
             Some(client) => tauri::async_runtime::block_on(client.notices()),
             None => Vec::new(),
         };
-        let out = groups(Ok(outcome));
+        let out = groups(&data_dir, TELEGRAM, Ok(outcome));
         answer(&mut env, out)
     }
 
@@ -213,8 +233,8 @@ mod android {
             })
         });
         let out = match outcome {
-            Ok((account, mut groups)) => {
-                worded(&mut groups);
+            Ok((account, groups)) => {
+                let groups = told(&data_dir, TELEGRAM, groups);
                 json!({ "account": account, "groups": groups }).to_string()
             }
             Err(error) => json!({ "error": error }).to_string(),
@@ -340,30 +360,46 @@ mod android {
         let data_dir = text(&mut env, &data_dir);
         let network = text(&mut env, &network);
         let account = text(&mut env, &account);
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |time| i64::try_from(time.as_secs()).unwrap_or(0));
         let outcome = match on_trait(&data_dir, &network) {
             Some(network) => text_of(tauri::async_runtime::block_on(crate::notifier::woke(
                 network.as_ref(),
                 &account,
                 since,
-                now,
+                now(),
                 CATCH_UP,
             ))),
             None => Err(unknown(&network)),
         };
-        let out = since_json(outcome);
+        let out = since_json(&data_dir, &network, &account, false, outcome);
         answer(&mut env, out)
     }
 
     /// What `wake` and `unread` answer: `{"groups": [...], "newest": n,
     /// "unread": [...]}`, in the app's language, or `{"error": ...}`.
-    fn since_json(outcome: Result<crm_chat_network::notices::UnreadSince, String>) -> String {
+    /// `on_screen`: the page shows the messages, and only what comes down is
+    /// among the groups.
+    fn since_json(
+        data_dir: &str,
+        network: &str,
+        account: &str,
+        on_screen: bool,
+        outcome: Result<UnreadSince, String>,
+    ) -> String {
         match outcome {
-            Ok(mut unread) => {
-                worded(&mut unread.groups);
-                json!(unread).to_string()
+            Ok(since) => {
+                let UnreadSince {
+                    groups,
+                    newest,
+                    unread,
+                } = since;
+                let data = std::path::Path::new(data_dir);
+                let mut groups = if on_screen {
+                    Vec::new()
+                } else {
+                    told(data_dir, network, groups)
+                };
+                groups.extend(own_chats::read_since(data, account, &unread, now()));
+                json!({ "groups": groups, "newest": newest, "unread": unread }).to_string()
             }
             Err(error) => json!({ "error": error }).to_string(),
         }
@@ -422,6 +458,7 @@ mod android {
         account: JString<'local>,
         since: jlong,
         catch_up: jboolean,
+        on_screen: jboolean,
     ) -> jstring {
         let data_dir = text(&mut env, &data_dir);
         let network = text(&mut env, &network);
@@ -437,7 +474,7 @@ mod android {
             )),
             None => Err(unknown(&network)),
         };
-        let out = since_json(outcome);
+        let out = since_json(&data_dir, &network, &account, on_screen != 0, outcome);
         answer(&mut env, out)
     }
 
@@ -484,11 +521,11 @@ mod android {
                 &account,
                 &payload,
             ));
-            let out = groups(text_of(outcome));
+            let out = groups(&data_dir, &network, text_of(outcome));
             return answer(&mut env, out);
         }
         // No network off the trait reads its pushes.
-        let out = groups(Ok(Vec::new()));
+        let out = groups(&data_dir, &network, Ok(Vec::new()));
         answer(&mut env, out)
     }
 
@@ -576,6 +613,110 @@ mod android {
             return answer(&mut env, out);
         }
         let out = done(Err(unknown(&network)));
+        answer(&mut env, out)
+    }
+
+    /// Telegram's name; it is not in the registry.
+    const TELEGRAM: &str = "telegram";
+
+    /// Marks one account's chat read, by ghost mode's rules for that chat.
+    async fn read_member(data_dir: &str, network: &str, member: &Member) -> Result<(), String> {
+        let Member { account, chat } = member;
+        let hold = |chat: &str| ghost(data_dir).hold(chat);
+        if network == TELEGRAM {
+            let client = crate::telegram_at(root(data_dir))?;
+            return kept(data_dir, client.read_from_chat(account, chat, &hold).await);
+        }
+        let on = on_trait(data_dir, network).ok_or_else(|| unknown(network))?;
+        let here = text_of(crate::notifier::read(on.as_ref(), account, chat, &hold).await)?;
+        keep(data_dir, chat, here);
+        Ok(())
+    }
+
+    /// Reads `members`' chats: they are one. An account that is logged out
+    /// or offline does not keep the others from it; the first error only when
+    /// none was read.
+    async fn read_members(data_dir: &str, network: &str, members: &[Member]) -> Result<(), String> {
+        let mut failed = None;
+        let mut read = false;
+        for member in members {
+            match read_member(data_dir, network, member).await {
+                Ok(()) => read = true,
+                Err(error) => {
+                    eprintln!("one of the accounts was not marked read: {error}");
+                    failed.get_or_insert(error);
+                }
+            }
+        }
+        match failed {
+            Some(error) if !read => Err(error),
+            _ => Ok(()),
+        }
+    }
+
+    /// Reply from the notification of a chat several own accounts have
+    /// (`own_chats`): as the one it is written as; then all have read it.
+    #[no_mangle]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_allReply<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        data_dir: JString<'local>,
+        network: JString<'local>,
+        all: JString<'local>,
+        message: JString<'local>,
+    ) -> jstring {
+        let data_dir = text(&mut env, &data_dir);
+        let network = text(&mut env, &network);
+        let all = text(&mut env, &all);
+        let message = text(&mut env, &message);
+        let data = std::path::Path::new(&data_dir);
+        let members = own_chats::members(data, &all);
+        let outcome = tauri::async_runtime::block_on(async {
+            let Some((first, others)) = members.split_first() else {
+                return Err("the notification is gone".to_owned());
+            };
+            let Member { account, chat } = first;
+            if network == TELEGRAM {
+                let client = crate::telegram_at(root(&data_dir))?;
+                client.answer_in_chat(account, chat, &message).await?;
+                // It is sent: that it could not be marked read is no failure.
+                let _ = read_members(&data_dir, &network, &members).await;
+                return Ok(());
+            }
+            let on = on_trait(&data_dir, &network).ok_or_else(|| unknown(&network))?;
+            let hold = |chat: &str| ghost(&data_dir).hold(chat);
+            let sent = crate::notifier::replied(on.as_ref(), account, chat, &message, &hold).await;
+            keep(&data_dir, chat, text_of(sent)?);
+            let _ = read_members(&data_dir, &network, others).await;
+            Ok(())
+        });
+        if outcome.is_ok() {
+            own_chats::came_down(data, &all);
+        }
+        let out = done(outcome);
+        answer(&mut env, out)
+    }
+
+    /// Mark read from the notification of a chat several own accounts have:
+    /// in each of them.
+    #[no_mangle]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_allRead<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        data_dir: JString<'local>,
+        network: JString<'local>,
+        all: JString<'local>,
+    ) -> jstring {
+        let data_dir = text(&mut env, &data_dir);
+        let network = text(&mut env, &network);
+        let all = text(&mut env, &all);
+        let data = std::path::Path::new(&data_dir);
+        let members = own_chats::members(data, &all);
+        let outcome = tauri::async_runtime::block_on(read_members(&data_dir, &network, &members));
+        if outcome.is_ok() {
+            own_chats::came_down(data, &all);
+        }
+        let out = done(outcome);
         answer(&mut env, out)
     }
 

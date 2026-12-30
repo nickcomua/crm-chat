@@ -41,6 +41,12 @@ object Notices {
   private const val SHOWN = 5
 
   /**
+   * The tag of a notification for a group that several of one's own accounts
+   * are in, whichever of them it opens as. No registration is called so.
+   */
+  const val ALL = "all"
+
+  /**
    * When a push's own message was shown, by tag and group: the account's
    * chat list may not have it yet, which does not mean that it was read.
    */
@@ -161,16 +167,19 @@ object Notices {
   private fun show(context: Context, group: JSONObject, network: String, add: Boolean, again: Boolean) {
     // The notification's tag: the registration, which tells the networks'
     // accounts apart.
-    val account = Pushes.Instance(network, group.optString("account")).name
+    val all = group.optString("all").ifEmpty { null }
+    val account = if (all != null) ALL else Pushes.Instance(network, group.optString("account")).name
     val id = group.optInt("group")
     val notices = group.optJSONArray("notices")
     // A user added twice: the other account notifies.
-    val silent = Pushes.isSilent(context, group.optString("account"))
+    val silent = all == null && Pushes.isSilent(context, group.optString("account"))
     if (silent || notices == null || notices.length() == 0) {
       cancel(context, account, id)
       return
     }
-    if (!again && isOld(context, notices, account, id) && !isUp(context, account, id)) {
+    // Messages' ids are each account's own: with `all` the group says it.
+    val old = if (all != null) group.optBoolean("old") else isOld(context, notices, account, id)
+    if (!again && old && !isUp(context, account, id)) {
       return
     }
     val title = group.optString("title")
@@ -203,16 +212,23 @@ object Notices {
       val date = notice.optLong("date")
       newest = Sounded.Mark(maxOf(newest.id, noticeId), maxOf(newest.date, date))
       // Only a notice not shown before makes a sound, and not a silent one.
-      if (before?.isBefore(noticeId, date) != false && !notice.optBoolean("silent")) {
+      val news = all != null || before?.isBefore(noticeId, date) != false
+      if (news && !notice.optBoolean("silent")) {
         loud = true
       }
     }
     Sounded.keep(context, key(account, id), newest)
     val request = key(account, id).hashCode()
+    val about = PushWork.About(
+      Pushes.Instance(network, group.optString("account")).name,
+      id,
+      group.optString("chatId"),
+      all,
+    )
     val reply = NotificationCompat.Action.Builder(
       0,
       Words.say(context, "Reply"),
-      PushWork.replyIntent(context, account, id, group.optString("chatId"), request),
+      PushWork.replyIntent(context, about, request),
     )
       .addRemoteInput(RemoteInput.Builder(PushWork.REPLY_KEY).setLabel(Words.say(context, "Message")).build())
       .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
@@ -221,7 +237,7 @@ object Notices {
     val read = NotificationCompat.Action.Builder(
       0,
       Words.say(context, "Mark read"),
-      PushWork.readIntent(context, account, id, group.optString("chatId"), request),
+      PushWork.readIntent(context, about, request),
     )
       .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
       .setShowsUserInterface(false)

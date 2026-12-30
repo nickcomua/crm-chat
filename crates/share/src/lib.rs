@@ -2,7 +2,8 @@
 //! message again in any chat ([`forward`]), and stickers of one network on
 //! another ([`stickers`]), and the person's contacts and the people they
 //! joined across networks ([`people`]), and where ghost mode is on
-//! ([`ghost`]), and what was read from a notification in it ([`noticed`]). The desktop and Android shells and
+//! ([`ghost`]), and what was read from a notification in it ([`noticed`]), and
+//! which chats of one's own accounts are the same ([`own_chats`]). The desktop and Android shells and
 //! the browser build run the same commands ([`run`]); a [`Hub`] hands over
 //! the networks.
 
@@ -11,6 +12,7 @@ mod files;
 pub mod forward;
 pub mod ghost;
 pub mod noticed;
+pub mod own_chats;
 pub mod people;
 mod song;
 pub mod stickers;
@@ -45,6 +47,12 @@ pub trait Hub: crm_chat_network::MaybeSendSync {
     /// The file of what was read on this device only ([`noticed`]).
     fn read_here(&self) -> Result<PathBuf> {
         Ok(self.stickers()?.with_file_name(noticed::FILE))
+    }
+
+    /// The file of the chats several of one's own accounts have
+    /// ([`own_chats`]).
+    fn own_chats(&self) -> Result<PathBuf> {
+        Ok(self.stickers()?.with_file_name(own_chats::FILE))
     }
 }
 
@@ -85,6 +93,7 @@ pub const COMMANDS: &[&str] = &[
     "people_export",
     "ghost_rules",
     "read_here",
+    "own_chats",
 ];
 
 /// Runs one of [`COMMANDS`] with the page's arguments; answers its JSON.
@@ -100,6 +109,7 @@ pub async fn run(hub: &dyn Hub, command: &str, args: Value, now: i64) -> Result<
         "sticker_send" => json(stickers::send(hub, read(args)?, now).await?),
         "ghost_rules" => json(ghost::set(hub, read(args)?).await?),
         "read_here" => json(noticed::run(hub, read(args)?).await?),
+        "own_chats" => json(own_chats::run(hub, read(args)?).await?),
         command if people::COMMANDS.contains(&command) => {
             json(people::run(hub, command, read(args)?, now).await?)
         }
