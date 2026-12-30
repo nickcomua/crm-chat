@@ -45,6 +45,15 @@ fn people(ids: &[i64]) -> Vec<Sender> {
     ids.iter().copied().map(person).collect()
 }
 
+/// Of a contact who has an account now; Telegram makes a chat of it.
+const JOINED: &str = "joined Telegram";
+
+/// Whether a line is only that. Others are something the person did: a gift,
+/// a call, a timer.
+pub(crate) fn is_joined(event: &ServiceEvent) -> bool {
+    matches!(event, ServiceEvent::Did { text } if text == JOINED)
+}
+
 fn did(text: impl Into<String>) -> Option<ServiceEvent> {
     Some(ServiceEvent::Did { text: text.into() })
 }
@@ -76,7 +85,7 @@ pub(crate) fn event_of(content: &MessageContent, sender: &str) -> Option<Service
         C::MessageChatDeleteMember(gone) => Some(ServiceEvent::Removed {
             who: people(&[gone.user_id]),
         }),
-        C::MessageContactRegistered => did("joined Telegram"),
+        C::MessageContactRegistered => did(JOINED),
         // The chat itself.
         C::MessageBasicGroupChatCreate(made) => Some(ServiceEvent::Created {
             title: made.title.clone(),

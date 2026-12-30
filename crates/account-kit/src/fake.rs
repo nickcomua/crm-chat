@@ -50,6 +50,7 @@ const FEATURES: Features = Features {
     delivery_receipts: true,
     pin_messages: true,
     service_lines: true,
+    whole_history: true,
     auto_delete: true,
     pin: true,
     mark_unread: true,

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::e2ee::history::{History, Recent};
-use crate::types::{Chat, ChatId, ChatKind, HistoryCursor, HistoryPage, Transport};
+use crate::types::{Chat, ChatId, ChatKind, HistoryCursor, HistoryPage, Message, Transport};
 use crate::Error;
 
 const FILE: &str = "overview.json";
@@ -117,6 +117,11 @@ pub(crate) fn readable(chat: &ChatId) -> Result<(), Error> {
     ))
 }
 
+/// Somebody else's message without a word of their own.
+fn passes_on(message: &Message) -> bool {
+    !message.outgoing && (message.shared || crm_chat_core::only_links(&message.text))
+}
+
 /// The chat list: the chats the server told of, and the encrypted dialogs
 /// with their newest message and unread count on this device (the server
 /// has neither), newest first.
@@ -134,7 +139,10 @@ pub(crate) fn chat_list(
         if let Some(chat) = chats.iter_mut().find(|chat| chat.id == chat_id) {
             chat.last_activity_ms = chat.last_activity_ms.max(last.timestamp_ms);
             chat.last_outgoing = last.outgoing;
+            chat.shared = passes_on(&last);
             chat.snippet = last.text;
+            chat.label = false;
+            chat.service_line = last.service;
             // Counted here: the server does not know what was read.
             chat.unread = unread;
             continue;
@@ -155,6 +163,9 @@ pub(crate) fn chat_list(
             last_by_id: String::new(),
             archived: false,
             marked_unread: false,
+            service_line: last.service,
+            shared: passes_on(&last),
+            label: false,
         });
     }
     chats.sort_by_key(|c| std::cmp::Reverse(c.last_activity_ms));

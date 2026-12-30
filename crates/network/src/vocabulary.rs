@@ -177,6 +177,7 @@
 //! | `dice` | [`Network::dice`] | yes |
 //! | `silent` | [`Network::sends_silently`] | yes |
 //! | `serviceLines` | [`Network::tells_service`] | no |
+//! | `talk` | [`Network::proves_talk`] | yes |
 //! | `ghost` | [`Network::ghost`] | yes |
 //! | `photos` | `MediaKind::Photo` in [`Network::sendable`] | yes |
 //! | `files` | `MediaKind::Document` in [`Network::sendable`] | yes |
@@ -405,6 +406,9 @@ pub const MEDIA_TIMER: &str = "mediaTimer";
 pub const DICE: &str = "dice";
 pub const SILENT: &str = "silent";
 pub const SERVICE_LINES: &str = "serviceLines";
+/// Whether a private chat was ever answered can be found out
+/// ([`Network::talk`](crate::Network::talk)).
+pub const TALK: &str = "talk";
 pub const GHOST: &str = "ghost";
 pub const HIDE_ONLINE: &str = "hideOnline";
 pub const PHOTOS: &str = "photos";
@@ -639,6 +643,7 @@ pub const ALL: &[&str] = &[
     DICE,
     SILENT,
     SERVICE_LINES,
+    TALK,
     CLEAR_FOR_ALL,
     EDIT_CAPTION,
     SLOW_MODE,
@@ -718,6 +723,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     PROFILE,
     SAVED_TOPICS,
     REQUESTS,
+    TALK,
     DELETE_CHAT,
     GROUP_ADMIN,
     PEOPLE,
@@ -1156,6 +1162,7 @@ impl Capabilities {
             (DICE, !network.dice().is_empty()),
             (SILENT, network.sends_silently()),
             (SERVICE_LINES, network.tells_service()),
+            (TALK, network.proves_talk()),
             (
                 EDIT_CAPTION,
                 network.edits().is_some_and(|edits| edits.captions()),

@@ -41,6 +41,7 @@ mod search;
 mod sending;
 mod service;
 mod settings;
+mod shown;
 mod speech;
 mod stickers;
 mod threads;
@@ -67,7 +68,7 @@ pub use later::{Later, LaterChange, LaterFile, LaterSend, Reminder, Snooze, LATE
 pub use link_preview::{LinkMedia, LinkPreview};
 pub use live::{Connection, Folder, LiveEvent, Presence};
 pub use media::{waveform_samples, Destruct, Media, MediaKind, Upload, UploadThumbnail};
-pub use message::{Forward, Message, Reaction, Reply, Sender, Sending};
+pub use message::{only_links, Forward, Message, Reaction, Reply, Sender, Sending};
 pub use notice_level::NoticeLevel;
 pub use origin::{ForwardOrigin, ForwardTarget};
 pub use own_status::{OwnStatus, StatusKind};
@@ -98,6 +99,7 @@ pub use settings::{
     PasswordState, PrivacyKey, PrivacyRule, PrivacySetting, Proxy, ProxyKind, ProxyList,
     StorageChat, StorageClear, StorageKind, StoragePart, StorageUse, ThemeColours,
 };
+pub use shown::{Place, Said, ShownRules, Talk, Talked};
 pub use speech::{SpeechAllowance, SpokenWord, Transcript};
 pub use stickers::{StickerFit, StickerFormat, StickerItem, StickerPack, StickerSpec};
 pub use threads::{

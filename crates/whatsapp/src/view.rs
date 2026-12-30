@@ -144,6 +144,13 @@ pub fn chat(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<Chat> {
     let writer = last.as_ref().filter(|message| {
         row.kind == ChatKind::Group && !message.from_me && !message.sender.is_empty()
     });
+    let last_shared = last.as_ref().is_some_and(|message| {
+        !message.from_me
+            && !message.deleted
+            && !message.body.is_empty()
+            && (crm_chat_core::only_links(&text)
+                || codec::message_decode(&message.body).is_ok_and(|body| content::forwarded(&body)))
+    });
     Ok(Chat {
         id: row.id.clone(),
         title: chat_title(db, row)?,
@@ -159,6 +166,7 @@ pub fn chat(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<Chat> {
             None => String::new(),
         },
         last_outgoing: last.as_ref().is_some_and(|message| message.from_me),
+        last_shared,
         date: last
             .as_ref()
             .map_or(row.last_ts, |message| message.ts.max(row.last_ts)),

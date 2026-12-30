@@ -244,6 +244,7 @@ mod rooms;
 pub mod samples;
 mod service;
 mod settings;
+mod shown;
 mod sims;
 mod spam;
 mod speech;

@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crm_chat_core::{Said, Talk, Talked};
 use crm_chat_network::pace::PAGE_LASTS;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
@@ -150,6 +151,7 @@ mod own_message_tests {
             deleted: false,
             service: false,
             unreadable: false,
+            shared: false,
             location: None,
             contacts: Vec::new(),
         };
@@ -373,6 +375,10 @@ pub struct Client {
     backup: Backup,
 }
 
+/// How much of an encrypted chat is read back to find out what was said.
+const TALK_PAGES: usize = 3;
+const TALK_PAGE: usize = 40;
+
 impl Client {
     /// Opens the account saved in `dir` (`session.json` from the login),
     /// syncs the mailbox and connects the encrypted-chat device. Events
@@ -588,6 +594,68 @@ impl Client {
                 }
             }
         }
+    }
+
+    /// Whether this account ever wrote in a chat (`Network::talk`). An
+    /// encrypted chat's messages are only on this device: they are all of it
+    /// once the backup was read to its beginning.
+    pub(crate) async fn talk(&self, chat: &ChatId) -> Result<Talked, Error> {
+        if let Some(key) = chat.thread_key() {
+            return Ok(self.mailbox.talk(key).await);
+        }
+        let Some(peer) = chat.encrypted_user() else {
+            return Ok(Talk::Unknown.into());
+        };
+        let mut before = None;
+        for _ in 0..TALK_PAGES {
+            let (mut said, mut whole) = self.encrypted_said(chat);
+            // What was written before the chat was encrypted is a thread of
+            // its own.
+            let plain = peer.parse().ok().and_then(|key| self.mailbox.said(key));
+            if let Some((plain, all)) = plain {
+                said.extend(plain);
+                whole &= all;
+            }
+            let talked = Talked::of(said, whole);
+            if talked.talk != Talk::Unknown
+                || whole
+                || crate::backup::ready_device(&self.dir).is_none()
+            {
+                return Ok(talked);
+            }
+            let page = self.history(chat, before.as_ref(), TALK_PAGE).await?;
+            let Some(oldest) = page.messages.last() else {
+                break;
+            };
+            before = Some(HistoryCursor {
+                timestamp_ms: oldest.timestamp_ms,
+                message_id: oldest.id.clone(),
+            });
+        }
+        Ok(Talk::Unknown.into())
+    }
+
+    fn encrypted_said(&self, chat: &ChatId) -> (Vec<Said>, bool) {
+        let kept = self.e2ee.kept();
+        let kept = kept.lock().unwrap_or_else(|poison| poison.into_inner());
+        let me = self.user_id();
+        let said = kept.page(chat, None, usize::MAX).messages;
+        let said = said.iter().map(|message| {
+            if message.service {
+                Said::Service
+            } else if message.outgoing || message.reactions.iter().any(|by| by.sender_id == me) {
+                Said::Ours
+            } else if message.unreadable && message.sender_id.is_empty() {
+                Said::Unclear
+            } else if message.shared || crm_chat_core::only_links(&message.text) {
+                Said::Shared
+            } else {
+                Said::Theirs
+            }
+        });
+        let whole = crate::backup::ready_device(&self.dir)
+            .is_some_and(|device| kept.reach(chat, &device).done);
+        (said.collect(), whole)
     }
 
     fn backup_service(&self) -> Service<'_> {

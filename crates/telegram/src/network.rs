@@ -40,10 +40,10 @@ use crm_chat_core::{
     MediaKind, MemberFilter, MemberPage, MemberRight, Membership, Mentionable, Message,
     MessageActions, MessageDetails, MessageEffect, NamedChats, NewLocation, NewPoll, NoticeGroup,
     PeoplePage, Person, PersonAction, PhotoPage, PostPage, Presence, PushAddress, ReactorPage,
-    ReadBy, Role, Roster, SavedTopic, Schedule, SearchQuery, SendOptions, Sender, SharedCount,
-    SharedKind, SharedPage, SpeechAllowance, StickerItem, StickerPack, Story, StoryAuthor,
-    TopicIcon, TopicInfo, TopicPage, Transcript, Translation, UnseenKind, Upload, VideoQuality,
-    WriteRule,
+    ReadBy, Role, Roster, Said, SavedTopic, Schedule, SearchQuery, SendOptions, Sender,
+    SharedCount, SharedKind, SharedPage, SpeechAllowance, StickerItem, StickerPack, Story,
+    StoryAuthor, Talk, Talked, TopicIcon, TopicInfo, TopicPage, Transcript, Translation,
+    UnseenKind, Upload, VideoQuality, WriteRule,
 };
 use crm_chat_network::{
     Albums, ApproveLogin, Archive, Articles, AutoDelete, Backfill, Bots, Checklists, ClearHistory,
@@ -160,6 +160,9 @@ impl Telegram {
             .map(|only| only.lock().expect("accounts").iter().cloned().collect())
     }
 }
+
+/// The pages of a chat read to find out whether it was ever answered.
+const TALK_PAGES: usize = 3;
 
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
@@ -417,6 +420,28 @@ impl Network for Telegram {
                 ..group
             })
             .collect())
+    }
+
+    /// By the chat's history, which TDLib reads back to its first message.
+    async fn talk(&self, id: &str, chat_id: &str) -> Result<Talked> {
+        let mut said = Vec::new();
+        let mut oldest: Option<String> = None;
+        for pages in 1..=TALK_PAGES {
+            let page = self.client.messages(id, chat_id, oldest.as_deref()).await?;
+            let whole = page.is_empty();
+            let of = |message: &Message| Said::of(message, crate::service::is_joined);
+            said.extend(page.iter().rev().map(of));
+            let talked = Talked::of(said.iter().copied(), whole);
+            if talked.talk != Talk::Unknown || whole || pages == TALK_PAGES {
+                return Ok(talked);
+            }
+            oldest = page.into_iter().next().map(|message| message.id);
+        }
+        Ok(Talk::Unknown.into())
+    }
+
+    fn proves_talk(&self) -> bool {
+        true
     }
 
     async fn news(&self, seen: u64, wait: std::time::Duration) -> Option<u64> {

@@ -988,6 +988,11 @@ impl Network for MockNetwork {
         self.read(|state| state.page(&key, thread.as_deref(), Who::device(id), before))
     }
 
+    async fn talk(&self, id: &str, chat_id: &str) -> Result<crm_chat_core::Talked> {
+        let (key, _) = self.chat(id, chat_id)?;
+        self.read(|state| crate::shown::talk(state, &key, Who::device(id)))
+    }
+
     async fn updates(&self, id: &str, first: bool) -> Result<Vec<LiveEvent>> {
         let started = Instant::now();
         let mut first = first;
@@ -1389,6 +1394,9 @@ impl Network for MockNetwork {
     }
     fn tells_service(&self) -> bool {
         self.has(v::SERVICE_LINES)
+    }
+    fn proves_talk(&self) -> bool {
+        self.has(v::TALK)
     }
     fn ghost(&self) -> bool {
         self.has(v::GHOST)

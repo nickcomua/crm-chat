@@ -138,6 +138,17 @@ pub struct ChatPreview {
     /// can be muted for a time (`muteFor`): WhatsApp's channels.
     #[serde(rename = "muteForGood", skip_serializing_if = "std::ops::Not::not")]
     pub mute_for_good: bool,
+    /// The newest message is the network's own line and nothing anybody did
+    /// ("You are now friends", "Ann joined Telegram"), as the network says
+    /// by a flag or a kind, never by its words. A chat that may hold nothing
+    /// else is looked at ([`crate::Talk`]); a call is no such line.
+    #[serde(rename = "serviceLine", skip_serializing_if = "std::ops::Not::not")]
+    pub service_line: bool,
+    /// The newest message is somebody else's and has no word of their own
+    /// ([`crate::Message::is_shared`]); false where the network's list does
+    /// not say.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
 }
 
 impl ChatPreview {

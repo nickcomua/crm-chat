@@ -18,6 +18,7 @@ use std::time::Duration;
 use crm_chat_core::{NoticeGroup, PushAddress, SendOptions};
 use crm_chat_network::notices::{self, Shown};
 use crm_chat_network::{Network, Result};
+use crm_chat_share::shown as rules;
 
 /// Whether ghost mode is on in a chat now.
 type Ghost<'a> = &'a (dyn Fn(&str) -> bool + Send + Sync);
@@ -39,30 +40,45 @@ pub(crate) fn shown() -> Shown {
     shown_mut(|shown| shown.clone())
 }
 
-/// Where the contacts are kept, once a push said the app's data folder.
-static CONTACTS: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+/// The app's data folder, once a push said it.
+static DATA: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+/// What a push told of itself and is not shown until its account says
+/// whether that chat notifies, by account.
+static HELD: Mutex<Vec<NoticeGroup>> = Mutex::new(Vec::new());
+
+/// Takes what waits for `account`.
+fn held(account: &str) -> Vec<NoticeGroup> {
+    let mut held = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (theirs, others) = std::mem::take(&mut *held)
+        .into_iter()
+        .partition(|group| group.account == account);
+    *held = others;
+    theirs
+}
+
+/// A file of the app's data folder, where that is known.
+fn kept_in(file: &str) -> Option<std::path::PathBuf> {
+    let data = DATA.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    data.as_ref().map(|data| data.join(file))
+}
 
 /// The app's data folder, for a process with no page.
 pub(crate) fn start(data: &std::path::Path) {
-    let mut file = CONTACTS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    *file = Some(data.join(crm_chat_share::people::FILE));
+    let mut kept = DATA.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    *kept = Some(data.to_owned());
 }
 
 /// Notifications with the names the person has for people.
 pub(crate) fn named(groups: &mut [NoticeGroup]) {
-    let file = CONTACTS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
-    if let Some(file) = file {
+    if let Some(file) = kept_in(crm_chat_share::people::FILE) {
         crm_chat_share::people::names::tell(&file, groups);
     }
 }
 
 /// A push for `account`: what it shows from the push alone (maybe nothing).
-/// Each group replaces its chat's; the others stay.
+/// Each group replaces its chat's; the others stay. One of a chat that may be
+/// among those that do not notify waits for [`woke`], which is next.
 pub(crate) async fn pushed(
     network: &dyn Network,
     account: &str,
@@ -78,6 +94,16 @@ pub(crate) async fn pushed(
             group
         })
         .collect::<Vec<_>>();
+    let groups = match kept_in(rules::FILE) {
+        Some(file) => {
+            let (now, later) = rules::hold(network, &file, groups);
+            HELD.lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .extend(later);
+            now
+        }
+        None => groups,
+    };
     shown_mut(|shown| shown.apply_pushed(groups.clone()));
     Ok(groups)
 }
@@ -101,7 +127,76 @@ pub(crate) async fn woke(
 ) -> Result<notices::UnreadSince> {
     let since = if since > 0 { since.min(now) } else { now };
     let late = i64::try_from(LATE.as_secs()).unwrap_or(0);
-    unread_since(network, account, since - late, Some(limit)).await
+    let told = unread_since(network, account, since - late, Some(limit)).await;
+    let waiting = held(account);
+    if waiting.is_empty() {
+        return told;
+    }
+    // The account did not come up, so nobody knows whether the chat is one
+    // that does not notify: better one too many than one lost.
+    let Ok(mut unread) = told else {
+        shown_mut(|shown| shown.apply_pushed(waiting.clone()));
+        let up = shown().groups.into_iter();
+        return Ok(notices::UnreadSince {
+            unread: up
+                .filter(|group| group.account == account)
+                .map(|group| group.group)
+                .collect(),
+            newest: 0,
+            groups: waiting,
+        });
+    };
+    // The list may not have the message yet.
+    let read = network.chat_previews(account).await.unwrap_or_default();
+    // Somebody among the message requests was never answered.
+    let asking = match network.requests() {
+        Some(requests) => requests.message_requests(account).await.unwrap_or_default(),
+        None => Vec::new(),
+    };
+    for group in waiting {
+        if asking.iter().any(|chat| chat.id == group.chat_id) {
+            continue;
+        }
+        let newest = group.notices.iter().map(|notice| notice.date).max();
+        let listed = read
+            .iter()
+            .any(|chat| chat.id == group.chat_id && Some(chat.date) >= newest);
+        if !listed {
+            shown_mut(|shown| shown.apply_pushed(vec![group.clone()]));
+            unread.unread.push(group.group);
+            unread.groups.push(group);
+        }
+    }
+    Ok(unread)
+}
+
+/// Telegram's own notifications without those of chats that do not notify:
+/// an empty one comes down.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) async fn sift(network: &dyn Network, account: &str, groups: &mut [NoticeGroup]) {
+    let Some(file) = kept_in(rules::FILE) else {
+        return;
+    };
+    let private = |group: &NoticeGroup| !group.is_group && !group.notices.is_empty();
+    if !groups.iter().any(private) {
+        return;
+    }
+    let mut chats = network.chat_previews(account).await.unwrap_or_default();
+    chats.retain(|chat| {
+        chat.unread > 0
+            && groups
+                .iter()
+                .any(|group| private(group) && group.chat_id == chat.id)
+    });
+    rules::count(network, &file, account, 0, &mut chats).await;
+    for group in groups {
+        if chats
+            .iter()
+            .any(|chat| chat.id == group.chat_id && chat.unread == 0)
+        {
+            group.notices.clear();
+        }
+    }
 }
 
 /// How far each network's `news` was heard, by the network's name.
@@ -164,7 +259,11 @@ pub(crate) async fn unread_since(
         )
         .await;
     }
-    let unread = notices::unread_since(network, account, since).await?;
+    let mut chats = network.chat_previews(account).await?;
+    if let Some(file) = kept_in(rules::FILE) {
+        rules::count(network, &file, account, since, &mut chats).await;
+    }
+    let unread = notices::unread_among(network, account, since, &chats).await?;
     shown_mut(|shown| shown.apply_notices(account, unread.groups.clone()));
     Ok(unread)
 }

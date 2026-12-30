@@ -502,6 +502,7 @@ mod tests {
             deleted: false,
             service: false,
             unreadable: false,
+            shared: false,
             location: None,
             contacts: Vec::new(),
         }
@@ -572,6 +573,7 @@ mod tests {
             history.react(&chat, "c", "9", Some("👍"));
             history.insert(Message {
                 unreadable: true,
+                shared: false,
                 location: None,
                 contacts: Vec::new(),
                 ..message("d", 40)
@@ -604,6 +606,7 @@ mod tests {
                 message("d", 40),
                 Message {
                     unreadable: true,
+                    shared: false,
                     location: None,
                     contacts: Vec::new(),
                     ..message("b", 20)

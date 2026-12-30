@@ -37,7 +37,7 @@ use std::path::PathBuf;
 use crm_chat_core::{
     Account, AuthStep, Chat, ChatPreview, Connection, FoundChat, FoundMessage, LinkMedia,
     LiveEvent, MediaKind, MemberPage, Message, MessageActions, NoticeGroup, Person, PersonAction,
-    PhotoPage, PostPage, PushAddress, SendOptions, Sender, Story, StoryAuthor, Upload,
+    PhotoPage, PostPage, PushAddress, SendOptions, Sender, Story, StoryAuthor, Talked, Upload,
 };
 use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
@@ -386,6 +386,14 @@ impl Network for Accounts {
             })
             .into_iter()
             .collect())
+    }
+
+    async fn talk(&self, id: &str, chat_id: &str) -> Result<Talked> {
+        Ok(Accounts::talk(self, id, chat_id).await?)
+    }
+
+    fn proves_talk(&self) -> bool {
+        true
     }
 
     async fn news(&self, seen: u64, wait: std::time::Duration) -> Option<u64> {
@@ -921,6 +929,7 @@ mod tests {
                 "presence",
                 "search",
                 "requests",
+                "talk",
                 "deleteChat",
                 "groupAdmin",
                 "people",
@@ -950,6 +959,7 @@ mod tests {
             "edit",
             "delete",
             "serviceLines",
+            "talk",
             "pinMessages",
             "blocking",
             "forward",

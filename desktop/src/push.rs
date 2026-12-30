@@ -48,6 +48,22 @@ mod android {
         crate::notifier::named(groups);
     }
 
+    /// What Telegram shows, without the chats that do not notify
+    /// (`crate::notifier::sift`).
+    async fn sifted(
+        client: &std::sync::Arc<crm_chat_telegram::Client>,
+        mut groups: Vec<crm_chat_telegram::NoticeGroup>,
+    ) -> Vec<crm_chat_telegram::NoticeGroup> {
+        let telegram =
+            crm_chat_telegram::network::Telegram::new(std::sync::Arc::clone(client), 0, "");
+        let accounts: std::collections::BTreeSet<String> =
+            groups.iter().map(|group| group.account.clone()).collect();
+        for account in accounts {
+            crate::notifier::sift(&telegram, &account, &mut groups).await;
+        }
+        groups
+    }
+
     /// Where ghost mode is on, as the page last said.
     fn ghost(data_dir: &str) -> Rules {
         Rules::now(&PathBuf::from(data_dir).join(crm_chat_share::ghost::FILE))
@@ -99,7 +115,10 @@ mod android {
         let account = text(&mut env, &account);
         let payload = text(&mut env, &payload);
         let outcome = crate::telegram_at(root(&data_dir)).and_then(|client| {
-            tauri::async_runtime::block_on(client.process_push(&account, &payload))
+            tauri::async_runtime::block_on(async {
+                let groups = client.process_push(&account, &payload).await?;
+                Ok(sifted(&client, groups).await)
+            })
         });
         let out = groups(outcome);
         answer(&mut env, out)
@@ -113,7 +132,10 @@ mod android {
         _class: JClass<'local>,
     ) -> jstring {
         let outcome = match crate::telegram_open() {
-            Some(client) => tauri::async_runtime::block_on(client.notices()),
+            Some(client) => tauri::async_runtime::block_on(async {
+                let groups = client.notices().await;
+                sifted(&client, groups).await
+            }),
             None => Vec::new(),
         };
         let out = groups(Ok(outcome));
@@ -209,7 +231,7 @@ mod android {
             tauri::async_runtime::block_on(async {
                 let account = client.account_of_push(&payload).await?;
                 let groups = client.process_push(&account, &payload).await?;
-                Ok::<_, String>((account, groups))
+                Ok::<_, String>((account, sifted(&client, groups).await))
             })
         });
         let out = match outcome {

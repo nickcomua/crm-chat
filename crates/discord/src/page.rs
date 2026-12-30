@@ -30,7 +30,7 @@ use crm_chat_core::{
     Connection, Entity, Extras, ForumTopic, Forward, ForwardOrigin, FoundMessage, GroupMember,
     LinkPreview, LiveEvent, Media, MediaKind, MemberPage, MemberRole, Message, MessageActions,
     Network, NewPoll, Person, PersonAction, PhotoPage, Poll, Reaction, Receipt, Relation, Reply,
-    Sender, ServiceEvent, TopicInfo, TopicPage, TopicState, Upload,
+    Said, Sender, ServiceEvent, Talk, Talked, TopicInfo, TopicPage, TopicState, Upload,
 };
 use crm_chat_network::outbox::{Attempt, Outbox};
 use crm_chat_network::pace::{self, wall_clock, Clock, Pacer};
@@ -58,6 +58,8 @@ pub(crate) const MAX_UPLOAD_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_QUEUED_EVENTS: usize = 2048;
 const MAX_MESSAGE_META: usize = 4096;
 const HISTORY_LIMIT: u8 = 50;
+/// The pages of a DM read to find out whether it was ever answered.
+const TALK_PAGES: usize = 3;
 const TOPICS_PAGE_SIZE: usize = 100;
 const PARTS_DIR: &str = "parts";
 /// Downloaded copies, named by what they are (`file_copy_path`).
@@ -2528,6 +2530,7 @@ fn convert_message(
         extras: msg.extras.clone(),
         service,
         unshown: msg.unshown.clone(),
+        shared: false,
         views: None,
         author: None,
     };
@@ -2632,6 +2635,12 @@ fn convert_preview(
         encrypted: false,
         bot: chat.bot,
         mute_for_good: false,
+        service_line: false,
+        shared: inner.last_messages.get(&chat.id).is_some_and(|last| {
+            !last.outgoing
+                && last.is_shared()
+                && chat.last_message_id.as_deref() == Some(base_id(&last.id))
+        }),
     }
 }
 
@@ -3510,6 +3519,35 @@ impl Accounts {
         let topic = topic.ok_or_else(|| "Discord topic not found".to_owned())?;
         let mut inner = rt.inner.lock().expect("discord account lock");
         Ok(convert_topic(&topic, &mut inner))
+    }
+
+    /// Whether this account ever wrote in a DM (`Network::talk`): its
+    /// history, back to the start where that is near.
+    pub async fn talk(&self, id: &str, chat_id: &str) -> Result<Talked, String> {
+        let rt = self.active(id).await?;
+        let client = rt.connected().await?;
+        let target = rt.resolve_target(chat_id)?;
+        let (mut said, mut before) = (Vec::new(), None::<String>);
+        for pages in 1..=TALK_PAGES {
+            let page = client
+                .history(&target.discord_target, before.as_deref(), HISTORY_LIMIT)
+                .await
+                .map_err(|err| why_not_loaded(&err))?;
+            let whole = page.messages.len() < usize::from(HISTORY_LIMIT);
+            {
+                let mut inner = rt.inner.lock().expect("discord account lock");
+                for message in &page.messages {
+                    let parts = convert_message(message, None, &mut inner);
+                    said.extend(parts.iter().map(|part| Said::of(part, |_| true)));
+                }
+            }
+            let talked = Talked::of(said.iter().copied(), whole);
+            if talked.talk != Talk::Unknown || whole || pages == TALK_PAGES {
+                return Ok(talked);
+            }
+            before = page.next_before;
+        }
+        Ok(Talk::Unknown.into())
     }
 
     /// A page of a chat's history, oldest first: the newest, or the one

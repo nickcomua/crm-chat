@@ -94,6 +94,8 @@ pub struct Settings {
     /// A phone login asks for an e-mail address first, and sends the code
     /// there.
     pub email: bool,
+    /// Whether a chat was ever answered can be found out (`crate::shown`).
+    pub talk: bool,
 }
 
 impl Default for Settings {
@@ -107,6 +109,7 @@ impl Default for Settings {
             code: "12345".into(),
             password: None,
             email: false,
+            talk: false,
         }
     }
 }
@@ -1475,6 +1478,9 @@ impl State {
             badge: chat.room.badge,
             bot: self.says_bot(chat),
             mute_for_good: self.mutes_for_good(chat),
+            service_line: newest.is_some_and(crate::shown::is_line),
+            shared: newest
+                .is_some_and(|m| m.from != who.user && self.view_message(chat, m, who).is_shared()),
         }
     }
 
@@ -1706,6 +1712,7 @@ impl State {
             extras: self.extras_of(chat, m, who),
             service: m.service.clone(),
             unshown: m.unshown.clone(),
+            shared: crate::shown::passes_on(m),
             views: chat.room.views.get(&m.id).copied(),
             author: chat.room.signs.then(|| name_of(&m.from).to_owned()),
         };

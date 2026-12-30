@@ -887,6 +887,7 @@ fn live(id: &str, timestamp_ms: i64, text: &str) -> Message {
         deleted: false,
         service: false,
         unreadable: false,
+        shared: false,
         location: None,
         contacts: Vec::new(),
     }
