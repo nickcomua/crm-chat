@@ -3,7 +3,7 @@
 
 use crm_chat_core::{
     Account, Activity, AuthStep, ChatPreview, Connection, FoundChat, FoundMessage, LiveEvent,
-    MediaKind, Mentionable, Message, MessageActions, PushAddress, Reactor, ReactorPage,
+    MediaKind, Mentionable, Message, MessageActions, PushAddress, PushState, Reactor, ReactorPage,
     SendOptions, Sender, SharedPage, StickerSpec, Talked, Upload,
 };
 use crm_chat_network::{
@@ -240,6 +240,14 @@ impl<P: Protocol> Network for Accounts<P> {
 
     async fn set_push_address(&self, id: &str, address: Option<PushAddress>) -> Result<()> {
         Accounts::set_push_address(self, id, address).await
+    }
+
+    async fn push_state(&self, id: &str) -> Result<Option<PushState>> {
+        Accounts::push_state(self, id)
+    }
+
+    fn push_came(&self, id: &str) {
+        Accounts::push_came(self, id);
     }
 
     async fn news(&self, seen: u64, wait: std::time::Duration) -> Option<u64> {

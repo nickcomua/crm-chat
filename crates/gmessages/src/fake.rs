@@ -71,8 +71,10 @@ struct World {
     account: Account,
     /// Where pushes go: the kind, the endpoint and the two keys.
     pushes: Option<Vec<String>>,
-    /// The relay takes no push address.
-    no_pushes: bool,
+    /// The relay takes no push address, and answers this to one.
+    no_pushes: Option<(u16, &'static str)>,
+    /// How often it was given one.
+    pushes_given: usize,
     /// RCS does not work, though conversations are of that kind.
     no_rcs: bool,
     /// The phone's cards, once it tells of them.
@@ -392,8 +394,12 @@ impl Fake {
         session.save(dir).unwrap();
     }
 
-    pub fn takes_no_pushes(&self) {
-        self.world().no_pushes = true;
+    pub fn takes_no_pushes(&self, status: u16, body: &'static str) {
+        self.world().no_pushes = Some((status, body));
+    }
+
+    pub fn pushes_given(&self) -> usize {
+        self.world().pushes_given
     }
 
     /// The relay forgets the token it gave last; the login it still renews.
@@ -856,8 +862,9 @@ impl Fake {
                 if !said.is_null() {
                     assert_eq!(at(said, &[1]), 3);
                     let address = at(said, &[102]).as_array().unwrap();
-                    if world.no_pushes {
-                        return (400, b"[3]".to_vec());
+                    world.pushes_given += 1;
+                    if let Some((status, body)) = world.no_pushes {
+                        return (status, body.as_bytes().to_vec());
                     }
                     let address: Vec<String> = address.iter().map(pblite::read_text).collect();
                     world.pushes = (!address.is_empty()).then_some(address);

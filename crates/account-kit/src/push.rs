@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use crm_chat_core::{PushAddress, WebPushAddress};
+use crm_chat_core::{PushAddress, PushState, WebPushAddress};
 use crm_chat_network::Result;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
@@ -24,6 +24,36 @@ struct Saved {
     address: Option<WebPushAddress>,
     /// The address the network was last given.
     registered: Option<WebPushAddress>,
+    /// When it took that one, in Unix seconds.
+    given_at: Option<i64>,
+    refused: Option<Refused>,
+    /// When a push last came.
+    last_push: Option<i64>,
+}
+
+/// An address the network did not take.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Refused {
+    address: Option<WebPushAddress>,
+    why: String,
+    at: i64,
+}
+
+impl Saved {
+    /// Why the network did not take the address there is now, and when.
+    fn refused(&self) -> Option<&Refused> {
+        let refused = self.refused.as_ref();
+        refused.filter(|refused| refused.address == self.address)
+    }
+}
+
+/// How long an address that was refused is not given again by itself: an
+/// account connects many times a day, and for some networks this is a renewal
+/// of its login.
+const REFUSED_FOR: i64 = 60 * 60;
+
+fn now() -> i64 {
+    crm_chat_network::pace::wall_clock()()
 }
 
 /// `push.json` is read and written by one at a time: a new address may come
@@ -44,6 +74,22 @@ fn load(dir: &Path) -> Saved {
 /// Where the pushes of the account kept in `dir` go.
 pub fn push_address(dir: &Path) -> Option<WebPushAddress> {
     load(dir).address
+}
+
+/// The same, once the network took it: for a client that says it again with
+/// other things it asks for, which must not fail over it.
+pub fn taken_push_address(dir: &Path) -> Option<WebPushAddress> {
+    let saved = load(dir);
+    if saved.address == saved.registered {
+        saved.address
+    } else {
+        None
+    }
+}
+
+/// Whether the network has an address of the account kept in `dir`.
+pub fn has_push_address(dir: &Path) -> bool {
+    load(dir).registered.is_some()
 }
 
 /// The folder is not made: an answer of the network that comes late does not
@@ -81,25 +127,47 @@ pub(crate) fn carry(dir: &Path, address: Option<WebPushAddress>) {
 fn given(dir: &Path, address: Option<WebPushAddress>) -> Result<bool> {
     let _alone = alone();
     let mut saved = load(dir);
+    saved.given_at = address.is_some().then(now);
     saved.registered = address;
+    saved.refused = None;
     save(dir, &saved)?;
     Ok(saved.address != saved.registered)
 }
 
+/// Keeps that the network did not take `address`.
+fn turned_down(dir: &Path, address: Option<WebPushAddress>, why: String) -> Result<()> {
+    let _alone = alone();
+    let mut saved = load(dir);
+    saved.refused = Some(Refused {
+        address,
+        why,
+        at: now(),
+    });
+    save(dir, &saved)
+}
+
 /// Gives the network the address it does not have yet, now and whenever it
-/// changes. One that is refused is given again with the next connection
-/// only: a network may ask something of the person for it.
+/// changes. One that is refused is given again with a later connection only
+/// ([`REFUSED_FOR`]): a network may ask something of the person for it.
 pub(crate) async fn register(client: &dyn Client, dir: &Path, changed: &Notify) {
     loop {
         let saved = load(dir);
-        if saved.address != saved.registered {
+        let waits = saved
+            .refused()
+            .is_some_and(|refused| (now() - refused.at).abs() < REFUSED_FOR);
+        if saved.address != saved.registered && !waits {
             match client.set_push(saved.address.as_ref()).await {
                 Ok(()) => match given(dir, saved.address) {
                     Ok(true) => continue,
                     Ok(false) => {}
                     Err(error) => tracing::warn!("the push address was not kept: {error}"),
                 },
-                Err(error) => tracing::warn!("push registration: {error}"),
+                Err(error) => {
+                    tracing::warn!("push registration: {error}");
+                    if let Err(error) = turned_down(dir, saved.address, error.to_string()) {
+                        tracing::warn!("the refusal was not kept: {error}");
+                    }
+                }
             }
         }
         changed.notified().await;
@@ -124,6 +192,38 @@ impl<P: Protocol> Accounts<P> {
             }
         }
         Ok(())
+    }
+
+    /// How account `id`'s pushes stand.
+    pub fn push_state(&self, id: &str) -> Result<Option<PushState>> {
+        if self.protocol.features().push_key.is_none() {
+            return Ok(None);
+        }
+        let saved = load(&self.dir(id)?);
+        let has = saved.address.is_some() && saved.address == saved.registered;
+        Ok(Some(PushState {
+            address: saved.address.is_some(),
+            given: saved.given_at.filter(|_| has),
+            refused: saved
+                .refused()
+                .filter(|_| saved.address.is_some())
+                .map(|refused| refused.why.clone()),
+            last: saved.last_push,
+        }))
+    }
+
+    /// A push came for account `id`.
+    pub fn push_came(&self, id: &str) {
+        let Ok(dir) = self.dir(id) else { return };
+        if !dir.join(crate::ACCOUNT_FILE).is_file() {
+            return;
+        }
+        let _alone = alone();
+        let mut saved = load(&dir);
+        saved.last_push = Some(now());
+        if let Err(error) = save(&dir, &saved) {
+            tracing::warn!("when a push came was not kept: {error}");
+        }
     }
 }
 

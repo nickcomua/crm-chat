@@ -67,28 +67,93 @@ async fn an_address_that_came_while_the_app_was_closed_is_given_at_the_start() {
     again.close().await;
 }
 
+/// However Google refuses the address: the login goes on, is renewed without
+/// it, and Google is not asked again and again.
 #[tokio::test]
 async fn an_address_the_relay_refuses_does_not_end_the_login() {
-    let fake = Fake::start().await;
-    fake.have(with_ann("7"));
-    fake.takes_no_pushes();
-    let setup = Setup::paired(fake).await;
+    for (status, body, code) in [
+        (400, "[3]", 400),
+        (401, "[16]", 16),
+        (404, "[5]", 5),
+        (403, "[7]", 7),
+    ] {
+        let fake = Fake::start().await;
+        fake.have(with_ann("7"));
+        fake.takes_no_pushes(status, body);
+        let setup = Setup::paired(fake).await;
+        let to = address("https://push.example.org/1");
+        setup.network.set_push_address("a", to).await.unwrap();
+        let state = until("the refusal", || async {
+            let state = setup.network.push_state("a").await.unwrap().unwrap();
+            state.refused.is_some().then_some(state)
+        })
+        .await;
+        let why = format!("Google did not take the address (code {code})");
+        assert_eq!(state.refused, Some(why));
+        assert!(state.address && state.given.is_none() && state.last.is_none());
+        setup.say("7", "still here", None).await;
+        setup.network.close().await;
+        // The next start's renewal is due.
+        setup.fake.expire_tokens(&setup.root.join("a"));
+        let before = setup.fake.tokens_given();
+        let again = network(&setup.fake, &setup.root);
+        again.restore().await.unwrap();
+        until("the connection", || async {
+            (again.connection("a").await.ok()? == Connection::Ready).then_some(())
+        })
+        .await;
+        assert_eq!(setup.fake.tokens_given(), before + 1);
+        assert_eq!(setup.fake.pushes(), None);
+        assert_eq!(setup.fake.pushes_given(), 1);
+        again.close().await;
+    }
+}
+
+/// Google took the address once and refuses it with a later renewal.
+#[tokio::test]
+async fn a_renewal_does_not_fail_over_an_address_that_was_taken() {
+    let setup = paired().await;
     let to = address("https://push.example.org/1");
     setup.network.set_push_address("a", to).await.unwrap();
-    setup.say("7", "still here", None).await;
+    goes(&setup, said("https://push.example.org/1")).await;
     setup.network.close().await;
-    // The next start's renewal is due, and the address is refused with it.
+    setup.fake.takes_no_pushes(404, "[5]");
     setup.fake.expire_tokens(&setup.root.join("a"));
-    let before = setup.fake.tokens_given();
     let again = network(&setup.fake, &setup.root);
     again.restore().await.unwrap();
     until("the connection", || async {
         (again.connection("a").await.ok()? == Connection::Ready).then_some(())
     })
     .await;
-    assert_eq!(setup.fake.tokens_given(), before + 1);
-    assert_eq!(setup.fake.pushes(), None);
+    assert_eq!(setup.fake.pushes_given(), 2);
     again.close().await;
+}
+
+#[tokio::test]
+async fn it_is_told_whether_google_has_the_address_and_when_a_push_came() {
+    let setup = paired().await;
+    let state = || async { setup.network.push_state("a").await.unwrap().unwrap() };
+    assert_eq!(state().await, crm_chat_core::PushState::default());
+    let to = address("https://push.example.org/1");
+    setup.network.set_push_address("a", to).await.unwrap();
+    until("the time it was given", || async {
+        state().await.given.map(|_| ())
+    })
+    .await;
+    assert_eq!(state().await.last, None);
+    setup.network.push_came("a");
+    assert!(state().await.last.is_some() && state().await.refused.is_none());
+}
+
+#[tokio::test]
+async fn logging_out_makes_google_forget_the_address() {
+    let setup = paired().await;
+    let to = address("https://push.example.org/1");
+    setup.network.set_push_address("a", to).await.unwrap();
+    goes(&setup, said("https://push.example.org/1")).await;
+    setup.network.logout("a").await.unwrap();
+    assert_eq!(setup.fake.pushes(), None);
+    assert_eq!(setup.fake.pushes_given(), 2);
 }
 
 #[tokio::test]
