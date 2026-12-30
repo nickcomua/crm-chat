@@ -16,6 +16,18 @@ object TelegramPush {
   /** Notification groups that changed since the last call, as [process]. */
   @JvmStatic external fun notices(dataDir: String): String
 
+  /**
+   * The photos missing on the network's notifications answered so far: as
+   * [process], those that have others now. It may take some seconds.
+   */
+  @JvmStatic external fun faces(dataDir: String, network: String): String
+
+  /**
+   * Keeps the photos of the accounts' newest chats for when the app is
+   * closed; `accounts`: `[[network, account]]`. It may take some seconds.
+   */
+  @JvmStatic external fun facesAhead(dataDir: String, accounts: String)
+
   /** The FCM sender Telegram sends this app's pushes from, "" when none. */
   @JvmStatic external fun fcmSender(dataDir: String): String
 
@@ -44,8 +56,11 @@ object TelegramPush {
   /** Sends `text` to the notification's chat and marks it read. "" or an error. */
   @JvmStatic external fun reply(dataDir: String, account: String, group: Int, text: String): String
 
-  /** Marks the notification's messages read. "" or an error. */
-  @JvmStatic external fun read(dataDir: String, account: String, group: Int): String
+  /** Marks the messages of the notification `group`, shown of `chatId`, read. "" or an error. */
+  @JvmStatic external fun read(dataDir: String, account: String, group: Int, chatId: String): String
+
+  /** The chats read on this device only, by id, each up to a time in Unix seconds. */
+  @JvmStatic external fun seen(dataDir: String): String
 
   /**
    * The app came on screen, or left it: WhatsApp accounts show online only

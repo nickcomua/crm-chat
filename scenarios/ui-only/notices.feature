@@ -7,6 +7,7 @@ Feature: New messages as the desktop's notifications
   Scenario: A message of a chat that is not open is told, and opening the chat takes it down
     When B sends "are you there"
     Then the desktop shows "are you there" from the chat with B
+    And that notification has a picture
     And the icon counts 1 message
     When A opens the chat with B
     Then the desktop shows no notification of the chat with B

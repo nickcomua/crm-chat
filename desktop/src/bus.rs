@@ -134,7 +134,13 @@ const SERVICE_PATH: &str = "/org/freedesktop/Notifications";
 
 /// Shows a notification; a click opens the app on `opens` (a chat id, or
 /// `reminder:<id>`). One that opens the same takes the place of the last.
-pub(crate) async fn notify(title: &str, line: &str, opens: &str) -> zbus::Result<()> {
+/// `picture`: the chat's, a PNG as a data address.
+pub(crate) async fn notify(
+    title: &str,
+    line: &str,
+    opens: &str,
+    picture: Option<&str>,
+) -> zbus::Result<()> {
     let (title, line) = crate::app_lock::words(opens, title, line);
     let bus = BUS
         .get()
@@ -151,10 +157,17 @@ pub(crate) async fn notify(title: &str, line: &str, opens: &str) -> zbus::Result
             Ok::<_, zbus::Error>(())
         })
         .await?;
-    let hints: HashMap<&str, Value> = HashMap::from([
+    let mut hints: HashMap<&str, Value> = HashMap::from([
         ("category", Value::from("im")),
         ("desktop-entry", Value::from("app.crmchat.desktop")),
     ]);
+    let picture = picture.and_then(crate::notifying::png);
+    if let Some(file) = picture.and_then(|png| pictures()?.keep(opens, &png)) {
+        hints.insert(
+            "image-path",
+            Value::from(format!("file://{}", file.display())),
+        );
+    }
     let before = up(|up| {
         up.iter()
             .find_map(|(id, known)| (known == opens).then_some(*id))
@@ -182,8 +195,44 @@ pub(crate) async fn notify(title: &str, line: &str, opens: &str) -> zbus::Result
     Ok(())
 }
 
+/// The pictures of the notifications that are up, as files: the desktop reads
+/// them from there. In the session's own folder, which only this user reads
+/// and which goes with the session.
+struct Pictures(std::path::PathBuf);
+
+fn pictures() -> Option<Pictures> {
+    let session = std::env::var_os("XDG_RUNTIME_DIR").filter(|path| !path.is_empty())?;
+    Some(Pictures(
+        std::path::Path::new(&session).join("crm-chat-notices"),
+    ))
+}
+
+impl Pictures {
+    fn file(&self, opens: &str) -> std::path::PathBuf {
+        use sha2::Digest;
+        let name = sha2::Sha256::digest(opens.as_bytes());
+        let name: String = name.iter().map(|byte| format!("{byte:02x}")).collect();
+        self.0.join(format!("{name}.png"))
+    }
+
+    /// None where it cannot be kept: the notification goes without.
+    fn keep(&self, opens: &str, png: &[u8]) -> Option<std::path::PathBuf> {
+        let file = self.file(opens);
+        std::fs::create_dir_all(&self.0).ok()?;
+        crm_chat_network::whole::write(&file, png).ok()?;
+        Some(file)
+    }
+
+    fn drop_one(&self, opens: &str) {
+        let _ = std::fs::remove_file(self.file(opens));
+    }
+}
+
 /// Takes down the notification that opens this, if it is up.
 pub(crate) async fn close(opens: &str) {
+    if let Some(pictures) = pictures() {
+        pictures.drop_one(opens);
+    }
     let ids: Vec<u32> = up(|up| {
         let ids = up
             .iter()
@@ -231,6 +280,9 @@ pub(crate) async fn hide_words() {
     let Some(bus) = BUS.get() else { return };
     for (id, opens) in up(|up| up.clone()) {
         let (title, line) = crate::app_lock::bare(&opens);
+        if let Some(pictures) = pictures() {
+            pictures.drop_one(&opens);
+        }
         let hints: HashMap<&str, Value> = HashMap::from([
             ("category", Value::from("im")),
             ("desktop-entry", Value::from("app.crmchat.desktop")),
@@ -293,7 +345,7 @@ fn plain(line: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{name_for, plain};
+    use super::{name_for, plain, Pictures};
     use std::path::Path;
 
     #[test]
@@ -302,6 +354,19 @@ mod tests {
             plain("a < b & <b>c</b>"),
             "a &lt; b &amp; &lt;b&gt;c&lt;/b&gt;"
         );
+    }
+
+    #[test]
+    fn a_chat_has_one_picture_while_its_notification_is_up() {
+        let folder = std::env::temp_dir().join(format!("crm-chat-pictures-{}", std::process::id()));
+        let pictures = Pictures(folder.clone());
+        let file = pictures.keep("a:+15550001111", b"one").expect("kept");
+        assert!(!file.display().to_string().contains("555"));
+        assert_eq!(pictures.keep("a:+15550001111", b"two"), Some(file.clone()));
+        assert_eq!(std::fs::read(&file).expect("read"), b"two");
+        pictures.drop_one("a:+15550001111");
+        assert!(!file.exists());
+        std::fs::remove_dir_all(folder).expect("the folder goes");
     }
 
     #[test]

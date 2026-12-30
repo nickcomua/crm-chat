@@ -18,7 +18,8 @@ use std::time::Duration;
 use crm_chat_core::{NoticeGroup, PushAddress, SendOptions};
 use crm_chat_network::notices::{self, Shown};
 use crm_chat_network::{Network, Result};
-use crm_chat_share::shown as rules;
+use crm_chat_share::own_chats::Told;
+use crm_chat_share::{faces, noticed, shown as rules};
 
 /// Whether ghost mode is on in a chat now.
 type Ghost<'a> = &'a (dyn Fn(&str) -> bool + Send + Sync);
@@ -76,6 +77,67 @@ pub(crate) fn named(groups: &mut [NoticeGroup]) {
     }
 }
 
+/// The notifications answered so far whose photos were not asked for yet
+/// ([`photos`]), with their networks.
+static FACELESS: Mutex<Vec<(String, Told)>> = Mutex::new(Vec::new());
+
+/// As many as wait there; the last ones stay.
+const WAITING: usize = 50;
+
+/// `groups` as the shell gets them: with the photos on this device
+/// (`crm_chat_share::faces`). `data` is the app's data folder.
+pub(crate) fn faced(
+    data: &std::path::Path,
+    network: &str,
+    groups: &[Told],
+) -> Vec<serde_json::Value> {
+    let mut waiting = FACELESS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for one in groups {
+        waiting.retain(|(on, known)| {
+            (on.as_str(), &known.group.account, known.group.group)
+                != (network, &one.group.account, one.group.group)
+        });
+        if !one.group.notices.is_empty() {
+            waiting.push((network.to_owned(), one.clone()));
+        }
+    }
+    let over = waiting.len().saturating_sub(WAITING);
+    waiting.drain(..over);
+    drop(waiting);
+    faces::tell(data, network, groups)
+}
+
+/// Asks for the photos the notifications of `network` were shown without, and
+/// answers those that have others now, as [`faced`] does.
+pub(crate) async fn photos(
+    data: &std::path::Path,
+    network: &str,
+    networks: faces::Networks<'_>,
+) -> Vec<serde_json::Value> {
+    let told = {
+        let mut waiting = FACELESS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (theirs, others) = std::mem::take(&mut *waiting)
+            .into_iter()
+            .partition(|(on, _)| on == network);
+        *waiting = others;
+        let theirs: Vec<(String, Told)> = theirs;
+        theirs.into_iter().map(|(_, told)| told).collect()
+    };
+    let changed = faces::look(data, network, told, networks).await;
+    faces::tell(data, network, &changed)
+}
+
+/// What was read on this device only: the network counts it as unread still.
+fn seen_here() -> noticed::Reads {
+    let data = DATA.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let data = data.clone();
+    data.map(|data| noticed::seen(&data)).unwrap_or_default()
+}
+
 /// A push for `account`: what it shows from the push alone (maybe nothing).
 /// Each group replaces its chat's; the others stay. One of a chat that may be
 /// among those that do not notify waits for [`woke`], which is next.
@@ -84,7 +146,7 @@ pub(crate) async fn pushed(
     account: &str,
     payload: &str,
 ) -> Result<Vec<NoticeGroup>> {
-    let groups = network
+    let mut groups = network
         .pushed(account, payload)
         .await?
         .into_iter()
@@ -94,6 +156,7 @@ pub(crate) async fn pushed(
             group
         })
         .collect::<Vec<_>>();
+    noticed::without_seen(&seen_here(), &mut groups);
     let groups = match kept_in(rules::FILE) {
         Some(file) => {
             let (now, later) = rules::hold(network, &file, groups);
@@ -171,13 +234,14 @@ pub(crate) async fn woke(
     Ok(unread)
 }
 
-/// Telegram's own notifications without those of chats that do not notify:
-/// an empty one comes down.
+/// Telegram's own notifications without what was read on this device only and
+/// those of chats that do not notify: an empty one comes down.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) async fn sift(network: &dyn Network, account: &str, groups: &mut [NoticeGroup]) {
     let Some(file) = kept_in(rules::FILE) else {
         return;
     };
+    noticed::without_seen(&seen_here(), groups);
     let private = |group: &NoticeGroup| !group.is_group && !group.notices.is_empty();
     if !groups.iter().any(private) {
         return;
@@ -261,10 +325,13 @@ pub(crate) async fn unread_since(
         .await;
     }
     let mut chats = network.chat_previews(account).await?;
+    let seen = seen_here();
+    noticed::count_seen(&seen, &mut chats);
     if let Some(file) = kept_in(rules::FILE) {
         rules::count(network, &file, account, since, &mut chats).await;
     }
-    let unread = notices::unread_among(network, account, since, &chats).await?;
+    let mut unread = notices::unread_among(network, account, since, &chats).await?;
+    noticed::without_seen(&seen, &mut unread.groups);
     shown_mut(|shown| shown.apply_notices(account, unread.groups.clone()));
     Ok(unread)
 }
@@ -346,7 +413,7 @@ pub(crate) async fn read(
 /// `data` is the app's data folder.
 pub(crate) fn keep(data: &std::path::Path, chat_id: &str, here: Option<i64>) -> Result<()> {
     let Some(at) = here else { return Ok(()) };
-    crm_chat_share::noticed::add(&data.join(crm_chat_share::noticed::FILE), chat_id, at)
+    noticed::add(&data.join(noticed::FILE), chat_id, at)
 }
 
 /// Where `account`'s pushes go now; `None` forgets it.
@@ -449,6 +516,50 @@ mod tests {
                 assert_eq!(woken.unread.len(), 1, "it stays up if it is: {why}");
             }
         });
+    }
+
+    #[test]
+    fn what_the_page_read_here_is_not_notified_of() {
+        let folder = std::env::temp_dir().join(format!("crm-notifier-seen-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a folder");
+        // The page's word on it (`seen_here`): the network counts both unread.
+        std::fs::write(folder.join(".seen-here.json"), r#"{"seen-a:1":10}"#).expect("written");
+        super::start(&folder);
+        let network = Bare::default();
+        network.receive("seen-a:1", "read here");
+        network.receive("seen-a:2", "not read");
+        let shows = |unread: &crm_chat_network::notices::UnreadSince| {
+            let groups = unread.groups.iter();
+            let texts = groups.flat_map(|group| group.notices.iter().map(|one| one.text.clone()));
+            (texts.collect::<Vec<_>>(), unread.unread.len())
+        };
+        tauri::async_runtime::block_on(async {
+            let limit = Some(Duration::from_secs(1));
+            let all = unread_since(&network, "seen-a", 0, limit).await;
+            // Nor does one that is up stay.
+            assert_eq!(shows(&all.expect("unread")), (vec!["not read".into()], 1));
+            network.receive("seen-a:1", "since then");
+            let all = unread_since(&network, "seen-a", 0, None)
+                .await
+                .expect("unread");
+            assert_eq!(shows(&all).1, 2);
+            assert!(shows(&all).0.contains(&"since then".to_owned()));
+            assert!(!shows(&all).0.contains(&"read here".to_owned()));
+
+            // Telegram's own, which it puts up again as the app starts.
+            let mut own = all.groups.clone();
+            for group in &mut own {
+                for notice in &mut group.notices {
+                    notice.date = 10;
+                }
+            }
+            super::sift(&network, "seen-a", &mut own).await;
+            for group in own {
+                let read = group.chat_id == "seen-a:1";
+                assert_eq!(group.notices.is_empty(), read, "{}", group.chat_id);
+            }
+        });
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

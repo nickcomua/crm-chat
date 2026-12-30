@@ -9,6 +9,8 @@
 //! (`chats`), with every command: who has the same number is connected by
 //! what it shows now, and the suggestions are over them.
 
+#[cfg(not(target_os = "emscripten"))]
+pub(crate) mod faces;
 pub mod mine;
 pub mod moving;
 pub mod names;

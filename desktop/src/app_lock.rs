@@ -72,6 +72,12 @@ pub(crate) fn words(opens: &str, title: &str, line: &str) -> (String, String) {
     said(state(|state| *state), opens, title, line)
 }
 
+/// Whether a notification may show whom it is from now.
+#[cfg_attr(not(desktop), allow(dead_code))]
+pub(crate) fn names() -> bool {
+    state(|state| !(state.hides && state.locked))
+}
+
 fn said(state: State, opens: &str, title: &str, line: &str) -> (String, String) {
     if state.hides && state.locked {
         bare(opens)

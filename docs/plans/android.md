@@ -353,6 +353,18 @@ decrypts both `aesgcm` so framed and `aes128gcm` (RFC 8291):
   by the account, with Reply and Mark read. A tap opens the app on the chat
   (`takeChat`, then `crm:notified-chat` and `TakeNotifiedChat` in the
   page).
+- A chat's photo is where Android would draw the app's icon, and in a group
+  each writer's is at their message; without one, the letter and colour of the
+  chat list (`NoticeFaces.kt`, `ChatFace.kt`). Android takes a conversation's
+  picture from a shortcut of the app that the notification names. The shortcut
+  is published, named and taken out of the app's list again at each post:
+  Android keeps it by itself from then on, and the list has room for the
+  chats of the share sheet. Small copies of the photos stay on the device
+  (`crates/share/src/faces.rs`), so one is there at once with the app closed
+  and the account not connected; what is missing is asked for after the
+  notification is up, which then changes without a sound. A member of a
+  WhatsApp group with whom the account has no chat has a letter: WhatsApp would
+  have to be asked about each. A locked app that hides names shows none of it.
 - The app asks for Android 13's notification permission at start.
 
 The website does the same with the browser's own push service in the

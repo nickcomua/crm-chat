@@ -302,6 +302,7 @@ class MainActivity : TauriActivity() {
     tellPage(false)
     TelegramPush.shown(false)
     AppLock.left(applicationContext)
+    Notices.keepPhotos(applicationContext)
     // Accounts added or logged out while the app was open.
     Pushes.sync(this)
     PushWork.refresh(this)
@@ -472,6 +473,12 @@ class MainActivity : TauriActivity() {
       val chat = notifiedChat
       notifiedChat = ""
       chat
+    }
+
+    /** Chats were read on this device only (web/src/noticed.ts). */
+    @JavascriptInterface
+    fun seenHere() {
+      PushWork.seen(applicationContext)
     }
 
     /**

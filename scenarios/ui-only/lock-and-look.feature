@@ -35,10 +35,13 @@ Feature: The app's own lock, look and files
     Given A locks the app with the PIN "2468"
     When B sends "before the lock"
     Then the desktop shows "before the lock" from the chat with B
+    And that notification has a picture
     When A locks the app now
     Then the desktop says that 1 message came, and not from whom
+    And that notification has no picture
     When B sends "Are you there?"
     Then the desktop says that 1 message came, and not from whom
+    And that notification has no picture
     When A enters the PIN "2468"
     Then the app is open
     When B sends "after the lock"

@@ -7,7 +7,7 @@ import { expect, test } from 'vitest'
 import { type ChatLine, LiveEvent, type StoredFace } from './chatFace'
 // First of the app's: notices.ts and main.ts import each other.
 import { App, Message, type Model, initialModel } from './main'
-import { NotifyNew, noticeOf, waiting } from './notices'
+import { NotifyNew, faceOf, noticeOf, waiting } from './notices'
 
 const face = (id: string, extra: Partial<StoredFace> = {}): StoredFace => ({
   id,
@@ -91,6 +91,33 @@ test('none for a muted chat, for own messages, or where they are off', () => {
     later: later => ({ ...later, desktop: Option.none() }),
   })
   expect(noticeOf(browser, 'a', 'a:1', line)).toBeUndefined()
+})
+
+test('a notification has the photo of the chat, or its letter', () => {
+  const withFace = (extra: Partial<StoredFace>, files: Model['files'] = {}) =>
+    UiStruct.evolve(model, {
+      faces: [face('a:1', extra), face('a:2')],
+      files: () => files,
+    })
+  const letter = { kind: 'Dialog', photo: '' }
+  const mini = 'data:image/jpeg;base64,bWluaQ=='
+  expect(faceOf(model, 'a:1')).toEqual(letter)
+  expect(faceOf(model, 'a:2')?.kind).toBe('Group')
+  expect(faceOf(withFace({ photo: 7 }), 'a:1')).toEqual(letter)
+  expect(faceOf(withFace({ photo: 7, mini: 'bWluaQ==' }), 'a:1')?.photo).toBe(
+    mini,
+  )
+  expect(
+    faceOf(withFace({ photo: 7 }, { 'a:7': 'blob:photo' }), 'a:1')?.photo,
+  ).toBe('blob:photo')
+  expect(
+    faceOf(
+      UiStruct.evolve(model, {
+        settings: settings => ({ ...settings, streamer: true }),
+      }),
+      'a:1',
+    ),
+  ).toBeUndefined()
 })
 
 test('the icon counts what waits in the chats that notify', () => {

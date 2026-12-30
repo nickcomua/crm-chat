@@ -630,6 +630,23 @@ impl Client {
         Ok((here && newest > 0).then_some((chat, newest)))
     }
 
+    /// Mark read from the notification of `group`, which was `chat`'s when it
+    /// was shown: TDLib may know the chat by another group since, or by none.
+    pub async fn read_from_notice(
+        &self,
+        id: &str,
+        group: i32,
+        chat: &str,
+        ghost: &(dyn Fn(&str) -> bool + Send + Sync),
+    ) -> Result<Option<(String, i64)>, String> {
+        let client_id = self.open_for_push(id).await?;
+        let known = self.group_messages(client_id, group);
+        if known.is_none() && !chat.is_empty() {
+            return self.read_from_chat(id, chat, ghost).await;
+        }
+        self.read_notice(id, group, ghost).await
+    }
+
     /// As [`read_notice`](Self::read_notice), of the chat `chat`, whose
     /// notification may be another account's: all that TDLib would show of it,
     /// or, when it has nothing to show, the chat's last messages.
@@ -654,8 +671,12 @@ impl Client {
             let one = self.read_notice(id, *group, ghost).await?;
             read = read.max(one);
         }
-        if groups.is_empty() && !ghost(chat) {
+        if groups.is_empty() {
             let messages = self.messages(id, chat, None).await?;
+            if ghost(chat) {
+                // Nobody is told; the page has to know it all the same.
+                return Ok(newest_of(&messages).map(|at| (chat.to_owned(), at)));
+            }
             let ids: Vec<String> = messages
                 .iter()
                 .filter(|message| !message.outgoing)
@@ -693,6 +714,12 @@ impl Client {
         let newest = group.notifications.iter().map(|shown| shown.date).max();
         Some((group.chat_id, ids, newest.map_or(0, i64::from)))
     }
+}
+
+/// When the newest of the others' messages was written.
+fn newest_of(messages: &[crm_chat_core::Message]) -> Option<i64> {
+    let theirs = messages.iter().filter(|message| !message.outgoing);
+    theirs.map(|message| i64::from(message.date)).max()
 }
 
 /// This app's own Telegram application (my.telegram.org;

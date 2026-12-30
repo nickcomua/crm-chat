@@ -1,7 +1,8 @@
 # The Android app's Kotlin tests, without a phone or an emulator: the tests in
 # desktop/gen/android/app/src/test, and what the app writes to the phone's
 # contacts (PhoneContactWriter.kt) against Android's own contacts provider with
-# its real database. nix/tests/contacts-provider/README.md says what is
+# its real database, and what it puts on a notification (NoticeFaces.kt) with
+# Android's own classes. nix/tests/contacts-provider/README.md says what is
 # Android's there and what is not.
 #
 # Android's parts are Apache-2.0 and are not in the app: only this check has
@@ -13,6 +14,7 @@
   fetchzip,
   jdk21_headless,
   kotlin,
+  dejavu_fonts,
   # The SDK's aapt2, for the provider's own resources.
   aapt2,
 }: let
@@ -22,18 +24,24 @@
   manifest = ./tests/contacts-provider/AndroidManifest.xml;
   standIns = ./tests/contacts-provider/stand-ins;
   writerTest = ./tests/contacts-provider/PhoneContactWriterTest.kt;
+  facesTest = ./tests/contacts-provider/NoticeFacesTest.kt;
   # Of the app only what the tests ask for: the rest needs Gradle's libraries.
   # A test of another class fails here until that class is in this list.
   app = lib.fileset.toSource {
     root = ../desktop/gen/android/app/src;
     fileset = lib.fileset.unions ([../desktop/gen/android/app/src/test/java]
       ++ map (name: ../desktop/gen/android/app/src/main/java/app/crmchat/android + "/${name}.kt") [
+        "ChatFace"
+        "ChatIds"
         "ContactRules"
+        "NoticeFaces"
+        "NoticePosts"
         "PartReader"
         "PhoneContactWriter"
         "PhotoAppRules"
         "ShareRules"
         "ShownTimes"
+        "Words"
       ]);
   };
 
@@ -143,13 +151,22 @@ in
 
     kotlinc -nowarn -jvm-target 17 -include-runtime -d tests.jar \
       -cp "${contactsProvider}/classes:${plainAndroidJar}:$libs" \
-      $(find ${app} -name '*.kt') ${writerTest}
+      $(find ${app} -name '*.kt') ${writerTest} ${facesTest}
 
     mkdir -p config/com/android/tools
     cat > config/com/android/tools/test_config.properties <<EOF
     android_resource_apk=${contactsProvider}/provider.apk
     android_merged_manifest=${manifest}
     android_custom_package=com.android.providers.contacts
+    EOF
+
+    # A font to draw letters with: Robolectric's own are in a jar of 200 MB.
+    mkdir config/fonts
+    cp ${dejavu_fonts.minimal}/share/fonts/truetype/DejaVuSans.ttf config/fonts/
+    cat > config/fonts/fonts.xml <<EOF
+    <familyset><family name="sans-serif">
+    <font weight="400" style="normal">DejaVuSans.ttf</font>
+    </family></familyset>
     EOF
 
     # Every test there is, so that a new one is not left out.
@@ -166,7 +183,8 @@ in
       "cp2SyncSearchIndexFlag"
     ]} \
       -cp "config:tests.jar:${contactsProvider}/classes:$libs:${plainAndroidJar}" \
-      org.junit.runner.JUnitCore $names app.crmchat.android.PhoneContactWriterTest | tee result
+      org.junit.runner.JUnitCore $names \
+      app.crmchat.android.PhoneContactWriterTest app.crmchat.android.NoticeFacesTest | tee result
     grep -q '^OK (' result
     touch $out
   ''

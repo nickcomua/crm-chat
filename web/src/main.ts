@@ -9846,6 +9846,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...ownChatsSubscriptions(model),
     ...ReadHere.keptSubscriptions(model),
     ...Noticed.noticedSubscriptions(model),
+    ...Noticed.seenSubscriptions(model),
     // "typing…" sent and shown (typing.ts); never sent in ghost mode.
     ...activitySubscriptions(model, isGhost),
     ...Notices.noticeSubscriptions(model),

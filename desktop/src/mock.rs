@@ -29,6 +29,7 @@ pub(crate) const TEST_COMMANDS: &[&str] = &[
     "test_shown_notices",
     "test_shown_reminders",
     "test_read_notice",
+    "test_unread_notices",
     "test_desktop_notices",
     "test_advance_clock",
 ];
@@ -201,6 +202,31 @@ pub(crate) async fn test_read_notice(
     Ok(crate::notifier::keep(&data, &chat_id, here)?)
 }
 
+/// What Android's push service would show of a chat now, by its messages'
+/// words (`push.rs`, `unread`): it goes by the network's counts.
+#[tauri::command]
+pub(crate) async fn test_unread_notices(
+    app: tauri::AppHandle,
+    account: String,
+    chat_id: String,
+) -> Result<Vec<String>, String> {
+    use crm_chat_share::Hub;
+    use tauri::Manager;
+    let data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    crate::notifier::start(&data);
+    let network = crate::share::Shell(app).network(pose().as_str())?;
+    let unread = crate::notifier::unread_since(network.as_ref(), &account, 0, None).await?;
+    let groups = unread.groups.into_iter();
+    let chat = groups.filter(|group| group.chat_id == chat_id);
+    Ok(chat
+        .flat_map(|group| group.notices)
+        .map(|notice| notice.text)
+        .collect())
+}
+
 /// The reminders notified of in this run (`later.rs`).
 static REMINDED: std::sync::Mutex<Vec<crm_chat_core::Reminder>> = std::sync::Mutex::new(Vec::new());
 
@@ -225,12 +251,15 @@ pub(crate) async fn test_shown_reminders() -> Vec<crm_chat_core::Reminder> {
 pub(crate) struct DesktopNotices {
     /// Those up now: the chat, the title and the text.
     up: Vec<(String, String, String)>,
+    /// The chats whose notification has a picture.
+    pictured: Vec<String>,
     /// The count on the icon.
     waiting: u32,
 }
 
 static NOTICES: std::sync::Mutex<DesktopNotices> = std::sync::Mutex::new(DesktopNotices {
     up: Vec::new(),
+    pictured: Vec::new(),
     waiting: 0,
 });
 
@@ -243,10 +272,14 @@ fn notices<T>(work: impl FnOnce(&mut DesktopNotices) -> T) -> T {
 }
 
 #[cfg_attr(not(desktop), allow(dead_code))]
-pub(crate) fn notified(chat_id: &str, title: &str, line: &str) {
+pub(crate) fn notified(chat_id: &str, title: &str, line: &str, picture: Option<&str>) {
     notices(|notices| {
         notices.up.retain(|(chat, ..)| chat != chat_id);
         notices.up.push((chat_id.into(), title.into(), line.into()));
+        notices.pictured.retain(|chat| chat != chat_id);
+        if picture.and_then(crate::notifying::png).is_some() {
+            notices.pictured.push(chat_id.into());
+        }
     });
 }
 
@@ -257,6 +290,7 @@ pub(crate) fn words_hidden() {
         for (chat, title, text) in &mut notices.up {
             (*title, *text) = crate::app_lock::bare(chat);
         }
+        notices.pictured.clear();
     });
 }
 
@@ -292,6 +326,7 @@ pub(crate) fn commands() -> crate::networks::Handler {
         test_shown_notices,
         test_shown_reminders,
         test_read_notice,
+        test_unread_notices,
         test_desktop_notices,
         test_advance_clock
     ])
