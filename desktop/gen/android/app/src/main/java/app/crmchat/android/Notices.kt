@@ -34,6 +34,10 @@ object Notices {
   /** Marks a notification that has no words to take out. */
   private const val IS_BARE = "app.crmchat.android.bare"
 
+  /** Whose notification it is, and when its newest message was written. */
+  private const val CHAT = "app.crmchat.android.chat"
+  private const val NEWEST = "app.crmchat.android.newest"
+
   /** How long Android gets to take notifications down. */
   private const val GONE_MS = 300L
 
@@ -186,31 +190,22 @@ object Notices {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || AppLock.hidesWords(context)) {
       return
     }
-    val tag = tagOf(group, network)
-    val id = group.optInt("group")
-    val up = context.getSystemService(NotificationManager::class.java).activeNotifications
-      .firstOrNull { it.tag == tag && it.id == id }?.notification ?: return
-    if (!up.extras.getBoolean(IS_BARE)) {
-      post(context, tag, id, up, group, again = true)
+    post(context, group) { target ->
+      NoticePosts.change(context, tagOf(group, network), group.optInt("group")) { up ->
+        if (up.extras.getBoolean(IS_BARE)) {
+          null
+        } else {
+          NoticeFaces.on(context, up, group, target, opens(context, group.optString("chatId")), again = true)
+        }
+      }
     }
   }
 
-  /** Posts a chat's notification with its photo. */
-  private fun post(
-    context: Context,
-    tag: String,
-    id: Int,
-    notification: Notification,
-    group: JSONObject,
-    again: Boolean = false,
-  ) = synchronized(ShareTargets) {
+  /** Posts a chat's notification, with the chat's place in the share sheet if
+   *  it has one. */
+  private fun post(context: Context, group: JSONObject, notify: (String?) -> Unit) = synchronized(ShareTargets) {
     val target = ShareTargets.idOf(context, group.optString("chatId"))
-    val pictured = NoticeFaces.on(context, notification, group, target, opens(context, group.optString("chatId")), again)
-    try {
-      NotificationManagerCompat.from(context).notify(tag, id, pictured)
-    } catch (error: SecurityException) {
-      // Notifications are not allowed (Android 13's permission).
-    }
+    notify(target)
     NoticeFaces.posted(context, group, target)
   }
 
@@ -276,6 +271,7 @@ object Notices {
     val before = Sounded.of(context, key(account, id))
     var newest = before ?: Sounded.Mark(0, 0)
     var loud = false
+    var written = 0L
     for (index in 0 until notices.length()) {
       val notice = notices.optJSONObject(index) ?: continue
       val name = notice.optString("sender").ifEmpty { title }
@@ -289,6 +285,7 @@ object Notices {
       )
       val noticeId = notice.optInt("id")
       val date = notice.optLong("date")
+      written = maxOf(written, date)
       newest = Sounded.Mark(maxOf(newest.id, noticeId), maxOf(newest.date, date))
       // Only a notice not shown before makes a sound, and not a silent one.
       val news = all != null || before?.isBefore(noticeId, date) != false
@@ -322,12 +319,15 @@ object Notices {
       .setShowsUserInterface(false)
       .build()
     val opens = openChat(context, group.optString("chatId"), request)
+    // For the moment when it is read on this device only (`takeDownSeen`).
+    val known = Bundle().apply {
+      putString(CHAT, group.optString("chatId"))
+      putLong(NEWEST, written)
+    }
+    fun showBare() =
+      NoticePosts.show(context, account, id, bare(context, false, opens, !loud).apply { extras.putAll(known) })
     if (AppLock.hidesWords(context)) {
-      try {
-        NotificationManagerCompat.from(context).notify(account, id, bare(context, false, opens, !loud))
-      } catch (error: SecurityException) {
-        // Notifications are not allowed (Android 13's permission).
-      }
+      showBare()
       return
     }
     val notification = NotificationCompat.Builder(context, CHANNEL)
@@ -342,7 +342,12 @@ object Notices {
       .addAction(reply)
       .addAction(read)
       .build()
-    post(context, account, id, notification, group)
+    notification.extras.putAll(known)
+    post(context, group) { target ->
+      val pictured = NoticeFaces.on(context, notification, group, target, opens(context, group.optString("chatId")))
+      // Locked while the picture was drawn.
+      if (AppLock.hidesWords(context)) showBare() else NoticePosts.show(context, account, id, pictured)
+    }
   }
 
   /**
@@ -376,7 +381,7 @@ object Notices {
       (category == NotificationCompat.CATEGORY_REMINDER || category == NotificationCompat.CATEGORY_MESSAGE) &&
         !it.notification.extras.getBoolean(IS_BARE)
     }
-    taken.forEach { manager.cancel(it.tag, it.id) }
+    taken.forEach { NoticePosts.cancel(context, it.tag, it.id) }
     if (taken.isEmpty()) {
       return
     }
@@ -387,7 +392,10 @@ object Notices {
       for (one in taken.filter { (it.tag to it.id) !in up }) {
         val reminder = one.notification.category == NotificationCompat.CATEGORY_REMINDER
         try {
-          manager.notify(one.tag, one.id, bare(context, reminder, one.notification.contentIntent, true))
+          val again = bare(context, reminder, one.notification.contentIntent, true)
+          again.extras.putString(CHAT, one.notification.extras.getString(CHAT))
+          again.extras.putLong(NEWEST, one.notification.extras.getLong(NEWEST))
+          NoticePosts.show(context, one.tag, one.id, again)
         } catch (error: SecurityException) {
           // Notifications are not allowed.
         }
@@ -407,7 +415,33 @@ object Notices {
 
   fun cancel(context: Context, account: String, group: Int) {
     Sounded.forget(context, key(account, group))
-    NotificationManagerCompat.from(context).cancel(account, group)
+    NoticePosts.cancel(context, account, group)
+  }
+
+  /**
+   * Takes down the notifications of messages that were read on this device
+   * only (ghost mode): the network counts them as unread and says nothing.
+   */
+  fun takeDownSeen(context: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+      return
+    }
+    val up = context.getSystemService(NotificationManager::class.java).activeNotifications
+      .filter { it.notification.extras.getLong(NEWEST) > 0 }
+    if (up.isEmpty()) {
+      return
+    }
+    val seen = try {
+      JSONObject(TelegramPush.seen(context.applicationInfo.dataDir))
+    } catch (error: Exception) {
+      return
+    }
+    for (one in up) {
+      val chat = one.notification.extras.getString(CHAT).orEmpty()
+      if (seen.optLong(chat) >= one.notification.extras.getLong(NEWEST)) {
+        cancel(context, one.tag.orEmpty(), one.id)
+      }
+    }
   }
 
   /**

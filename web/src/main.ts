@@ -147,6 +147,7 @@ import {
 import * as LinkMedia from './linkMediaUpdates'
 import { makeLivePolls } from './livePolls'
 import { Login, LoginAnswer, LoginKeys, LoginMethod, asksAnswer } from './login'
+import { loginOver } from './loginOver'
 import { loginCancels, loginScreen } from './loginView'
 import {
   byHand,
@@ -3016,7 +3017,10 @@ const previewFiles = (
   })
   // Nothing can be written there: the bar in the composer's place says why.
   const chatId = model.maybeOpenChatId.value
-  if (WritingRules.closedChat(model, chatId) !== undefined) {
+  if (
+    WritingRules.closedChat(model, chatId) !== undefined ||
+    loginOver(model, chatId) !== undefined
+  ) {
     return next
   }
   // Nor what the group does not take.
@@ -9820,6 +9824,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...ownChatsSubscriptions(model),
     ...ReadHere.keptSubscriptions(model),
     ...Noticed.noticedSubscriptions(model),
+    ...Noticed.seenSubscriptions(model),
     // "typing…" sent and shown (typing.ts); never sent in ghost mode.
     ...activitySubscriptions(model, isGhost),
     ...Notices.noticeSubscriptions(model),

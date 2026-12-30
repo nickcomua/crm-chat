@@ -56,8 +56,11 @@ object TelegramPush {
   /** Sends `text` to the notification's chat and marks it read. "" or an error. */
   @JvmStatic external fun reply(dataDir: String, account: String, group: Int, text: String): String
 
-  /** Marks the notification's messages read. "" or an error. */
-  @JvmStatic external fun read(dataDir: String, account: String, group: Int): String
+  /** Marks the messages of the notification `group`, shown of `chatId`, read. "" or an error. */
+  @JvmStatic external fun read(dataDir: String, account: String, group: Int, chatId: String): String
+
+  /** The chats read on this device only, by id, each up to a time in Unix seconds. */
+  @JvmStatic external fun seen(dataDir: String): String
 
   /**
    * The app came on screen, or left it: WhatsApp accounts show online only

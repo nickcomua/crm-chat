@@ -29,6 +29,7 @@ pub(crate) const TEST_COMMANDS: &[&str] = &[
     "test_shown_notices",
     "test_shown_reminders",
     "test_read_notice",
+    "test_unread_notices",
     "test_desktop_notices",
     "test_advance_clock",
 ];
@@ -201,6 +202,31 @@ pub(crate) async fn test_read_notice(
     Ok(crate::notifier::keep(&data, &chat_id, here)?)
 }
 
+/// What Android's push service would show of a chat now, by its messages'
+/// words (`push.rs`, `unread`): it goes by the network's counts.
+#[tauri::command]
+pub(crate) async fn test_unread_notices(
+    app: tauri::AppHandle,
+    account: String,
+    chat_id: String,
+) -> Result<Vec<String>, String> {
+    use crm_chat_share::Hub;
+    use tauri::Manager;
+    let data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    crate::notifier::start(&data);
+    let network = crate::share::Shell(app).network(pose().as_str())?;
+    let unread = crate::notifier::unread_since(network.as_ref(), &account, 0, None).await?;
+    let groups = unread.groups.into_iter();
+    let chat = groups.filter(|group| group.chat_id == chat_id);
+    Ok(chat
+        .flat_map(|group| group.notices)
+        .map(|notice| notice.text)
+        .collect())
+}
+
 /// The reminders notified of in this run (`later.rs`).
 static REMINDED: std::sync::Mutex<Vec<crm_chat_core::Reminder>> = std::sync::Mutex::new(Vec::new());
 
@@ -300,6 +326,7 @@ pub(crate) fn commands() -> crate::networks::Handler {
         test_shown_notices,
         test_shown_reminders,
         test_read_notice,
+        test_unread_notices,
         test_desktop_notices,
         test_advance_clock
     ])

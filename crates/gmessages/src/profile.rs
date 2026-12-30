@@ -124,6 +124,16 @@ pub(crate) fn claim(profile: &Path, account: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The login just made in a profile is of no use. The profile of an account
+/// stays with it: its person may try again.
+pub(crate) fn no_good(profile: &Path) {
+    if profile.join(CLAIMED).exists() {
+        let _ = std::fs::remove_file(profile.join(COOKIES));
+    } else {
+        discard(profile);
+    }
+}
+
 /// Forgets a profile: nobody logs in with it again.
 pub(crate) fn discard(profile: &Path) {
     if let Err(error) = std::fs::remove_dir_all(profile) {

@@ -64,8 +64,11 @@ impl Pushes {
 /// How a request to the relay failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failed {
-    /// The relay does not know this login any more.
-    Unknown,
+    /// The relay does not know this login, or not this token of it: Google's
+    /// code, or HTTP's status where it gave none.
+    Unknown(u16),
+    /// The same of one request, with a login that Google has just renewed.
+    Refused(u16),
     /// Google wants the result of the check its own page runs (code 49), and
     /// had none, or not one it takes. In words, for the person.
     Proof(String),
@@ -78,7 +81,8 @@ pub enum Failed {
 impl From<Failed> for Error {
     fn from(failed: Failed) -> Self {
         match failed {
-            Failed::Unknown => Error::new("This device is not paired with the phone any more"),
+            Failed::Unknown(_) => Error::new("This device is not paired with the phone any more"),
+            Failed::Refused(code) => Error::new(format!("Google refused this (code {code}), though this device is still paired. Nothing was sent. Try again in a few minutes")),
             Failed::NotAllowed => Error::new(NOT_ALLOWED),
             Failed::Proof(why) | Failed::Other(why) => Error::new(why),
         }
@@ -95,7 +99,7 @@ impl Failed {
         match self {
             Self::Proof(_) => Some(49),
             Self::NotAllowed => Some(7),
-            Self::Unknown => Some(16),
+            Self::Unknown(code) | Self::Refused(code) => Some(*code),
             Self::Other(why) => why.strip_prefix(ANSWERED)?.strip_suffix(')')?.parse().ok(),
         }
     }
@@ -299,12 +303,18 @@ impl Relay {
         self.google.send(ask).await.map_err(unreachable)
     }
 
-    async fn sound(&self, answer: Response) -> Result<Response, Failed> {
+    /// `what` was asked, for the log.
+    async fn sound(&self, what: &str, answer: Response) -> Result<Response, Failed> {
         if answer.status().is_success() {
             return Ok(answer);
         }
         let status = answer.status();
         let body = answer.bytes().await.unwrap_or_default();
+        let (code, detail) = codes(&body);
+        tracing::warn!(
+            "Google refused {what}: HTTP {}, code {code}, detail {detail}",
+            status.as_u16()
+        );
         Err(google_error(status, &body))
     }
 
@@ -313,18 +323,23 @@ impl Relay {
     async fn json(&self, service: &str, body: &Value) -> Result<Value, Failed> {
         let url = format!("{}{SERVICE}{service}", self.hosts.messaging);
         let body = body.to_string().into_bytes();
+        let mut trouble = None;
         for attempt in 1.. {
             let answer = self.post(&url, body.clone(), Some(ANSWER_WAIT)).await?;
             if answer.status().is_server_error() && attempt < TRIES {
+                trouble = Some(answer.status().as_u16());
                 tokio::time::sleep(Duration::from_secs(attempt.into())).await;
                 continue;
             }
-            let body = self
-                .sound(answer)
-                .await?
-                .bytes()
-                .await
-                .map_err(unreachable)?;
+            let answer = match (self.sound(service, answer).await, trouble) {
+                // The try before this one may have gone through: nobody is
+                // to take it for refused, and send it anew.
+                (Err(Failed::Unknown(_)), Some(status)) => {
+                    return Err(Failed::Other(format!("{ANSWERED}{status})")));
+                }
+                (answer, _) => answer?,
+            };
+            let body = answer.bytes().await.map_err(unreachable)?;
             return Ok(serde_json::from_slice(&body).unwrap_or(Value::Null));
         }
         std::unreachable!("the loop answers");
@@ -465,7 +480,7 @@ impl Relay {
             (4, message([(2, json!([]))])),
         ]);
         let answer = self.post(&url, body.to_string().into_bytes(), None).await?;
-        self.sound(answer).await
+        self.sound("ReceiveMessages", answer).await
     }
 
     /// Hands the phone a request.
@@ -579,7 +594,7 @@ impl Relay {
             .send()
             .await
             .map_err(unreachable)?;
-        let answer = checked(answer).await?;
+        let answer = checked("an upload", answer)?;
         let refused = || Failed::Other("Google did not take the file".to_owned());
         let url = answer
             .headers()
@@ -594,7 +609,8 @@ impl Relay {
             .send()
             .await
             .map_err(unreachable)?;
-        let body = checked(answer).await?.bytes().await.map_err(unreachable)?;
+        let answer = checked("a file", answer)?;
+        let body = answer.bytes().await.map_err(unreachable)?;
         // Protobuf, sometimes as base64.
         let body = BASE64.decode(&body).unwrap_or_else(|_| body.to_vec());
         wire::Uploaded::decode(&body[..])
@@ -622,7 +638,8 @@ impl Relay {
             .send()
             .await
             .map_err(unreachable)?;
-        let body = checked(answer).await?.bytes().await.map_err(unreachable)?;
+        let answer = checked("a download", answer)?;
+        let body = answer.bytes().await.map_err(unreachable)?;
         Ok(body.to_vec())
     }
 }
@@ -716,36 +733,47 @@ fn signed_in(answer: &Value) -> SignedIn {
     }
 }
 
-/// What Google says when it refuses an account: `[code, words, details]`,
-/// the code one of gRPC's.
-fn google_error(status: StatusCode, body: &[u8]) -> Failed {
+/// The numbers in what Google says when it refuses: `[code, words,
+/// details]`, the code one of gRPC's, and Tachyon's own among the details; 0
+/// where it gives none.
+fn codes(body: &[u8]) -> (i64, i64) {
     let said: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
     let details = pblite::at(&said, &[3]).as_array().into_iter().flatten();
-    let proof = details
+    let own = details
         .filter(|detail| pblite::read_text(pblite::at(detail, &[1])).ends_with("TachyonError"))
-        .any(|detail| pblite::read_int(pblite::at(detail, &[2, 1])) == 49);
-    match pblite::read_int(pblite::at(&said, &[1])) {
-        _ if proof => Failed::Proof(PROOF.to_owned()),
-        7 => Failed::NotAllowed,
-        5 | 16 => Failed::Unknown,
+        .map(|detail| pblite::read_int(pblite::at(detail, &[2, 1])));
+    (
+        pblite::read_int(pblite::at(&said, &[1])),
+        own.max_by_key(|own| (*own == 49, *own)).unwrap_or(0),
+    )
+}
+
+fn google_error(status: StatusCode, body: &[u8]) -> Failed {
+    match codes(body) {
+        (_, 49) => Failed::Proof(PROOF.to_owned()),
+        (7, _) => Failed::NotAllowed,
+        (5, _) => Failed::Unknown(5),
+        (16, _) => Failed::Unknown(16),
         _ => match status {
-            StatusCode::UNAUTHORIZED | StatusCode::NOT_FOUND => Failed::Unknown,
+            StatusCode::UNAUTHORIZED | StatusCode::NOT_FOUND => Failed::Unknown(status.as_u16()),
             StatusCode::FORBIDDEN => Failed::NotAllowed,
             _ => Failed::Other(format!("{ANSWERED}{})", status.as_u16())),
         },
     }
 }
 
-async fn checked(answer: Response) -> Result<Response, Failed> {
+/// `what` was asked, for the log.
+fn checked(what: &str, answer: Response) -> Result<Response, Failed> {
     let status = answer.status();
     if status.is_success() {
         return Ok(answer);
     }
+    tracing::warn!("Google refused {what}: HTTP {}", status.as_u16());
     if matches!(
         status,
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
     ) {
-        return Err(Failed::Unknown);
+        return Err(Failed::Unknown(status.as_u16()));
     }
     Err(Failed::Other(format!("{ANSWERED}{})", status.as_u16())))
 }
@@ -797,8 +825,8 @@ mod tests {
         assert_eq!(said(403, proof), Failed::Proof(PROOF.to_owned()));
         let other = r#"[7,"denied",[["type.googleapis.com/x.TachyonError",[3]]]]"#;
         assert_eq!(said(403, other), Failed::NotAllowed);
-        assert_eq!(said(401, r#"[16,"who?"]"#), Failed::Unknown);
-        assert_eq!(said(404, "<html>"), Failed::Unknown);
+        assert_eq!(said(401, r#"[16,"who?"]"#), Failed::Unknown(16));
+        assert_eq!(said(404, "<html>"), Failed::Unknown(404));
         assert!(matches!(said(429, ""), Failed::Other(why) if why.contains("429")));
         let codes = [said(403, proof), said(403, other), said(429, "")].map(|no| no.code());
         assert_eq!(codes, [Some(49), Some(7), Some(429)]);

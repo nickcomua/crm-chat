@@ -9,8 +9,16 @@ import type { StoredFace } from './chatFace'
 import { EmojiField } from './emojiField'
 import { SwipeGestures } from './gestures'
 // main.ts first: the page's modules import each other.
-import { App, Message, type Model, SendMessage, initialModel } from './main'
+import {
+  App,
+  BeginLogin,
+  Message,
+  type Model,
+  SendMessage,
+  initialModel,
+} from './main'
 import { RecordButton } from './recordButton'
+import { AuthResult } from './telegram'
 import { closedChat, takes, waitIn, waitLabel } from './writing'
 import type { WriteRule } from './writingSchema'
 
@@ -161,4 +169,41 @@ test('the wait counts down in the Send button’s place', () => {
       .toBeDisabled()
   }).pipe(Effect.scoped, Effect.runSync)
   expect([9, 65, 3600].map(waitLabel)).toEqual(['0:09', '1:05', '1:00:00'])
+})
+
+test('a logged out account has no composer and no SIM line, but the way back in', () => {
+  const chat = opened('a:2', {
+    carriage: 'Rcs',
+    sim: { id: '1', name: 'Blue', number: '', rcs: true },
+  })
+  const again = HtmlLocator.role('button', { name: 'Log in again' })
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(
+      UiStruct.evolve(chat, {
+        connection: () => ({ a: 'LoggedOut' as const }),
+      }),
+    )
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expect(field)
+      .toBeAbsent()
+      .expect(note)
+      .toHaveText(/^This account is logged out/)
+      .expect(HtmlLocator.role('button', { name: /SIM card/ }))
+      .toBeAbsent()
+      // The login of this very network begins.
+      .click(again)
+      .resolve(
+        BeginLogin,
+        Message.SucceededAuthenticate({
+          result: AuthResult.Qr({
+            id: 'one',
+            image: 'data:image/png;base64,AAAA',
+          }),
+          sourceId: '',
+        }),
+      )
+      .expect(HtmlLocator.role('img', { name: 'Telegram login QR code' }))
+      .toExist()
+  }).pipe(Effect.scoped, Effect.runSync)
 })

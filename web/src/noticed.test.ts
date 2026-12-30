@@ -6,7 +6,7 @@ import { expect, test } from 'vitest'
 import type { ChatLine, StoredFace } from './chatFace'
 import { App, type Model, initialModel } from './main'
 import { Message } from './message'
-import { TakeNoticeReads } from './noticed'
+import { TakeNoticeReads, seenHere, seenSubscriptions } from './noticed'
 import { shownFace } from './readHere'
 
 const CHAT = 'a:1'
@@ -83,4 +83,28 @@ test('an older notification takes nothing back, and strangers are left out', () 
   expect(told(read, { [CHAT]: 10, 'gone:1': 10 }).readHere).toEqual(
     read.readHere,
   )
+})
+
+test('the app is told what was read here, for its notifications', () => {
+  const read = (over: Partial<StoredFace>, whole?: boolean) =>
+    UiStruct.evolve(having([row({ unread: 3, date: 20, ...over })]), {
+      inApp: () => true,
+      starting: () => false,
+      readHere: () => ({
+        [CHAT]: {
+          count: 3,
+          date: 20,
+          ...(whole === undefined ? {} : { whole }),
+        },
+      }),
+    })
+  expect(seenHere(read({}))).toStrictEqual({ [CHAT]: 20 })
+  // One topic of a forum is not the forum.
+  expect(seenHere(read({ forum: true }))).toStrictEqual({})
+  expect(seenHere(read({ forum: true }, true))).toStrictEqual({ [CHAT]: 20 })
+  expect(seenSubscriptions(read({}))).toHaveLength(1)
+  // Nothing before the page knows what it has.
+  expect(
+    seenSubscriptions(UiStruct.evolve(read({}), { starting: () => true })),
+  ).toHaveLength(0)
 })

@@ -13,7 +13,37 @@ const readFromNotice = async (w, chat) => {
   await w.page.evaluate(args => globalThis.__TAURI_INTERNALS__.invoke('test_read_notice', args), { account: 'a', chatId: id.startsWith('a:') ? id : `a:${id}` })
 }
 
+/** What Android would show of the chat now, were it asked (desktop/src/mock.rs). */
+const phoneShows = async (w, chat) => {
+  const { id } = (await recordA(w, chat)).preview
+  return w.page.evaluate(args => globalThis.__TAURI_INTERNALS__.invoke('test_unread_notices', args), { account: 'a', chatId: id.startsWith('a:') ? id : `a:${id}` })
+}
+
 export const ghostReadSteps = [
+  [
+    'the phone notifies of {text} from {chat} alone',
+    async (w, a) =>
+      eventually(
+        a.bound(),
+        async () => {
+          const seen = await phoneShows(w, a.chat(1))
+          return (seen.length === 1 && seen[0] === a.text(0)) || { seen }
+        },
+        'its notification has this message and no other',
+      ),
+  ],
+  [
+    'the phone notifies of nothing from {chat}',
+    async (w, a) =>
+      eventually(
+        a.bound(),
+        async () => {
+          const seen = await phoneShows(w, a.chat(0))
+          return seen.length === 0 || { seen }
+        },
+        'no notification of it',
+      ),
+  ],
   [
     'A marks {chat} read from its notification in the app',
     async (w, a) => {

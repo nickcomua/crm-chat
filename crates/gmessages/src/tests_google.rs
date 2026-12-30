@@ -455,7 +455,7 @@ async fn logging_in_again_renews_the_account_and_keeps_its_chats() {
 }
 
 /// A browser window whose check answers `says`.
-struct Window {
+pub(crate) struct Window {
     says: Result<serde_json::Value, NoCheck>,
     asked: Mutex<Vec<CheckPage>>,
 }
@@ -468,13 +468,13 @@ impl Window {
         })
     }
 
-    fn proves() -> Arc<Self> {
+    pub(crate) fn proves() -> Arc<Self> {
         Self::new(Ok(
             serde_json::json!({ "state": "done", "token": "result", "salt": "SALT" }),
         ))
     }
 
-    fn asked(&self) -> Vec<CheckPage> {
+    pub(crate) fn asked(&self) -> Vec<CheckPage> {
         self.asked.lock().unwrap().clone()
     }
 }

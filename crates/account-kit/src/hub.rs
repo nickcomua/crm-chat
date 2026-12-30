@@ -739,6 +739,19 @@ impl Hub {
         Ok(rows)
     }
 
+    /// A chat's messages from `from` until `to`, and at most `more` on
+    /// either side, the oldest first.
+    pub fn around(&self, chat: &str, from: i64, to: i64, more: usize) -> Result<Vec<Message>> {
+        let state = self.state();
+        let mut rows = state.store.page(chat, Some((from, "")), more)?;
+        let since = state
+            .store
+            .page_after(chat, (from - 1, "\u{10ffff}"), 1000)?;
+        let until = since.partition_point(|row| row.at <= to) + more;
+        rows.extend(since.into_iter().take(until));
+        Ok(rows)
+    }
+
     /// A message as the page shows it, without keeping it: for profile
     /// photos, stories and posts, which are in no chat. Its files come from
     /// [`Hub::file`] as any message's.

@@ -102,6 +102,7 @@ pub const COMMANDS: &[&str] = &[
     "people_export",
     "ghost_rules",
     "read_here",
+    "seen_here",
     "own_chats",
     "shown_rules",
     "shown_talk",
@@ -122,6 +123,7 @@ pub async fn run(hub: &dyn Hub, command: &str, args: Value, now: i64) -> Result<
         "shown_rules" => json(shown::rules(hub, read(args)?).await?),
         "shown_talk" => json(shown::talk(hub, read(args)?).await?),
         "read_here" => json(noticed::run(hub, read(args)?).await?),
+        "seen_here" => json(noticed::tell(hub, read(args)?).await?),
         "own_chats" => json(own_chats::run(hub, read(args)?).await?),
         command if people::COMMANDS.contains(&command) => {
             json(people::run(hub, command, read(args)?, now).await?)

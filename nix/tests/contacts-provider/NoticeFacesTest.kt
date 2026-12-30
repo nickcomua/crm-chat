@@ -1,6 +1,7 @@
 package app.crmchat.android
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.Person
 import android.content.Context
 import android.content.Intent
@@ -166,6 +167,45 @@ class NoticeFacesTest {
     assertEquals(listOf(Color.GREEN, Color.BLUE), said(then).map { middle(it.senderPerson?.icon) })
     assertEquals(said(first).map { it.text to it.timestamp }, said(then).map { it.text to it.timestamp })
     assertEquals(first.shortcutId, then.shortcutId)
+  }
+
+  @Test
+  fun whatIsKnownOfTheNotificationStays() {
+    val group = group(false, null, notice("Ann"))
+    val plain = plain(group)
+    plain.extras.putString("chat", "tg:1")
+    plain.extras.putLong("newest", 7)
+    val first = NoticeFaces.on(context, plain, group, null, open)
+    val then = NoticeFaces.on(context, first, group, null, open, again = true)
+    for (shown in listOf(first, then)) {
+      assertEquals("tg:1", shown.extras.getString("chat"))
+      assertEquals(7, shown.extras.getLong("newest"))
+    }
+  }
+
+  @Test
+  fun aNotificationTakenAwayMeanwhileStaysAway() {
+    val manager = context.getSystemService(NotificationManager::class.java)
+    val group = group(false, null, notice("Ann"))
+    val plain = plain(group)
+    fun up() = manager.activeNotifications.map { it.tag to it.id }
+    val change = { meanwhile: () -> Unit ->
+      NoticePosts.change(context, "tg", 1) { meanwhile(); plain }
+    }
+    assertFalse("nothing is up", change {})
+    NoticePosts.show(context, "tg", 1, plain)
+    assertTrue(change {})
+    assertFalse("the person swiped it", change { manager.cancel("tg", 1) })
+    assertEquals(emptyList<Any>(), up())
+    NoticePosts.show(context, "tg", 1, plain)
+    assertFalse("it was read", change { NoticePosts.cancel(context, "tg", 1) })
+    assertEquals(emptyList<Any>(), up())
+    // Android still says that it is up for a moment.
+    manager.notify("tg", 1, plain)
+    assertFalse(change {})
+    // A new message brings it back.
+    NoticePosts.show(context, "tg", 1, plain)
+    assertTrue(change {})
   }
 
   @Test

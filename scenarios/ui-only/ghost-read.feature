@@ -146,3 +146,15 @@ Feature: Reading in ghost mode
     And the chat with B shows 1 unread
     When the phone marks the chat with B read from its notification before the page starts
     Then the chat with B shows 0 unread
+
+  @needs:scriptedPage
+  Scenario: What was read in the app in ghost mode is in no notification of the phone
+    Given A uses the phone's app
+    And B sends "read in the app"
+    And the chat with B shows 1 unread
+    And the phone notifies of "read in the app" from the chat with B alone
+    When A marks the chat with B read
+    Then the chat with B shows 0 unread
+    And the phone notifies of nothing from the chat with B
+    When B sends "since then"
+    Then the phone notifies of "since then" from the chat with B alone

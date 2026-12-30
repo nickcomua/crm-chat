@@ -354,7 +354,20 @@ mod android {
         answer(&mut env, out)
     }
 
-    /// Mark read from the notification of `group`.
+    /// What was read on this device only: `{chat id: up to when}`. The
+    /// notifications of it that are up come down (`Notices.takeDownSeen`).
+    #[no_mangle]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_seen<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        data_dir: JString<'local>,
+    ) -> jstring {
+        let data_dir = text(&mut env, &data_dir);
+        let seen = crm_chat_share::noticed::seen(std::path::Path::new(&data_dir));
+        answer(&mut env, json!(seen).to_string())
+    }
+
+    /// Mark read from the notification of `group`, shown of `chat`.
     #[no_mangle]
     pub extern "system" fn Java_app_crmchat_android_TelegramPush_read<'local>(
         mut env: JNIEnv<'local>,
@@ -362,13 +375,18 @@ mod android {
         data_dir: JString<'local>,
         account: JString<'local>,
         group: jint,
+        chat: JString<'local>,
     ) -> jstring {
         let data_dir = text(&mut env, &data_dir);
         let account = text(&mut env, &account);
+        let chat = text(&mut env, &chat);
         let outcome = crate::telegram_at(root(&data_dir)).and_then(|client| {
-            tauri::async_runtime::block_on(
-                client.read_notice(&account, group, &|chat| ghost(&data_dir).hold(chat)),
-            )
+            tauri::async_runtime::block_on(client.read_from_notice(
+                &account,
+                group,
+                &chat,
+                &|chat| ghost(&data_dir).hold(chat),
+            ))
         });
         let out = done(kept(&data_dir, outcome));
         answer(&mut env, out)

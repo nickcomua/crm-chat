@@ -49,6 +49,9 @@ crm-chat-speech = { path = "../crates/speech" }
 # The mock network, for the `mock-network` feature only.
 crm-chat-mock-network = { path = "../crates/mock-network", optional = true }
 url = "2"
+# The network crates' log, on standard error (src/logs.rs).
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The expiry of a kept cookie, for a login window (MIT or Apache-2.0).

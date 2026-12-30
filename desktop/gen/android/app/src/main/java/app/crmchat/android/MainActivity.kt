@@ -475,6 +475,12 @@ class MainActivity : TauriActivity() {
       chat
     }
 
+    /** Chats were read on this device only (web/src/noticed.ts). */
+    @JavascriptInterface
+    fun seenHere() {
+      PushWork.seen(applicationContext)
+    }
+
     /**
      * Native notifications on or off (the page's Settings): accounts move
      * between FCM and UnifiedPush (Pushes.setNative).

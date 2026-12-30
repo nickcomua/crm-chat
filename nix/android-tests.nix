@@ -35,6 +35,7 @@
         "ChatIds"
         "ContactRules"
         "NoticeFaces"
+        "NoticePosts"
         "PartReader"
         "PhoneContactWriter"
         "PhotoAppRules"

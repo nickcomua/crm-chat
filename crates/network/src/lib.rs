@@ -78,6 +78,7 @@ pub mod inbox;
 pub mod kept_texts;
 pub mod login;
 pub mod markup;
+pub mod nameless;
 pub mod news;
 pub mod notices;
 pub mod outbox;
