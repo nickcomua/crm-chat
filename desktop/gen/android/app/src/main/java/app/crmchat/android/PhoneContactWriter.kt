@@ -320,6 +320,8 @@ class PhoneContactWriter(
   private fun newRaw(): ContentProviderOperation {
     val account = defaultAccount()
     return ContentProviderOperation.newInsert(RawContacts.CONTENT_URI)
+      // What it is anyway: Android fails on a new line with no value at all.
+      .withValue(RawContacts.AGGREGATION_MODE, RawContacts.AGGREGATION_MODE_DEFAULT)
       .also {
         // Left out, Android 16 takes its own default; an empty one asks for
         // "on the phone", which it refuses where contacts go to an account.
