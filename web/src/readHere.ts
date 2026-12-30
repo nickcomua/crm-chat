@@ -88,7 +88,8 @@ export const faceHere = <F extends Counted>(reads: Reads, face: F): F => {
   return {
     ...face,
     unread,
-    ...(read.count === 0 ? {} : { unreadAtLeast: false }),
+    // Of a number that may be too low, what is left may be too.
+    ...(read.count === 0 || unread > 0 ? {} : { unreadAtLeast: false }),
     ...(unread === 0 && (face.mentions ?? 0) > 0 ? { mentions: 0 } : {}),
     ...(read.marked === true && face.markedUnread === true
       ? { markedUnread: false }

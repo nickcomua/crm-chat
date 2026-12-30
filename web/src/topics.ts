@@ -627,6 +627,32 @@ const commentCount = (
 }
 
 /**
+ * The network took the read mark of a topic. It may not say so of the topic
+ * itself, so what was read is gone from its number here, and nothing is left
+ * to take off the next one, also after a restart.
+ */
+export const tookRead = (step: Step, threadId: string): Step => {
+  const { model } = step
+  if (
+    !isTopic(threadId) ||
+    model.readHere[threadId] === undefined ||
+    readHow(model, threadId) === 'here'
+  ) {
+    return step
+  }
+  const chatId = baseChatId(threadId)
+  const { [threadId]: _taken, ...readHere } = model.readHere
+  const left = mapTopics(step, chatId, topics =>
+    topics.map(topic =>
+      topicThreadId(chatId, topic.id) === threadId
+        ? topicHere(model, chatId, topic)
+        : topic,
+    ),
+  ).evolve({ readHere: () => readHere })
+  return withReads(left, settledForum(left.model, chatId))
+}
+
+/**
  * What live events change in topic lists and comment counts, after the
  * chats themselves took them (`ReceivedLive`).
  */

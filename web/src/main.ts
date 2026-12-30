@@ -6864,7 +6864,7 @@ export const update = AppDef.update({
   // word, and the read mark undid it.
   CompletedMarkRead: ($, { accountId, chatId }) =>
     !$.model.unreadAgain.includes(chatId)
-      ? $
+      ? Topics.tookRead($, chatId)
       : $.evolve({
           unreadAgain: chats => chats.filter(id => id !== chatId),
         }).run(

@@ -61,8 +61,7 @@ export const topicHere = (
     : {
         ...topic,
         unread,
-        unreadAtLeast: false,
-        ...(unread === 0 ? { mentions: 0 } : {}),
+        ...(unread === 0 ? { mentions: 0, unreadAtLeast: false } : {}),
       }
 }
 
@@ -119,7 +118,11 @@ export const settledForum = (
     count: hidden,
     ...marked,
     ...(unread === 0 && face.date !== undefined ? { date: face.date } : {}),
-    ...(sum(list.topics) === 0 ? { whole: true } : {}),
+    // Only as the person had it: a topic's next message may be of the same
+    // second as the row's.
+    ...(unread === 0 && was?.whole === true && was.date === face.date
+      ? { whole: true }
+      : {}),
   }
   return was !== undefined &&
     was.count === next.count &&

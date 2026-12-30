@@ -724,12 +724,20 @@ const communityTitle: Readonly<Record<Panel<'Community'>['form'], string>> = {
 }
 
 const posts = (panel: Panel<'Posts'>, h: H) => [
-  h.button
-    .key('new')
-    .class(`${DIALOG.button} self-start`)
-    .attrs({ type: 'button' })
-    .on('click', Message.OpenedNewThread({ chatId: panel.chatId, post: true }))
-    .children(t('New post')),
+  // An empty list has the button in its middle.
+  panel.topics.length === 0 &&
+  panel.status === 'Loaded' &&
+  panel.next === undefined
+    ? null
+    : h.button
+        .key('new')
+        .class(`${DIALOG.button} self-start`)
+        .attrs({ type: 'button' })
+        .on(
+          'click',
+          Message.OpenedNewThread({ chatId: panel.chatId, post: true }),
+        )
+        .children(t('New post')),
   panel.topics.length === 0
     ? panel.status === 'Loaded' && panel.next === undefined
       ? emptyState(

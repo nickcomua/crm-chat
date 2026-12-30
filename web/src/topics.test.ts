@@ -1073,3 +1073,69 @@ test('a topic is as quiet as its forum, unless it says otherwise', () => {
   expect(isTopicQuiet(muted(true), 'a:5', own)).toBe(false)
   expect(isTopicQuiet(muted(false), 'a:5', { muted: true })).toBe(true)
 })
+
+test('once the network took it, nothing of what was read here is left behind', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(apart(false, 3)).send(
+      Message.ReadTopic({ chatId: 'a:5', topicId: 3 }),
+    )
+    expect(s.model.readHere['a:5~t3']).toBeDefined()
+    s.resolve(
+      MarkRead,
+      Message.CompletedMarkRead({ accountId: 'a', chatId: 'a:5~t3' }),
+    )
+    expect(shown(s.model)).toEqual({ row: 1, plans: 0, general: 1 })
+    expect(s.model.readHere['a:5~t3']).toBeUndefined()
+    s.send(rowSays(1))
+    expect(s.model.readHere).toEqual({})
+    // The next one shows as the network says it, in the same second too.
+    s.send(
+      Message.LoadedTopic({
+        chatId: 'a:5',
+        topic: { ...plans, unread: 1, unreadAtLeast: true },
+      }),
+    )
+    expect(unreadRow(s.model, 'a:5~t3')).toMatchObject({
+      unread: 1,
+      unreadAtLeast: true,
+    })
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a message of the same second as the one read last is unread', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const read = { ...plans, unread: 0 }
+    s.given(
+      UiStruct.evolve(apart(false, 0), {
+        topics: {
+          'a:5': { status: 'Loaded', topics: [read], total: 1, more: 'Idle' },
+        },
+      }),
+    ).send(
+      Message.ReceivedLive({
+        accountId: 'a',
+        events: [
+          LiveEvent.NewLine({
+            chatId: 'a:5',
+            line: line('5242880', 'more', {
+              thread: 't3',
+              date: 1_700_000_100,
+            }),
+          }),
+          LiveEvent.Preview({
+            face: face('a:5', {
+              order: '20',
+              forum: true,
+              unread: 1,
+              date: 1_700_000_100,
+            }),
+          }),
+        ],
+      }),
+    )
+    expect(shown(s.model)).toMatchObject({ row: 1, plans: 1 })
+    expect(s.model.readHere).toEqual({})
+  }).pipe(Effect.scoped, Effect.runSync)
+})
