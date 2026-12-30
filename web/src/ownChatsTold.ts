@@ -25,7 +25,7 @@ type Told = Pick<
   | 'faces'
   | 'fixturePreview'
   | 'settings'
-  | 'writing'
+  | 'shutChats'
 >
 
 /** What the app is told: `Table` in own_chats.rs. */
@@ -68,7 +68,7 @@ const keyOf = (model: Told): string => {
     last.model.faces !== model.faces ||
     last.model.connection !== model.connection ||
     last.model.settings.writeAs !== model.settings.writeAs ||
-    last.model.writing.shut !== model.writing.shut
+    last.model.shutChats !== model.shutChats
   ) {
     last = { model, key: JSON.stringify(ownChatsTable(model)) }
   }

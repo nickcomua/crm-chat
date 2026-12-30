@@ -268,6 +268,7 @@ const unreadByFolder = remembered(
     'faces',
     'later',
     'settings',
+    'shutChats',
     'addressBook',
     'readHere',
   ],
@@ -428,6 +429,7 @@ export const shownChats = remembered(
     'archiveOpen',
     'later',
     'settings',
+    'shutChats',
     'addressBook',
   ],
   (model): ReadonlyArray<Chat> => {

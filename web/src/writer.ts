@@ -57,11 +57,11 @@ export const passOn = (
 ): Step => {
   const { model } = $
   const open = Option.getOrUndefined(model.maybeOpenChatId)
-  if (open === undefined || model.writing.shut?.includes(open) !== true) {
+  if (open === undefined || !model.shutChats.includes(open)) {
     return $
   }
   const other = chosenChat(model, open)
-  return other === open || model.writing.shut.includes(other)
+  return other === open || model.shutChats.includes(other)
     ? $
     : showWriter($, other)
 }
@@ -141,7 +141,7 @@ export const writerButton = (model: Model, chat: Chat, h: Html.H<Message>) => {
                 const why = connectionEnded(model.connection[of.id])
                   ? t('Logged out')
                   : faceFor(model.faces, other).closed === undefined &&
-                      model.writing.shut?.includes(other) !== true
+                      !model.shutChats.includes(other)
                     ? ''
                     : t('May not write here')
                 return [

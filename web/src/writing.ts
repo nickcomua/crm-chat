@@ -180,19 +180,18 @@ const sinceWrote = (
 
 /** The chats that take nothing, once more is known of one. */
 const shutOf = (
-  shut: Writing['shut'],
+  shut: ReadonlyArray<string>,
   chatId: string,
   closed: boolean,
-): Pick<Writing, 'shut'> => {
+): ReadonlyArray<string> => {
   // Who may write in a chat is not said of a thread in it.
-  if (isThread(chatId) || (shut?.includes(chatId) ?? false) === closed) {
-    return shut === undefined ? {} : { shut }
+  if (isThread(chatId) || shut.includes(chatId) === closed) {
+    return shut
   }
-  const others = (shut ?? []).filter(id => id !== chatId)
-  return { shut: closed ? [...others, chatId] : others }
+  const others = shut.filter(id => id !== chatId)
+  return closed ? [...others, chatId] : others
 }
 
-/** `passOn`: another own account may write in the open chat (writer.ts). */
 export const writingUpdates = (steps: {
   readonly passOn: ($: Step) => Step
 }) => ({
@@ -203,12 +202,12 @@ export const writingUpdates = (steps: {
     Option.contains($.model.maybeOpenChatId, chatId)
       ? steps.passOn(
           $.evolve({
+            shutChats: shut => shutOf(shut, chatId, rule.closed !== undefined),
             writing: known => ({
               ...known,
               chatId,
               rule: sinceWrote(rule, chatId, known.wrote),
               now,
-              ...shutOf(known.shut, chatId, rule.closed !== undefined),
             }),
           }),
         )

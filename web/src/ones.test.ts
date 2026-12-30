@@ -375,7 +375,7 @@ test('an account that may not write there is passed over, unless chosen', () => 
   // Neither may: it stays.
   const both: Model = {
     ...open,
-    writing: { ...open.writing, shut: ['b:g'] },
+    shutChats: ['b:g'],
   }
   expect(ask(both).maybeOpenChatId).toEqual(Option.some('a:g'))
 })

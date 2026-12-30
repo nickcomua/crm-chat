@@ -592,6 +592,10 @@ export const Model = Schema.Struct({
   simPick: Schema.Option(SimPick),
   // What may be written in the open chat (writing.ts).
   writing: Writing,
+  // Chats that turned out to take nothing when they were opened: of several
+  // own accounts in one, another is chosen (ones.ts). Apart from `writing`,
+  // which changes each second of slow mode, as the chat list asks for it.
+  shutChats: Schema.Array(Schema.String),
   // Looking after groups, channels, folders and people (rooms.ts).
   rooms: RoomsState,
   // The panel with the account's own bio (ownBio.ts).
@@ -1036,6 +1040,7 @@ export const openChatStep = (
     // the chat they were started in.
     recording: Option.none(),
     writing: WritingRules.noWriting,
+    shutChats: [],
     ...leftChat,
     ...closedMenus,
     unreadMark: known
@@ -8815,6 +8820,7 @@ export const initialModel: Model = {
   carrierTexts: {},
   simPick: Option.none(),
   writing: WritingRules.noWriting,
+  shutChats: [],
   rooms: Rooms.noRooms,
   ownBio: Option.none(),
   emojiPacks: NO_PACKS,

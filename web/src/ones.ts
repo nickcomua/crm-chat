@@ -25,7 +25,7 @@ import { type Known, chatsOfOne, indexOf, ownSide } from './oneIndex'
 import { faceHere } from './readHere'
 import type { Account } from './telegram'
 
-type Rows = Known & Pick<Model, 'readHere' | 'settings' | 'writing'>
+type Rows = Known & Pick<Model, 'readHere' | 'settings' | 'shutChats'>
 
 /** Whether these are the same chat of two own accounts, or one of one. */
 export const isSameChat = (
@@ -97,7 +97,7 @@ export const nameOfOne = (model: Known, chatId: string): string | undefined =>
  * logged out is passed over while another is not.
  */
 export const chosenChat = (
-  model: Known & Pick<Model, 'settings' | 'writing'>,
+  model: Known & Pick<Model, 'settings' | 'shutChats'>,
   chatId: string,
 ): string => {
   const ids = chatsOfOne(model, chatId)
@@ -115,8 +115,7 @@ export const chosenChat = (
     works.find(id => accountOf(id) === kept) ??
     works.find(
       id =>
-        faces.get(id)?.closed === undefined &&
-        model.writing.shut?.includes(id) !== true,
+        faces.get(id)?.closed === undefined && !model.shutChats.includes(id),
     ) ??
     works[0] ??
     ids.find(id => accountOf(id) === kept) ??
@@ -233,7 +232,7 @@ export const rowOf = (model: Rows, chatId: string): ChatFace => {
  * the list's order, gives the place, and the chosen one stands in it.
  */
 export const oneRowForAll = (
-  model: Known & Pick<Model, 'settings' | 'writing'>,
+  model: Known & Pick<Model, 'settings' | 'shutChats'>,
   chats: ReadonlyArray<Chat>,
 ): ReadonlyArray<Chat> => {
   const { together } = indexOf(model)
