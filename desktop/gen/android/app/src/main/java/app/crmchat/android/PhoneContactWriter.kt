@@ -182,10 +182,48 @@ class PhoneContactWriter(
       ContactRules.steps(wanted, raws, before, contact.nameRaw)
         ?: return Answer(State.failed, contact.key)
     if (steps.isEmpty()) return Answer(State.saved, contact.key)
+    try {
+      apply(steps, raws)
+    } catch (error: OperationApplicationException) {
+      // Changed by another meanwhile; or it stands as it was, and only this
+      // app's writing is not taken.
+      val blocked = entriesOf(contact) == before
+      return Answer(if (blocked) State.notAllowed else State.failed, contact.key)
+    }
+    // Joining may give it another number, and a new name another key.
+    val now =
+      raws.firstNotNullOfOrNull {
+        RawContacts.getContactLookupUri(
+          resolver,
+          ContentUris.withAppendedId(RawContacts.CONTENT_URI, it.id),
+        )
+      }?.let(::contactAt) ?: return Answer(State.failed)
+    val entries = entriesOf(now)
+    if (entries == before) return Answer(State.notAllowed, now.key)
+    val rawsNow = rawsOf(now)
+    val left = ContactRules.steps(wanted, rawsNow, entries, now.nameRaw).orEmpty()
+    if (left.isNotEmpty()) {
+      // All of it is there but that the new name leads: where another raw
+      // contact led, joining takes the mark from both.
+      try {
+        apply(left, rawsNow)
+      } catch (error: OperationApplicationException) {
+        // It is written, and another app's name is shown first.
+      }
+    }
+    return Answer(State.saved, (contactAt(now.uri) ?: now).key)
+  }
+
+  /** One transaction: the provider ends it only where a yield is allowed. */
+  private fun apply(steps: List<Step>, raws: List<Raw>) {
     val batch = arrayListOf<ContentProviderOperation>()
-    if (steps.any { it is Step.Add && it.raw == null }) {
-      batch += newRaw()
-      // One contact with the others, as the phone's own app does it.
+    val fresh = steps.any { it is Step.Add && it.raw == null }
+    // First, as the steps refer back to it.
+    if (fresh) batch += newRaw()
+    batch += steps.map(::operation)
+    if (fresh) {
+      // One contact with the others, as the phone's own app does it: last,
+      // when the new one has its lines.
       batch +=
         raws.map {
           ContentProviderOperation.newUpdate(AggregationExceptions.CONTENT_URI)
@@ -195,21 +233,7 @@ class PhoneContactWriter(
             .build()
         }
     }
-    batch += steps.map(::operation)
-    try {
-      resolver.applyBatch(ContactsContract.AUTHORITY, batch)
-    } catch (error: OperationApplicationException) {
-      // Changed by another meanwhile; or it stands as it was, and only this
-      // app's writing is not taken.
-      val blocked = entriesOf(contact) == before
-      return Answer(if (blocked) State.notAllowed else State.failed, contact.key)
-    }
-    val now = contactAt(ContentUris.withAppendedId(Contacts.CONTENT_URI, contact.id)) ?: contactOf(key)
-    return when {
-      now == null -> Answer(State.failed)
-      entriesOf(now) == before -> Answer(State.notAllowed, now.key)
-      else -> Answer(State.saved, now.key)
-    }
+    resolver.applyBatch(ContactsContract.AUTHORITY, batch)
   }
 
   private fun create(wanted: Change): Answer {
@@ -243,8 +267,13 @@ class PhoneContactWriter(
           .also { written(it, step.entry.kind, step.value, step.leads) }
           .build()
       is Step.Drop ->
-        ContentProviderOperation.newDelete(rowOf(step.entry))
-          .withSelection("${Data.DATA1} = ?", arrayOf(step.entry.value))
+        // By a selection alone: at the address of one line the provider
+        // takes none, and would delete it whatever it says by now.
+        ContentProviderOperation.newDelete(Data.CONTENT_URI)
+          .withSelection(
+            "${Data._ID} = ? AND ${Data.DATA1} = ?",
+            arrayOf(step.entry.id.toString(), step.entry.value),
+          )
           .withExpectedCount(1)
           .build()
       is Step.Add ->
@@ -291,8 +320,14 @@ class PhoneContactWriter(
   private fun newRaw(): ContentProviderOperation {
     val account = defaultAccount()
     return ContentProviderOperation.newInsert(RawContacts.CONTENT_URI)
-      .withValue(RawContacts.ACCOUNT_TYPE, account?.type)
-      .withValue(RawContacts.ACCOUNT_NAME, account?.name)
+      .also {
+        // Left out, Android 16 takes its own default; an empty one asks for
+        // "on the phone", which it refuses where contacts go to an account.
+        if (account != null) {
+          it.withValue(RawContacts.ACCOUNT_TYPE, account.type)
+            .withValue(RawContacts.ACCOUNT_NAME, account.name)
+        }
+      }
       .build()
   }
 
@@ -312,30 +347,37 @@ class PhoneContactWriter(
     }
 
   private fun rawsOf(contact: Contact): List<Raw> {
-    // An app's own contacts, which only it changes.
-    val closed =
+    // As the provider itself has it: the phone's own, and the accounts that
+    // take changes. The others are an app's, which only it changes. Android
+    // tells only of apps this one may see (`queries` in the manifest).
+    val open =
       ContentResolver.getSyncAdapterTypes()
-        .filter { it.authority == ContactsContract.AUTHORITY && !it.supportsUploading() }
+        .filter { it.authority == ContactsContract.AUTHORITY && it.supportsUploading() }
         .map { it.accountType }
-        .toSet()
+        .toMutableSet<String?>()
+    open += null
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      open += RawContacts.getLocalAccountType(activity)
+    }
     val raws = mutableListOf<Raw>()
     resolver.query(
       RawContacts.CONTENT_URI,
-      arrayOf(RawContacts._ID, RawContacts.ACCOUNT_TYPE),
+      arrayOf(RawContacts._ID, RawContacts.ACCOUNT_TYPE_AND_DATA_SET),
       "${RawContacts.CONTACT_ID} = ? AND ${RawContacts.DELETED} = 0",
       arrayOf(contact.id.toString()),
       RawContacts._ID,
     )?.use { row ->
-      while (row.moveToNext()) raws += Raw(row.getLong(0), row.getString(1) !in closed)
+      while (row.moveToNext()) raws += Raw(row.getLong(0), row.getString(1) in open)
     }
     return raws
   }
 
   private fun entriesOf(contact: Contact): List<Entry> {
+    val closed = closedOf(contact)
     val entries = mutableListOf<Entry>()
     resolver.query(
       Data.CONTENT_URI,
-      arrayOf(Data._ID, Data.RAW_CONTACT_ID, Data.MIMETYPE, Data.DATA1, Data.IS_READ_ONLY),
+      arrayOf(Data._ID, Data.RAW_CONTACT_ID, Data.MIMETYPE, Data.DATA1),
       "${Data.CONTACT_ID} = ? AND ${Data.MIMETYPE} IN (?, ?, ?)",
       arrayOf(
         contact.id.toString(),
@@ -353,10 +395,31 @@ class PhoneContactWriter(
             else -> Kind.EMAIL
           }
         val value = row.getString(3) ?: continue
-        entries += Entry(row.getLong(0), row.getLong(1), kind, value, row.getInt(4) == 0)
+        entries += Entry(row.getLong(0), row.getLong(1), kind, value, row.getLong(0) !in closed)
       }
     }
     return entries
+  }
+
+  /**
+   * Single lines the provider would not let this app change: it passes over
+   * them, and says nothing. The column may be asked by, not for.
+   */
+  private fun closedOf(contact: Contact): Set<Long> {
+    val closed = mutableSetOf<Long>()
+    try {
+      resolver.query(
+        Data.CONTENT_URI,
+        arrayOf(Data._ID),
+        "${Data.CONTACT_ID} = ? AND ${Data.IS_READ_ONLY} != 0",
+        arrayOf(contact.id.toString()),
+        null,
+      )?.use { row -> while (row.moveToNext()) closed += row.getLong(0) }
+    } catch (error: RuntimeException) {
+      // Not answered: such a line then fails when it is written, and with it
+      // the whole change.
+    }
+    return closed
   }
 
   private companion object {

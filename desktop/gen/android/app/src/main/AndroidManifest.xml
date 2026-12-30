@@ -49,6 +49,11 @@
             <category android:name="android.intent.category.OPENABLE" />
             <data android:mimeType="image/*" />
         </intent>
+        <!-- Which accounts take changes to their contacts, and which are an
+             app's own (PhoneContactWriter.kt). -->
+        <intent>
+            <action android:name="android.content.SyncAdapter" />
+        </intent>
     </queries>
     <uses-feature android:name="android.hardware.location" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />

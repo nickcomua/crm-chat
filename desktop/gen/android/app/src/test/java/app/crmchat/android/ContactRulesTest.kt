@@ -48,6 +48,16 @@ class ContactRulesTest {
     assertEquals(emptyList<Step>(), steps(phones(Swap("+44 20 7946 0555", null))))
   }
 
+  /** What is written is looked at by asking again: nothing may be left. */
+  @Test
+  fun aChangeThatIsDoneAsksForNothingMore() {
+    val to = "+44 (20) 7946 0001"
+    val change = Change("Ann Hill", listOf(Swap(mobile.value, to), Swap(work.value, null)))
+    assertEquals(3, steps(change)?.size)
+    val done = listOf(name.copy(value = "Ann Hill"), mobile.copy(value = to), mail)
+    assertEquals(emptyList<Step>(), steps(change, entries = done))
+  }
+
   @Test
   fun anEmptyNameIsNotWritten() {
     assertEquals(emptyList<Step>(), steps(Change(name = "  ")))

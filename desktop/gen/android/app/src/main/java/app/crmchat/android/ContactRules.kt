@@ -111,8 +111,9 @@ object ContactRules {
     }
     // The same number may be in several raw contacts: the old one would show
     // again if it stayed in one of them. No raw contact gets the new one twice.
-    val having = there.map { it.raw }.toMutableSet()
-    return meant.map { if (having.add(it.raw)) Step.Put(it, to) else Step.Drop(it) }
+    val (done, old) = meant.partition { it.value == to }
+    val having = (there + done).map { it.raw }.toMutableSet()
+    return old.map { if (having.add(it.raw)) Step.Put(it, to) else Step.Drop(it) }
   }
 
   /** The lines that say `value`; null when it is not clear which do. */
