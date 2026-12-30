@@ -3452,6 +3452,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | People you follow and anyone you message see when you are online or last were. Turned off, you do not see it of others either. | Люди, на яких ви підписані, і всі, кому ви пишете, бачать, коли ви онлайн або були востаннє. Якщо вимкнути, ви теж не бачитимете цього в інших. |
 | Reel | Reel |
 | Shared link | Посилання |
+| Shared post | Поширений допис |
 
 ## Said by the core: LinkedIn
 
