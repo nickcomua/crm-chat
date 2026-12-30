@@ -65,6 +65,9 @@ object Notices {
   /** One at a time for each network: what is asked last is shown last. */
   private val turns = HashMap<String, Any>()
 
+  /** Brings the photos a notification was shown without. */
+  private val photos = java.util.concurrent.Executors.newSingleThreadExecutor()
+
   /** Asks `network` what to show and shows it, while nobody else does. */
   fun turn(network: String, work: () -> Unit) {
     val turn = synchronized(turns) { turns.getOrPut(network) { Any() } }
@@ -146,8 +149,74 @@ object Notices {
         }
       }
     }
+    if (shown.isNotEmpty() && !AppLock.hidesWords(context)) {
+      bringPhotos(context.applicationContext, network)
+    }
     return shown
   }
+
+  /**
+   * The photos that were not on this device yet, or are others now: once
+   * they are here the notifications that are up get them, without a sound.
+   */
+  private fun bringPhotos(context: Context, network: String) = photos.execute {
+    try {
+      val answer = JSONObject(TelegramPush.faces(context.applicationInfo.dataDir, network))
+      val groups = answer.optJSONArray("groups") ?: JSONArray()
+      for (index in 0 until groups.length()) {
+        groups.optJSONObject(index)?.let { turn(network) { redraw(context, it, network) } }
+      }
+    } catch (error: Exception) {
+      Log.w(Pushes.LOG_TAG, "crm-chat: no photos: ${error.javaClass.simpleName}")
+    }
+  }
+
+  /** The app is left: the photos of the newest chats are kept for the
+   *  notifications that come while it is closed. */
+  fun keepPhotos(context: Context) = photos.execute {
+    try {
+      val accounts = JSONArray()
+      for (name in Pushes.accounts(context)) {
+        val one = Pushes.instance(name)
+        accounts.put(JSONArray().put(one.network).put(one.account))
+      }
+      TelegramPush.facesAhead(context.applicationInfo.dataDir, accounts.toString())
+    } catch (error: Exception) {
+      Log.w(Pushes.LOG_TAG, "crm-chat: photos not kept: ${error.javaClass.simpleName}")
+    }
+  }
+
+  private fun redraw(context: Context, group: JSONObject, network: String) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || AppLock.hidesWords(context)) {
+      return
+    }
+    post(context, group) { target ->
+      NoticePosts.change(context, tagOf(group, network), group.optInt("group")) { up ->
+        if (up.extras.getBoolean(IS_BARE)) {
+          null
+        } else {
+          NoticeFaces.on(context, up, group, target, opens(context, group.optString("chatId")), again = true)
+        }
+      }
+    }
+  }
+
+  /** Posts a chat's notification, with the chat's place in the share sheet if
+   *  it has one. */
+  private fun post(context: Context, group: JSONObject, notify: (String?) -> Unit) = synchronized(ShareTargets) {
+    val target = ShareTargets.idOf(context, group.optString("chatId"))
+    notify(target)
+    NoticeFaces.posted(context, group, target)
+  }
+
+  /** The notification's tag: the registration, which tells the networks'
+   *  accounts apart. */
+  private fun tagOf(group: JSONObject, network: String): String =
+    if (group.optString("all").isNotEmpty()) {
+      ALL
+    } else {
+      Pushes.Instance(network, group.optString("account")).name
+    }
 
   /** Whether all of `notices` were shown before. */
   private fun isOld(context: Context, notices: JSONArray, account: String, id: Int): Boolean {
@@ -169,10 +238,8 @@ object Notices {
    * something new.
    */
   private fun show(context: Context, group: JSONObject, network: String, add: Boolean, again: Boolean) {
-    // The notification's tag: the registration, which tells the networks'
-    // accounts apart.
     val all = group.optString("all").ifEmpty { null }
-    val account = if (all != null) ALL else Pushes.Instance(network, group.optString("account")).name
+    val account = tagOf(group, network)
     val id = group.optInt("group")
     val notices = group.optJSONArray("notices")
     // A user added twice: the other account notifies.
@@ -211,7 +278,10 @@ object Notices {
       style.addMessage(
         notice.optString("text"),
         notice.optLong("date") * 1000,
-        Person.Builder().setName(name.ifEmpty { "Telegram" }).build(),
+        Person.Builder()
+          .setName(name.ifEmpty { "Telegram" })
+          .setKey(NoticeFaces.keyOf(context, notice.optString("who")))
+          .build(),
       )
       val noticeId = notice.optInt("id")
       val date = notice.optLong("date")
@@ -249,7 +319,18 @@ object Notices {
       .setShowsUserInterface(false)
       .build()
     val opens = openChat(context, group.optString("chatId"), request)
-    val notification = if (AppLock.hidesWords(context)) bare(context, false, opens, !loud) else NotificationCompat.Builder(context, CHANNEL)
+    // For the moment when it is read on this device only (`takeDownSeen`).
+    val known = Bundle().apply {
+      putString(CHAT, group.optString("chatId"))
+      putLong(NEWEST, written)
+    }
+    fun showBare() =
+      NoticePosts.show(context, account, id, bare(context, false, opens, !loud).apply { extras.putAll(known) })
+    if (AppLock.hidesWords(context)) {
+      showBare()
+      return
+    }
+    val notification = NotificationCompat.Builder(context, CHANNEL)
       .setSmallIcon(R.drawable.ic_notification)
       .setContentTitle(title)
       .setStyle(style)
@@ -261,12 +342,11 @@ object Notices {
       .addAction(reply)
       .addAction(read)
       .build()
-    notification.extras.putString(CHAT, group.optString("chatId"))
-    notification.extras.putLong(NEWEST, written)
-    try {
-      NotificationManagerCompat.from(context).notify(account, id, notification)
-    } catch (error: SecurityException) {
-      // Notifications are not allowed (Android 13's permission).
+    notification.extras.putAll(known)
+    post(context, group) { target ->
+      val pictured = NoticeFaces.on(context, notification, group, target, opens(context, group.optString("chatId")))
+      // Locked while the picture was drawn.
+      if (AppLock.hidesWords(context)) showBare() else NoticePosts.show(context, account, id, pictured)
     }
   }
 
@@ -291,6 +371,7 @@ object Notices {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
       return
     }
+    NoticeFaces.forget(context, ShareTargets.ids(context))
     val manager = context.getSystemService(NotificationManager::class.java)
     // Android takes about five updates of an app's notifications a second and
     // drops the rest, which would keep their words. Taking one down is never
@@ -300,7 +381,7 @@ object Notices {
       (category == NotificationCompat.CATEGORY_REMINDER || category == NotificationCompat.CATEGORY_MESSAGE) &&
         !it.notification.extras.getBoolean(IS_BARE)
     }
-    taken.forEach { manager.cancel(it.tag, it.id) }
+    taken.forEach { NoticePosts.cancel(context, it.tag, it.id) }
     if (taken.isEmpty()) {
       return
     }
@@ -314,7 +395,7 @@ object Notices {
           val again = bare(context, reminder, one.notification.contentIntent, true)
           again.extras.putString(CHAT, one.notification.extras.getString(CHAT))
           again.extras.putLong(NEWEST, one.notification.extras.getLong(NEWEST))
-          manager.notify(one.tag, one.id, again)
+          NoticePosts.show(context, one.tag, one.id, again)
         } catch (error: SecurityException) {
           // Notifications are not allowed.
         }
@@ -334,7 +415,7 @@ object Notices {
 
   fun cancel(context: Context, account: String, group: Int) {
     Sounded.forget(context, key(account, group))
-    NotificationManagerCompat.from(context).cancel(account, group)
+    NoticePosts.cancel(context, account, group)
   }
 
   /**
@@ -401,12 +482,14 @@ object Notices {
     }
   }
 
-  /** Opens the app on the chat (`takeChat` in MainActivity). */
-  private fun openChat(context: Context, chatId: String, request: Int): PendingIntent {
-    val intent = Intent(context, MainActivity::class.java)
+  private fun opens(context: Context, chatId: String) =
+    Intent(context, MainActivity::class.java)
       .setAction(MainActivity.ACTION_OPEN_CHAT)
       .putExtra(MainActivity.EXTRA_CHAT, chatId)
-      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+  /** Opens the app on the chat (`takeChat` in MainActivity). */
+  private fun openChat(context: Context, chatId: String, request: Int): PendingIntent {
+    val intent = opens(context, chatId).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     return PendingIntent.getActivity(
       context,
       request,

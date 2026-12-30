@@ -251,12 +251,15 @@ pub(crate) async fn test_shown_reminders() -> Vec<crm_chat_core::Reminder> {
 pub(crate) struct DesktopNotices {
     /// Those up now: the chat, the title and the text.
     up: Vec<(String, String, String)>,
+    /// The chats whose notification has a picture.
+    pictured: Vec<String>,
     /// The count on the icon.
     waiting: u32,
 }
 
 static NOTICES: std::sync::Mutex<DesktopNotices> = std::sync::Mutex::new(DesktopNotices {
     up: Vec::new(),
+    pictured: Vec::new(),
     waiting: 0,
 });
 
@@ -269,10 +272,14 @@ fn notices<T>(work: impl FnOnce(&mut DesktopNotices) -> T) -> T {
 }
 
 #[cfg_attr(not(desktop), allow(dead_code))]
-pub(crate) fn notified(chat_id: &str, title: &str, line: &str) {
+pub(crate) fn notified(chat_id: &str, title: &str, line: &str, picture: Option<&str>) {
     notices(|notices| {
         notices.up.retain(|(chat, ..)| chat != chat_id);
         notices.up.push((chat_id.into(), title.into(), line.into()));
+        notices.pictured.retain(|chat| chat != chat_id);
+        if picture.and_then(crate::notifying::png).is_some() {
+            notices.pictured.push(chat_id.into());
+        }
     });
 }
 
@@ -283,6 +290,7 @@ pub(crate) fn words_hidden() {
         for (chat, title, text) in &mut notices.up {
             (*title, *text) = crate::app_lock::bare(chat);
         }
+        notices.pictured.clear();
     });
 }
 

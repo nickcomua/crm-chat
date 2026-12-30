@@ -16,6 +16,18 @@ object TelegramPush {
   /** Notification groups that changed since the last call, as [process]. */
   @JvmStatic external fun notices(dataDir: String): String
 
+  /**
+   * The photos missing on the network's notifications answered so far: as
+   * [process], those that have others now. It may take some seconds.
+   */
+  @JvmStatic external fun faces(dataDir: String, network: String): String
+
+  /**
+   * Keeps the photos of the accounts' newest chats for when the app is
+   * closed; `accounts`: `[[network, account]]`. It may take some seconds.
+   */
+  @JvmStatic external fun facesAhead(dataDir: String, accounts: String)
+
   /** The FCM sender Telegram sends this app's pushes from, "" when none. */
   @JvmStatic external fun fcmSender(dataDir: String): String
 

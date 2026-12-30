@@ -22,6 +22,19 @@ export const noticeSteps = [
       ),
   ],
   [
+    /^that notification has (a|no) picture$/u,
+    async (w, a) =>
+      eventually(
+        DEFAULT,
+        async () => {
+          const { up, pictured } = await shown(w)
+          const has = up.filter(([chat]) => pictured.includes(chat)).length
+          return (up.length > 0 && has === (a.text(0) === 'a' ? up.length : 0)) || { up, pictured }
+        },
+        'the picture is as it should be',
+      ),
+  ],
+  [
     /^the desktop shows no notification of the chat with B$/u,
     async w => {
       await eventually(DEFAULT, async () => (await fromB(w)).length === 0 || { seen: await shown(w) }, 'none is up')

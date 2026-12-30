@@ -13,7 +13,7 @@ import { Command, type Component, Subscription } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { withoutPage } from './addressBookState'
-import { fileKey } from './chatFace'
+import { fileKey, markFor, tintFor } from './chatFace'
 import { pickList, pickSearch, pickable } from './chatPick'
 import { contactNameOf } from './contactBook'
 import { SendContact, chosenContact } from './contactsView'
@@ -117,15 +117,11 @@ export const ReadSharedCard = Command.make(
 
 const ICON = 192
 
-/** A chat's photo as a round PNG; "" when it cannot be drawn. */
-export const roundPicture = async (url: string): Promise<string> => {
-  if (url === '') {
-    return ''
-  }
+/** A round PNG with what `draw` puts there; "" when it cannot be drawn. */
+const rounded = async (
+  draw: (pen: CanvasRenderingContext2D) => void | Promise<void>,
+): Promise<string> => {
   try {
-    const picture = new Image()
-    picture.src = url
-    await picture.decode()
     const canvas = document.createElement('canvas')
     canvas.width = ICON
     canvas.height = ICON
@@ -135,12 +131,38 @@ export const roundPicture = async (url: string): Promise<string> => {
     }
     pen.arc(ICON / 2, ICON / 2, ICON / 2, 0, 2 * Math.PI)
     pen.clip()
-    pen.drawImage(picture, 0, 0, ICON, ICON)
+    await draw(pen)
     return canvas.toDataURL('image/png')
   } catch {
     return ''
   }
 }
+
+/** A chat's photo as a round PNG; "" when it cannot be drawn. */
+export const roundPicture = async (url: string): Promise<string> =>
+  url === ''
+    ? ''
+    : rounded(async pen => {
+        const picture = new Image()
+        picture.src = url
+        await picture.decode()
+        pen.drawImage(picture, 0, 0, ICON, ICON)
+      })
+
+/** What the chat list shows of a chat without a photo, as a round PNG. */
+export const roundLetter = (title: string, kind: Chat['kind']) =>
+  rounded(pen => {
+    // The colour is the style's (styles.css), by its name there.
+    pen.fillStyle = getComputedStyle(document.documentElement)
+      .getPropertyValue(`--${tintFor(kind).replace('bg-', '')}`)
+      .trim()
+    pen.fillRect(0, 0, ICON, ICON)
+    pen.fillStyle = 'white'
+    pen.font = `500 ${ICON * 0.42}px sans-serif`
+    pen.textAlign = 'center'
+    pen.textBaseline = 'middle'
+    pen.fillText(markFor(title), ICON / 2, ICON / 2)
+  })
 
 const AddShortcut = Command.make(
   'AddShortcut',

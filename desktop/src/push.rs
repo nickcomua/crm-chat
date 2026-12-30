@@ -90,10 +90,74 @@ mod android {
         }
     }
 
+    /// The same with the photos there are.
+    fn faced(data_dir: &str, network: &str, groups: &[Told]) -> Vec<serde_json::Value> {
+        crate::notifier::faced(std::path::Path::new(data_dir), network, groups)
+    }
+
+    /// The network of a name, where it is open in this process: a photo opens
+    /// none.
+    fn open(
+        data_dir: &str,
+        network: &str,
+    ) -> Option<std::sync::Arc<dyn crm_chat_network::Network>> {
+        if network == TELEGRAM {
+            let client = crate::telegram_open()?;
+            return Some(std::sync::Arc::new(
+                crm_chat_telegram::network::Telegram::new(client, 0, ""),
+            ));
+        }
+        on_trait(data_dir, network)
+    }
+
+    /// The notifications of `network` whose photos came, or changed, since
+    /// they were answered: `{"groups": [Told…]}`.
+    #[no_mangle]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_faces<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        data_dir: JString<'local>,
+        network: JString<'local>,
+    ) -> jstring {
+        let data_dir = text(&mut env, &data_dir);
+        let network = text(&mut env, &network);
+        let groups = tauri::async_runtime::block_on(crate::notifier::photos(
+            std::path::Path::new(&data_dir),
+            &network,
+            &|name| open(&data_dir, name),
+        ));
+        answer(&mut env, json!({ "groups": groups }).to_string())
+    }
+
+    /// Keeps the photos of the newest chats of `accounts`
+    /// (`[[network, account]]`) for when the app is closed.
+    #[no_mangle]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_facesAhead<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        data_dir: JString<'local>,
+        accounts: JString<'local>,
+    ) {
+        let data_dir = text(&mut env, &data_dir);
+        let accounts = text(&mut env, &accounts);
+        // Not understood, it would forget every account's.
+        let Ok(accounts) = serde_json::from_str::<Vec<(String, String)>>(&accounts) else {
+            return;
+        };
+        tauri::async_runtime::block_on(crm_chat_share::faces::ahead(
+            std::path::Path::new(&data_dir),
+            &accounts,
+            &|name| open(&data_dir, name),
+        ));
+    }
+
     /// `{"error": …}` or `{"groups": [Told…]}`, as JSON.
     fn groups(data_dir: &str, network: &str, outcome: Result<Vec<NoticeGroup>, String>) -> String {
         match outcome {
-            Ok(groups) => json!({ "groups": told(data_dir, network, groups) }).to_string(),
+            Ok(groups) => {
+                let groups = told(data_dir, network, groups);
+                json!({ "groups": faced(data_dir, network, &groups) }).to_string()
+            }
             Err(error) => json!({ "error": error }).to_string(),
         }
     }
@@ -257,6 +321,7 @@ mod android {
         let out = match outcome {
             Ok((account, groups)) => {
                 let groups = told(&data_dir, TELEGRAM, groups);
+                let groups = faced(&data_dir, TELEGRAM, &groups);
                 json!({ "account": account, "groups": groups }).to_string()
             }
             Err(error) => json!({ "error": error }).to_string(),
@@ -439,6 +504,7 @@ mod android {
                     told(data_dir, network, groups)
                 };
                 groups.extend(own_chats::read_since(data, account, &unread, now()));
+                let groups = faced(data_dir, network, &groups);
                 json!({ "groups": groups, "newest": newest, "unread": unread }).to_string()
             }
             Err(error) => json!({ "error": error }).to_string(),

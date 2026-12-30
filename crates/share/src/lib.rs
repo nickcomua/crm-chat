@@ -9,6 +9,8 @@
 //! the networks.
 
 mod carry;
+#[cfg(not(target_os = "emscripten"))]
+pub mod faces;
 mod files;
 pub mod forward;
 pub mod ghost;

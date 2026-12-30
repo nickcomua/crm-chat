@@ -104,6 +104,8 @@ const Target = Schema.Struct({
   chat: Schema.String,
   title: Schema.String,
   photo: Schema.String,
+  // Without a photo it is a letter on a group's colour (ChatFace.kt).
+  isGroup: Schema.Boolean,
 })
 
 // The order of the recent ones changes with every message: once it is still.
@@ -132,9 +134,10 @@ const publish = (key: string) =>
     yield* Effect.sleep(loading ? LOADING_MS : STILL_MS)
     const chats = yield* Effect.promise(() =>
       Promise.all(
-        targets.map(async ({ chat, title, photo }) => ({
+        targets.map(async ({ chat, title, photo, isGroup }) => ({
           chat,
           title,
+          isGroup,
           picture: await roundPicture(photo),
         })),
       ),
@@ -174,6 +177,7 @@ export const shareTargetSubscriptions = (model: Model) => {
         chat: target.chat.id,
         title: contactNameOf(model, target.chat.id) ?? target.chat.title,
         photo: url === undefined || url === 'failed' ? '' : url,
+        isGroup: target.chat.kind === 'Group' || target.chat.kind === 'Channel',
       }
     }),
     loading:
