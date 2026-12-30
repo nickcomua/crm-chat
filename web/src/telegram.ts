@@ -41,6 +41,7 @@ import type { LoginMethod } from './login'
 import { NO_SIZE, STILL_SIDE, type Still, factsOf } from './mediaFacts'
 import { MessageDetails } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
+import { isOne } from './one'
 import { Contact, Location } from './places'
 import { HEAD_BYTES } from './playable'
 import { Poll } from './poll'
@@ -389,6 +390,7 @@ export const TdMessage = Schema.Struct({
   extras: Schema.optional(Extras),
   service: Schema.optional(ServiceEvent),
   unshown: Schema.optional(Schema.String),
+  shared: Schema.optional(Schema.Boolean),
   views: Schema.optional(Schema.Number),
   author: Schema.optional(Schema.String),
 })
@@ -455,6 +457,7 @@ export const lineFrom = (message: TdMessage): ChatLine => ({
   ...(message.extras === undefined ? {} : { extras: message.extras }),
   ...(message.service === undefined ? {} : { service: message.service }),
   ...(message.unshown === undefined ? {} : { unshown: message.unshown }),
+  ...(message.shared === true ? { shared: true } : {}),
   ...(message.views === undefined ? {} : { views: message.views }),
   ...(message.author === undefined ? {} : { author: message.author }),
 })
@@ -2550,6 +2553,7 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
   const carriage = value['carriage']
   const closed = value['closed']
   const badge = value['badge']
+  const one = value['one']
   const sim = value['sim']
   return [
     {
@@ -2558,6 +2562,8 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
       preview: value['text'],
       // Said also when it is not, over what an older row said.
       label: value['label'] === true ? true : undefined,
+      serviceLine: value['serviceLine'] === true ? true : undefined,
+      shared: value['shared'] === true ? true : undefined,
       unread: value['unread'],
       ...(value['unreadAtLeast'] === true ? { unreadAtLeast: true } : {}),
       receipt:
@@ -2625,6 +2631,7 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
       ...(value['encrypted'] === true ? { encrypted: true } : {}),
       ...(value['bot'] === true ? { bot: true } : {}),
       ...(value['muteForGood'] === true ? { muteForGood: true } : {}),
+      ...(isOne(one) ? { one } : {}),
       ...(typeof value['readOutbox'] === 'string'
         ? { readOutbox: value['readOutbox'] }
         : {}),

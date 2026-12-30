@@ -49,7 +49,8 @@ export const emojiImage = (emoji: string): string | undefined => {
 // at each character. Searching a line of Cyrillic with it took 15 ms there,
 // for every text on the page each time the page was drawn.
 const EMOJI = new RegExp(
-  String.raw`\p{RGI_Emoji}|\p{Extended_Pictographic}\uFE0F?`,
+  // U+FE0E asks for the sign as text.
+  String.raw`(?:\p{RGI_Emoji}|\p{Extended_Pictographic}\uFE0F?)(?!\uFE0E)`,
   'vy',
 )
 

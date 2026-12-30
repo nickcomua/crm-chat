@@ -40,6 +40,25 @@ test('a chat two accounts of a network have says whose row it is', () => {
   expect(namesakeAccount(accounts, () => accounts, 'b:1')).toBe('Ann two')
 })
 
+test('two accounts of one name do not look the same', () => {
+  const twins = [
+    {
+      id: 'a',
+      title: 'Ann',
+      network: 'x' as const,
+      chats: [chat('a:1', 'Bo')],
+    },
+    {
+      id: 'b',
+      title: 'Ann',
+      network: 'x' as const,
+      chats: [chat('b:1', 'Bo')],
+    },
+  ]
+  expect(namesakeAccount(twins, () => twins, 'a:1')).toBe('Ann')
+  expect(namesakeAccount(twins, () => twins, 'b:1')).toBe('Ann (2)')
+})
+
 test('a chat only one account has says nothing', () => {
   expect(namesakeAccount(accounts, () => accounts, 'a:2')).toBeUndefined()
   // Another kind, and another network, look different.

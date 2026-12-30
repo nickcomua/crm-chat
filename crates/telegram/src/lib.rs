@@ -110,7 +110,7 @@ pub use typing::{Activity, ChatActivity};
 // naming every type the shells pass to the page.
 pub use crm_chat_core::{
     Account, AuthStep, Chat, ChatKind, ChatPreview, Forward, Later, LaterChange, LaterFile,
-    Message, Network, Reach, Reaction, Receipt, Reminder, Reply, Sender, Sending,
+    Message, Network, One, Reach, Reaction, Receipt, Reminder, Reply, Sender, Sending,
 };
 
 /// Browser only: runs a queued task that may suspend on the file system. The
@@ -2273,6 +2273,7 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
         enums::ChatType::Secret(_) => format!("🔒 {}", chat_title(&chat, &kind)),
         _ => chat_title(&chat, &kind),
     };
+    let one = one_of(&chat.r#type, chat.id);
     let position = list_position(&chat);
     let (pinned, archived, order) = position.map_or((false, false, 0), |position| {
         (
@@ -2309,6 +2310,15 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
         .last_message
         .as_ref()
         .is_some_and(|last| is_label(&last.content));
+    // "Ann joined Telegram": her account's news, in a chat nobody began.
+    let service_line = chat
+        .last_message
+        .as_ref()
+        .is_some_and(|last| matches!(last.content, MessageContent::MessageContactRegistered));
+    let shared = chat
+        .last_message
+        .as_ref()
+        .is_some_and(|last| !last.is_outgoing && message_from_td(last.clone()).is_shared());
     let (text, date, receipt) = match chat.last_message {
         Some(last) => {
             let receipt = receipt(last.is_outgoing, last.id, chat.last_read_outbox_message_id);
@@ -2359,7 +2369,22 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
         encrypted: false,
         bot: false,
         mute_for_good: false,
+        service_line,
+        shared,
         thread_name: None,
+        one,
+    }
+}
+
+/// What a chat is for every member. TDLib's id of a group, small or large,
+/// and of a channel is the same for all; a secret chat is this device's.
+pub(crate) fn one_of(kind: &enums::ChatType, chat_id: i64) -> Option<One> {
+    match kind {
+        enums::ChatType::Private(chat) => One::with(chat.user_id.to_string()),
+        enums::ChatType::Secret(_) => None,
+        enums::ChatType::BasicGroup(_) | enums::ChatType::Supergroup(_) => {
+            One::group(chat_id.to_string())
+        }
     }
 }
 
@@ -2519,6 +2544,7 @@ fn message_from_td(message: types::Message) -> Message {
         link_preview: link_preview::link_preview_of(&message.content),
         link_media: None,
         carriage: None,
+        shared: matches!(message.content, MessageContent::MessageStory(_)),
         service,
         unshown,
         views: message
@@ -3205,7 +3231,10 @@ mod tests {
             encrypted: false,
             bot: false,
             mute_for_good: false,
+            service_line: false,
+            shared: false,
             thread_name: None,
+            one: None,
         };
         assert_eq!(
             serde_json::to_value(&preview).unwrap(),

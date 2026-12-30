@@ -25,6 +25,7 @@ import { app } from './incoming'
 import { isSnoozed } from './later'
 import type { Model, Settings } from './main'
 import { Message } from './message'
+import { chosenChat } from './ones'
 import { byOrder } from './overlays'
 import { SHAPE, TYPE, pickRow, settingsGroup } from './settingsParts'
 import { roundPicture, takesShare } from './shareIn'
@@ -72,13 +73,18 @@ export const shareTargets = (
   const all = model.accounts.flatMap(account =>
     account.chats.flatMap(chat => {
       const face = faces.get(chat.id)
-      return face !== undefined && mayShow(model, chat, face)
+      // Once, as the account it is written as (ones.ts).
+      return face !== undefined &&
+        chosenChat(model, chat.id) === chat.id &&
+        mayShow(model, chat, face)
         ? [{ account, chat, face }]
         : []
     }),
   )
   if (mode === 'Chosen') {
     return chosen
+      .map(id => chosenChat(model, id))
+      .filter((id, at, ids) => ids.indexOf(id) === at)
       .flatMap(id => all.filter(({ chat }) => chat.id === id))
       .slice(0, MOST)
   }

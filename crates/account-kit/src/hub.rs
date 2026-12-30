@@ -34,6 +34,9 @@ pub(crate) struct State {
     pub folders: Vec<Folder>,
 }
 
+/// What a chat is for every member ([`Hub::knows_same`]).
+type Same = Box<dyn Fn(&Chat) -> Option<core::One> + Send + Sync>;
+
 struct Inner {
     account: String,
     dir: PathBuf,
@@ -47,8 +50,12 @@ struct Inner {
     /// The connection, for who waits for it ([`Hub::connection`]).
     connection: watch::Sender<Connection>,
     ghosts: Mutex<Arc<Ghosts>>,
+    /// See [`Hub::knows_same`].
+    same: OnceLock<Same>,
     /// Counts what happened in any account ([`Hub::tells`]).
     news: OnceLock<Arc<News>>,
+    /// [`Features::drops_lines`](crate::Features::drops_lines).
+    drops_lines: OnceLock<()>,
     /// The network is taken away (`Network::lose_network`, for tests).
     cut: watch::Sender<bool>,
 }
@@ -96,6 +103,8 @@ impl Hub {
             connection: watch::Sender::new(Connection::Connecting),
             ghosts: Mutex::default(),
             news: OnceLock::new(),
+            same: OnceLock::new(),
+            drops_lines: OnceLock::new(),
             cut: watch::Sender::new(false),
         })))
     }
@@ -228,9 +237,23 @@ impl Hub {
             .map_or(Ok(()), |hidden| self.hide(hidden))
     }
 
+    /// The client keeps none of the network's own lines.
+    pub(crate) fn drops_lines(&self) {
+        let _ = self.0.drops_lines.set(());
+    }
+
     /// What happens here counts in `news` from now on.
     pub(crate) fn tells(&self, news: &Arc<News>) {
         let _ = self.0.news.set(Arc::clone(news));
+    }
+
+    /// How the network tells what a chat is for every member
+    /// ([`crate::Protocol::one`]).
+    pub(crate) fn knows_same(
+        &self,
+        same: impl Fn(&Chat) -> Option<core::One> + Send + Sync + 'static,
+    ) {
+        let _ = self.0.same.set(Box::new(same));
     }
 
     fn ghosts(&self) -> Arc<Ghosts> {
@@ -1075,7 +1098,21 @@ impl Hub {
             encrypted: chat.encrypted && chat.carriage.is_none_or(|way| !way.by_carrier()),
             bot: false,
             mute_for_good: false,
+            // Nobody did anything: not a call, which is a service message too.
+            // LinkedIn's lines are not kept: its chat with one is empty here.
+            service_line: match &last {
+                Some(last) => !matches!(last.service, None | Some(core::ServiceEvent::Call { .. })),
+                None => self.0.drops_lines.get().is_some(),
+            },
+            shared: last.as_ref().is_some_and(|last| {
+                !last.outgoing
+                    && last.service.is_none()
+                    && (last.forwarded
+                        || (last.link.is_some() && last.text.trim().is_empty())
+                        || core::only_links(&last.text))
+            }),
             thread_name: None,
+            one: self.0.same.get().and_then(|same| same(chat)),
         })
     }
 

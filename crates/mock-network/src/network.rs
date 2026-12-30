@@ -693,14 +693,18 @@ impl MockNetwork {
         let messages = state
             .visible_messages(&chat.key, Some(&thread), who)
             .unwrap_or_default();
-        let mark = chat.users.get(A).map_or(0, |m| m.read).max(
-            state
-                .world
-                .sessions
-                .get(id)
-                .and_then(|s| s.local_read.get(&chat.key).copied())
-                .unwrap_or(0),
-        );
+        let mark = chat
+            .users
+            .get(Who::device(id).user)
+            .map_or(0, |m| m.read)
+            .max(
+                state
+                    .world
+                    .sessions
+                    .get(id)
+                    .and_then(|s| s.local_read.get(&chat.key).copied())
+                    .unwrap_or(0),
+            );
         let unread = messages
             .iter()
             .filter(|m| !m.outgoing && !m.deleted && mid(&m.id).unwrap_or(0) > mark)
@@ -814,8 +818,13 @@ impl Network for MockNetwork {
         if let LoginMethod::Keys { keys } = &method {
             return self.paste_login(id, keys);
         }
+        // Kept for the tests: what the form made of the number typed.
+        let number = match &method {
+            LoginMethod::Phone { phone } => phone.clone(),
+            _ => String::new(),
+        };
         self.write(|state| {
-            Ok(match method {
+            let step = match method {
                 LoginMethod::Qr => state.begin_login(id, "qr"),
                 LoginMethod::Phone { .. } if self.has(v::LOGIN_PAIR_CODE) => {
                     state.begin_login(id, "pair")
@@ -826,7 +835,11 @@ impl Network for MockNetwork {
                 LoginMethod::Phone { .. } => state.begin_login(id, "code"),
                 LoginMethod::Window => state.begin_login(id, "window"),
                 LoginMethod::Keys { .. } => return Err(Error::unsupported("loginKeys")),
-            })
+            };
+            if let Some(login) = state.world.logins.get_mut(id) {
+                login.phone = number;
+            }
+            Ok(step)
         })
     }
 
@@ -988,6 +1001,11 @@ impl Network for MockNetwork {
         self.read(|state| state.page(&key, thread.as_deref(), Who::device(id), before))
     }
 
+    async fn talk(&self, id: &str, chat_id: &str) -> Result<crm_chat_core::Talked> {
+        let (key, _) = self.chat(id, chat_id)?;
+        self.read(|state| crate::shown::talk(state, &key, Who::device(id)))
+    }
+
     async fn updates(&self, id: &str, first: bool) -> Result<Vec<LiveEvent>> {
         let started = Instant::now();
         let mut first = first;
@@ -1118,7 +1136,9 @@ impl Network for MockNetwork {
 
     async fn set_draft(&self, id: &str, chat_id: &str, text: &str) -> Result<()> {
         let (key, _) = self.chat(id, chat_id)?;
-        self.write(|state| state.set_member(A, &key, |m, _| m.draft = text.to_owned()))
+        self.write(|state| {
+            state.set_member(Who::device(id).user, &key, |m, _| m.draft = text.to_owned())
+        })
     }
 
     /// What A may do to one message, as Telegram allows it: edit A's own
@@ -1138,14 +1158,14 @@ impl Network for MockNetwork {
             let m = chat
                 .msg(message)
                 .ok_or_else(|| bad(format!("No message {message}")))?;
-            let mine = m.from == A;
+            let mine = m.from == Who::device(id).user;
             let sticker = m
                 .media
                 .as_ref()
                 .is_some_and(|media| matches!(media.kind, MediaKind::Sticker));
-            let reader = chat.kind == ChatKind::Channel && chat.owner != A;
+            let reader = chat.kind == ChatKind::Channel && chat.owner != Who::device(id).user;
             let deletes = poses::Deletes::of(self.inner.pose);
-            let theirs = chat.kind == ChatKind::Dialog || chat.owner == A;
+            let theirs = chat.kind == ChatKind::Dialog || chat.owner == Who::device(id).user;
             Ok(MessageActions {
                 // TDLib's `can_be_edited`: also an own poll, which is
                 // what stopPoll asks for.
@@ -1389,6 +1409,9 @@ impl Network for MockNetwork {
     }
     fn tells_service(&self) -> bool {
         self.has(v::SERVICE_LINES)
+    }
+    fn proves_talk(&self) -> bool {
+        self.has(v::TALK)
     }
     fn ghost(&self) -> bool {
         self.has(v::GHOST)
@@ -1850,13 +1873,13 @@ impl Deletes for MockNetwork {
             // As the posed network's client refuses it.
             let chat = state.chat(&key)?;
             let deletes = poses::Deletes::of(self.inner.pose);
-            let theirs = chat.kind == ChatKind::Dialog || chat.owner == A;
+            let theirs = chat.kind == ChatKind::Dialog || chat.owner == Who::device(id).user;
             let allowed = ids.iter().filter_map(|id| chat.msg(*id)).all(|m| {
                 // One that never went out is only here.
                 if m.pending || m.failed.is_some() {
                     true
                 } else if revoke {
-                    deletes.for_all(m.from == A, theirs)
+                    deletes.for_all(m.from == Who::device(id).user, theirs)
                 } else {
                     deletes.for_self()
                 }
@@ -1883,7 +1906,7 @@ impl DeleteChats for MockNetwork {
         let (key, _) = self.chat(id, chat_id)?;
         self.write(|state| {
             let chat = state.chat(&key)?;
-            let (kind, owner) = (chat.kind, chat.owner == A);
+            let (kind, owner) = (chat.kind, chat.owner == Who::device(id).user);
             // As the chat's row says (`can_delete_for_all`).
             if revoke && kind != ChatKind::Dialog && !owner {
                 return Err(bad("Only the owner can delete this chat for everyone"));
@@ -1896,7 +1919,7 @@ impl DeleteChats for MockNetwork {
                     return Ok(());
                 }
                 let chat = state.chat_mut(&key)?;
-                chat.members.retain(|m| m != A);
+                chat.members.retain(|m| m != Who::device(id).user);
                 drop_member_event(state, id, &key);
                 return Ok(());
             }
@@ -1908,7 +1931,7 @@ impl DeleteChats for MockNetwork {
                 state
                     .chat_mut(&key)?
                     .users
-                    .entry(A.into())
+                    .entry(Who::device(id).user.into())
                     .or_default()
                     .hidden = true;
                 drop_member_event(state, id, &key);
@@ -2143,7 +2166,7 @@ impl OnlineStatus for MockNetwork {
                 ChatKind::Dialog => chat
                     .members
                     .iter()
-                    .find(|m| m.as_str() != A)
+                    .find(|m| m.as_str() != Who::device(id).user)
                     // Who is hidden from is hidden too, as on Telegram.
                     .filter(|other| !state.world.a_hidden_from.contains(*other))
                     .map_or(Presence::Hidden, |other| state.presence_for_a(other)),
@@ -2199,7 +2222,11 @@ impl OnlineStatus for MockNetwork {
         self.write(|state| {
             let chat = state.chat(&key)?;
             let other = match chat.kind {
-                ChatKind::Dialog => chat.members.iter().find(|m| m.as_str() != A).cloned(),
+                ChatKind::Dialog => chat
+                    .members
+                    .iter()
+                    .find(|m| m.as_str() != Who::device(id).user)
+                    .cloned(),
                 _ => None,
             }
             .ok_or_else(|| bad("This is no chat with one person"))?;
@@ -2268,7 +2295,7 @@ impl PinChats for MockNetwork {
     ) -> Result<()> {
         let (key, _) = self.chat(id, chat_id)?;
         self.write(|state| {
-            state.set_member(A, &key, |m, seq| {
+            state.set_member(Who::device(id).user, &key, |m, seq| {
                 m.pinned = pinned;
                 m.pin_seq = seq;
             })
@@ -2290,7 +2317,7 @@ impl Archive for MockNetwork {
         let (key, _) = self.chat(id, chat_id)?;
         self.write(|state| {
             state.refuse("archive")?;
-            state.set_member(A, &key, |m, _| m.archived = archived)
+            state.set_member(Who::device(id).user, &key, |m, _| m.archived = archived)
         })
     }
 }
@@ -2335,7 +2362,7 @@ impl MarkUnread for MockNetwork {
             if read {
                 state.read_all(Who::device(id), &key)
             } else {
-                state.set_member(A, &key, |m, _| m.marked_unread = true)
+                state.set_member(Who::device(id).user, &key, |m, _| m.marked_unread = true)
             }
         })
     }
@@ -2433,14 +2460,14 @@ impl Search for MockNetwork {
                 .chats
                 .values()
                 .filter(|chat| {
-                    let title = chat.title_for(A).to_lowercase();
+                    let title = chat.title_for(Who::device(id).user).to_lowercase();
                     (title.contains(&query) || chat.username.contains(&query))
-                        && (state.listed(chat, A) || !chat.username.is_empty())
-                        && chat.request_for.as_deref() != Some(A)
+                        && (state.listed(chat, Who::device(id).user) || !chat.username.is_empty())
+                        && chat.request_for.as_deref() != Some(Who::device(id).user)
                 })
                 .map(|chat| FoundChat {
                     row: state.preview(chat, who),
-                    global: !chat.members.iter().any(|m| m == A),
+                    global: !chat.members.iter().any(|m| m == Who::device(id).user),
                 })
                 .collect())
         })
@@ -2452,7 +2479,12 @@ impl Search for MockNetwork {
             Self::signed_in(state, id)?;
             let who = Who::device(id);
             let mut found = Vec::new();
-            for chat in state.world.chats.values().filter(|c| state.listed(c, A)) {
+            for chat in state
+                .world
+                .chats
+                .values()
+                .filter(|c| state.listed(c, Who::device(id).user))
+            {
                 for m in &chat.messages {
                     if !m.deleted
                         && state.visible(chat, m, who, m.thread.as_deref())
@@ -2817,7 +2849,7 @@ impl Scheduling for MockNetwork {
             Ok(chat
                 .messages
                 .iter()
-                .filter(|m| m.scheduled.is_some() && m.from == A)
+                .filter(|m| m.scheduled.is_some() && m.from == Who::device(id).user)
                 .map(|m| state.view_message(chat, m, Who::device(id)))
                 .collect())
         })
@@ -3226,7 +3258,7 @@ impl Comments for MockNetwork {
             let thread = format!("c{post}");
             let who = Who::device(id);
             let comments = state.visible_messages(&key, Some(&thread), who)?;
-            let mark = chat.users.get(A).map_or(0, |m| m.read);
+            let mark = chat.users.get(Who::device(id).user).map_or(0, |m| m.read);
             Ok(CommentThread {
                 chat_id: State::chat_id(who, &key, Some(&thread)),
                 title: "Comments".into(),
@@ -3487,13 +3519,16 @@ impl GroupAdmin for MockNetwork {
             if chat.kind != ChatKind::Group {
                 return Err(bad(format!("{chat_id} is not a group")));
             }
-            if !chat.members.iter().any(|m| m == A) {
+            if !chat.members.iter().any(|m| m == Who::device(id).user) {
                 return Err(bad("A is not in this group"));
             }
-            if chat.forum && chat.owner == A && crate::forums::runs(self) {
+            if chat.forum && chat.owner == Who::device(id).user && crate::forums::runs(self) {
                 return Err(bad("This server is your own: delete it instead"));
             }
-            state.chat_mut(&key)?.members.retain(|m| m != A);
+            state
+                .chat_mut(&key)?
+                .members
+                .retain(|m| m != Who::device(id).user);
             drop_member_event(state, id, &key);
             Ok(())
         })
@@ -3506,7 +3541,7 @@ impl GroupAdmin for MockNetwork {
             if chat.kind != ChatKind::Group {
                 return Err(bad(format!("{chat_id} is not a group")));
             }
-            if chat.owner != A {
+            if chat.owner != Who::device(id).user {
                 return Err(bad("Only the group's owner can delete it"));
             }
             // Gone for everyone: A's row goes, then the chat itself.
@@ -3521,14 +3556,14 @@ impl GroupAdmin for MockNetwork {
 pub(crate) fn join(state: &mut State, id: &str, key: &str) -> Result<Joined> {
     {
         let chat = state.chat_mut(key)?;
-        if chat.request_for.as_deref() == Some(A) {
+        if chat.request_for.as_deref() == Some(Who::device(id).user) {
             chat.request_for = None;
         }
-        if !chat.members.iter().any(|m| m == A) {
-            chat.members.push(A.into());
+        if !chat.members.iter().any(|m| m == Who::device(id).user) {
+            chat.members.push(Who::device(id).user.into());
         }
         let last = chat.next_id.saturating_sub(crate::world::ID_STEP);
-        let member = chat.users.entry(A.into()).or_default();
+        let member = chat.users.entry(Who::device(id).user.into()).or_default();
         member.read = member.read.max(last);
     }
     state.world.seq += 1;
@@ -3635,7 +3670,7 @@ impl SavedMessages for MockNetwork {
         self.read(|state| {
             Self::signed_in(state, id)?;
             Ok(Chat {
-                id: State::chat_id(Who::device(id), &notes_key(A), None),
+                id: State::chat_id(Who::device(id), &notes_key(Who::device(id).user), None),
                 title: "Saved Messages".into(),
                 kind: ChatKind::Saved,
             })
@@ -3648,12 +3683,12 @@ impl SavedTopics for MockNetwork {
     async fn saved_topics(&self, id: &str) -> Result<Vec<SavedTopic>> {
         self.read(|state| {
             Self::signed_in(state, id)?;
-            let notes = state.chat(&notes_key(A))?;
+            let notes = state.chat(&notes_key(Who::device(id).user))?;
             let mut topics: Vec<SavedTopic> = Vec::new();
             for m in notes.messages.iter().filter(|m| !m.deleted) {
                 let source = m.saved_from.clone().unwrap_or_else(|| "me".into());
                 let title = match state.world.chats.get(&source) {
-                    Some(chat) => chat.title_for(A),
+                    Some(chat) => chat.title_for(Who::device(id).user),
                     None => "My notes".into(),
                 };
                 let kind = state

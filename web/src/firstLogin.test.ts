@@ -240,6 +240,8 @@ describe('the first login in the browser', () => {
       login,
       authEntry: 'Phone',
       countryIso: 'US',
+      countryDial: '1',
+      recentCountries: ['US'],
       phone: Redacted.make('5550100'),
       answer: Redacted.make('123'),
     }
@@ -247,7 +249,7 @@ describe('the first login in the browser', () => {
       const s = yield* HtmlScene.make(App, {})
       s.given(typed)
         .expect(HtmlLocator.role('region', { name: 'Telegram login' }))
-        .toHaveText(/\+1 5550100/)
+        .toHaveText(/\+1 555 010 0/)
         .click(HtmlLocator.role('button', { name: 'Change number' }))
         .resolve(Disconnect, gone)
         .expect(HtmlLocator.label('Phone number'))

@@ -96,3 +96,8 @@ test('an edited message keeps its formatting as markdown', () => {
   expect(markdownOf(lines, kinds, 'telegram')).toBe('a <u>u</u>\n> q1\n> q2\nz')
   expect(markdownOf(lines, kinds, 'discord')).toBe('a __u__\n> q1\n> q2\nz')
 })
+
+test('a sign asked for as text stays one', () => {
+  expect(pieces('a ↔\uFE0E b')).toEqual([{ kind: 'text', text: 'a ↔\uFE0E b' }])
+  expect(pieces('a ↔ b').map(piece => piece.kind)).toContain('emoji')
+})

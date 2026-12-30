@@ -14,7 +14,7 @@ object TelegramPush {
   @JvmStatic external fun process(dataDir: String, account: String, payload: String): String
 
   /** Notification groups that changed since the last call, as [process]. */
-  @JvmStatic external fun notices(): String
+  @JvmStatic external fun notices(dataDir: String): String
 
   /** The FCM sender Telegram sends this app's pushes from, "" when none. */
   @JvmStatic external fun fcmSender(dataDir: String): String
@@ -76,7 +76,8 @@ object TelegramPush {
   /**
    * The account's unread chats: as [process], the groups of those with a
    * message at `since` (Unix seconds) or later, whose newest is `newest`,
-   * and the group of every one in `unread`. `catchUp` connects first.
+   * and the group of every one in `unread`. `catchUp` connects first. With
+   * `onScreen` the page shows what came: only what comes down is in the groups.
    */
   @JvmStatic external fun unread(
     dataDir: String,
@@ -84,6 +85,7 @@ object TelegramPush {
     account: String,
     since: Long,
     catchUp: Boolean,
+    onScreen: Boolean,
   ): String
 
   /** The phone moved to another network: the account connects again at once. */
@@ -120,4 +122,13 @@ object TelegramPush {
 
   /** Marks the chat read. "" or an error. */
   @JvmStatic external fun networkRead(dataDir: String, network: String, account: String, chatId: String): String
+
+  // A group that several of one's own accounts are in has one notification
+  // (crates/share/src/own_chats.rs). `all` is its name for all of them.
+
+  /** Sends `text` as the account the group is written as, and marks it read as [allRead]. "" or an error. */
+  @JvmStatic external fun allReply(dataDir: String, network: String, all: String, text: String): String
+
+  /** Marks the group read in each of the accounts. "" or an error. */
+  @JvmStatic external fun allRead(dataDir: String, network: String, all: String): String
 }

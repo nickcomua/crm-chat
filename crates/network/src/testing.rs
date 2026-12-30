@@ -86,7 +86,10 @@ pub fn preview(id: &str, unread: i32, muted: bool) -> ChatPreview {
         encrypted: false,
         bot: false,
         mute_for_good: false,
+        service_line: false,
+        shared: false,
         thread_name: None,
+        one: None,
     }
 }
 
@@ -669,6 +672,9 @@ impl Network for Everything {
         Some("0".to_owned())
     }
     fn sends_silently(&self) -> bool {
+        true
+    }
+    fn proves_talk(&self) -> bool {
         true
     }
     fn tells_service(&self) -> bool {

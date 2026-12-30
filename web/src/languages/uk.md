@@ -1094,7 +1094,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Open Telegram on your phone | Відкрийте Telegram на телефоні |
 | Go to Settings → Devices → Add Device | Перейдіть у Налаштування → Пристрої → Під’єднати пристрій (Settings → Devices → Add Device) |
 | Point your phone at this screen to confirm login | Наведіть телефон на цей екран, щоб підтвердити вхід |
-| Please confirm your country code and enter your phone number. | Перевірте код країни та введіть свій номер телефону. |
+| Enter your phone number. The country follows its code. | Введіть свій номер телефону. Країна визначається за кодом. |
 | Next | Далі |
 | Scan with Telegram app on your phone | Відскануйте програмою Telegram на телефоні |
 | Enter code | Введіть код |
@@ -1208,12 +1208,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Other networks | Інші мережі |
 | Choose the network of the account. | Виберіть мережу облікового запису. |
 
-## Login: the phone number
-
-| English | Ukrainian |
-| --- | --- |
-| Country | Країна |
-
 ## Media behind a link
 
 | English | Ukrainian |
@@ -1299,6 +1293,8 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Are you sure you want to leave {title}? | Справді вийти з «{title}»? |
 | Are you sure you want to delete all messages in Saved Messages? | Справді видалити всі повідомлення у «Збережених повідомленнях»? |
 | Are you sure you want to delete the chat with {title}? | Справді видалити чат «{title}»? |
+| As {account} | Як {account} |
+| As all my accounts in it | Як усі мої акаунти в ньому |
 | Also delete for {title} | Видалити також для співрозмовника: {title} |
 | Are you sure you want to log out? | Справді вийти з облікового запису? |
 | {name} was added twice. Remove this login? The other one stays, with its chats. | {name}: додано двічі. Прибрати цей вхід? Інший лишиться разом зі своїми чатами. |
@@ -2181,6 +2177,9 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Keeps every chat's messages on this device, a chat at a time and slowly. Nothing is marked as read. | Зберігає повідомлення всіх чатів на цьому пристрої, повільно й по одному чату. Нічого не позначається прочитаним. |
 | Download all chats in the background | Завантажувати всі чати у фоні |
 | Storage of {account} | Сховище: {account} |
+| Hide chats nobody wrote in | Ховати чати, де ніхто не писав |
+| Put people I never answered aside | Відкладати тих, кому я не відповідаю |
+| Shared posts and stories don’t notify | Без сповіщень про поширені дописи й історії |
 | Stories above the chat list | Історії над списком чатів |
 | Chats in the share menu | Чати в меню «Поділитися» |
 | Auto-Detect | Автовизначення |
@@ -2441,7 +2440,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | {network} does not take such a file from here | {network} не приймає звідси таких файлів |
 | Could not send a message: {error}. | Не вдалося надіслати повідомлення: {error}. |
 | Telegram refused it | Telegram відмовив |
-| Enter your phone number | Введіть свій номер телефону |
 | That message could not be found in this chat. | Цього повідомлення в чаті не знайдено. |
 | Read on this device only. In ghost mode {network} is not told, so your other devices still show it as unread. | Прочитано лише на цьому пристрої. У режимі привида {network} про це не дізнається, тож на інших ваших пристроях чат лишиться непрочитаним. |
 | This message cannot be edited | Це повідомлення не можна редагувати |
@@ -2969,6 +2967,25 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | --- | --- |
 | The app closed before it was sent | Програму закрито, перш ніж це було надіслано |
 
+## phoneForm
+
+| English | Ukrainian |
+| --- | --- |
+| Choose the country of the number | Виберіть країну номера |
+| Enter your phone number | Введіть свій номер телефону |
+| Unknown code | Невідомий код |
+| Choose the country | Виберіть країну |
+| Country | Країна |
+| You can paste the whole number here too. | Сюди можна вставити й увесь номер. |
+| Will be sent as | Буде надіслано як |
+| Digits after the code: {count}, usually {usual}. | Цифр після коду: {count}, зазвичай {usual}. |
+| Country code | Код країни |
+| Search by name or code | Пошук за назвою або кодом |
+| Countries found: {count} | Знайдено країн: {count} |
+| Suggested | Пропоновані |
+| All countries | Усі країни |
+| No country by that name or code | Немає країни з такою назвою чи кодом |
+
 ## photoApps
 
 | English | Ukrainian |
@@ -3013,6 +3030,22 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Move {chat} up | Перемістити вище: {chat} |
 | Remove {chat} | Прибрати: {chat} |
 
+## shownChatView
+
+| English | Ukrainian |
+| --- | --- |
+| Not answered yet · {count} | Ще без відповіді · {count} |
+| Not answered yet | Ще без відповіді |
+| People you never answered. They do not notify, and are not told anything. Answer one, and the chat is among the others. | Люди, яким ви ще не відповідали. Сповіщень від них немає, і їм нічого не повідомляють. Дайте відповідь — і чат буде серед інших. |
+| To {account} | Для {account} |
+| Show {title} in chats | Показувати {title} серед чатів |
+| Show in chats | Показувати серед чатів |
+| Delete the chat with {title} | Видалити чат із {title} |
+| Nobody waits here | Тут нікого немає |
+| “You are now friends”, “joined Telegram” and other lines a network writes by itself. The chat comes back with the first message; until then the search and Contacts find it. | «Ви тепер друзі», «тепер у Telegram» та інші рядки, які мережа пише сама. Чат повернеться з першим повідомленням; доти його знайдуть пошук і Контакти. |
+| They wait under “Not answered yet” over the chats of their network, without a number or a notification. People in your contacts stay in the list. Other networks do not say whether you ever answered. | Вони чекають у «Ще без відповіді» над чатами своєї мережі, без числа й сповіщення. Люди з ваших контактів лишаються у списку. Інші мережі не кажуть, чи ви колись відповідали. |
+| In private chats: a post, a story, a link or a forwarded message without a word of their own. The chat stays in the list, without a number. | В особистих чатах: допис, історія, посилання чи переслане повідомлення без жодного власного слова. Чат лишається у списку, без числа. |
+
 ## storyPlaces
 
 | English | Ukrainian |
@@ -3045,6 +3078,14 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | The network does not say who this is. | Мережа не каже, хто це. |
 | The network does not say who {name} is, so there is no profile. | Мережа не каже, хто це ({name}), тож профілю немає. |
 | The network tells no more about them. | Більше мережа про цю людину не розповідає. |
+
+## writer
+
+| English | Ukrainian |
+| --- | --- |
+| Write as {account} | Писати як {account} |
+| Write as | Писати як |
+| May not write here | Не може тут писати |
 
 ## Said by the core: Every network
 
@@ -3460,6 +3501,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | People you follow and anyone you message see when you are online or last were. Turned off, you do not see it of others either. | Люди, на яких ви підписані, і всі, кому ви пишете, бачать, коли ви онлайн або були востаннє. Якщо вимкнути, ви теж не бачитимете цього в інших. |
 | Reel | Reel |
 | Shared link | Посилання |
+| Shared post | Поширений допис |
 
 ## Said by the core: LinkedIn
 

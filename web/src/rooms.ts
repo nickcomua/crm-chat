@@ -23,7 +23,7 @@ import { Message } from './message'
 import { type Feature, accountOfChat, canInChat } from './networks'
 import { photoUpload, squareJpeg } from './ownPhotos'
 import { personOfChat } from './people'
-import { faceHere, isUnread } from './readHere'
+import { faceHere, isUnread, shownFace } from './readHere'
 import {
   AdminAction,
   type AdminRight,
@@ -1672,7 +1672,11 @@ export const roomUpdates = (steps: RoomSteps) => ({
   // Archive's: as if each were marked by hand.
   ClickedReadAll: ($: Step): Step =>
     unreadChats($.model).reduce(
-      (step, chatId) => steps.change(step, chatId, 'Read'),
+      // Read with another own account's already (ones.ts).
+      (step, chatId) =>
+        isUnread(shownFace(step.model, chatId))
+          ? steps.change(step, chatId, 'Read')
+          : step,
       $.evolve({ menuOpen: false }),
     ),
   ClickedMovePinned: ($: Step, { chatId, by }: Of<'ClickedMovePinned'>): Step =>

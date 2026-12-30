@@ -36,6 +36,7 @@ const Custom = Schema.Struct({
   chat_id: Schema.optional(Id),
   channel_id: Schema.optional(Id),
   silent: Schema.optional(Id),
+  msg_id: Schema.optional(Id),
 })
 
 const TelegramPush = Schema.Struct({
@@ -64,6 +65,8 @@ export type PushAction =
       readonly silent: boolean
       /** The page's chat id, or '' when the push did not say. */
       readonly chatId: string
+      /** Telegram's number of the message in its chat, or ''. */
+      readonly message: string
     }
   /** The chat was read or its messages deleted elsewhere. */
   | { readonly _tag: 'Close'; readonly tag: string }
@@ -116,6 +119,7 @@ const generic = (account: string): PushAction => ({
   body: '',
   silent: false,
   chatId: '',
+  message: '',
 })
 
 /** The push's fields, also when Telegram wraps them in `data`. */
@@ -160,6 +164,7 @@ export const pushAction = (account: string, text: string): PushAction => {
     body,
     silent: String(push.custom?.silent ?? '') === '1',
     chatId,
+    message: String(push.custom?.msg_id ?? ''),
   }
 }
 

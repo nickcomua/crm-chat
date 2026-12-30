@@ -10,7 +10,7 @@ use crm_chat_account_kit::fake::{Server, ACTION_PAGE, INVITE};
 use crm_chat_core::{
     Activity, AuthStep, ChatPreview, Connection, Contact, EntityKind, FolderRules, LinkRules,
     LiveEvent, MediaKind, MemberFilter, Message, NewPoll, Receipt, SendOptions, Sending,
-    SharedKind, Upload,
+    SharedKind, Talk, Upload,
 };
 use crm_chat_network::peer::{AccountPeer, Conversation, Peer, PeerMedia};
 use crm_chat_network::{
@@ -969,6 +969,21 @@ async fn a_login_ended_elsewhere_is_said_and_keeps_its_chats() {
     assert_eq!(pair.a.messages("a", "a:b", None).await.unwrap().len(), 1);
     pair.a.logout("a").await.expect("forgotten");
     assert!(pair.a.restore().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_answer_is_proven_and_silence_only_by_the_whole_chat() {
+    let pair = pair().await;
+    pair.b.send_text(&DIRECT, "hello").await.expect("sent");
+    pair.until(|messages| messages.len() == 1).await;
+    let talk = || async { pair.a.talk("a", "a:b").await.unwrap().talk };
+    assert_eq!(talk().await, Talk::Unanswered);
+    pair.send("hi").await;
+    assert_eq!(talk().await, Talk::Answered);
+    // Longer than is read for it: nobody knows.
+    pair.server.old_messages(400);
+    let long = pair.a.talk("a", "a:g").await.unwrap();
+    assert_eq!(long.talk, Talk::Unknown);
 }
 
 #[tokio::test]

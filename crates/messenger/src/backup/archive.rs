@@ -264,6 +264,7 @@ impl Archive<'_> {
             deleted: false,
             service: false,
             unreadable: false,
+            shared: false,
             location,
             contacts,
         };
@@ -385,6 +386,7 @@ impl Archive<'_> {
             deleted: false,
             service: false,
             unreadable: true,
+            shared: false,
             location: None,
             contacts: Vec::new(),
         }

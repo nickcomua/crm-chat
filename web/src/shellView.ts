@@ -29,6 +29,7 @@ import {
   faceFor,
   facesById,
   kindStatus,
+  rowMoment,
   shownText,
 } from './chatFace'
 import { contactNameOf, isTitled, senderIn } from './contactBook'
@@ -68,7 +69,7 @@ import {
   voiceIcon,
 } from './icons'
 import { joinBar, joinable, requestsButton, requestsList } from './join'
-import { dueRow, isSnoozed } from './later'
+import { dueRow } from './later'
 import { linkCardBar } from './linkCard'
 import type { Model } from './main'
 import { mainMenu } from './mainMenu'
@@ -95,6 +96,14 @@ import {
   tabFolder,
   tabNetwork,
 } from './networks'
+import { chatsOfOne } from './oneIndex'
+import {
+  isRowArchived,
+  isRowSnoozed,
+  isSameChat,
+  oneRowForAll,
+  rowOf,
+} from './ones'
 import {
   byOrder,
   chatRowKeys,
@@ -114,13 +123,19 @@ import { canCreatePoll, pollIcon } from './pollView'
 import { personStatus, statusOffAt } from './presence'
 import { profilePanel } from './profileView'
 import { swiped } from './reactions'
-import { faceHere, isUnread, shownFace } from './readHere'
+import { isUnread } from './readHere'
 import { RecordButton, type RecordGesture, recordHint } from './recordButton'
 import { remembered } from './remembered'
 import { emojiText } from './richText'
 import { headcount } from './rooms'
 import { chosenBar, nameBadge } from './roomsView'
 import { scheduledIcon } from './schedule'
+import { countedFace, placeIn } from './shownChat'
+import {
+  networkShown,
+  notAnsweredButton,
+  notAnsweredList,
+} from './shownChatView'
 import { SIDE_SCROLL } from './sideScroll'
 import { simBar } from './sims'
 import { canReportSpam, reportSpamLabel } from './spam'
@@ -143,6 +158,7 @@ import { type RecordEvent, RecordVoice } from './voiceRecorder'
 import { silent } from './webKitGtk'
 import { personPanel } from './whoView'
 import { english, locale, t } from './words'
+import { writerButton } from './writer'
 import {
   closedBar,
   closedChat,
@@ -259,23 +275,31 @@ const unreadByFolder = remembered(
     'faces',
     'later',
     'settings',
+    'shutChats',
     'addressBook',
     'readHere',
+    'shownChats',
   ],
   (model): ReadonlyMap<string, number> => {
     const unread = listedChats(model).filter(chat => {
-      const face = shownFace(model, chat.id)
-      return isUnread(face) && !isSnoozed(model, chat.id) && face.muted !== true
+      const face = rowOf(model, chat.id)
+      return (
+        isUnread(face) && !isRowSnoozed(model, chat.id) && face.muted !== true
+      )
     })
     return new Map(
       folderTabs(model).map(({ key }) => [
         key,
         oneRowEach(
           mergedPeople(model),
-          unread.filter(
-            chat =>
-              inFolder(model, chat, key) &&
-              (tabFolder(key) !== undefined || !isArchived(model, chat.id)),
+          oneRowForAll(
+            model,
+            unread.filter(
+              chat =>
+                inFolder(model, chat, key) &&
+                (tabFolder(key) !== undefined ||
+                  !isRowArchived(model, chat.id)),
+            ),
           ),
         ).length,
       ]),
@@ -389,10 +413,6 @@ const listedChats = remembered(
 const allChats = (model: Model): ReadonlyArray<Chat> =>
   model.accounts.flatMap(account => account.chats)
 
-/** Whether a chat is in the Archive, as its preview says. */
-const isArchived = (model: Pick<Model, 'faces'>, chatId: string): boolean =>
-  faceFor(model.faces, chatId).archived === true
-
 /** Saved Messages with nothing in them: known since a list of chats to
  *  forward to asked for them, and a row with no words here. */
 const isUnusedSaved = (model: Pick<Model, 'faces'>, chat: Chat): boolean => {
@@ -417,7 +437,9 @@ export const shownChats = remembered(
     'archiveOpen',
     'later',
     'settings',
+    'shutChats',
     'addressBook',
+    'shownChats',
   ],
   (model): ReadonlyArray<Chat> => {
     const needle = model.query.trim().toLowerCase()
@@ -427,26 +449,32 @@ export const shownChats = remembered(
     // per person" a joined person's newest chat stands for their others.
     return oneRowEach(
       mergedPeople(model),
-      [
-        ...Array.filter(listedChats(model), chat =>
-          // In no list of Telegram's (order 0: left, or a channel only looked
-          // at from its link): no row, though it may be open.
-          faceFor(model.faces, chat.id).order === '0' ||
-          (needle === '' && isUnusedSaved(model, chat))
-            ? false
-            : needle === ''
-              ? model.archiveOpen
-                ? isArchived(model, chat.id)
-                : // Snoozed (later.ts): off the list for now; a search finds it.
-                  !isSnoozed(model, chat.id) &&
-                  // A Telegram folder holds what it holds, archived or not.
-                  (tabFolder(folder) !== undefined
-                    ? inFolder(model, chat, folder)
-                    : !isArchived(model, chat.id) &&
-                      inFolder(model, chat, folder))
-              : isTitled(model, chat, needle),
-        ),
-      ].sort(byOrder(model)),
+      // And one row for the same chat of several own accounts (ones.ts).
+      oneRowForAll(
+        model,
+        [
+          ...Array.filter(listedChats(model), chat =>
+            // In no list of Telegram's (order 0: left, or a channel only looked
+            // at from its link): no row, though it may be open.
+            faceFor(model.faces, chat.id).order === '0' ||
+            (needle === '' && isUnusedSaved(model, chat))
+              ? false
+              : needle === ''
+                ? model.archiveOpen
+                  ? isRowArchived(model, chat.id)
+                  : // Snoozed (later.ts): off the list for now; a search finds it.
+                    !isRowSnoozed(model, chat.id) &&
+                    // The network's line alone, or never answered.
+                    placeIn(model, chat.id) === 'shown' &&
+                    // A Telegram folder holds what it holds, archived or not.
+                    (tabFolder(folder) !== undefined
+                      ? inFolder(model, chat, folder)
+                      : !isRowArchived(model, chat.id) &&
+                        inFolder(model, chat, folder))
+                : isTitled(model, chat, needle),
+          ),
+        ].sort(byOrder(model)),
+      ),
     )
   },
 )
@@ -922,14 +950,20 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
   // A joined person's row: every chat's unread added up (addressBookState.ts).
   const joined = rowFace(mergedPeople(model), chat.id, id => {
     const one = facesById(model.faces).get(id)
-    return one === undefined ? undefined : faceHere(model.readHere, one)
+    return one === undefined ? undefined : countedFace(model, one)
   })
-  const face = Option.getOrElse(joined, () => shownFace(model, chat.id))
-  const account = Option.isSome(joined)
-    ? undefined
-    : // Which of a contact's accounts it is with, else whose row it is.
-      (tellingRow(model, chat.id) ??
-      namesakeAccount(model.accounts, () => shownAccounts(model), chat.id))
+  const face = Option.getOrElse(joined, () => rowOf(model, chat.id))
+  // One row for several accounts is of none of them alone.
+  const ofSeveral =
+    Option.isSome(joined) || chatsOfOne(model, chat.id).length > 1
+  // Which of a contact's accounts it is with, else whose row it is.
+  const telling = ofSeveral ? undefined : tellingRow(model, chat.id)
+  const whose =
+    ofSeveral || telling !== undefined
+      ? undefined
+      : namesakeAccount(model.accounts, () => shownAccounts(model), chat.id)
+  const account =
+    whose === undefined ? telling : t('you as {account}', { account: whose })
   const preview =
     face.preview === ''
       ? chat.kind === 'Saved'
@@ -993,7 +1027,7 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
                 : h.span
                     .class('tg-carriage mr-1.5 font-medium')
                     .children(carriageMark(face.carriage)),
-              face.muted === true ? t('Muted') : face.time,
+              face.muted === true ? t('Muted') : rowMoment(face),
             ),
         ),
       h.div.class('flex items-center justify-between gap-3').children(
@@ -1227,7 +1261,7 @@ const searchResults = (
                             .children(...emojiText(title, h)),
                           h.div
                             .class(`${rowMetaClass} shrink-0 text-xs`)
-                            .children(found.line.time),
+                            .children(rowMoment(found.line)),
                         ),
                       h.div
                         .class(`${rowMetaClass} truncate text-[14px]`)
@@ -1311,6 +1345,12 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
   const opened = openChat(model)
   const isOpen = Option.isSome(opened)
   const chats = shownChats(model)
+  const network = networkShown(model, tabNetwork(activeFolder(model)))
+  const asideOpen =
+    model.shownChats.open !== '' &&
+    model.shownChats.open === network &&
+    !model.archiveOpen &&
+    model.query.trim() === ''
   const beside = personPanel(model, h) ?? profilePanel(model, h)
 
   return h.section
@@ -1455,15 +1495,22 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
           chosenBar(model, h),
           model.archiveOpen ? null : dueRow(model, h),
           model.archiveOpen ? null : requestsButton(model, h),
+          asideOpen || model.archiveOpen || model.query.trim() !== ''
+            ? null
+            : notAnsweredButton(model, network, h),
           model.requests.open && !model.archiveOpen
             ? requestsList(model, h)
-            : Array.match(chats, {
+            : Array.match(asideOpen ? [] : chats, {
                 onEmpty: () =>
-                  model.query.trim() !== ''
-                    ? h.div
-                        .class(`${scrollClass} min-h-0 flex-1 overflow-y-auto`)
-                        .children(searchResults(model, chats, h))
-                    : emptyList(model, h),
+                  asideOpen && network !== undefined
+                    ? notAnsweredList(model, network, h)
+                    : model.query.trim() !== ''
+                      ? h.div
+                          .class(
+                            `${scrollClass} min-h-0 flex-1 overflow-y-auto`,
+                          )
+                          .children(searchResults(model, chats, h))
+                      : emptyList(model, h),
                 onNonEmpty: items =>
                   VirtualList(h, {
                     key: 'chat-list',
@@ -1501,6 +1548,11 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                         mergedPeople(model),
                                         chat.id,
                                         baseChatId(id),
+                                      ) ||
+                                      isSameChat(
+                                        model,
+                                        chat.id,
+                                        baseChatId(id),
                                       ),
                                   },
                                 )
@@ -1510,7 +1562,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                     .class(
                                       chatRowClass(
                                         selected,
-                                        isUnread(shownFace(model, chat.id)),
+                                        isUnread(rowOf(model, chat.id)),
                                       ),
                                     )
                                     .attrs({
@@ -2069,7 +2121,11 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                             .children(
                               h.div
                                 .class(`${composerClass} flex min-w-0 flex-1`)
-                                .children(closedBar(model, chat.id, h)),
+                                .children(
+                                  // Another account may be free to write.
+                                  writerButton(model, chat, h),
+                                  closedBar(model, chat.id, h),
+                                ),
                             )
                         : h.div
                             .key('composer')
@@ -2086,6 +2142,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                     .children(
                                       // Photos, files, polls and the rest
                                       // (attachMenu.ts).
+                                      writerButton(model, chat, h),
                                       attachButton(model, chat, h),
                                       // Editable rather than a text input,
                                       // so emoji show as Apple's images

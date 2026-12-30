@@ -49,7 +49,7 @@ fn dialog_with<'a>(chats: &'a [Chat], user: &str) -> Option<&'a Chat> {
 
 impl Live {
     /// A picture's file, by its address without the signature.
-    fn picture(&self, url: Option<&str>) -> Option<i32> {
+    pub(super) fn picture(&self, url: Option<&str>) -> Option<i32> {
         let url = url.filter(|url| !url.is_empty())?;
         let key = url.split('?').next().unwrap_or(url);
         let media = Media {
@@ -315,6 +315,9 @@ mod tests {
             last_by_id: String::new(),
             archived: false,
             marked_unread: false,
+            service_line: false,
+            label: false,
+            shared: false,
         };
         let chats = [
             chat(crate::ChatId::mailbox(5000), ChatKind::Dialog, "5000", 1),

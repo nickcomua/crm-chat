@@ -4,7 +4,9 @@
  * (desktop/src/notifying.rs). A click opens the chat.
  *
  * None for a muted or snoozed chat, for the chat that is open in the window
- * the person is at, for a second account in the same chat, or for what came
+ * the person is at, for a second account in the same chat (each message once,
+ * whichever of them has it first: ones.ts), for what one of one's own
+ * accounts wrote, or for what came
  * while the app was not running: those the chat list shows. The shell shows
  * none once it is quitting.
  */
@@ -17,11 +19,22 @@ import { Command, type Component, Subscription } from 'effect/ui'
 import type { ChatLine, StoredFace } from './chatFace'
 import { contactNameOf, senderIn } from './contactBook'
 import { isExtra } from './duplicates'
-import { isSnoozed } from './later'
 import { type Model, storeSettings } from './main'
 import { Message } from './message'
+import { accountOfChat } from './networks'
+import { chatsOfOne, ownSide } from './oneIndex'
+import {
+  chosenChat,
+  forAllOf,
+  isRowSnoozed,
+  isSameChat,
+  nameOfOne,
+  oneRowForAll,
+  ownWriter,
+  rowOf,
+} from './ones'
 import { previewText } from './overlays'
-import { faceHere } from './readHere'
+import { askTalk, mayNotify } from './shownChat'
 import { invoke } from './telegram'
 import { t } from './words'
 
@@ -40,6 +53,59 @@ const notifies = (model: Model): boolean =>
   !model.fixturePreview &&
   model.settings.notices !== false
 
+type Told = {
+  readonly date: number
+  readonly text: string
+  /** The accounts it came to. */
+  readonly by: ReadonlyArray<string>
+}
+
+/**
+ * Whether a message was told of already, as another own account had it: the
+ * same words of the same second, once for each time this account has them.
+ * And what is known after it.
+ */
+export const toldBefore = (
+  told: ReadonlyArray<Told>,
+  { date, text }: Pick<Told, 'date' | 'text'>,
+  accountId: string,
+): { readonly before: boolean; readonly told: ReadonlyArray<Told> } => {
+  const at = told.findIndex(
+    one =>
+      one.date === date && one.text === text && !one.by.includes(accountId),
+  )
+  return at < 0
+    ? { before: false, told: [...told, { date, text, by: [accountId] }] }
+    : {
+        before: true,
+        told: told.map((one, index) =>
+          index === at ? { ...one, by: [...one.by, accountId] } : one,
+        ),
+      }
+}
+
+/** As many of a chat's last messages as another account may lag behind. */
+const TOLD_MOST = 50
+
+// By a chat's name for all the accounts in it.
+const toldOf = new Map<string, ReadonlyArray<Told>>()
+
+/** Whether another own account's notification says it already. */
+const isTold = (
+  one: string,
+  accountId: string,
+  date: number,
+  text: string,
+): boolean => {
+  const { before, told } = toldBefore(
+    toldOf.get(one) ?? [],
+    { date, text },
+    accountId,
+  )
+  toldOf.set(one, told.slice(-TOLD_MOST))
+  return before
+}
+
 export const NotifyNew = Command.make(
   'NotifyNew',
   {
@@ -51,16 +117,40 @@ export const NotifyNew = Command.make(
       date: Schema.Number,
       // The chat is open on the page.
       open: Schema.Boolean,
+      // Several own accounts are in the chat: its name for all of them, and
+      // the one it came to.
+      one: Schema.optional(
+        Schema.Struct({ name: Schema.String, accountId: Schema.String }),
+      ),
+      // Of somebody who may never have been answered: the network whose
+      // history says so first (shownChat.ts).
+      ask: Schema.optional(
+        Schema.Struct({ network: Schema.String, account: Schema.String }),
+      ),
     },
   },
-  ({ chatId, title, text, date, open }) =>
+  ({ chatId, title, text, date, open, one, ask }) =>
     Effect.suspend(() =>
+      (one !== undefined && isTold(one.name, one.accountId, date, text)) ||
       (open && document.visibilityState === 'visible' && document.hasFocus()) ||
       (date > 0 && Date.now() - date * 1_000 > FRESH_MS)
         ? Effect.void
-        : Effect.ignore(
-            Effect.tryPromise(() =>
-              invoke('desktop_notify', { chatId, title, line: text }),
+        : (ask === undefined
+            ? Effect.succeed(undefined)
+            : askTalk({ ...ask, chat: chatId, date }).pipe(
+                Effect.timeoutOption('8 seconds'),
+                Effect.map(Option.getOrUndefined),
+              )
+          ).pipe(
+            // Not known: better one too many than one lost.
+            Effect.flatMap(found =>
+              found?.talk === 'unanswered' || found?.talk === 'service'
+                ? Effect.void
+                : Effect.ignore(
+                    Effect.tryPromise(() =>
+                      invoke('desktop_notify', { chatId, title, line: text }),
+                    ),
+                  ),
             ),
           ),
     ).pipe(Effect.as(Message.CompletedQuietly())),
@@ -78,7 +168,7 @@ export const CloseNotice = Command.make(
 )
 
 const quiet = (model: Model, face: StoredFace | undefined): boolean =>
-  face?.muted === true || (face !== undefined && isSnoozed(model, face.id))
+  face?.muted === true || (face !== undefined && isRowSnoozed(model, face.id))
 
 const chatIn = (model: Model, accountId: string, chatId: string) =>
   model.accounts
@@ -102,7 +192,11 @@ export const noticeOf = (
     line.scheduled !== undefined ||
     chat === undefined ||
     chat.kind === 'Saved' ||
+    // One's own accounts, writing to each other or in a group.
+    ownSide(model, chatId) !== undefined ||
+    ownWriter(model, chatId, line.sender?.id) !== undefined ||
     quiet(model, face) ||
+    mayNotify(model, chatId, line) === false ||
     isExtra(model, accountId)
   ) {
     return undefined
@@ -126,24 +220,43 @@ export const arrived = (
   chatId: string,
   line: ChatLine,
 ): Step => {
-  const notice = noticeOf($.model, accountId, chatId, line)
+  const { model } = $
+  const notice = noticeOf(model, accountId, chatId, line)
+  const name =
+    chatsOfOne(model, chatId).length > 1 ? nameOfOne(model, chatId) : undefined
   return notice === undefined
     ? $
     : $.run(
         NotifyNew.make({
-          chatId,
+          // One notification, which opens the account the chat is written as.
+          chatId: chosenChat(model, chatId),
           ...notice,
+          ...(name === undefined ? {} : { one: { name, accountId } }),
           // Behind the lock nobody sees it.
           open:
-            !$.model.appLock.locked &&
-            Option.contains($.model.maybeOpenChatId, chatId),
+            !model.appLock.locked &&
+            Option.exists(model.maybeOpenChatId, open =>
+              isSameChat(model, chatId, open),
+            ),
+          ...(mayNotify(model, chatId, line) === 'ask'
+            ? {
+                ask: {
+                  network: accountOfChat(model.accounts, chatId)?.network ?? '',
+                  account: accountId,
+                },
+              }
+            : {}),
         }),
       )
 }
 
 /** A chat has nothing unread any more, here or on another device. */
 export const seen = ($: Step, chatId: string): Step =>
-  notifies($.model) ? $.run(CloseNotice.make({ chatId })) : $
+  notifies($.model)
+    ? forAllOf($, chatId, (step, id) =>
+        step.run(CloseNotice.make({ chatId: id })),
+      )
+    : $
 
 /** The handler of the setting. */
 export const noticeUpdates = {
@@ -156,16 +269,18 @@ export const noticeUpdates = {
 
 /** How many messages wait in the chats that notify, for the icon. */
 export const waiting = (model: Model): number => {
-  const shown = new Set(
+  // The same chat of several own accounts counts once.
+  const shown = oneRowForAll(
+    model,
     model.accounts.flatMap(account =>
-      isExtra(model, account.id) ? [] : account.chats.map(chat => chat.id),
+      isExtra(model, account.id) ? [] : account.chats,
     ),
   )
-  return model.faces.reduce((sum, face) => {
-    const { unread, markedUnread } = faceHere(model.readHere, face)
-    return !shown.has(face.id) || quiet(model, face)
+  return shown.reduce((sum, { id }) => {
+    const { unread, markedUnread, muted } = rowOf(model, id)
+    return muted === true || isRowSnoozed(model, id)
       ? sum
-      : sum + (unread > 0 ? unread : markedUnread ? 1 : 0)
+      : sum + (unread > 0 ? unread : markedUnread === true ? 1 : 0)
   }, 0)
 }
 

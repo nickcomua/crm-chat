@@ -24,7 +24,7 @@ use crm_chat_account_kit::{
 use crm_chat_core::{
     Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, EditRule,
     Entity, FolderRules, GroupRules, InviteLink, MediaKind, MemberFilter, MemberPage, MemberRight,
-    MemberRole, Named, OwnDetails, Person, PersonAction, PhotoPage, Reach, Role, Sender,
+    MemberRole, Named, One, OwnDetails, Person, PersonAction, PhotoPage, Reach, Role, Sender,
     ServiceEvent, StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
 };
 use crm_chat_network::{Asked, Error, LoginKind, LoginMethod, Markup, Result};
@@ -447,6 +447,16 @@ impl Protocol for Signal {
 
     fn network(&self) -> crm_chat_core::Network {
         crm_chat_core::Network::Signal
+    }
+
+    /// A group by its key's hash, a person by their ACI. One known by their
+    /// number's id alone stays apart.
+    fn one(&self, _: &str, chat: &Chat) -> Option<One> {
+        if chat.group {
+            One::group(&chat.id)
+        } else {
+            One::with(&chat.id)
+        }
     }
 
     fn features(&self) -> &'static Features {

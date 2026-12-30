@@ -5,6 +5,7 @@ import { ChatActivity } from './activity'
 import { Carriage, Closed } from './carriageSchema'
 import { ChatKeyboard, Extras } from './extrasSchema'
 import type { ChatKind } from './generated/core'
+import { One } from './one'
 import { Contact, Location } from './places'
 import { Poll } from './poll'
 import { Reach } from './reachSchema'
@@ -270,6 +271,8 @@ export const ChatLine = Schema.Struct({
   // The name of a kind of message the client cannot show yet; `text` is
   // what it says besides, or the name again.
   unshown: Schema.optional(Schema.String),
+  // It only passes something on: a post, a story (`isShared`).
+  shared: Schema.optional(Schema.Boolean),
   // How many saw a channel's post, and who wrote it where the channel says.
   views: Schema.optional(Schema.Number),
   author: Schema.optional(Schema.String),
@@ -448,6 +451,10 @@ export const StoredFace = Schema.Struct({
   preview: Schema.String,
   // As a line's `label`, of `preview`.
   label: Schema.optional(Schema.Boolean),
+  // The newest message is the network's own line, or somebody else's without
+  // a word of their own (shownChat.ts).
+  serviceLine: Schema.optional(Schema.Boolean),
+  shared: Schema.optional(Schema.Boolean),
   // Who wrote what the preview says, in a group: "You" for this account.
   // Absent where the row names nobody.
   by: Schema.optional(Schema.String),
@@ -530,6 +537,9 @@ export const StoredFace = Schema.Struct({
   bot: Schema.optional(Schema.Boolean),
   // A mute here never ends by itself, though others of the network can.
   muteForGood: Schema.optional(Schema.Boolean),
+  // What it is for every member: the same chat of another own account is
+  // known by it (ones.ts).
+  one: Schema.optional(One),
 })
 export type StoredFace = typeof StoredFace.Type
 
@@ -578,6 +588,7 @@ export type ChatFace = {
   readonly encrypted?: boolean | undefined
   readonly bot?: boolean | undefined
   readonly muteForGood?: boolean | undefined
+  readonly one?: One | undefined
 }
 
 /** A message's text: the core's own words in the app's language, and what
@@ -962,6 +973,31 @@ const startOfDay = (date: Date): number =>
 
 /** The local day of a Unix timestamp, as a number to compare days by. */
 export const dayOf = (unix: number): number => startOfDay(new Date(unix * 1000))
+
+/**
+ * When a chat's newest message was, for its row: the time today, the weekday
+ * within a week, else the date.
+ */
+export const rowMoment = (
+  face: { readonly time: string; readonly date?: number | undefined },
+  now: Date = new Date(),
+): string => {
+  if (face.date === undefined || face.date <= 0) {
+    return face.time
+  }
+  const date = new Date(face.date * 1000)
+  const days = Math.round((startOfDay(now) - startOfDay(date)) / 86_400_000)
+  return days <= 0
+    ? face.time
+    : date.toLocaleDateString(
+        locale('en-GB'),
+        days < 7
+          ? { weekday: 'short' }
+          : date.getFullYear() === now.getFullYear()
+            ? { day: 'numeric', month: 'short' }
+            : { day: '2-digit', month: '2-digit', year: '2-digit' },
+      )
+}
 
 /** Telegram's day separator: Today, Yesterday, a weekday, or a date. */
 export const dayLabel = (unix: number, now: Date = new Date()): string => {

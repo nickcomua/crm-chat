@@ -439,12 +439,26 @@ fn receipt(chat: &Chat, read_outbox: i64) -> core::Receipt {
 }
 
 /// A chat-list row.
-fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
+/// What a chat is for every member. A person's encrypted chat stands beside
+/// the plain one.
+fn one_of(chat: &Chat) -> Option<core::One> {
+    let id = chat.id.0.as_str();
+    match chat.kind {
+        ChatKind::Dialog => match (chat.id.thread_key(), chat.id.encrypted_user()) {
+            (Some(user), _) => core::One::with(user.to_string()),
+            (None, Some(user)) => core::One::with_by(user, "e"),
+            (None, None) => None,
+        },
+        ChatKind::Group | ChatKind::Channel => core::One::group(id),
+    }
+}
+
+fn preview(account: &str, chat: &Chat, read_outbox: i64, photo: Option<i32>) -> core::ChatPreview {
     core::ChatPreview {
         id: namespaced(account, &chat.id),
         text: chat.snippet.clone(),
-        // The server's words, in the account's own language.
-        label: false,
+        // The server's words are in the account's own language.
+        label: chat.label || chat.service_line,
         by: core::ChatPreview::by(&kind(chat.kind), chat.last_outgoing, || {
             chat.last_by.clone()
         }),
@@ -456,7 +470,7 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
         unread_at_least: false,
         receipt: receipt(chat, read_outbox),
         draft: String::new(),
-        photo: None,
+        photo,
         mini: None,
         title: chat.title.clone(),
         kind: kind(chat.kind),
@@ -482,7 +496,10 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
         encrypted: false,
         bot: false,
         mute_for_good: false,
+        service_line: chat.service_line,
+        shared: chat.shared,
         thread_name: None,
+        one: one_of(chat),
     }
 }
 
@@ -818,12 +835,18 @@ impl Live {
             }),
             None => None,
         };
+        // A card is not drawn yet: this says what it is.
+        let bare = message.shared && message.text.is_empty() && media.is_none();
         let source = self.source();
         let me = source.user_id();
         let name = |user: &str| source.person_name(user).unwrap_or_default();
         Ok(core::Message {
             id: message.id.clone(),
-            text: message.text.clone(),
+            text: if bare {
+                "Shared post".to_owned()
+            } else {
+                message.text.clone()
+            },
             location: message.location.clone(),
             contacts: message.contacts.clone(),
             outgoing: message.outgoing,
@@ -846,6 +869,12 @@ impl Live {
             edited: message.edited,
             reactions: reactions(me, &message.reactions),
             deleted: message.deleted,
+            // "You are now friends": nobody wrote it.
+            service: message.service.then(|| core::ServiceEvent::Note {
+                text: message.text.clone(),
+            }),
+            label: message.service || bare,
+            shared: message.shared,
             ..core::Message::default()
         })
     }
@@ -865,13 +894,19 @@ impl Live {
         }
     }
 
+    /// A chat's row, with its picture.
+    fn row(&self, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
+        let photo = self.picture(chat.picture_url.as_deref());
+        preview(&self.id, chat, read_outbox, photo)
+    }
+
     /// The chat list as it stands.
     fn previews(&self) -> Vec<core::ChatPreview> {
         let read = lock(&self.read).clone();
         self.source()
             .chats()
             .iter()
-            .map(|chat| preview(&self.id, chat, read.get(&chat.id.0).copied().unwrap_or(0)))
+            .map(|chat| self.row(chat, read.get(&chat.id.0).copied().unwrap_or(0)))
             .collect()
     }
 
@@ -883,7 +918,7 @@ impl Live {
             .find(|chat| chat.id == *chat_id)?;
         let read = lock(&self.read).get(&chat_id.0).copied().unwrap_or(0);
         Some(core::LiveEvent::Preview {
-            preview: preview(&self.id, &chat, read),
+            preview: self.row(&chat, read),
         })
     }
 
@@ -1028,7 +1063,7 @@ impl Live {
                 }
                 let read = lock(&self.read).get(&chat.id.0).copied().unwrap_or(0);
                 vec![core::LiveEvent::Preview {
-                    preview: preview(id, &chat, read),
+                    preview: self.row(&chat, read),
                 }]
             }
         }
@@ -2257,6 +2292,18 @@ impl Accounts {
         Ok(())
     }
 
+    /// Whether this account ever wrote in a chat (`Network::talk`).
+    pub async fn talk(&self, id: &str, chat_id: &str) -> Result<core::Talked, String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        let client = live.client()?;
+        live.until_removed(async {
+            let talk = client.talk(&chat).await;
+            talk.map_err(|error| error.to_string())
+        })
+        .await
+    }
+
     /// The chats among the message requests.
     pub async fn message_requests(&self, id: &str) -> Result<Vec<core::ChatPreview>, String> {
         let live = self.live(id).await?;
@@ -2264,7 +2311,7 @@ impl Accounts {
         Ok(client
             .requests()
             .iter()
-            .map(|chat| preview(id, chat, 0))
+            .map(|chat| live.row(chat, 0))
             .collect())
     }
 
@@ -2562,6 +2609,9 @@ mod tests {
             last_by_id: String::new(),
             archived: false,
             marked_unread: false,
+            service_line: false,
+            label: false,
+            shared: false,
         };
         assert_eq!(receipt(&chat(false), 9), core::Receipt::None);
         assert_eq!(receipt(&chat(true), 0), core::Receipt::Sent);
@@ -2751,6 +2801,7 @@ mod tests {
                 deleted: false,
                 service: false,
                 unreadable: false,
+                shared: false,
                 location: None,
                 contacts: Vec::new(),
             });
@@ -2778,6 +2829,9 @@ mod tests {
                     last_by_id: String::new(),
                     archived: false,
                     marked_unread: false,
+                    service_line: false,
+                    label: false,
+                    shared: false,
                 })
                 .collect(),
             names: HashMap::from([("7".to_owned(), "Bob".to_owned())]),
@@ -3248,6 +3302,7 @@ mod tests {
             deleted: false,
             service: false,
             unreadable: false,
+            shared: false,
             location: None,
             contacts: Vec::new(),
         }

@@ -288,7 +288,8 @@ export const drawnNames = (model: Model): Model => {
   const { accounts } = model
   const { book } = model.addressBook
   if (!namesAnyone(book)) {
-    return model
+    // Two own accounts' chat is called by both with no contacts either.
+    return withNames(model)
   }
   const chat = Option.getOrElse(model.maybeOpenChatId, () => '')
   const account = accountOfChat(accounts, chat)?.id ?? model.selectedAccountId

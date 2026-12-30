@@ -2,8 +2,10 @@
  * Equal rows of two accounts: a server or a person both accounts have looks
  * the same in the one chat list, so each such row says whose it is.
  */
+import { labelledOwn, labelsOf } from './accountLabels'
 import type { ChatKind } from './generated/core'
 import type { Network } from './networks'
+import type { Reach } from './reachSchema'
 
 type Chat = {
   readonly id: string
@@ -16,13 +18,14 @@ type Account = {
   readonly title: string
   readonly network: Network
   readonly handle?: string | undefined
+  readonly reach?: Reach | undefined
   readonly chats: ReadonlyArray<Chat>
 }
 
 const looks = (network: Network, chat: Chat): string =>
   `${network} ${chat.kind} ${chat.title}`
 
-/** Whose rows look alike: an account's name by chat id. */
+/** Whose rows look alike: an account's label by chat id. */
 const index = (
   accounts: ReadonlyArray<Account>,
 ): ReadonlyMap<string, string> => {
@@ -47,14 +50,14 @@ const index = (
         having.set(look, (having.get(look) ?? 0) + 1)
       }
     }
-    for (const account of own) {
-      const handle = account.handle ?? ''
+    const labels = labelsOf(own.map(labelledOwn))
+    own.forEach((account, at) => {
       for (const chat of account.chats) {
         if ((having.get(looks(network, chat)) ?? 0) > 1) {
-          found.set(chat.id, handle === '' ? account.title : handle)
+          found.set(chat.id, labels[at] ?? account.title)
         }
       }
-    }
+    })
   }
   return found
 }

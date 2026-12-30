@@ -28,6 +28,11 @@ Feature: Someone who is known by a phone number only
     Then New chat is closed
     And B receives "hello from New chat"
 
+  Scenario: A new chat with a number as it is dialled from abroad
+    When A looks for B's number in New chat, written with 00
+    And A writes "hello by 00" to B from the people found
+    Then B receives "hello by 00"
+
   Scenario: A new chat with a number nobody can be found by
     Given nobody can be found by the next number A looks for
     When A looks for "+1 555 010 0199" in New chat

@@ -33,7 +33,7 @@ import { LoadBots } from './botCalls'
 import { type ChatLine, LiveEvent, type StoredFace } from './chatFace'
 import { StoreSettings } from './commands'
 import { contactList, networkTitle, senderIn, withNames } from './contactBook'
-import { draftOf, editedDraft, freshDraft } from './contactDraft'
+import { draftOf, editedDraft, freshDraft, requestOf } from './contactDraft'
 import {
   LoadGroupsInCommon,
   LoadOfAll,
@@ -217,6 +217,25 @@ test('a form opened before the contacts are read shows them once they are', () =
   // What was written in it already is not lost.
   const written = editedDraft(opened, DraftEdit.Name({ value: 'Annie' }))
   expect(freshDraft(written, base, now)).toBe(written)
+})
+
+test('a number is kept as the networks take it, however it was written', () => {
+  const adding = editedDraft(
+    draftOf(base, undefined, undefined),
+    DraftEdit.AddedValue({ list: 'phones' }),
+  )
+  const key = adding.phones.at(-1)?.key ?? 0
+  const phonesFor = (value: string) =>
+    requestOf(
+      editedDraft(adding, DraftEdit.Value({ list: 'phones', key, value })),
+    )
+  expect(phonesFor('0084 (0)912-345-678')).toMatchObject({
+    phones: [{ to: '+84912345678' }],
+  })
+  // Whose country's it is, nobody said.
+  expect(phonesFor(' 0912 345 678 ')).toMatchObject({
+    phones: [{ to: '0912 345 678' }],
+  })
 })
 
 // The page and the settings
@@ -472,7 +491,7 @@ test("what is changed goes to the phone's contact too, and the page says when it
       .send(Message.SavedContactDraft())
     const change = {
       name: 'Ann Lee',
-      phones: [{ to: '+1 555 0199' }],
+      phones: [{ to: '+15550199' }],
     }
     const [asked] = pendingArgs(s, 'CallPeople')
     expect(Object(asked).request).toMatchObject({
@@ -489,7 +508,7 @@ test("what is changed goes to the phone's contact too, and the page says when it
     expect(Object(write).write).toMatchObject({
       id: '1',
       change: { key: 'k1', ...change },
-      card: { phones: ['+1 555 0101', '+1 555 0199'] },
+      card: { phones: ['+1 555 0101', '+15550199'] },
     })
     s.resolve(WriteToPhone, quiet)
     // No answer: the app was closed with the question open.

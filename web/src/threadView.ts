@@ -11,6 +11,7 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { VirtualList } from 'effect/ui/kit'
 
+import { ownLabel } from './accountLabels'
 import { encryptedChat } from './accountTrouble'
 import { readHere } from './articleView'
 import { restoreOffer } from './backup'
@@ -61,6 +62,8 @@ import { albumCell, mediaBubble, mediaLayout } from './mediaView'
 import { Message } from './message'
 import { type MessageRow, rowOf } from './messageRows'
 import { canInChat, networkOfChat, selectedNetwork } from './networks'
+import { ownSide } from './oneIndex'
+import { ownWriter } from './ones'
 import { isOutgoing, withOutgoing } from './outgoing'
 import { locationView } from './placesView'
 import type { Poll } from './poll'
@@ -245,13 +248,66 @@ export const isRead = (
     : byTime(readOutbox)
 }
 
+const asMine = new WeakMap<ChatLine, ChatLine>()
+
+/**
+ * What another own account wrote in a group stands on the own side, too
+ * (docs/plans/own-accounts.md). Two of them alone in a chat keep their sides.
+ * Only as it is drawn: what may be done with it goes by the open account.
+ */
+const onOwnSide = (
+  model: Model,
+  chatId: string,
+  lines: ReadonlyArray<ChatLine>,
+): ReadonlyArray<ChatLine> =>
+  model.accounts.length < 2 || ownSide(model, chatId) !== undefined
+    ? lines
+    : lines.map(line => {
+        if (
+          line.mine ||
+          ownWriter(model, chatId, line.sender?.id) === undefined
+        ) {
+          return line
+        }
+        const known = asMine.get(line)
+        if (known !== undefined) {
+          return known
+        }
+        const mine = { ...line, mine: true }
+        asMine.set(line, mine)
+        return mine
+      })
+
+/** The own account a message was written as, where it is not the open one. */
+const otherWriter = (
+  model: Model,
+  chatId: string,
+  line: ChatLine,
+  h: Html.H<Message>,
+) => {
+  const account = ownWriter(model, chatId, line.sender?.id)
+  return account === undefined
+    ? null
+    : h.div
+        .class(
+          'tg-own-writer truncate text-[14px] font-semibold text-tg-primary',
+        )
+        .children(ownLabel(model.accounts, account.id))
+}
+
 const deliveryMark = (
   model: Model,
   chatId: string,
   line: ChatLine,
   h: Html.H<Message>,
 ) => {
-  if (!line.mine || line.failed !== undefined || line.deleted === true) {
+  if (
+    !line.mine ||
+    line.failed !== undefined ||
+    line.deleted === true ||
+    // How far another own account's message got, only that one is told.
+    ownWriter(model, chatId, line.sender?.id) !== undefined
+  ) {
     return null
   }
   if (
@@ -632,8 +688,10 @@ const headerOf = (
 ): ReadonlyArray<View.Input<Message>> => [
   // Groups name the author at the top of each run; channels and private
   // chats do not.
-  chat.kind === 'Group' && !line.mine && first
-    ? senderName(model, chat.id, line, h)
+  chat.kind === 'Group' && first
+    ? line.mine
+      ? otherWriter(model, chat.id, line, h)
+      : senderName(model, chat.id, line, h)
     : null,
   forwardedFrom(model, chat.id, line, h),
   replyQuote(model, chat.id, line, h),
@@ -1399,7 +1457,7 @@ export const threadView = (
         restoreOffer(model, chat.id, face, h),
       )
   }
-  const rows = rowsOf(lines, model.messageRows)
+  const rows = rowsOf(onOwnSide(model, chat.id, lines), model.messageRows)
   const jump = Option.getOrUndefined(
     Option.filter(model.jump, current => current.chatId === chat.id),
   )

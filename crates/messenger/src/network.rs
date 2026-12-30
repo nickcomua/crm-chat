@@ -22,7 +22,7 @@
 use crm_chat_core::{
     Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, ChatPreview, Connection,
     FoundChat, FoundMessage, LiveEvent, MediaKind, MemberPage, Message, MessageActions,
-    NoticeGroup, Person, PersonAction, PhotoPage, PushAddress, SendOptions, Sender, Upload,
+    NoticeGroup, Person, PersonAction, PhotoPage, PushAddress, SendOptions, Sender, Talked, Upload,
 };
 use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
@@ -318,6 +318,18 @@ impl Network for Accounts {
     /// [`notices`](Network::notices) answers once it caught up.
     async fn pushed(&self, _id: &str, _payload: &str) -> Result<Vec<NoticeGroup>> {
         Ok(Vec::new())
+    }
+
+    async fn talk(&self, id: &str, chat_id: &str) -> Result<Talked> {
+        Ok(Accounts::talk(self, id, chat_id).await?)
+    }
+
+    fn proves_talk(&self) -> bool {
+        true
+    }
+
+    fn tells_service(&self) -> bool {
+        true
     }
 
     async fn news(&self, seen: u64, wait: std::time::Duration) -> Option<u64> {
@@ -716,6 +728,7 @@ mod tests {
                 "ghost",
                 "search",
                 "requests",
+                "talk",
                 "deleteChat",
                 "people",
                 "profilePhotos",

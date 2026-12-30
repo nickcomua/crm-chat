@@ -75,7 +75,7 @@ export const labelledOwn = ({
   title,
   handle,
   reach = noReach,
-}: Account): Labelled => ({
+}: Pick<Account, 'network' | 'title' | 'handle' | 'reach'>): Labelled => ({
   network,
   name: title,
   username: reach.username,

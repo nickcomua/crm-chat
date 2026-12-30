@@ -60,7 +60,7 @@ use std::time::Duration;
 pub use async_trait::async_trait;
 use crm_chat_core::{
     Account, AuthStep, ChatPreview, Connection, LiveEvent, MediaKind, Message, MessageActions,
-    NoticeGroup, PushAddress, SendOptions, StickerSpec, Upload,
+    NoticeGroup, PushAddress, SendOptions, StickerSpec, Talk, Talked, Upload,
 };
 
 pub mod browser;
@@ -298,6 +298,24 @@ pub trait Network: MaybeSendSync {
     /// before message `before`.
     async fn messages(&self, id: &str, chat_id: &str, before: Option<&str>)
         -> Result<Vec<Message>>;
+
+    /// Whether this account ever wrote in a private chat, or anybody did
+    /// ([`Talk`]). Proven by what the network tells or by the chat's history,
+    /// which is read to its start only where that is short; else
+    /// [`Talk::Unknown`], and the chat is shown like any other. It tells the
+    /// network nothing: no message is marked read. By default unknown: a
+    /// client whose device does not have the chat from its first message
+    /// (WhatsApp, Signal) cannot say. How many of the newest messages are
+    /// without a word is said besides, as far as was read.
+    async fn talk(&self, id: &str, chat_id: &str) -> Result<Talked> {
+        let _ = (id, chat_id);
+        Ok(Talk::Unknown.into())
+    }
+
+    /// Whether [`talk`](Self::talk) can prove anything (`talk`).
+    fn proves_talk(&self) -> bool {
+        false
+    }
 
     /// What happened since the last call (`first`: since the page opened):
     /// waits up to about 25 s for something, then answers, maybe nothing.

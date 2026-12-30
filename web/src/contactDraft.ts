@@ -28,6 +28,7 @@ import {
   whomOf,
 } from './contactBook'
 import { myName } from './myCard'
+import { pastedNumber } from './phone'
 
 /** The phone's own contact that is them. */
 export const phoneCardOf = (entry: Entry): Kept | undefined =>
@@ -171,12 +172,22 @@ const changesOf = (
         ]
   })
 
+/**
+ * A number as the networks take it, however it was written or pasted. One
+ * without its country's code stays as it is, and so does one nobody changed.
+ */
+const written = ({ from, to }: DraftValue): string =>
+  to.trim() === from ? from : (pastedNumber(to) ?? to.trim())
+
+const phoneChangesOf = (draft: ContactDraft): ReadonlyArray<ValueChange> =>
+  changesOf(draft.phones.map(one => ({ ...one, to: written(one) })))
+
 /** Whether the form says anything else than what is kept. */
 export const changedDraft = (draft: ContactDraft): boolean =>
   Option.isNone(draft.who) ||
   draft.name.trim() !== draft.was ||
   draft.photo !== draft.wasPhoto ||
-  changesOf(draft.phones).length + changesOf(draft.emails).length > 0
+  phoneChangesOf(draft).length + changesOf(draft.emails).length > 0
 
 /** Whether there is anything to keep of somebody new. */
 export const isKeepable = (draft: ContactDraft): boolean =>
@@ -186,7 +197,7 @@ export const isKeepable = (draft: ContactDraft): boolean =>
 
 /** What the shell is asked for. */
 export const requestOf = (draft: ContactDraft): PeopleRequest => {
-  const phones = changesOf(draft.phones)
+  const phones = phoneChangesOf(draft)
   const emails = changesOf(draft.emails)
   const name = draft.name.trim()
   const given = {
@@ -242,7 +253,9 @@ export const phoneWriteOf = (
   if (kept === undefined) {
     const valuesOf = (list: ReadonlyArray<DraftValue>) =>
       list.map(({ to }) => to.trim()).filter(value => value !== '')
-    const phones = valuesOf(draft.phones)
+    const phones = valuesOf(
+      draft.phones.map(one => ({ ...one, to: written(one) })),
+    )
     const emails = valuesOf(draft.emails)
     // The import reads no contact without a name or without a value.
     if (!draft.toPhone || name === '' || phones.length + emails.length === 0) {
@@ -258,7 +271,7 @@ export const phoneWriteOf = (
       card: { name, phones, emails },
     }
   }
-  const phones = ofCard(changesOf(draft.phones), kept.phones ?? [])
+  const phones = ofCard(phoneChangesOf(draft), kept.phones ?? [])
   const emails = ofCard(changesOf(draft.emails), kept.emails ?? [])
   const renamed = name !== draft.was && name !== ''
   if (!renamed && phones.length + emails.length === 0) {

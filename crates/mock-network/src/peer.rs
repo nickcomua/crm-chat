@@ -19,6 +19,8 @@ use crate::MockNetwork;
 pub enum Place {
     /// The direct chat with A (for "A elsewhere": A's chat with B).
     Direct,
+    /// C's direct chat with B.
+    WithB,
     Group(String),
     Channel(String),
     /// The peer's own notes.
@@ -152,6 +154,7 @@ impl MockPeer {
                 };
                 (key.to_owned(), None)
             }
+            Place::WithB => (keys::STRANGER_TO_B.to_owned(), None),
             Place::Group(title) => {
                 let key = titled(ChatKind::Group, title)?;
                 (key, None)

@@ -8,6 +8,7 @@
  * (`withNames`), and a search finds both. Pure functions, each worked out
  * again only when what it is of has changed.
  */
+import { ownLabel } from './accountLabels'
 import {
   type AddressBookState,
   type Book,
@@ -24,6 +25,7 @@ import { type StoredFace, facesById } from './chatFace'
 import { shownAccounts } from './duplicates'
 import type { Model } from './main'
 import { accountOfChat } from './networks'
+import { ownChats } from './oneIndex'
 import type { Contact } from './places'
 import { locale } from './words'
 
@@ -911,7 +913,7 @@ const named = kept(
     if (!changed) {
       return accounts
     }
-    asNamed.set(renamed, accounts)
+    asNamed.set(renamed, asNamed.get(accounts) ?? accounts)
     return renamed
   },
 )
@@ -922,9 +924,47 @@ const named = kept(
  * (`networkTitle`), and by which the shell is asked.
  */
 export const withNames = (model: Model): Model => {
-  const accounts = named(model.accounts, model.addressBook.book)
+  const accounts = named(
+    betweenOwn(model.accounts, ownChats(model)),
+    model.addressBook.book,
+  )
   return accounts === model.accounts ? model : { ...model, accounts }
 }
+
+/** A chat of two own accounts with each other is called by both, the same
+ *  whichever of them is looked from. */
+const betweenOwn = kept(
+  (
+    accounts: Model['accounts'],
+    own: ReturnType<typeof ownChats>,
+  ): Model['accounts'] => {
+    if (own.size === 0) {
+      return accounts
+    }
+    const order = accounts.map(({ id }) => id)
+    const renamed = accounts.map(account =>
+      account.chats.some(chat => own.has(chat.id))
+        ? {
+            ...account,
+            chats: account.chats.map(chat => {
+              const side = own.get(chat.id)
+              return side === undefined
+                ? chat
+                : {
+                    ...chat,
+                    title: [account.id, side.id]
+                      .sort((a, b) => order.indexOf(a) - order.indexOf(b))
+                      .map(id => ownLabel(accounts, id))
+                      .join(' ↔\uFE0E '),
+                  }
+            }),
+          }
+        : account,
+    )
+    asNamed.set(renamed, accounts)
+    return renamed
+  },
+)
 
 /** What the network calls a chat, whatever the page does. */
 export const networkTitle = (

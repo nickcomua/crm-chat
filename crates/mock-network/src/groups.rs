@@ -199,7 +199,7 @@ impl WriteRules for MockNetwork {
         }
         self.read(|state| {
             let chat = state.chat(&key)?;
-            let mut rule = chat.rule_for(A, state.now());
+            let mut rule = chat.rule_for(Who::device(id).user, state.now());
             rule.closed = rule.closed.or(state.closed_for(chat, Who::device(id)));
             Ok(rule)
         })

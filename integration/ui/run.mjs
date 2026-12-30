@@ -140,6 +140,13 @@ if (pose === 'googlemessages') {
 } else {
   has.add('besideGoogleMessages')
 }
+// A second own account of the same network (`Setup::b_is_mine`) is in the same
+// chats; Google's chats have no id that both accounts know them by.
+if (pose === 'googlemessages') {
+  missing.set('ownAccounts', "Google Messages' chats have no id two accounts share")
+} else {
+  has.add('ownAccounts')
+}
 // "Send later" (web/src/later.ts) is for the networks that schedule nothing,
 // in the apps: a browser's page sends nothing once it is closed.
 if (has.has('scheduled') || shell.startsWith('web') || shell.startsWith('chrome')) {

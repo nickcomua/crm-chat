@@ -326,6 +326,9 @@
             ./desktop/icons
             # Read by crm-chat-slack's tests.
             ./web/src/slackManifest.json
+            # Read by crm-chat-core's tests.
+            ./web/src/shownCases.json
+            ./web/src/oneCases.json
             # Keeps what the browser build lacks out of Telegram's code.
             ./crates/telegram/clippy.toml
           ];
@@ -812,6 +815,9 @@
                 ./web/src/networks.ts
                 # What the page has people make their Slack app from.
                 ./web/src/slackManifest.json
+                # The cases of "is this chat shown", which the page reads too.
+                ./web/src/shownCases.json
+                ./web/src/oneCases.json
                 # Web Push test vectors; the scenarios the harness binds.
                 ./crates/webpush/tests/vectors.json
                 ./crates/chrome-net/tests/fixtures
@@ -1345,6 +1351,14 @@
             ${pkgs.nodejs}/bin/node scripts/android-early-context.mjs
             touch $out
           '';
+          # What the app writes to the phone's contacts, against Android's own
+          # contacts provider, and the other Kotlin tests.
+          android-tests = pkgs.callPackage ./nix/android-tests.nix {
+            aapt2 =
+              if system == "x86_64-linux"
+              then "${android.buildTools}/aapt2"
+              else androidArm.aapt2Path;
+          };
           # The UI half's coverage alone: every step of every feature bound
           # once with its UI meaning, the shared set the network half's.
           integration-ui-coverage = pkgs.runCommand "crm-chat-integration-ui-coverage" {} ''

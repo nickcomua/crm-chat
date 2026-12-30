@@ -6,6 +6,7 @@ import { Mount, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { VirtualList } from 'effect/ui/kit'
 
+import { rowMoment } from './chatFace'
 import type { ChatFace, ChatLine } from './chatFace'
 import { calledIn, senderIn } from './contactBook'
 import type { Chat } from './generated/core'
@@ -159,7 +160,7 @@ const topicRow = (
             ),
           h.div
             .class('shrink-0 text-xs text-tg-muted')
-            .children(topic.last?.time ?? ''),
+            .children(topic.last === undefined ? '' : rowMoment(topic.last)),
         ),
         h.div.class('flex items-center justify-between gap-3').children(
           h.div

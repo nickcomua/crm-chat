@@ -91,12 +91,13 @@ const onArrow = (event: KeyboardEvent, row: Element) => {
   }
 }
 
-/** Up and Down go through the rows of contacts, from the search too. */
+/** Up and Down go through the rows of contacts, or of countries, from the
+ *  search and back to it. */
 const onContactArrow = (event: KeyboardEvent, dialog: HTMLElement) => {
   const { activeElement } = dialog.ownerDocument
-  const rows = [...dialog.querySelectorAll<HTMLElement>('.contact-row')].filter(
-    shows,
-  )
+  const rows = [
+    ...dialog.querySelectorAll<HTMLElement>('.contact-row, .tg-country-row'),
+  ].filter(shows)
   const at = rows.findIndex(row => row === activeElement)
   const down = event.key === 'ArrowDown'
   if (
@@ -107,8 +108,11 @@ const onContactArrow = (event: KeyboardEvent, dialog: HTMLElement) => {
   ) {
     return
   }
-  const next = rows[at + (down ? 1 : -1)]
-  if (next !== undefined) {
+  const next =
+    at === 0 && !down
+      ? dialog.querySelector<HTMLElement>('[type="search"]')
+      : rows[at + (down ? 1 : -1)]
+  if (next instanceof HTMLElement) {
     event.preventDefault()
     next.focus()
   }

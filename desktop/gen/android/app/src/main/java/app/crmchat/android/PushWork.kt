@@ -93,6 +93,13 @@ class PushWork : Service() {
     }
   }
 
+  /**
+   * What a notification's buttons are for: a chat of the registration
+   * `instance`. `all`, where several of one's own accounts have the chat, is
+   * its name for all of them.
+   */
+  class About(val instance: String, val group: Int, val chat: String, val all: String?)
+
   companion object {
     /** Told after a reply or "mark read" went through (MainActivity). */
     @Volatile var readHere: (() -> Unit)? = null
@@ -105,6 +112,7 @@ class PushWork : Service() {
     private const val EXTRA_PAYLOAD = "payload"
     private const val EXTRA_GROUP = "group"
     private const val EXTRA_CHAT = "chat"
+    private const val EXTRA_ALL = "all"
     const val REPLY_KEY = "text"
     private const val WORK_NOTIFICATION = 1
 
@@ -113,7 +121,7 @@ class PushWork : Service() {
 
     /** Shows what changed in Telegram's notifications. */
     private fun telegram(context: Context) = Notices.turn(Pushes.TELEGRAM) {
-      Notices.show(context, TelegramPush.notices(), Pushes.TELEGRAM)
+      Notices.show(context, TelegramPush.notices(context.applicationInfo.dataDir), Pushes.TELEGRAM)
     }
 
     /** One at a time, in the order they came. */
@@ -182,26 +190,25 @@ class PushWork : Service() {
     }
 
     /** The Reply button's intent; the text comes through RemoteInput. */
-    fun replyIntent(context: Context, instance: String, group: Int, chatId: String, request: Int): PendingIntent =
-      buttonIntent(context, ACTION_REPLY, instance, group, chatId, request, mutable = true)
+    fun replyIntent(context: Context, about: About, request: Int): PendingIntent =
+      buttonIntent(context, ACTION_REPLY, about, request, mutable = true)
 
-    fun readIntent(context: Context, instance: String, group: Int, chatId: String, request: Int): PendingIntent =
-      buttonIntent(context, ACTION_READ, instance, group, chatId, request, mutable = false)
+    fun readIntent(context: Context, about: About, request: Int): PendingIntent =
+      buttonIntent(context, ACTION_READ, about, request, mutable = false)
 
     private fun buttonIntent(
       context: Context,
       action: String,
-      instance: String,
-      group: Int,
-      chatId: String,
+      about: About,
       request: Int,
       mutable: Boolean,
     ): PendingIntent {
       val intent = Intent(context, PushWork::class.java)
         .setAction(action)
-        .putExtra(EXTRA_INSTANCE, instance)
-        .putExtra(EXTRA_GROUP, group)
-        .putExtra(EXTRA_CHAT, chatId)
+        .putExtra(EXTRA_INSTANCE, about.instance)
+        .putExtra(EXTRA_GROUP, about.group)
+        .putExtra(EXTRA_CHAT, about.chat)
+        .putExtra(EXTRA_ALL, about.all)
       // RemoteInput fills the reply into the intent, so that one is mutable.
       val flags = PendingIntent.FLAG_UPDATE_CURRENT or
         if (mutable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -277,6 +284,8 @@ class PushWork : Service() {
       val telegram = network == Pushes.TELEGRAM
       val group = intent.getIntExtra(EXTRA_GROUP, 0)
       val chat = intent.getStringExtra(EXTRA_CHAT).orEmpty()
+      val all = intent.getStringExtra(EXTRA_ALL)
+      val tag = if (all != null) Notices.ALL else instance
       return when (intent.action) {
         ACTION_PUSH -> {
           val payload = intent.getStringExtra(EXTRA_PAYLOAD) ?: return null
@@ -299,17 +308,19 @@ class PushWork : Service() {
             if (text.isBlank()) {
               return@Runnable
             }
-            val error = if (telegram) {
+            val error = if (all != null) {
+              TelegramPush.allReply(data, network, all, text)
+            } else if (telegram) {
               TelegramPush.reply(data, account, group, text)
             } else {
               TelegramPush.networkReply(data, network, account, chat, text)
             }
             if (error.isEmpty()) {
-              Notices.answered(app, instance, group)
+              Notices.answered(app, tag, group)
               readHere?.invoke()
             } else {
               Log.e(Pushes.LOG_TAG, "crm-chat: the $network reply was not sent: $error")
-              Notices.failed(app, instance, group, Words.say(app, "Could not send your reply"))
+              Notices.failed(app, tag, group, Words.say(app, "Could not send your reply"))
             }
             if (telegram) {
               telegram(app)
@@ -318,13 +329,15 @@ class PushWork : Service() {
         }
         ACTION_READ -> {
           Runnable {
-            val error = if (telegram) {
+            val error = if (all != null) {
+              TelegramPush.allRead(data, network, all)
+            } else if (telegram) {
               TelegramPush.read(data, account, group)
             } else {
               TelegramPush.networkRead(data, network, account, chat)
             }
             if (error.isEmpty()) {
-              Notices.cancel(app, instance, group)
+              Notices.cancel(app, tag, group)
               readHere?.invoke()
             } else {
               Log.e(Pushes.LOG_TAG, "crm-chat: could not mark the $network chat read: $error")

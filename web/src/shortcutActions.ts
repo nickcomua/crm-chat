@@ -24,8 +24,9 @@ import {
 } from './main'
 import { Message } from './message'
 import { canHere, networkOfChat } from './networks'
+import { rowOf } from './ones'
 import { ChatSearchField } from './overlays'
-import { isUnread, shownFace } from './readHere'
+import { isUnread } from './readHere'
 import {
   ListSearchField,
   activeFolder,
@@ -157,7 +158,7 @@ const chatStep = (
   const chats = shownChats(model)
   const open = Option.getOrUndefined(model.maybeOpenChatId)
   const at = chats.findIndex(({ id }) => id === open)
-  const counts = (id: string) => isUnread(shownFace(model, id))
+  const counts = (id: string) => isUnread(rowOf(model, id))
   const next = unread
     ? stepped(
         (step > 0

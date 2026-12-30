@@ -15,7 +15,7 @@ use crm_chat_account_kit::{
 };
 use crm_chat_core::{
     Activity, ButtonAnswer, Carriage, Closed, Contact, ContactMatch, EditRule, MediaKind,
-    MemberFilter, MemberPage, Named, Person, PersonAction, PhotoPage, ReadBy, Role,
+    MemberFilter, MemberPage, Named, One, Person, PersonAction, PhotoPage, ReadBy, Role,
     Sending as Fate, SimCard, WebPushAddress,
 };
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
@@ -113,6 +113,8 @@ static FEATURES: Features = Features {
     who_reacted: true,
     // "Ann joined", as the phone writes it.
     service_lines: true,
+    // The phone has it.
+    whole_history: true,
     // The phone's; one is sent as a vCard file.
     contacts: true,
     buttons: true,
@@ -240,6 +242,11 @@ impl Protocol for GoogleMessages {
 
     fn network(&self) -> crm_chat_core::Network {
         crm_chat_core::Network::GoogleMessages
+    }
+
+    /// Conversations have the phone's own ids.
+    fn one(&self, _: &str, _: &Chat) -> Option<One> {
+        None
     }
 
     fn features(&self) -> &'static Features {
