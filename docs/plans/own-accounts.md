@@ -64,3 +64,56 @@ accounts write to each other or are in the same group.
 2. One row for the same group and for two own accounts; reading, mute,
    notifications and pushes; the account by the message field ([N]).
 Each with scenarios on the mock: web, the phone's width, desktop.
+
+## What is the same chat, per network
+
+Read from the code and the libraries on 2026-12-30; nothing was run live.
+Every page chat id is `<account>:<the network's own id>`, so the second half
+is what is compared. "Pair" is the direct chat of two accounts, told by both
+users' ids, whichever side it is seen from.
+
+| Network | Group or channel | Pair | Message ids | A push carries |
+|---|---|---|---|---|
+| Telegram | TDLib's chat id, the same for every member: `-100…` for supergroups and channels, `-<id>` for small groups | the chat id is the other's user id | the same in supergroups and channels; **each account's own** in small groups and private chats | the chat and the message; TDLib makes the group, with the page's chat id |
+| WhatsApp | `…@g.us`, `…@newsletter` | the other's number JID, once WhatsApp told the number of their LID | the same (the sender makes them) | nothing: it wakes, or the app stays connected |
+| Signal | the hash of the group's key | the other's ACI | the same (time and author) | nothing: it wakes |
+| Discord | the channel's id; a server by its own | the channel's id, the same on both sides | the same | none; the app hears it while it runs |
+| Messenger | the thread key (`m:`), or the encrypted group's id (`eg:`) | the other's id; the plain and the encrypted chat are two | the same for `mid.…`; not relied on | nothing: it wakes |
+| Instagram | the long `thread_id`; not confirmed to be one for all members | the other's id | not confirmed | the `thread_id`, the message and its sender |
+| Google Chat | the space's id | the space's id, the same on both sides | the same | nothing: it wakes |
+| Slack | team and channel id | team and both users | the same (`ts`) | nothing |
+| LinkedIn | the last part of the conversation's name; not confirmed to be one for all members | the other's id | not confirmed | nothing |
+| X | the conversation's id | the id names both users | the same | nothing |
+| TikTok | the conversation's id | the id names both users | the same | nothing |
+| Google Messages | **none**: ids are the phone's own | none | the phone's own | nothing: it wakes |
+
+- Two rows become one only where their ids are equal, and these ids are never
+  given out twice. So where "not confirmed" turns out wrong the rows only stay
+  apart, with their account's name: two different chats are never joined.
+- Telegram's secret chats are kept by one device and are never joined.
+
+## How it is built
+
+- **The rule is in the core** (`crates/core/src/one.rs`). Each network says of
+  a chat, in its row (`ChatPreview::one`) and its notification
+  (`NoticeGroup::one`), the name that is the same for every member. Equal
+  names are one chat. The page, the pushes, share targets and widgets compare
+  that name and know nothing of networks.
+- **The page keeps every account's chat as it was.** One row stands for them,
+  and opens the chat of the account chosen. So what may be written, drafts,
+  scheduled messages, files and ids stay the account's own without a rule of
+  their own, and a message is shown once: as the chosen account has it.
+- **The merge is an index** of name to chats, made anew when an account, a
+  chat or a name changes, not for each message.
+
+## Decided while building
+
+- **The number** on the row is that of the account with the newest message;
+  of several as new, the smallest: what one of them read is read. An account
+  that is offline lags behind and says nothing about newer messages.
+- **Muted** is the row when all its accounts are; it is in the **Archive**
+  when all are. One that is not keeps it in the list and notifying.
+- An account whose copy of the chat is newer than what is on the screen is
+  not read by it: the person has not seen that message.
+- Two own accounts' chat is known by the other side's user id, so it stays
+  quiet also where only one of the two still has it.
