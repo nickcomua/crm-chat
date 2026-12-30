@@ -23,6 +23,7 @@ import {
   pushAction,
   siteOfScope,
 } from './pushNotice'
+import { showsPush } from './pushOwn'
 
 // The few worker types used here; the project's lib is the DOM's.
 type ExtendableEvent = Event & {
@@ -105,6 +106,9 @@ const onPush = async (event: PushEvent): Promise<void> => {
       client => client.focused && client.visibilityState === 'visible',
     )
   ) {
+    return
+  }
+  if (!(await showsPush(account, action))) {
     return
   }
   const data: NoticeData = { account, chatId: action.chatId }

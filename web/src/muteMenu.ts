@@ -17,6 +17,7 @@ import type { Model } from './main'
 import { MENU, MENU_ITEM, SUBMENU, menuLabel, menuValue } from './menuParts'
 import { Message } from './message'
 import { accountOfChat, canInChat } from './networks'
+import { forAllOf, rowOf } from './ones'
 import { shownFace } from './readHere'
 import { accountCall, desktopFailure } from './telegram'
 import { t } from './words'
@@ -53,8 +54,12 @@ export const MuteFor = Command.make(
     ),
 )
 
-/** Shown muted at once; the network says when it is over. */
-export const mutedFor = ($: Step, chatId: string, seconds: number): Step => {
+/** Shown muted at once, for each own account in the chat; the network says
+ *  when it is over. */
+export const mutedFor = ($: Step, chatId: string, seconds: number): Step =>
+  forAllOf($, chatId, (step, id) => muteOne(step, id, seconds))
+
+const muteOne = ($: Step, chatId: string, seconds: number): Step => {
   const { model } = $
   const was = shownFace(model, chatId).muted === true
   const next = $.evolve({
@@ -80,7 +85,7 @@ export const muteItem = (
   if (!canInChat(model, chatId, 'mute')) {
     return null
   }
-  const muted = shownFace(model, chatId).muted === true
+  const muted = rowOf(model, chatId).muted === true
   const forTime =
     canInChat(model, chatId, 'muteFor') &&
     faceFor(model.faces, chatId).muteForGood !== true

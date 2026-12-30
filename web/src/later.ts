@@ -46,6 +46,7 @@ import {
   networkName,
   networkOfChat,
 } from './networks'
+import { chatsOfOne } from './oneIndex'
 import { scheduledText } from './schedule'
 import {
   atLabel,
@@ -530,10 +531,13 @@ export const laterUpdates = {
   ClickedDropSend: ($: Step, { id }: Of<'ClickedDropSend'>): Step =>
     change($, { _tag: 'DropSend', id }),
   ClickedUnsnooze: ($: Step, { chatId }: Of<'ClickedUnsnooze'>): Step =>
-    change($.evolve({ chatMenu: Option.none(), headerMenuOpen: false }), {
-      _tag: 'Unsnooze',
-      chatId,
-    }),
+    // Whichever of the own accounts' chats it was that was put off.
+    chatsOfOne($.model, chatId)
+      .filter(id => id === chatId || isSnoozed($.model, id))
+      .reduce<Step>(
+        (step, id) => change(step, { _tag: 'Unsnooze', chatId: id }),
+        $.evolve({ chatMenu: Option.none(), headerMenuOpen: false }),
+      ),
   ChoseLater: ($: Step, { at }: Of<'ChoseLater'>): Step => putOff($, at),
   UpdatedLaterDate: ($: Step, { value }: Of<'UpdatedLaterDate'>): Step =>
     editPicker($, { date: value, error: '' }),

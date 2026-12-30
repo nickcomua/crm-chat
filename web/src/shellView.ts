@@ -67,7 +67,7 @@ import {
   voiceIcon,
 } from './icons'
 import { joinBar, joinable, requestsButton, requestsList } from './join'
-import { dueRow, isSnoozed } from './later'
+import { dueRow } from './later'
 import { linkCardBar } from './linkCard'
 import type { Model } from './main'
 import { mainMenu } from './mainMenu'
@@ -94,6 +94,14 @@ import {
   tabFolder,
   tabNetwork,
 } from './networks'
+import { chatsOfOne } from './oneIndex'
+import {
+  isRowArchived,
+  isRowSnoozed,
+  isSameChat,
+  oneRowForAll,
+  rowOf,
+} from './ones'
 import {
   byOrder,
   chatRowKeys,
@@ -113,7 +121,7 @@ import { canCreatePoll, pollIcon } from './pollView'
 import { personStatus, statusOffAt } from './presence'
 import { profilePanel } from './profileView'
 import { swiped } from './reactions'
-import { faceHere, isUnread, shownFace } from './readHere'
+import { faceHere, isUnread } from './readHere'
 import { RecordButton, type RecordGesture, recordHint } from './recordButton'
 import { remembered } from './remembered'
 import { emojiText } from './richText'
@@ -142,6 +150,7 @@ import { type RecordEvent, RecordVoice } from './voiceRecorder'
 import { silent } from './webKitGtk'
 import { personPanel } from './whoView'
 import { english, locale, t } from './words'
+import { writerButton } from './writer'
 import {
   closedBar,
   closedChat,
@@ -263,18 +272,24 @@ const unreadByFolder = remembered(
   ],
   (model): ReadonlyMap<string, number> => {
     const unread = listedChats(model).filter(chat => {
-      const face = shownFace(model, chat.id)
-      return isUnread(face) && !isSnoozed(model, chat.id) && face.muted !== true
+      const face = rowOf(model, chat.id)
+      return (
+        isUnread(face) && !isRowSnoozed(model, chat.id) && face.muted !== true
+      )
     })
     return new Map(
       folderTabs(model).map(({ key }) => [
         key,
         oneRowEach(
           mergedPeople(model),
-          unread.filter(
-            chat =>
-              inFolder(model, chat, key) &&
-              (tabFolder(key) !== undefined || !isArchived(model, chat.id)),
+          oneRowForAll(
+            model,
+            unread.filter(
+              chat =>
+                inFolder(model, chat, key) &&
+                (tabFolder(key) !== undefined ||
+                  !isRowArchived(model, chat.id)),
+            ),
           ),
         ).length,
       ]),
@@ -388,10 +403,6 @@ const listedChats = remembered(
 const allChats = (model: Model): ReadonlyArray<Chat> =>
   model.accounts.flatMap(account => account.chats)
 
-/** Whether a chat is in the Archive, as its preview says. */
-const isArchived = (model: Pick<Model, 'faces'>, chatId: string): boolean =>
-  faceFor(model.faces, chatId).archived === true
-
 /** Saved Messages with nothing in them: known since a list of chats to
  *  forward to asked for them, and a row with no words here. */
 const isUnusedSaved = (model: Pick<Model, 'faces'>, chat: Chat): boolean => {
@@ -426,26 +437,30 @@ export const shownChats = remembered(
     // per person" a joined person's newest chat stands for their others.
     return oneRowEach(
       mergedPeople(model),
-      [
-        ...Array.filter(listedChats(model), chat =>
-          // In no list of Telegram's (order 0: left, or a channel only looked
-          // at from its link): no row, though it may be open.
-          faceFor(model.faces, chat.id).order === '0' ||
-          (needle === '' && isUnusedSaved(model, chat))
-            ? false
-            : needle === ''
-              ? model.archiveOpen
-                ? isArchived(model, chat.id)
-                : // Snoozed (later.ts): off the list for now; a search finds it.
-                  !isSnoozed(model, chat.id) &&
-                  // A Telegram folder holds what it holds, archived or not.
-                  (tabFolder(folder) !== undefined
-                    ? inFolder(model, chat, folder)
-                    : !isArchived(model, chat.id) &&
-                      inFolder(model, chat, folder))
-              : isTitled(model, chat, needle),
-        ),
-      ].sort(byOrder(model)),
+      // And one row for the same chat of several own accounts (ones.ts).
+      oneRowForAll(
+        model,
+        [
+          ...Array.filter(listedChats(model), chat =>
+            // In no list of Telegram's (order 0: left, or a channel only looked
+            // at from its link): no row, though it may be open.
+            faceFor(model.faces, chat.id).order === '0' ||
+            (needle === '' && isUnusedSaved(model, chat))
+              ? false
+              : needle === ''
+                ? model.archiveOpen
+                  ? isRowArchived(model, chat.id)
+                  : // Snoozed (later.ts): off the list for now; a search finds it.
+                    !isRowSnoozed(model, chat.id) &&
+                    // A Telegram folder holds what it holds, archived or not.
+                    (tabFolder(folder) !== undefined
+                      ? inFolder(model, chat, folder)
+                      : !isRowArchived(model, chat.id) &&
+                        inFolder(model, chat, folder))
+                : isTitled(model, chat, needle),
+          ),
+        ].sort(byOrder(model)),
+      ),
     )
   },
 )
@@ -923,10 +938,12 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
     const one = facesById(model.faces).get(id)
     return one === undefined ? undefined : faceHere(model.readHere, one)
   })
-  const face = Option.getOrElse(joined, () => shownFace(model, chat.id))
-  const account = Option.isSome(joined)
-    ? undefined
-    : namesakeAccount(model.accounts, () => shownAccounts(model), chat.id)
+  const face = Option.getOrElse(joined, () => rowOf(model, chat.id))
+  // One row for several accounts is of none of them alone.
+  const account =
+    Option.isSome(joined) || chatsOfOne(model, chat.id).length > 1
+      ? undefined
+      : namesakeAccount(model.accounts, () => shownAccounts(model), chat.id)
   const preview =
     face.preview === ''
       ? chat.kind === 'Saved'
@@ -1498,6 +1515,11 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                         mergedPeople(model),
                                         chat.id,
                                         baseChatId(id),
+                                      ) ||
+                                      isSameChat(
+                                        model,
+                                        chat.id,
+                                        baseChatId(id),
                                       ),
                                   },
                                 )
@@ -1507,7 +1529,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                     .class(
                                       chatRowClass(
                                         selected,
-                                        isUnread(shownFace(model, chat.id)),
+                                        isUnread(rowOf(model, chat.id)),
                                       ),
                                     )
                                     .attrs({
@@ -2066,7 +2088,11 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                             .children(
                               h.div
                                 .class(`${composerClass} flex min-w-0 flex-1`)
-                                .children(closedBar(model, chat.id, h)),
+                                .children(
+                                  // Another account may be free to write.
+                                  writerButton(model, chat, h),
+                                  closedBar(model, chat.id, h),
+                                ),
                             )
                         : h.div
                             .key('composer')
@@ -2083,6 +2109,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                     .children(
                                       // Photos, files, polls and the rest
                                       // (attachMenu.ts).
+                                      writerButton(model, chat, h),
                                       attachButton(model, chat, h),
                                       // Editable rather than a text input,
                                       // so emoji show as Apple's images

@@ -2,6 +2,7 @@ import * as Option from 'effect/Option'
 import type { View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { ownLabel } from './accountLabels'
 import { accountName } from './accountManager'
 import { connectionLine } from './accountTrouble'
 import { PeopleRequest, undoablePeople } from './addressBookState'
@@ -65,7 +66,6 @@ import {
   userPlusIcon,
   usersIcon,
 } from './icons'
-import { isSnoozed } from './later'
 import { musicLinkOf } from './library'
 import { isMusic } from './libraryUpdates'
 import { isLottie } from './lottie'
@@ -83,6 +83,7 @@ import { Message } from './message'
 import { chatSearchKey } from './messageInfo'
 import { muteItem } from './muteMenu'
 import {
+  accountIdOf,
   accountOfChat,
   canHere,
   canInChat,
@@ -92,10 +93,12 @@ import {
   takesStickers,
 } from './networks'
 import { silentLoop } from './onScreenVideo'
+import { chatsOfOne } from './oneIndex'
+import { isRowSnoozed, rowOf } from './ones'
 import { photoAppItems } from './photoApps'
 import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
 import { QUICK_REACTIONS } from './reactions'
-import { isUnread, shownFace } from './readHere'
+import { isUnread } from './readHere'
 import { hasReplyDialog } from './replying'
 import { customEmojiView, emojiText, veiled } from './richText'
 import { canBeChosen, pinnedBeside } from './rooms'
@@ -739,6 +742,11 @@ export const deleteChatDialog = (model: Model, h: Html.H<Message>) => {
         : t('Are you sure you want to delete the chat with {title}?', { title })
   const canForAll =
     kind === 'Dialog' && faceFor(model.faces, chatId).canDeleteForAll === true
+  // Several own accounts are in it: this one goes, or all of them.
+  const all = chatsOfOne(model, chatId)
+  const named = (id: string): string =>
+    ownLabel(model.accounts, accountIdOf(model, id))
+  const everywhere = model.deletingChat.value.everywhere === true
   return h.div.class(DIALOG.backdrop).children(
     h.div
       .class(DIALOG.ask)
@@ -746,6 +754,25 @@ export const deleteChatDialog = (model: Model, h: Html.H<Message>) => {
       .children(
         h.h2.class(DIALOG.titleAlone).children(heading),
         h.p.class('m-0 mb-3 text-[15px]').children(question),
+        all.length < 2
+          ? null
+          : h.div.class('tg-leave-as mb-2').children(
+              h.p.class('m-0 mb-2 text-[14px] text-tg-muted').children(
+                t('As {account}', {
+                  account: (everywhere ? all : [chatId]).map(named).join(', '),
+                }),
+              ),
+              h.label
+                .class('flex cursor-pointer items-center gap-3 text-[15px]')
+                .children(
+                  h.input
+                    .class('size-[1.1rem] accent-[var(--tg-primary)]')
+                    .attrs({ type: 'checkbox' })
+                    .prop('checked', everywhere)
+                    .on('change', Message.ToggledDeleteEverywhere()),
+                  t('As all my accounts in it'),
+                ),
+            ),
         canForAll
           ? h.label
               .class('mb-2 flex cursor-pointer items-center gap-3 text-[15px]')
@@ -931,7 +958,8 @@ export const chatMenuItems = (
   inList: boolean,
   h: Html.H<Message>,
 ) => {
-  const face = shownFace(model, chatId)
+  // The row's, for all the own accounts in the chat (ones.ts).
+  const face = rowOf(model, chatId)
   const pinned = face.pinned === true
   const archived = face.archived === true
   const unread = isUnread(face)
@@ -991,7 +1019,7 @@ export const chatMenuItems = (
         )
       : null,
     // On every network: these are kept on this device (later.ts).
-    isSnoozed(model, chatId)
+    isRowSnoozed(model, chatId)
       ? item(bellIcon(h), t('Unsnooze'), Message.ClickedUnsnooze({ chatId }), h)
       : item(moonIcon(h), t('Snooze'), Message.ClickedSnooze({ chatId }), h),
     item(timerIcon(h), t('Remind me'), Message.ClickedRemind({ chatId }), h),

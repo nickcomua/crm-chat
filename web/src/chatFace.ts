@@ -5,6 +5,7 @@ import { ChatActivity } from './activity'
 import { Carriage, Closed } from './carriageSchema'
 import { ChatKeyboard, Extras } from './extrasSchema'
 import type { ChatKind } from './generated/core'
+import { One } from './one'
 import { Contact, Location } from './places'
 import { Poll } from './poll'
 import { Schedule } from './sendOptions'
@@ -529,6 +530,9 @@ export const StoredFace = Schema.Struct({
   bot: Schema.optional(Schema.Boolean),
   // A mute here never ends by itself, though others of the network can.
   muteForGood: Schema.optional(Schema.Boolean),
+  // What it is for every member: the same chat of another own account is
+  // known by it (ones.ts).
+  one: Schema.optional(One),
 })
 export type StoredFace = typeof StoredFace.Type
 
@@ -577,6 +581,7 @@ export type ChatFace = {
   readonly encrypted?: boolean | undefined
   readonly bot?: boolean | undefined
   readonly muteForGood?: boolean | undefined
+  readonly one?: One | undefined
 }
 
 /** A message's text: the core's own words in the app's language, and what

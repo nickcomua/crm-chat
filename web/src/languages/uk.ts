@@ -3263,4 +3263,11 @@ export const words: Words = {
     'Рядок з усіма, хто має історії. Якщо вимкнено, історії видно з кільця навколо фото, і вони є в профілі людини.',
   'Your stories: {account}': 'Ваші історії: {account}',
   'Story, {time}': 'Історія, {time}',
+
+  // writer, overlays: a chat of several own accounts
+  'Write as': 'Писати як',
+  'Write as {account}': 'Писати як {account}',
+  'May not write here': 'Не може тут писати',
+  'As {account}': 'Як {account}',
+  'As all my accounts in it': 'Як усі мої акаунти в ньому',
 }

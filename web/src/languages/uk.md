@@ -1278,6 +1278,8 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Are you sure you want to leave {title}? | Справді вийти з «{title}»? |
 | Are you sure you want to delete all messages in Saved Messages? | Справді видалити всі повідомлення у «Збережених повідомленнях»? |
 | Are you sure you want to delete the chat with {title}? | Справді видалити чат «{title}»? |
+| As {account} | Як {account} |
+| As all my accounts in it | Як усі мої акаунти в ньому |
 | Also delete for {title} | Видалити також для співрозмовника: {title} |
 | Are you sure you want to log out? | Справді вийти з облікового запису? |
 | {name} was added twice. Remove this login? The other one stays, with its chats. | {name}: додано двічі. Прибрати цей вхід? Інший лишиться разом зі своїми чатами. |
@@ -3019,6 +3021,14 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | The network does not say who this is. | Мережа не каже, хто це. |
 | The network does not say who {name} is, so there is no profile. | Мережа не каже, хто це ({name}), тож профілю немає. |
 | The network tells no more about them. | Більше мережа про цю людину не розповідає. |
+
+## writer
+
+| English | Ukrainian |
+| --- | --- |
+| Write as {account} | Писати як {account} |
+| Write as | Писати як |
+| May not write here | Не може тут писати |
 
 ## Said by the core: Every network
 

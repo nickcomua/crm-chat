@@ -482,6 +482,20 @@ export const ChangeChat = Command.make(
 )
 
 /**
+ * A chat read as another own account is read as this one too (ones.ts). One
+ * that cannot be reached is no fault of what the person does: nothing is said.
+ */
+export const ReadElsewhere = Command.make(
+  'ReadElsewhere',
+  { args: { accountId: Schema.String, chatId: Schema.String } },
+  ({ accountId, chatId }) =>
+    Effect.tryPromise(() => setChatRead(accountId, chatId, true)).pipe(
+      Effect.ignore,
+      Effect.as(Message.CompletedQuietly()),
+    ),
+)
+
+/**
  * Telegram's "Delete chat" for the open chat: deletes a private or secret
  * chat (for the other side too with `revoke`), or leaves a group or
  * channel. The chat leaves the list once Telegram has done it.

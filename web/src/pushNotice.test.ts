@@ -34,6 +34,7 @@ describe('a Telegram push shows', () => {
       body: 'hi',
       silent: false,
       chatId: 'acc1:777',
+      message: '12',
     })
   })
 
@@ -112,6 +113,7 @@ describe('a Telegram push shows', () => {
         body: '',
         silent: false,
         chatId: '',
+        message: '',
       })
     }
   })

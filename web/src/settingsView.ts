@@ -466,7 +466,10 @@ const ownSettings = (model: Model): ReadonlyArray<Found> => {
       t('GIFs'),
       t('Download all chats in the background'),
     ],
-    Contacts: [t('Import contacts from a file'), t('Find contacts on networks')],
+    Contacts: [
+      t('Import contacts from a file'),
+      t('Find contacts on networks'),
+    ],
     Shortcuts: [],
     Transcription: [t('Auto-Detect'), t('Languages')],
     Language: [],

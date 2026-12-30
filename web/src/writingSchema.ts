@@ -42,6 +42,9 @@ export const Writing = Schema.Struct({
   now: Schema.Number,
   // Counts what changed the rule: each time it is asked for again.
   asked: Schema.Number,
+  // Chats that turned out to take nothing when they were opened: of several
+  // own accounts in one, another is chosen (ones.ts).
+  shut: Schema.optional(Schema.Array(Schema.String)),
   // Where and when the account wrote last: a rule that comes after it may
   // have been made before it.
   wrote: Schema.optional(

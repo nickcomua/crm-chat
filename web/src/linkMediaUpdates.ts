@@ -10,12 +10,7 @@ import * as Schema from 'effect/Schema'
 import { Command, type Component } from 'effect/ui'
 
 import type { ChatLine } from './chatFace'
-import {
-  type LinkAnswer,
-  linkItems,
-  linkKey,
-  unaskedLinks,
-} from './linkMedia'
+import { type LinkAnswer, linkItems, linkKey, unaskedLinks } from './linkMedia'
 import type { Model } from './main'
 import { Message } from './message'
 import {

@@ -180,7 +180,7 @@ const photoOf = (model: Model, account: Account): string | undefined => {
     : url
 }
 
-const accountAvatar = (
+export const accountAvatar = (
   model: Model,
   account: Account,
   h: Html.H<Message>,

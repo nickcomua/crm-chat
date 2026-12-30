@@ -178,24 +178,44 @@ const sinceWrote = (
     ? rule
     : { ...rule, nextAt: Math.max(rule.nextAt, wrote.at + rule.slow) }
 
-export const writingUpdates = {
+/** The chats that take nothing, once more is known of one. */
+const shutOf = (
+  shut: Writing['shut'],
+  chatId: string,
+  closed: boolean,
+): Pick<Writing, 'shut'> => {
+  // Who may write in a chat is not said of a thread in it.
+  if (isThread(chatId) || (shut?.includes(chatId) ?? false) === closed) {
+    return shut === undefined ? {} : { shut }
+  }
+  const others = (shut ?? []).filter(id => id !== chatId)
+  return { shut: closed ? [...others, chatId] : others }
+}
+
+/** `passOn`: another own account may write in the open chat (writer.ts). */
+export const writingUpdates = (steps: {
+  readonly passOn: ($: Step) => Step
+}) => ({
   LoadedWriteRule: (
     $: Step,
     { chatId, rule, now }: Of<'LoadedWriteRule'>,
   ): Step =>
     Option.contains($.model.maybeOpenChatId, chatId)
-      ? $.evolve({
-          writing: known => ({
-            ...known,
-            chatId,
-            rule: sinceWrote(rule, chatId, known.wrote),
-            now,
+      ? steps.passOn(
+          $.evolve({
+            writing: known => ({
+              ...known,
+              chatId,
+              rule: sinceWrote(rule, chatId, known.wrote),
+              now,
+              ...shutOf(known.shut, chatId, rule.closed !== undefined),
+            }),
           }),
-        })
+        )
       : $,
   WaitedToWrite: ($: Step, { now }: Of<'WaitedToWrite'>): Step =>
     $.evolve({ writing: known => ({ ...known, now }) }),
-}
+})
 
 const askWriteRule = (accountId: string, chatId: string) =>
   Effect.tryPromise(() =>

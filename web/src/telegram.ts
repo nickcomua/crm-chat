@@ -41,6 +41,7 @@ import type { LoginMethod } from './login'
 import { NO_SIZE, STILL_SIDE, type Still, factsOf } from './mediaFacts'
 import { MessageDetails } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
+import { isOne } from './one'
 import { Contact, Location } from './places'
 import { HEAD_BYTES } from './playable'
 import { Poll } from './poll'
@@ -2540,6 +2541,7 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
   const carriage = value['carriage']
   const closed = value['closed']
   const badge = value['badge']
+  const one = value['one']
   const sim = value['sim']
   return [
     {
@@ -2615,6 +2617,7 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
       ...(value['encrypted'] === true ? { encrypted: true } : {}),
       ...(value['bot'] === true ? { bot: true } : {}),
       ...(value['muteForGood'] === true ? { muteForGood: true } : {}),
+      ...(isOne(one) ? { one } : {}),
       ...(typeof value['readOutbox'] === 'string'
         ? { readOutbox: value['readOutbox'] }
         : {}),
