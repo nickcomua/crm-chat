@@ -6,6 +6,7 @@
 import { type StoredFace, facesById } from './chatFace'
 import { shownAccounts } from './duplicates'
 import type { Model } from './main'
+import { accountOfChat } from './networks'
 import { type One, oneName } from './one'
 import type { Account } from './telegram'
 
@@ -176,3 +177,25 @@ export const ownChats = (model: Known): ReadonlyMap<string, Account> =>
 /** The own account a private chat is with. */
 export const ownSide = (model: Known, chatId: string): Account | undefined =>
   indexOf(model).own.get(chatId)
+
+/** Another own account that wrote this message, by its author's id. */
+export const ownWriter = (
+  model: Known,
+  chatId: string,
+  sender: string | undefined,
+): Account | undefined => {
+  if (sender === undefined || sender === '') {
+    return undefined
+  }
+  const account = accountOfChat(model.accounts, chatId)
+  const user = sender.startsWith('user:') ? sender.slice(5) : sender
+  return account === undefined || user === account.user
+    ? undefined
+    : model.accounts.find(
+        other =>
+          other.id !== account.id &&
+          other.network === account.network &&
+          (other.user ?? '') !== '' &&
+          other.user === user,
+      )
+}

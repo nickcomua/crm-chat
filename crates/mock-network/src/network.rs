@@ -694,6 +694,9 @@ impl MockNetwork {
             .visible_messages(&chat.key, Some(&thread), who)
             .unwrap_or_default();
         let mark = state.topic_mark(chat, who, &thread);
+        let own_marks = state.reads_topics(chat);
+        let member = chat.users.get(who.user);
+        let server_muted = member.is_some_and(|member| member.muted);
         let unread = messages
             .iter()
             .filter(|m| !m.outgoing && !m.deleted && mid(&m.id).unwrap_or(0) > mark)
@@ -725,7 +728,11 @@ impl MockNetwork {
             read_inbox: state.inbox_mark(chat, mark),
             read_outbox: String::new(),
             draft: String::new(),
-            muted: kept.muted,
+            // On Discord a server's mute is each channel's too, on Telegram the
+            // topic says that it goes by its forum.
+            muted: kept.muted || (!own_marks && server_muted),
+            follows_mute: own_marks && !kept.own_mute,
+            uncounted: false,
         }
     }
 

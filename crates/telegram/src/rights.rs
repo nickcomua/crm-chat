@@ -342,8 +342,16 @@ pub(crate) fn row(
         .then(|| shared.told.badge(&chat.r#type, chat.id))
         .flatten();
     let bot = shared.told.bot(&chat.r#type);
+    let (chat_id, raw) = (chat.id, chat.unread_count.max(0));
     let row = chat_row(account, chat, me);
+    let (unread, unread_at_least) = if row.forum {
+        shared.forums.row(client_id, chat_id, raw)
+    } else {
+        (raw, false)
+    };
     ChatPreview {
+        unread,
+        unread_at_least,
         closed,
         badge,
         bot,

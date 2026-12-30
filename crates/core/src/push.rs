@@ -126,6 +126,10 @@ pub struct Notice {
     /// shows the name the person gave them.
     #[serde(skip)]
     pub sender_id: String,
+    /// As [`Message::thread`](crate::Message::thread): a topic is read by
+    /// itself.
+    #[serde(skip)]
+    pub thread: Option<String>,
     pub text: String,
     /// `text` is this app's own words in English ("Photo"), as
     /// `Message::label`: the shell says it in the person's language.

@@ -78,8 +78,9 @@ pub struct TopicGroup {
 }
 
 /// What `updateForumTopic` says of a topic: pinned, read up to which
-/// message, unread mentions, muted. Telegram leaves out the unread count: the
-/// page counts new messages, and a topic read up to its newest has none.
+/// message, unread mentions, muted. The unread count is there where
+/// it is known: else the page counts new messages, and a topic read up to its
+/// newest has none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TopicState {
@@ -87,6 +88,13 @@ pub struct TopicState {
     pub read_inbox: String,
     pub mentions: i32,
     pub muted: bool,
+    /// As [`ForumTopic::follows_mute`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub follows_mute: bool,
+    /// The row of its forum does not count what is unread here, as of a muted
+    /// channel of a server.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub uncounted: bool,
     /// The unread count, where the network's client knows it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unread: Option<i32>,
@@ -125,6 +133,14 @@ pub struct ForumTopic {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub draft: String,
     pub muted: bool,
+    /// It has no word of its own on that, and is as quiet as its forum:
+    /// `muted` is then not so by itself.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub follows_mute: bool,
+    /// The row of its forum does not count what is unread here, as of a muted
+    /// channel of a server.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub uncounted: bool,
 }
 
 /// A page of a forum's topics.

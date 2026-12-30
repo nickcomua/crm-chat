@@ -2684,12 +2684,43 @@ const readTopicOfOthers = (
     const id = `${other}${chatId.slice(forum.length)}`
     const how = Ghost.readHow(step.model, id)
     return how === 'here'
-      ? readOnlyHere(step, id)
+      ? readOnlyHere(step, id, false, lines.at(-1)?.date)
       : step.run(
           MarkRead.make({
             accountId: accountIdOf(step.model, other),
             chatId: id,
             messageIds,
+            ...(how === 'quiet' ? { quiet: true } : {}),
+          }),
+        )
+  }, $)
+}
+
+/** "Mark as read" of a topic in its forum's list, for each own account that
+ *  is there. */
+const readListedTopic = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+  topicId: number,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  const last = model.topics[chatId]?.topics.find(
+    topic => topic.id === topicId,
+  )?.last
+  const forums = Ones.sharesIds(model, chatId)
+    ? OneIndex.chatsOfOne(model, chatId)
+    : [chatId]
+  return forums.reduce((step, forum) => {
+    const id = Topics.topicThreadId(forum, topicId)
+    const how = Ghost.readHow(step.model, id)
+    const read = readOnlyHere(step, id, false, last?.date)
+    return how === 'here' || last?.id === undefined || model.fixturePreview
+      ? read
+      : read.run(
+          MarkRead.make({
+            accountId: accountIdOf(step.model, forum),
+            chatId: id,
+            messageIds: [last.id],
             ...(how === 'quiet' ? { quiet: true } : {}),
           }),
         )
@@ -2778,9 +2809,10 @@ const readOnlyHere = (
   $: Component.Step<Model, Message, never>,
   chatId: string,
   all = false,
+  date = $.model.faces.find(face => face.id === chatId)?.lines.at(-1)?.date,
 ): Component.Step<Model, Message, never> => {
   const readHere = Topics.isTopic(chatId)
-    ? readTopicHere($.model, chatId)
+    ? readTopicHere($.model, chatId, date)
     : ReadHere.readNow($.model, chatId, all)
   return readHere === $.model.readHere
     ? $
@@ -4054,7 +4086,7 @@ const applyLive = (
               ),
       })
       return Unseen.moreUnseen(
-        next,
+        Topics.settledRows(next, [face]),
         face.id,
         $.model.faces.find(known => known.id === face.id),
       )
@@ -5670,6 +5702,7 @@ export const update = AppDef.update({
   }),
   // Forum topics and channel posts' comments (topics.ts).
   ...Topics.topicUpdates(threadSteps),
+  ReadTopic: ($, { chatId, topicId }) => readListedTopic($, chatId, topicId),
   // Details, "Messages from" and Deleted messages (details.ts,
   // senderSearch.ts, deleted.ts). These modules do not load main.ts.
   ...Details.detailsUpdates,
@@ -7126,7 +7159,7 @@ export const update = AppDef.update({
           .pipe(next =>
             accounts.reduce(
               (step, account) => loadOwnPhoto(step, account, faces ?? []),
-              next,
+              Topics.settledRows(next, faces ?? []),
             ),
           )
           // A notification that started the app opens its chat.
@@ -7276,16 +7309,19 @@ export const update = AppDef.update({
         People.startAsking(
           Stories.startStories(
             Join.startRequests(
-              $.evolve({
-                accounts: Array.map(current =>
-                  current.id === account.id ? account : current,
-                ),
-                status: 'Ready',
-                faces: current =>
-                  faces === undefined ? current : mergeFaces(current, faces),
-                readHere: () => ReadHere.settled($.model, faces ?? []),
-                shownChats: known => ShownChat.settled(known, faces ?? []),
-              }),
+              Topics.settledRows(
+                $.evolve({
+                  accounts: Array.map(current =>
+                    current.id === account.id ? account : current,
+                  ),
+                  status: 'Ready',
+                  faces: current =>
+                    faces === undefined ? current : mergeFaces(current, faces),
+                  readHere: () => ReadHere.settled($.model, faces ?? []),
+                  shownChats: known => ShownChat.settled(known, faces ?? []),
+                }),
+                faces ?? [],
+              ),
             ),
           ),
         ),

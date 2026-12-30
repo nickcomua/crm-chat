@@ -63,6 +63,7 @@ pub fn group(account: &str, chat: &ChatPreview, messages: &[Message]) -> NoticeG
                 .as_ref()
                 .map(|sender| sender.id.clone())
                 .unwrap_or_default(),
+            thread: message.thread.clone(),
             text: text_of(message),
             label: message.label || message.text.trim().is_empty(),
             silent: false,
@@ -75,6 +76,7 @@ pub fn group(account: &str, chat: &ChatPreview, messages: &[Message]) -> NoticeG
             date: chat.date,
             sender: String::new(),
             sender_id: String::new(),
+            thread: chat.thread.clone(),
             text: if chat.text.trim().is_empty() {
                 "New message".into()
             } else {

@@ -473,7 +473,10 @@ impl AccountInner {
             pinned: false,
             read_inbox: topic.last_read_message_id.clone().unwrap_or_default(),
             mentions: i32::try_from(topic.mentions).unwrap_or(i32::MAX),
+            // The server's own mute is in it.
             muted: topic.muted,
+            follows_mute: false,
+            uncounted: topic.muted,
             unread: Some(unread.number()),
             unread_at_least: unread.at_least,
         }
@@ -2704,6 +2707,8 @@ fn convert_topic(topic: &dmodel::Topic, inner: &mut AccountInner) -> ForumTopic 
         read_outbox: String::new(),
         draft,
         muted: state.muted,
+        follows_mute: state.follows_mute,
+        uncounted: state.uncounted,
     }
 }
 

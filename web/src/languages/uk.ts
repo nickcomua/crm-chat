@@ -2995,6 +2995,7 @@ export const words: Words = {
   '{count} unread': 'Непрочитаних: {count}',
   'Unread##messages': 'Є непрочитані',
   'Change topic {topic}': 'Змінити тему: {topic}',
+  'Mark topic {topic} as read': 'Позначити тему прочитаною: {topic}',
   'Could not load topics': 'Не вдалося завантажити теми',
   'No topics yet': 'Тем ще немає',
   'Loading topics…': 'Завантаження тем…',

@@ -95,12 +95,18 @@ pub fn seen(data: &Path) -> Reads {
 /// left comes down.
 pub fn without_seen(reads: &Reads, groups: &mut [NoticeGroup]) {
     for group in groups {
-        if let Some(upto) = reads.get(&group.chat_id) {
+        let chat = reads.get(&group.chat_id);
+        let chat_id = &group.chat_id;
+        group.notices.retain(|notice| {
+            // Of a forum one topic may be read further than all of it.
+            let topic = notice.thread.as_ref();
+            let topic = topic.and_then(|topic| reads.get(&format!("{chat_id}~{topic}")));
             // One without a time may be a new one.
-            group
-                .notices
-                .retain(|notice| notice.date == 0 || i64::from(notice.date) > *upto);
-        }
+            notice.date == 0
+                || chat
+                    .max(topic)
+                    .is_none_or(|upto| i64::from(notice.date) > *upto)
+        });
     }
 }
 
@@ -182,6 +188,7 @@ mod tests {
                     date: *date,
                     sender: String::new(),
                     sender_id: String::new(),
+                    thread: None,
                     text: String::new(),
                     label: false,
                     silent: false,
@@ -200,6 +207,42 @@ mod tests {
             .collect();
         assert_eq!(left, [vec![], vec![31], vec![10]]);
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_topic_read_here_is_in_no_notification() {
+        let notice = |topic: &str, date| Notice {
+            id: date,
+            date,
+            sender: String::new(),
+            sender_id: String::new(),
+            thread: Some(topic.into()),
+            text: String::new(),
+            label: false,
+            silent: false,
+        };
+        let mut groups = [NoticeGroup {
+            account: "a".into(),
+            group: 1,
+            chat_id: "a:-1".into(),
+            title: "Forum".into(),
+            is_group: true,
+            one: None,
+            notices: vec![
+                notice("t1", 5),
+                notice("t1", 10),
+                notice("t2", 10),
+                notice("t2", 21),
+            ],
+        }];
+        // The forum was once read whole up to 7, and one topic since.
+        let reads = Reads::from([("a:-1".into(), 7), ("a:-1~t2".into(), 20)]);
+        without_seen(&reads, &mut groups);
+        let left = groups[0].notices.iter();
+        let left: Vec<_> = left
+            .map(|kept| (kept.thread.as_deref(), kept.date))
+            .collect();
+        assert_eq!(left, [(Some("t1"), 10), (Some("t2"), 21)]);
     }
 
     #[test]

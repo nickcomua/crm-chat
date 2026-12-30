@@ -23,6 +23,7 @@ import { type Model, storeSettings } from './main'
 import { Message } from './message'
 import { accountOfChat } from './networks'
 import { chatsOfOne, ownSide } from './oneIndex'
+import { ownWriter } from './oneIndex'
 import {
   chosenChat,
   forAllOf,
@@ -30,7 +31,6 @@ import {
   isSameChat,
   nameOfOne,
   oneRowForAll,
-  ownWriter,
   rowOf,
 } from './ones'
 import { previewText } from './overlays'

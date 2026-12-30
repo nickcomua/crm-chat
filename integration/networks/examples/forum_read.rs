@@ -5,8 +5,9 @@
 //! cargo run -p crm-chat-integration-networks --example forum_read
 //! ```
 //!
-//! The mock's Telegram (`crates/mock-network`, `forum_reading.rs`) behaves as this printed.
-//! Only numbers are printed.
+//! TDLib alone leaves the forum's number as topics are read, and the topics'
+//! as the forum is; `crates/telegram`, `forums.rs`, makes them agree. Only
+//! numbers are printed.
 
 use std::sync::Arc;
 use std::time::Duration;

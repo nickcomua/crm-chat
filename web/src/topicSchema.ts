@@ -26,6 +26,10 @@ export const ForumTopic = Schema.Struct({
   readOutbox: Schema.String,
   draft: Schema.optional(Schema.String),
   muted: Schema.Boolean,
+  // It is as quiet as its forum, whatever `muted` says.
+  followsMute: Schema.optional(Schema.Boolean),
+  // The row of its forum does not count what is unread in it.
+  uncounted: Schema.optional(Schema.Boolean),
 })
 export type ForumTopic = typeof ForumTopic.Type
 
@@ -79,6 +83,8 @@ export const topicModel = {
 export const topicMessages = {
   // A topic in a forum's list opens its thread.
   ClickedTopic: { chatId: Schema.String, topicId: Schema.Number },
+  // "Mark as read" of a topic in the list.
+  ReadTopic: { chatId: Schema.String, topicId: Schema.Number },
   // A page of a forum's topics (`more`: one after those shown).
   LoadedTopics: {
     chatId: Schema.String,

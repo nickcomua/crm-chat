@@ -91,6 +91,7 @@ import type {
 import { actionRow, navRow } from './settingsParts'
 import { lever } from './switchRow'
 import { opensTopics } from './topics'
+import { isTopicQuiet } from './topicsHere'
 import { whoButton, whoIn } from './whoButton'
 import { english, t, tCount, told, toldDeed } from './words'
 
@@ -1300,6 +1301,7 @@ const topicView = (
 ): ReadonlyArray<Child> => {
   const { chatId, topic: topicId } = panel
   const topic = model.topics[chatId]?.topics.find(known => known.id === topicId)
+  const quiet = topic !== undefined && isTopicQuiet(model, chatId, topic)
   const busy = panel.status !== 'Loaded'
   const manages = may(model, chatId, 'Topics')
   const looks = canInChat(model, chatId, 'manageTopics')
@@ -1360,8 +1362,8 @@ const topicView = (
           .key('state')
           .class('flex flex-wrap gap-1')
           .children(
-            press(topic.muted ? t('Unmute') : t('Mute'), 'set_topic_muted', {
-              muted: !topic.muted,
+            press(quiet ? t('Unmute') : t('Mute'), 'set_topic_muted', {
+              muted: !quiet,
             }),
             manages
               ? press(

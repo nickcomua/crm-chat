@@ -717,10 +717,17 @@ impl Client {
             let enums::Chat::Chat(chat) = functions::get_chat(td_chat_id, client_id)
                 .await
                 .map_err(public_error)?;
+            let forum = chat.view_as_topics;
             if let Some(last) = chat.last_message {
                 let viewed =
                     functions::view_messages(td_chat_id, vec![last.id], None, true, client_id);
-                let telling = async { viewed.await.map_err(public_error) };
+                let telling = async {
+                    viewed.await.map_err(public_error)?;
+                    if forum {
+                        self.read_topics(client_id, td_chat_id).await?;
+                    }
+                    Ok(())
+                };
                 self.telling(id, chat_id, client_id, telling).await?;
             }
         }

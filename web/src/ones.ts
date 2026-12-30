@@ -23,7 +23,6 @@ import { accountOfChat } from './networks'
 import { sharesMessageIds } from './one'
 import { type Known, chatsOfOne, indexOf, ownSide } from './oneIndex'
 import { countedFace } from './shownChat'
-import type { Account } from './telegram'
 
 type Rows = Known &
   Pick<
@@ -68,28 +67,6 @@ export const forAllOf = <S extends { readonly model: Known }>(
   chatId: string,
   step: ($: S, chatId: string) => S,
 ): S => chatsOfOne($.model, chatId).reduce(step, $)
-
-/** Another own account that wrote this message, by its author's id. */
-export const ownWriter = (
-  model: Known,
-  chatId: string,
-  sender: string | undefined,
-): Account | undefined => {
-  if (sender === undefined || sender === '') {
-    return undefined
-  }
-  const account = accountOfChat(model.accounts, chatId)
-  const user = sender.startsWith('user:') ? sender.slice(5) : sender
-  return account === undefined || user === account.user
-    ? undefined
-    : model.accounts.find(
-        other =>
-          other.id !== account.id &&
-          other.network === account.network &&
-          (other.user ?? '') !== '' &&
-          other.user === user,
-      )
-}
 
 /** What a choice of account for this chat is kept under. */
 export const nameOfOne = (model: Known, chatId: string): string | undefined =>
@@ -152,7 +129,13 @@ export const joinedFace = <F extends Row>(
     (least, face) => (face.unread < least.unread ? face : least),
     last,
   )
-  const unread = own ? 0 : fewest.unread
+  // A forum opens to the topics of the chosen account: its row says what they
+  // say, unless another account has read everything.
+  const counted =
+    main.forum === true && fewest.unread > 0 && current.includes(main)
+      ? main
+      : fewest
+  const unread = own ? 0 : counted.unread
   const sum = (of: (face: F) => number | undefined): number =>
     faces.reduce((all, face) => all + (of(face) ?? 0), 0)
   return {
@@ -168,7 +151,7 @@ export const joinedFace = <F extends Row>(
     threadName: last.threadName,
     draft: main.draft ?? faces.find(face => (face.draft ?? '') !== '')?.draft,
     unread,
-    unreadAtLeast: !own && fewest.unreadAtLeast === true && unread > 0,
+    unreadAtLeast: !own && counted.unreadAtLeast === true && unread > 0,
     markedUnread: faces.some(face => face.markedUnread === true),
     // Each account counts who mentions it alone.
     mentions: own

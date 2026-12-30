@@ -787,6 +787,10 @@ export const TopicState = Schema.Struct({
   readInbox: Schema.String,
   mentions: Schema.Number,
   muted: Schema.Boolean,
+  // It is as quiet as its forum, whatever `muted` says.
+  followsMute: Schema.optional(Schema.Boolean),
+  // The row of its forum does not count what is unread in it.
+  uncounted: Schema.optional(Schema.Boolean),
   // Where the network's client counts them; absent: the page does.
   unread: Schema.optional(Schema.Number),
   unreadAtLeast: Schema.optional(Schema.Boolean),

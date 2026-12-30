@@ -130,6 +130,40 @@ pub(crate) fn rights_changed(shared: &Shared, client_id: i32, chat_id: i64) {
         .send_modify(|tick| *tick = tick.wrapping_add(1));
 }
 
+/// Queues the row of a chat that is not as TDLib last told.
+pub(crate) fn row_changed(shared: &Shared, client_id: i32, chat_id: i64) {
+    topics_changed(shared, client_id, chat_id, Vec::new());
+}
+
+/// Queues the states of topics that were counted (`forums.rs`), and the row
+/// of their forum.
+pub(crate) fn topics_changed(
+    shared: &Shared,
+    client_id: i32,
+    chat_id: i64,
+    states: Vec<(i32, crm_chat_core::TopicState)>,
+) {
+    let Some(account) = account_for(shared, client_id) else {
+        return;
+    };
+    {
+        let mut queues = shared.live.lock().expect("live");
+        let queue = queues.entry(client_id).or_default();
+        for (topic_id, state) in states {
+            queue.push(LiveEvent::Topic {
+                chat_id: format!("{account}:{chat_id}"),
+                topic_id,
+                info: None,
+                state: Some(state),
+            });
+        }
+        queue.dirty.insert(chat_id);
+    }
+    shared
+        .live_tick
+        .send_modify(|tick| *tick = tick.wrapping_add(1));
+}
+
 /// Queues that who has stories changed: once, however many did meanwhile.
 pub(crate) fn stories_changed(shared: &Shared, client_id: i32) {
     {
@@ -438,7 +472,12 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
             chat_id: chat(update.chat_id),
             topic_id: update.forum_topic_id,
             info: None,
-            state: Some(crate::threads::topic_state_of(&update)),
+            state: Some(crm_chat_core::TopicState {
+                unread: shared
+                    .forums
+                    .topic(client_id, update.chat_id, update.forum_topic_id),
+                ..crate::threads::topic_state_of(&update)
+            }),
         }),
         // A forum seen as topics or as messages (here or in another app).
         Update::ChatViewAsTopics(update) => {

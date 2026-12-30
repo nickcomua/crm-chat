@@ -35,7 +35,12 @@ import {
   type ThreadInfo,
   type TopicList,
 } from './topicSchema'
-import { readTopicHere, settledTopics, topicHere } from './topicsHere'
+import {
+  readTopicHere,
+  settledForum,
+  settledTopics,
+  topicHere,
+} from './topicsHere'
 import { isPast } from './unreadMark'
 import { t, tCount } from './words'
 
@@ -148,6 +153,8 @@ export const TdTopic = Schema.Struct({
   readOutbox: Schema.String,
   draft: Schema.optional(Schema.String),
   muted: Schema.Boolean,
+  followsMute: Schema.optional(Schema.Boolean),
+  uncounted: Schema.optional(Schema.Boolean),
 })
 type TdTopic = typeof TdTopic.Type
 
@@ -420,9 +427,7 @@ export const unreadRow = (
         known => topicThreadId(base, known.id) === id,
       )
     : undefined
-  return topic === undefined
-    ? undefined
-    : topicHere(model.readHere, base, topic)
+  return topic === undefined ? undefined : topicHere(model, base, topic)
 }
 
 /** Whether what comes to a topic is taken as read by the network's count: it
@@ -432,27 +437,34 @@ const readsOpen = (model: Model, threadId: string): boolean =>
   readHow(model, threadId) !== 'here'
 
 /** After the network counted topics anew (topicsHere.ts). */
-const settledHere = (step: Step, chatId: string): Step => {
-  const readHere = settledTopics(step.model, chatId)
-  return readHere === step.model.readHere
+const settledHere = (
+  step: Step,
+  chatId: string,
+  before?: ReadonlyArray<ForumTopic>,
+): Step => withReads(step, settledTopics(step.model, chatId, before))
+
+const withReads = (step: Step, readHere: Model['readHere']): Step =>
+  readHere === step.model.readHere
     ? step
     : step.evolve({ readHere: () => readHere })
-}
 
-/** A topic opened and read here: its unread count goes, as in Telegram. */
+/** After the network's word on these chats' rows: a forum's says what its
+ *  topics say. */
+export const settledRows = (
+  step: Step,
+  faces: ReadonlyArray<Pick<StoredFace, 'forum' | 'id'>>,
+): Step =>
+  faces
+    .filter(face => face.forum === true)
+    .reduce(
+      (next, { id }) => withReads(next, settledForum(next.model, id)),
+      step,
+    )
+
+/** A topic opened and read here: its unread count goes, and leaves its
+ *  forum's, whether the network knows yet or not. */
 const readTopic = (step: Step, chatId: string, topicId: number): Step =>
-  readHow(step.model, topicThreadId(chatId, topicId)) === 'here'
-    ? step.evolve({
-        readHere: () =>
-          readTopicHere(step.model, topicThreadId(chatId, topicId)),
-      })
-    : mapTopics(step, chatId, topics =>
-        topics.map(topic =>
-          topic.id === topicId
-            ? { ...topic, unread: 0, unreadAtLeast: false, mentions: 0 }
-            : topic,
-        ),
-      )
+  withReads(step, readTopicHere(step.model, topicThreadId(chatId, topicId)))
 
 // ---------------------------------------------------------------------------
 // Live updates
@@ -553,7 +565,13 @@ const topicMessage = (
   }
   const id = topicThreadId(chatId, topicId)
   const read = line.mine || readsOpen(model, id)
-  return mapTopics(step, chatId, topics =>
+  // What another own account wrote before was read: it is not to be unread
+  // again with what comes after it.
+  const known =
+    topic.unread > 0 && topicHere(model, chatId, topic).unread === 0
+      ? readTopic(step, chatId, topicId)
+      : step
+  const told = mapTopics(known, chatId, topics =>
     sortTopics(
       topics.map(item =>
         item.id === topicId
@@ -566,6 +584,7 @@ const topicMessage = (
       ),
     ),
   )
+  return settledHere(told, chatId, list.topics)
 }
 
 /** A post's number of comments changed: its bar, and its thread's header. */
@@ -704,6 +723,8 @@ export const topicEvent = (
                     pinned: state.pinned,
                     mentions: state.mentions,
                     muted: state.muted,
+                    followsMute: state.followsMute === true,
+                    uncounted: state.uncounted === true,
                     readInbox: state.readInbox,
                     ...unreadAfter(topic, state, open),
                   }),
@@ -711,7 +732,7 @@ export const topicEvent = (
       ),
     ),
   )
-  return settledHere(changed, chatId)
+  return settledHere(changed, chatId, list.topics)
 }
 
 /**
@@ -894,7 +915,7 @@ export const topicUpdates = (steps: Steps) => ({
       }),
       threads: threads => withTopicThreads(threads, chatId, topics),
     })
-    return settledHere(listed, chatId)
+    return settledHere(listed, chatId, more ? current?.topics : undefined)
   },
   FailedTopics: ($: Step, { chatId, more }: Of<'FailedTopics'>): Step =>
     $.evolve({
@@ -957,6 +978,7 @@ export const topicUpdates = (steps: Steps) => ({
           ),
       ),
       chatId,
+      $.model.topics[chatId]?.topics,
     ),
   ClickedComments: (
     $: Step,

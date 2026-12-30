@@ -697,6 +697,30 @@ impl Client {
         Ok(())
     }
 
+    /// The notifications of a topic's messages up to `upto`.
+    pub(crate) fn topic_notices(
+        &self,
+        client_id: i32,
+        chat_id: i64,
+        topic: i32,
+        upto: i64,
+    ) -> Vec<(i32, i32)> {
+        let all = self.shared.notifications.lock().expect("notifications");
+        all.get(&client_id)
+            .into_iter()
+            .flat_map(|kept| &kept.groups)
+            .filter(|(_, group)| group.chat_id == chat_id)
+            .flat_map(|(id, group)| group.notifications.iter().map(move |shown| (*id, shown)))
+            .filter(|(_, shown)| match &shown.r#type {
+                NotificationType::NewMessage(new) => {
+                    new.message.id <= upto && crate::forums::topic_of(&new.message) == topic
+                }
+                _ => false,
+            })
+            .map(|(group, shown)| (group, shown.id))
+            .collect()
+    }
+
     /// A notification group's chat, the messages its notifications show, and
     /// when the newest of them came.
     fn group_messages(&self, client_id: i32, group: i32) -> Option<(i64, Vec<i64>, i64)> {
@@ -862,12 +886,19 @@ async fn notice_group(
     let mut notices = Vec::new();
     for notification in notifications {
         let sender_id = sender_id(&notification.r#type);
+        let thread = match &notification.r#type {
+            NotificationType::NewMessage(new) => {
+                crate::threads::thread_name(new.message.topic_id.as_ref())
+            }
+            _ => None,
+        };
         let (sender, (text, label)) = notice_text(client_id, notification.r#type).await;
         notices.push(Notice {
             id: notification.id,
             date: notification.date,
             sender,
             sender_id,
+            thread,
             text,
             label,
             silent: notification.is_silent,

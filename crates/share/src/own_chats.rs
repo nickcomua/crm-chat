@@ -455,6 +455,7 @@ mod tests {
             date,
             sender: "Ann".into(),
             sender_id: format!("user:{sender}"),
+            thread: None,
             text: text.into(),
             label: false,
             silent: false,

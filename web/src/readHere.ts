@@ -113,9 +113,9 @@ export const isUnread = (face: ChatFace): boolean =>
  * The open chat was read down to its newest message: all the network counts
  * unread in it now is read here. Not while its newest messages are not shown
  * (after a jump to an older one): those were not seen, unless the whole chat
- * is marked read (`all`), a forum with every topic; or its `row` alone, while
- * the network is told to read all of it: news of the row that is on its way
- * then has the count as it was.
+ * is marked read (`all`, a forum with every topic), or it is while the network
+ * is told to read all of it (`row`): news of the row that is on its way then
+ * has the count as it was.
  */
 export const readNow = (
   model: Pick<Model, 'faces' | 'readHere' | 'topics'>,
@@ -127,7 +127,13 @@ export const readNow = (
   if (
     face === undefined ||
     (all === false && face.newer !== undefined) ||
-    (face.unread === 0 && face.markedUnread !== true && was === undefined)
+    (face.unread === 0 &&
+      face.markedUnread !== true &&
+      was === undefined &&
+      !(
+        all !== false &&
+        model.topics[chatId]?.topics.some(topic => topic.unread > 0) === true
+      ))
   ) {
     return model.readHere
   }
@@ -153,7 +159,7 @@ export const readNow = (
       ...(marked ? { marked } : {}),
     },
   }
-  return all === true && face.forum === true
+  return all !== false && face.forum === true
     ? readForumHere(model, reads, face)
     : reads
 }

@@ -735,6 +735,8 @@ pub struct PushNotice {
     pub id: i32,
     pub date: i32,
     pub sender: String,
+    #[serde(default)]
+    pub thread: Option<String>,
     pub text: String,
     #[serde(default)]
     pub label: bool,
@@ -757,6 +759,7 @@ impl From<NoticeGroup> for PushGroup {
                     id: n.id,
                     date: n.date,
                     sender: n.sender,
+                    thread: n.thread,
                     text: n.text,
                     label: n.label,
                     silent: n.silent,
@@ -783,6 +786,7 @@ impl From<PushGroup> for NoticeGroup {
                     date: n.date,
                     sender: n.sender,
                     sender_id: String::new(),
+                    thread: n.thread,
                     text: n.text,
                     label: n.label,
                     silent: n.silent,
@@ -1349,14 +1353,8 @@ impl State {
         who: Who<'a>,
         thread: Option<&'a str>,
     ) -> impl Iterator<Item = &'a Msg> {
-        let whole = self.read_mark(chat, who);
         chat.messages.iter().filter(move |m| {
-            // Telegram's own count of a forum goes by the forum's mark.
-            let mark = if thread.is_none() {
-                whole
-            } else {
-                self.mark_for(chat, who, m)
-            };
+            let mark = self.mark_for(chat, who, m);
             m.id > mark && m.from != who.user && !m.deleted && self.visible(chat, m, who, thread)
         })
     }
@@ -2594,6 +2592,7 @@ impl State {
         member.read = member.read.max(upto);
         member.delivered = member.delivered.max(upto);
         member.marked_unread = false;
+        self.read_topics(who, key, upto)?;
         self.refresh(key);
         if user == A && who.account.is_none() {
             self.push(Some(key), "update");
@@ -2627,6 +2626,22 @@ impl State {
         Ok(())
     }
 
+    /// The forum was read: this app's client for Telegram then reads its
+    /// topics too, which Telegram leaves unread (`crates/telegram`,
+    /// `forums.rs`).
+    fn read_topics(&mut self, who: Who, key: &str, upto: u64) -> Result<()> {
+        let chat = self.chat(key)?;
+        if !self.reads_topics(chat) {
+            return Ok(());
+        }
+        let mut topics: Vec<i32> = chat.topics.keys().copied().collect();
+        topics.retain(|topic| self.topic_mark(chat, who, &format!("t{topic}")) < upto);
+        for topic in topics {
+            self.read_in(who, key, Some(&format!("t{topic}")), upto)?;
+        }
+        Ok(())
+    }
+
     /// Reads up to `upto` in the chat for device `account` alone: nobody else
     /// sees it.
     pub fn read_here(&mut self, account: &str, key: &str, upto: u64) -> Result<()> {
@@ -2635,6 +2650,7 @@ impl State {
         *local = (*local).max(upto);
         let user = Who::device(account).user;
         self.chat_mut(key)?.member(user).marked_unread = false;
+        self.read_topics(Who::device(account), key, upto)?;
         self.refresh(key);
         Ok(())
     }

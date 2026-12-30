@@ -108,6 +108,7 @@ Feature: Reading a forum and its topics
     And the topic "Test topic" of the forum "Test forum" shows 0 unread
     And the group "Test forum" shows 0 unread
 
+  @only:telegram
   Scenario: A muted forum's topics are as quiet as its row
     Given A mutes the group "Test forum"
     And B sends "quiet" in the topic "Test topic" of the forum "Test forum"

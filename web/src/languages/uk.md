@@ -2606,6 +2606,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Topic {topic} | Тема: {topic} |
 | Voice *(topic)* | Голосова |
 | Closed *(topic)* | Закрито |
+| Mark topic {topic} as read | Позначити тему прочитаною: {topic} |
 | Change topic {topic} | Змінити тему: {topic} |
 | Could not load topics | Не вдалося завантажити теми |
 | No topics yet | Тем ще немає |

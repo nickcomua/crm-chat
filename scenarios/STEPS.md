@@ -796,6 +796,8 @@ has on its page: such a scenario runs only while the mock poses as it.
 | `A marks the groups {text} and {text} read` / `A mutes the groups {text} and {text}` | `set_chat_read` and `set_muted` for each, as the page does for chosen chats; A's other chats are left alone |
 | `the groups {text} and {text} have something unread` / `the groups {text} and {text} have nothing unread` | the rows' `unread` |
 | `A mutes the topic {text} in the forum {text}` / `the topic {text} in the forum {text} is muted, and the forum is not` | `Forums::set_topic_muted`; `ForumTopic::muted` and the forum's row |
+| `A marks the topic {text} of the forum {text} read in the list` (UI only) | `Network::mark_read` of the topic | the button "Mark topic … as read" on its row |
+| `the unread mark of the group {text} is grey` / `the unread mark of the topic {text} in the forum {text} is grey` (UI only) | `ChatPreview::muted`, `ForumTopic::follows_mute` | the badge's colour |
 | `A gives the topic {text} in the forum {text} an icon` / `the topic {text} in the forum {text} has that icon` | `Forums::topic_icons`, `edit_topic`; `TopicInfo::emoji` |
 
 `scenarios/live-only/run-forums.feature` (`steps/run_forums.rs`), with the

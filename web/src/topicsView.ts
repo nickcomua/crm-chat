@@ -17,6 +17,7 @@ import {
   moreIcon,
   pinIcon,
   plusIcon,
+  readIcon,
   searchIcon,
   speakerIcon,
 } from './icons'
@@ -34,7 +35,7 @@ import { customEmojiView, emojiText, richText } from './richText'
 import { forumRule, may } from './rooms'
 import type { ForumTopic } from './topicSchema'
 import { baseChatId, commentsLabel, rowTopicName, topicRowKeys } from './topics'
-import { topicHere } from './topicsHere'
+import { isTopicQuiet, topicHere } from './topicsHere'
 import { newBadge, unreadLabel, unreadSaid } from './unreadBadge'
 import { t, tCount } from './words'
 
@@ -185,13 +186,13 @@ const topicRow = (
               unreadLabel(topic.unread, topic.unreadAtLeast) === ''
               ? newBadge(
                   unreadSaid(topic.unread, topic.unreadAtLeast),
-                  topic.muted === true,
+                  isTopicQuiet(model, chatId, topic),
                   h,
                 )
               : topic.unread > 0
                 ? h.span
                     .class(
-                      `flex h-5 min-w-5 items-center justify-center rounded-tg-badge px-1.5 text-[11px] font-medium text-tg-primary-text ${topic.muted ? 'bg-tg-badge-muted' : 'bg-tg-primary'}`,
+                      `flex h-5 min-w-5 items-center justify-center rounded-tg-badge px-1.5 text-[11px] font-medium text-tg-primary-text ${isTopicQuiet(model, chatId, topic) ? 'bg-tg-badge-muted' : 'bg-tg-primary'}`,
                     )
                     .attrs({
                       'aria-label': unreadSaid(
@@ -210,6 +211,17 @@ const topicRow = (
         ),
       ),
     ),
+  topic.unread > 0
+    ? h.button
+        .class(iconButtonClass)
+        .attrs({
+          type: 'button',
+          title: t('Mark as read'),
+          'aria-label': t('Mark topic {topic} as read', { topic: topic.name }),
+        })
+        .on('click', Message.ReadTopic({ chatId, topicId: topic.id }))
+        .children(readIcon(h))
+    : null,
   // Its name, icon, pin, sound and lock, or what may be written in it
   // (roomsView.ts).
   opens !== undefined
@@ -233,7 +245,7 @@ const topicsBody = (model: Model, chatId: string, h: Html.H<Message>) => {
   // The General topic, when hidden, is not listed (as in Telegram).
   const topics = (list?.topics ?? [])
     .filter(topic => topic.hidden !== true)
-    .map(topic => topicHere(model.readHere, chatId, topic))
+    .map(topic => topicHere(model, chatId, topic))
   if (topics.length === 0) {
     if (list?.status === 'Failed') {
       return h.div

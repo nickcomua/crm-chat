@@ -20,7 +20,7 @@ import type { Model } from './main'
 import { Message } from './message'
 import { type ReadHere, since } from './readHere'
 import { invoke } from './telegram'
-import { isThread } from './topics'
+import { isThread, isTopic } from './topics'
 import { readForumHere } from './topicsHere'
 
 /** Sent by the Android app after "Mark as read" or a reply (PushWork.kt). */
@@ -85,8 +85,9 @@ export const seenHere = (
   return Object.fromEntries(
     Object.entries(model.readHere).flatMap(([chatId, read]) =>
       read.date === undefined ||
-      isThread(chatId) ||
-      // Of a forum, one topic may have been read, and another not.
+      (isThread(chatId) && !isTopic(chatId)) ||
+      // Of a forum, one topic may have been read, and another not: each is
+      // told by itself.
       (faces.get(chatId)?.forum === true && read.whole !== true)
         ? []
         : [[chatId, read.date] as const],

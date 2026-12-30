@@ -9,7 +9,7 @@ import { expect, test } from 'vitest'
 
 import { LoadBots } from './botCalls'
 import { type ChatLine, LiveEvent, type StoredFace } from './chatFace'
-import { LoadAround, SearchInChat, StoreSettings } from './commands'
+import { ChangeChat, LoadAround, SearchInChat, StoreSettings } from './commands'
 import { EmojiField } from './emojiField'
 import { SwipeGestures } from './gestures'
 import {
@@ -21,6 +21,7 @@ import {
   SendMessage,
   initialModel,
 } from './main'
+import { seenHere } from './noticed'
 import { shownFace } from './readHere'
 import { RecordButton } from './recordButton'
 import { shownAfter } from './rowsOnScreen'
@@ -42,6 +43,7 @@ import {
   topicRowKeys,
   unreadRow,
 } from './topics'
+import { isTopicQuiet } from './topicsHere'
 
 const quiet = Message.CompletedQuietly()
 
@@ -270,10 +272,8 @@ test('a forum opens to its topics; a topic opens its thread, and Back goes up', 
     expect(pendingArgs(s, 'LoadHistory')).toEqual([
       { accountId: 'a', chatId: 'a:5~t3' },
     ])
-    // Read here, as Telegram counts it.
-    expect(
-      s.model.topics['a:5']?.topics.find(item => item.id === 3)?.unread,
-    ).toBe(0)
+    // Read here, whatever Telegram counts yet.
+    expect(unreadRow(s.model, 'a:5~t3')?.unread).toBe(0)
     s.resolve(
       LoadHistory,
       Message.LoadedHistory({
@@ -818,7 +818,7 @@ test('a topic opens at its first unread message, told by the last one read', () 
     expect(s.model.unreadMark).toMatchObject(
       Option.some({ chatId: 'a:5~t3', lastRead: '20' }),
     )
-    expect(s.model.topics['a:5']?.topics[0]).toMatchObject({
+    expect(unreadRow(s.model, 'a:5~t3')).toMatchObject({
       unread: 0,
       unreadAtLeast: false,
     })
@@ -886,4 +886,190 @@ test('a topic as the network half sends it keeps how far it is read, and that it
     unreadAtLeast: true,
     readInbox: '1200000000000000001',
   })
+})
+
+/** The forum as the owner saw it: the row counts apart from the topics. */
+const apart = (ghost: boolean, rowUnread: number): Model =>
+  UiStruct.evolve(topicsOpen, {
+    settings: settings => ({ ...settings, ghost, toldReadHere: true }),
+    faces: faces =>
+      faces.map(one =>
+        one.id === 'a:5'
+          ? { ...one, unread: rowUnread, date: 1_700_000_100 }
+          : one,
+      ),
+    topics: {
+      'a:5': {
+        status: 'Loaded',
+        topics: [plans, { ...general, unread: 1, last: line('7', 'hello') }],
+        total: 2,
+        more: 'Idle',
+      },
+    },
+  })
+
+/** The network's next word on the forum's row. */
+const rowSays = (unread: number, date = 1_700_000_100) =>
+  Message.ReceivedLive({
+    accountId: 'a',
+    events: [
+      LiveEvent.Preview({
+        face: face('a:5', { order: '20', forum: true, unread, date }),
+      }),
+    ],
+  })
+
+const shown = (model: Model) => ({
+  row: shownFace(model, 'a:5').unread,
+  plans: unreadRow(model, 'a:5~t3')?.unread,
+  general: unreadRow(model, 'a:5~t1')?.unread,
+})
+
+test.each([false, true])(
+  'a forum’s row says what its topics say (ghost mode: %s)',
+  ghost => {
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      // More than its topics have, as Telegram's own count of a forum does.
+      s.given(apart(ghost, 18)).send(rowSays(18))
+      expect(shown(s.model)).toEqual({ row: 3, plans: 2, general: 1 })
+      s.send(Message.ReadTopic({ chatId: 'a:5', topicId: 3 }))
+      expect(pendingArgs(s, 'MarkRead')).toEqual(
+        ghost
+          ? []
+          : [{ accountId: 'a', chatId: 'a:5~t3', messageIds: ['4194304'] }],
+      )
+      expect(shown(s.model)).toEqual({ row: 1, plans: 0, general: 1 })
+      expect(seenHere(s.model)['a:5~t3']).toBe(1_700_000_100)
+      if (!ghost) {
+        s.resolve(MarkRead, quiet)
+      }
+      // Late news of the row takes nothing back.
+      s.send(rowSays(18))
+      expect(shown(s.model)).toEqual({ row: 1, plans: 0, general: 1 })
+      // What is new counts from there.
+      const next = line('5242880', 'more', {
+        thread: 't3',
+        date: 1_700_000_200,
+      })
+      s.send(
+        Message.ReceivedLive({
+          accountId: 'a',
+          events: [LiveEvent.NewLine({ chatId: 'a:5', line: next })],
+        }),
+      ).send(rowSays(19, 1_700_000_200))
+      expect(shown(s.model)).toEqual({ row: 2, plans: 1, general: 1 })
+    }).pipe(Effect.scoped, Effect.runSync)
+  },
+)
+
+test.each([false, true])(
+  '"Mark as read" on a forum reads its topics (ghost mode: %s)',
+  ghost => {
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      s.given(apart(ghost, 3)).send(
+        Message.ClickedMarkRead({ chatId: 'a:5', read: true }),
+      )
+      expect(shown(s.model)).toEqual({ row: 0, plans: 0, general: 0 })
+      if (!ghost) {
+        s.resolve(ChangeChat, quiet)
+      }
+      s.send(rowSays(3))
+      expect(shown(s.model)).toEqual({ row: 0, plans: 0, general: 0 })
+      // The network has taken it, and one more came.
+      s.send(
+        Message.ReceivedLive({
+          accountId: 'a',
+          events: [
+            LiveEvent.Topic({
+              chatId: 'a:5',
+              topicId: 3,
+              state: {
+                pinned: false,
+                mentions: 0,
+                muted: false,
+                readInbox: '4194304',
+                unread: 0,
+              },
+            }),
+            LiveEvent.NewLine({
+              chatId: 'a:5',
+              line: line('5242880', 'more', {
+                thread: 't3',
+                date: 1_700_000_200,
+              }),
+            }),
+          ],
+        }),
+      ).send(rowSays(2, 1_700_000_200))
+      expect(shown(s.model)).toEqual({ row: 1, plans: 1, general: 0 })
+    }).pipe(Effect.scoped, Effect.runSync)
+  },
+)
+
+test('what another own account wrote in a topic is not unread', () => {
+  const two: Model = UiStruct.evolve(apart(false, 3), {
+    accounts: accounts => [
+      ...accounts.map(one => ({ ...one, user: '1' })),
+      { ...account, id: 'b', title: 'Me 2', user: '9', chats: [] },
+    ],
+  })
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(two).send(rowSays(3))
+    expect(shown(s.model)).toEqual({ row: 1, plans: 0, general: 1 })
+    // Only what somebody else writes after it is.
+    const next = line('5242880', 'more', {
+      thread: 't3',
+      date: 1_700_000_200,
+      sender: { id: 'user:8', name: 'Eve' },
+    })
+    s.send(
+      Message.ReceivedLive({
+        accountId: 'a',
+        events: [LiveEvent.NewLine({ chatId: 'a:5', line: next })],
+      }),
+    ).send(rowSays(4, 1_700_000_200))
+    expect(shown(s.model)).toEqual({ row: 2, plans: 1, general: 1 })
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a topic opened before its list was here is read all the same', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(
+      UiStruct.evolve(apart(true, 3), {
+        topics: {},
+        maybeOpenChatId: Option.some('a:5~t3'),
+      }),
+    ).send(
+      Message.LoadedHistory({
+        id: 'a:5~t3',
+        lines: [line('4194304', 'soon', { date: 1_700_000_100 })],
+      }),
+    )
+    s.send(
+      Message.LoadedTopics({
+        chatId: 'a:5',
+        topics: [plans, { ...general, unread: 1, last: line('7', 'hello') }],
+        total: 2,
+        more: false,
+      }),
+    )
+    expect(shown(s.model)).toEqual({ row: 1, plans: 0, general: 1 })
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a topic is as quiet as its forum, unless it says otherwise', () => {
+  const muted = (forum: boolean): Model =>
+    UiStruct.evolve(topicsOpen, {
+      faces: faces => faces.map(one => ({ ...one, muted: forum })),
+    })
+  const own = { muted: false }
+  const follows = { muted: false, followsMute: true }
+  expect(isTopicQuiet(muted(true), 'a:5', follows)).toBe(true)
+  expect(isTopicQuiet(muted(false), 'a:5', follows)).toBe(false)
+  expect(isTopicQuiet(muted(true), 'a:5', own)).toBe(false)
+  expect(isTopicQuiet(muted(false), 'a:5', { muted: true })).toBe(true)
 })

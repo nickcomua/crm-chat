@@ -42,6 +42,7 @@ mod enrich;
 mod extras;
 #[cfg(not(target_os = "emscripten"))]
 pub mod fatal;
+mod forums;
 mod history;
 mod join;
 mod kept;
@@ -268,6 +269,8 @@ struct Shared {
     unproxied: Mutex<std::collections::HashSet<i32>>,
     /// Updates waiting for the page, per TDLib client.
     live: Mutex<live::Queues>,
+    /// What is unread of each forum, by its topics (`forums.rs`).
+    forums: forums::Forums,
     /// Bumped whenever `live` gains an update, to wake pollers.
     live_tick: watch::Sender<u64>,
     /// The effects a message can be sent with, as TDLib last listed them,
@@ -327,6 +330,7 @@ impl Shared {
             uploads: Mutex::new(std::collections::HashMap::new()),
             unproxied: Mutex::default(),
             live: Mutex::new(std::collections::HashMap::new()),
+            forums: forums::Forums::default(),
             live_tick: watch::Sender::new(0),
             notifications: Mutex::new(std::collections::HashMap::new()),
             registered: Mutex::new(std::collections::HashMap::new()),
@@ -368,6 +372,7 @@ async fn handle_update(shared: &Shared, client_id: i32, update: Update) {
         update => {
             service::record(shared, &update);
             rooms::record(shared, client_id, &update);
+            forums::record(shared, client_id, &update);
             if let Some(chat_id) = rights::record(shared, client_id, &update) {
                 live::rights_changed(shared, client_id, chat_id);
             }
@@ -1089,7 +1094,12 @@ impl Client {
     /// state.
     pub async fn updates(&self, id: &str, first: bool) -> Result<Vec<LiveEvent>, String> {
         let client_id = self.ready_client(id)?;
-        Ok(live::poll(&self.shared, id, client_id, &self.root.join(id), first).await)
+        let account_dir = self.root.join(id);
+        forums::open(&self.shared, &account_dir, client_id).await;
+        let events = live::poll(&self.shared, id, client_id, &account_dir, first).await;
+        forums::save(&self.shared, &account_dir, client_id).await;
+        self.count_forums(client_id);
+        Ok(events)
     }
 
     /// A file's bytes as base64, downloading it first if needed. Negative
@@ -1507,9 +1517,19 @@ impl Client {
             if threads::source_of(chat_id).is_none() {
                 ids.extend(schedule::went_out(td_chat_id, &ids, client_id).await);
             }
+            let topic = threads::Thread::of(chat_id);
             let source = threads::source_of(chat_id);
-            let viewed = functions::view_messages(td_chat_id, ids, source, true, client_id);
-            viewed.await.map_err(public_error)
+            let upto = ids.iter().copied().max().unwrap_or(0);
+            let viewed = ids.clone();
+            let viewed = functions::view_messages(td_chat_id, viewed, source, true, client_id);
+            viewed.await.map_err(public_error)?;
+            if let Some(threads::Thread::Topic(topic)) = topic {
+                self.topic_was_read(client_id, td_chat_id, topic, upto)
+                    .await?;
+            } else if topic.is_none() {
+                self.read_in_topics(client_id, td_chat_id, &ids).await?;
+            }
+            Ok(())
         };
         let told = self.telling(id, chat_id, client_id, telling);
         told.await.map(drop)
@@ -1673,6 +1693,8 @@ impl Client {
             return Err("account is not logged in".into());
         }
         let me = self.me_id(client_id).await;
+        let account_dir = self.root.join(id);
+        forums::open(&self.shared, &account_dir, client_id).await;
         // TDLib places chats in a folder once the folder's list is loaded.
         let folders = self
             .shared
@@ -1704,6 +1726,7 @@ impl Client {
                 }
             }
         }
+        self.count_forums(client_id);
         Ok(previews)
     }
 

@@ -1055,13 +1055,26 @@ a forum's row) and `web/src/topicSchema.ts`.
   screen too) goes to the topic list, whose Back leaves the forum. A jump
   into a forum (a search result, "Forwarded from", Show in chat) shows its
   merged messages, where the composer writes to General.
+- **A forum's number.** Telegram keeps how far a forum is read apart from how
+  far each topic is: reading the topics leaves TDLib's `unread_count` of the
+  forum, and marking the forum read leaves the topics'
+  (`integration/networks/examples/forum_read.rs` measures it). So
+  `crates/telegram/src/forums.rs` counts a forum by its topics: asked of
+  Telegram once for a forum with something unread (`getForumTopics`), then
+  followed from TDLib's updates and kept in the account's folder. "Mark as
+  read" on the forum reads every topic too, and the last topic read reads the
+  forum. On the page `web/src/topicsHere.ts` keeps what was read on this
+  device, also in ghost mode, and has the row say what its topics say once all
+  of them are here. "Mark as read" of one topic is the button on its row. A
+  topic with no sound of its own (`followsMute`) has its forum's grey badge.
 - **Live topics.** A new message in a topic moves its row up with the
   message and counts it unread, unless the topic is open here and read (not
   in ghost mode); a topic the list lacks is asked for (`getForumTopic`).
   `updateForumTopicInfo` renames a topic or changes its icon or closed
   state (a `Topic` live event with `info`); `updateForumTopic` its pinned,
   muted and mention state (`state`): a topic read up to its newest message,
-  here or elsewhere, has none unread (the update has no unread count).
+  here or elsewhere, has none unread (the update has no unread count: it is the
+  one `forums.rs` keeps).
   Opening a topic outside ghost mode reads what it loads, as a chat does,
   and its count goes.
 - **The chat list.** A forum's row names the topic of its newest message

@@ -87,6 +87,8 @@ pub struct TopicKept {
     pub closed: bool,
     pub pinned: bool,
     pub muted: bool,
+    /// It was said of the topic itself whether it is muted.
+    pub own_mute: bool,
     pub kind: TopicKind,
     /// A group's id.
     pub group: String,
@@ -360,8 +362,9 @@ impl State {
                     read_inbox: row.read_inbox,
                     mentions: row.mentions,
                     muted: row.muted,
-                    // Telegram's client does not say how many are left.
-                    unread: (!state.reads_topics(chat)).then_some(row.unread),
+                    follows_mute: row.follows_mute,
+                    uncounted: row.uncounted,
+                    unread: Some(row.unread),
                     unread_at_least: row.unread_at_least,
                 }),
             })
@@ -509,7 +512,12 @@ impl MockNetwork {
         muted: bool,
     ) -> Result<()> {
         let (key, _) = self.chat(id, chat_id)?;
-        self.write(|state| state.topic_changed(&key, topic, |kept| kept.muted = muted))
+        self.write(|state| {
+            state.topic_changed(&key, topic, |kept| {
+                kept.muted = muted;
+                kept.own_mute = true;
+            })
+        })
     }
 
     pub(crate) fn name_topic(

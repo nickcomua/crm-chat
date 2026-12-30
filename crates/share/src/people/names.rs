@@ -77,6 +77,7 @@ mod tests {
                 date: 1,
                 sender: from.to_owned(),
                 sender_id: id.to_owned(),
+                thread: None,
                 text: "hello".to_owned(),
                 label: false,
                 silent: false,

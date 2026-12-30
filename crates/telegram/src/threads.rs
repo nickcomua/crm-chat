@@ -25,7 +25,7 @@ use super::{
 /// Between a chat's id and its thread.
 const SEPARATOR: char = '~';
 /// Topics asked for at once: getForumTopics' most.
-const TOPICS_PAGE: i32 = 100;
+pub(crate) const TOPICS_PAGE: i32 = 100;
 /// Messages on each side of one jumped to, as `search.rs` asks.
 const AROUND: i32 = 20;
 /// "Go to first message" in a topic pages back at most this many times.
@@ -148,13 +148,15 @@ pub(crate) fn topic_state_of(update: &types::UpdateForumTopic) -> TopicState {
         read_inbox: update.last_read_inbox_message_id.to_string(),
         mentions: update.unread_mention_count.max(0),
         muted: update.notification_settings.mute_for > 0,
+        follows_mute: update.notification_settings.use_default_mute_for,
+        uncounted: false,
         unread: None,
         unread_at_least: false,
     }
 }
 
 /// getForumTopics' offsets, as the page carries them: `date:message:topic`.
-fn cursor(page: &types::ForumTopics) -> Option<String> {
+pub(crate) fn cursor(page: &types::ForumTopics) -> Option<String> {
     let none = page.next_offset_date == 0
         && page.next_offset_message_id == 0
         && page.next_offset_forum_topic_id == 0;
@@ -166,7 +168,7 @@ fn cursor(page: &types::ForumTopics) -> Option<String> {
     })
 }
 
-fn parse_cursor(next: &str) -> Result<(i32, i64, i32), String> {
+pub(crate) fn parse_cursor(next: &str) -> Result<(i32, i64, i32), String> {
     let mut parts = next.split(':');
     let mut part = || parts.next().ok_or_else(|| "bad topic cursor".to_owned());
     let date = part()?.parse().map_err(|_| "bad topic cursor".to_owned())?;
@@ -286,7 +288,7 @@ async fn roots(chat: i64, root: i64, client_id: i32) -> Vec<Message> {
 /// the topic's history after the read mark is counted, up to a page. The
 /// mark is the topic's or the forum's, the later: reading the forum's
 /// history reads its topics too, and TDLib's topic mark can lag it.
-async fn topic_unread(topic: &types::ForumTopic, chat: i64, client_id: i32) -> i32 {
+pub(crate) async fn topic_unread(topic: &types::ForumTopic, chat: i64, client_id: i32) -> i32 {
     let chat_read = match functions::get_chat(chat, client_id).await {
         Ok(enums::Chat::Chat(chat)) => chat.last_read_inbox_message_id,
         Err(_) => 0,
@@ -361,6 +363,8 @@ fn topic_from_td(topic: types::ForumTopic) -> ForumTopic {
         read_outbox: topic.last_read_outbox_message_id.to_string(),
         draft: topic.draft_message.map(draft_text).unwrap_or_default(),
         muted: topic.notification_settings.mute_for > 0,
+        follows_mute: topic.notification_settings.use_default_mute_for,
+        uncounted: false,
     }
 }
 
@@ -393,15 +397,18 @@ impl Client {
         )
         .await
         .map_err(public_error)?;
+        let all = next.is_none() && cursor(&page).is_none();
         let next = cursor(&page);
-        let mut topics = Vec::with_capacity(page.topics.len());
+        let mut counted = Vec::with_capacity(page.topics.len());
         for topic in page.topics {
             let unread = topic_unread(&topic, td_chat_id, client_id).await;
-            topics.push(ForumTopic {
-                unread,
-                ..topic_from_td(topic)
-            });
+            counted.push((topic, unread));
         }
+        crate::forums::listed(&self.shared, client_id, td_chat_id, &counted, all);
+        let mut topics = counted
+            .into_iter()
+            .map(|(topic, unread)| self.counted_topic(client_id, td_chat_id, topic, unread))
+            .collect::<Vec<_>>();
         self.enrich_topics(td_chat_id, client_id, &mut topics).await;
         Ok(TopicPage {
             topics,
@@ -425,12 +432,28 @@ impl Client {
                 .await
                 .map_err(public_error)?;
         let unread = topic_unread(&topic, td_chat_id, client_id).await;
-        let mut topics = vec![ForumTopic {
-            unread,
-            ..topic_from_td(topic)
-        }];
+        let counted = [(topic, unread)];
+        crate::forums::listed(&self.shared, client_id, td_chat_id, &counted, false);
+        let [(topic, unread)] = counted;
+        let mut topics = vec![self.counted_topic(client_id, td_chat_id, topic, unread)];
         self.enrich_topics(td_chat_id, client_id, &mut topics).await;
         topics.pop().ok_or_else(|| "REQUEST_FAILED".to_owned())
+    }
+
+    /// A topic with what is unread of it, as the row of its forum counts it.
+    fn counted_topic(
+        &self,
+        client_id: i32,
+        td_chat_id: i64,
+        topic: types::ForumTopic,
+        unread: i32,
+    ) -> ForumTopic {
+        let id = topic.info.forum_topic_id;
+        let counted = self.shared.forums.topic(client_id, td_chat_id, id);
+        ForumTopic {
+            unread: counted.unwrap_or(unread),
+            ..topic_from_td(topic)
+        }
     }
 
     /// Names on the topics' newest messages.
@@ -934,7 +957,7 @@ mod tests {
                 "id": 4, "name": "Plans", "color": 7_322_096, "emoji": "5312536423851630001",
                 "closed": true, "pinned": true, "unread": 3, "mentions": 1,
                 "order": "9000000000000000001", "readInbox": "0",
-                "readOutbox": "5242880", "muted": false
+                "readOutbox": "5242880", "muted": false, "followsMute": true
             })
         );
     }
@@ -1072,6 +1095,8 @@ mod tests {
                 read_inbox: "5242880".into(),
                 mentions: 0,
                 muted: true,
+                follows_mute: false,
+                uncounted: false,
                 unread: None,
                 unread_at_least: false,
             }),
