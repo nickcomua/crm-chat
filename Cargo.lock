@@ -1380,6 +1380,8 @@ dependencies = [
  "tauri-build",
  "time",
  "tokio",
+ "tracing",
+ "tracing-subscriber",
  "url",
  "webkit2gtk",
  "zbus",

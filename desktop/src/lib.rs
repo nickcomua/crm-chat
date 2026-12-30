@@ -35,6 +35,8 @@ mod live_share;
 #[cfg(target_os = "linux")]
 mod login_browser;
 mod login_window;
+#[cfg(desktop)]
+mod logs;
 #[cfg(target_os = "linux")]
 mod media_server;
 #[cfg(target_os = "linux")]
@@ -1628,6 +1630,8 @@ pub fn run() {
         }
         opened::add(files);
     }
+    #[cfg(desktop)]
+    logs::start();
     let builder = tauri::Builder::default();
     #[cfg(target_os = "linux")]
     let builder = builder.on_permission_request(|webview, kind| devices(webview.label(), kind));
