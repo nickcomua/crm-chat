@@ -139,9 +139,14 @@ test('a chat-list failure keeps the authenticated account available for retry', 
 test('a failed login can be retried', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
-    s.given(UiStruct.evolve(signedIn, { login: { _tag: 'Editing' } })).send(
-      Message.ClickedPhoneLogin(),
-    )
+    s.given(
+      UiStruct.evolve(signedIn, {
+        login: { _tag: 'Editing' },
+        countryIso: 'US',
+        countryDial: '1',
+        recentCountries: ['US'],
+      }),
+    ).send(Message.ClickedPhoneLogin())
     // Not the country's code alone.
     expect(s.model.error).toBe('Enter your phone number')
     s.send(Message.UpdatedPhone({ value: Redacted.make('5550100') }))

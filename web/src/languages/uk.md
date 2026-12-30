@@ -1073,7 +1073,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Open Telegram on your phone | Відкрийте Telegram на телефоні |
 | Go to Settings → Devices → Add Device | Перейдіть у Налаштування → Пристрої → Під’єднати пристрій (Settings → Devices → Add Device) |
 | Point your phone at this screen to confirm login | Наведіть телефон на цей екран, щоб підтвердити вхід |
-| Please confirm your country code and enter your phone number. | Перевірте код країни та введіть свій номер телефону. |
+| Enter your phone number. The country follows its code. | Введіть свій номер телефону. Країна визначається за кодом. |
 | Next | Далі |
 | Scan with Telegram app on your phone | Відскануйте програмою Telegram на телефоні |
 | Enter code | Введіть код |
@@ -1186,12 +1186,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Experimental | Експериментально |
 | Other networks | Інші мережі |
 | Choose the network of the account. | Виберіть мережу облікового запису. |
-
-## Login: the phone number
-
-| English | Ukrainian |
-| --- | --- |
-| Country | Країна |
 
 ## Media behind a link
 
@@ -2415,7 +2409,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | {network} does not take such a file from here | {network} не приймає звідси таких файлів |
 | Could not send a message: {error}. | Не вдалося надіслати повідомлення: {error}. |
 | Telegram refused it | Telegram відмовив |
-| Enter your phone number | Введіть свій номер телефону |
 | That message could not be found in this chat. | Цього повідомлення в чаті не знайдено. |
 | Read on this device only. In ghost mode {network} is not told, so your other devices still show it as unread. | Прочитано лише на цьому пристрої. У режимі привида {network} про це не дізнається, тож на інших ваших пристроях чат лишиться непрочитаним. |
 | This message cannot be edited | Це повідомлення не можна редагувати |
@@ -2942,6 +2935,25 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | English | Ukrainian |
 | --- | --- |
 | The app closed before it was sent | Програму закрито, перш ніж це було надіслано |
+
+## phoneForm
+
+| English | Ukrainian |
+| --- | --- |
+| Choose the country of the number | Виберіть країну номера |
+| Enter your phone number | Введіть свій номер телефону |
+| Unknown code | Невідомий код |
+| Choose the country | Виберіть країну |
+| Country | Країна |
+| You can paste the whole number here too. | Сюди можна вставити й увесь номер. |
+| Will be sent as | Буде надіслано як |
+| Digits after the code: {count}, usually {usual}. | Цифр після коду: {count}, зазвичай {usual}. |
+| Country code | Код країни |
+| Search by name or code | Пошук за назвою або кодом |
+| Countries found: {count} | Знайдено країн: {count} |
+| Suggested | Пропоновані |
+| All countries | Усі країни |
+| No country by that name or code | Немає країни з такою назвою чи кодом |
 
 ## photoApps
 

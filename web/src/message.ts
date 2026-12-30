@@ -243,7 +243,9 @@ export const Message = UiSchema.TaggedEnum({
   // A long bio in a chat's profile: all of it, or its first lines.
   ToggledProfileBio: {},
   UpdatedPhone: { value: Secret },
+  UpdatedPhoneCode: { value: Secret },
   ClickedCountry: {},
+  UpdatedCountryQuery: { value: Schema.String },
   SelectedCountry: { iso: Schema.String },
   ClickedPhoneForm: {},
   ClickedPasskey: {},

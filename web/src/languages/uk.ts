@@ -633,8 +633,22 @@ export const words: Words = {
   'Ghost mode is on in Settings.': 'У налаштуваннях режим привида ввімкнено.',
   'Ghost mode is off in Settings.': 'У налаштуваннях режим привида вимкнено.',
 
-  // loginFields
+  // phoneForm
   Country: 'Країна',
+  'Country code': 'Код країни',
+  'Choose the country': 'Виберіть країну',
+  'Choose the country of the number': 'Виберіть країну номера',
+  'Unknown code': 'Невідомий код',
+  'You can paste the whole number here too.':
+    'Сюди можна вставити й увесь номер.',
+  'Will be sent as': 'Буде надіслано як',
+  'Digits after the code: {count}, usually {usual}.':
+    'Цифр після коду: {count}, зазвичай {usual}.',
+  'Search by name or code': 'Пошук за назвою або кодом',
+  'Countries found: {count}': 'Знайдено країн: {count}',
+  Suggested: 'Пропоновані',
+  'All countries': 'Усі країни',
+  'No country by that name or code': 'Немає країни з такою назвою чи кодом',
 
   // loginView
   'Passkey login is not available in this client. Use the QR code or your phone number.':
@@ -647,8 +661,8 @@ export const words: Words = {
     'Перейдіть у Налаштування → Пристрої → Під’єднати пристрій (Settings → Devices → Add Device)',
   'Point your phone at this screen to confirm login':
     'Наведіть телефон на цей екран, щоб підтвердити вхід',
-  'Please confirm your country code and enter your phone number.':
-    'Перевірте код країни та введіть свій номер телефону.',
+  'Enter your phone number. The country follows its code.':
+    'Введіть свій номер телефону. Країна визначається за кодом.',
   Next: 'Далі',
   'Scan with Telegram app on your phone':
     'Відскануйте програмою Telegram на телефоні',

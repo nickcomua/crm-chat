@@ -514,6 +514,9 @@ pub struct SessionData {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LoginData {
+    /// The number it began with, as the app sent it.
+    #[serde(default)]
+    pub phone: String,
     /// `qr`, `code`, `email`, `emailCode`, `password`, `window`, `emoji` (to pick on the phone,
     /// after the window), `pair` (`link` is the code to type on the phone),
     /// `failed`.

@@ -36,6 +36,7 @@ import {
   triesAgain,
 } from './networks'
 import { byOrder } from './overlays'
+import { StoreRecentCountries } from './phoneForm'
 import { phoneLabel } from './profileView'
 import { RecordButton } from './recordButton'
 import { SLACK_APP_PAGE } from './slackLogin'
@@ -570,6 +571,7 @@ describe('Add account', () => {
       const code = { _tag: 'PairCode', id: 'wa-2', code: 'ABCD2345' } as const
       s.send(Message.UpdatedPhone({ value: Redacted.make('+1 555 000 1111') }))
         .send(Message.ClickedPhoneLogin())
+        .resolve(StoreRecentCountries, Message.CompletedQuietly())
         .resolve(BeginNetworkLogin, answer(code))
       expect(s.model.login).toEqual(
         Login.Network({

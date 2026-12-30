@@ -3,10 +3,9 @@ import * as Redacted from 'effect/Redacted'
 import type { Html } from 'effect/ui/html'
 import { Button } from 'effect/ui/kit'
 
-import { dialFor } from './countries'
 import { editIcon, keyIcon, phoneIcon, qrIcon } from './icons'
 import { Login, type LoginAnswer, asksAnswer } from './login'
-import { countryPicker, phoneRow, textField } from './loginFields'
+import { textField } from './loginFields'
 import { type LoginWay, loginWays } from './loginWays'
 import type { Model } from './main'
 import { Message } from './message'
@@ -17,6 +16,7 @@ import {
   otherNetworks,
 } from './networkLogin'
 import { networkName } from './networks'
+import { countryDialog, phoneFields, phoneToRead } from './phoneForm'
 import { proxyWays } from './proxy'
 import { english, t } from './words'
 
@@ -134,11 +134,8 @@ const credentialsView = (model: Model, h: Html.H<Message>) =>
     .children(
       h.p
         .class('text-tg-muted text-center text-[15px] leading-6')
-        .children(
-          t('Please confirm your country code and enter your phone number.'),
-        ),
-      countryPicker(model, h),
-      phoneRow(model, Message.ClickedPhoneLogin(), h),
+        .children(t('Enter your phone number. The country follows its code.')),
+      phoneFields(model, Message.ClickedPhoneLogin(), h),
       action(
         t('Next'),
         Message.ClickedPhoneLogin(),
@@ -167,14 +164,8 @@ const qrEntry = (model: Model, h: Html.H<Message>) =>
     )
 
 /** The number typed, as it went to Telegram; '' where the login had none. */
-const typedNumber = (model: Model): string => {
-  const typed = Redacted.value(model.phone).trim()
-  return model.authEntry !== 'Phone' || typed === ''
-    ? ''
-    : typed.startsWith('+')
-      ? typed
-      : `${dialFor(model.countryIso)} ${typed}`
-}
+const typedNumber = (model: Model): string =>
+  model.authEntry === 'Phone' ? phoneToRead(model) : ''
 
 type Asked = Readonly<{
   heading: string
@@ -370,5 +361,6 @@ export const loginScreen = (model: Model, h: Html.H<Message>) => {
                 .children(t('Connecting to Telegram…'))
             : null,
         ),
+      countryDialog(model, h),
     )
 }
