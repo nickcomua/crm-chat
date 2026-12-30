@@ -55,4 +55,4 @@ pub use protocol::{
     async_trait, Client, DeleteScope, End, Far, Features, Identity, LoginDesk, OutFile, Outgoing,
     Protocol, Sent,
 };
-pub use push::push_address;
+pub use push::{has_push_address, taken_push_address};

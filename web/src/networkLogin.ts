@@ -20,7 +20,7 @@ import {
   qrIcon,
   userIcon,
 } from './icons'
-import type { Login } from './login'
+import type { Login, LoginMethod } from './login'
 import { type LoginWay, loginWays } from './loginWays'
 import type { Model } from './main'
 import { Message } from './message'
@@ -379,7 +379,11 @@ const googleMessagesWindow = (
         failed
           ? t('The login did not finish.')
           : login.id === undefined
-            ? t('Opening Google’s login page…')
+            ? choosesListing(login.network, login.method)
+              ? t(
+                  'Your phone keeps one website connected at a time: Messages for web, or this app on another device. As a tablet, this app works beside it; that is not yet tried with a real phone.',
+                )
+              : t('Opening Google’s login page…')
             : t('Log in to Google in the window that opened.'),
       ),
     h.ol
@@ -428,6 +432,14 @@ const asksBeside = (
   model: Model,
   login: Login & { readonly _tag: 'Network' },
 ): boolean => login.emoji === undefined || model.error !== ''
+
+/**
+ * Whether the person says first how their phone is to list this app, before
+ * Google's page opens: on a phone that page covers the whole screen, and as a
+ * website this app takes the place of the one that was connected.
+ */
+export const choosesListing = (network: Network, method?: LoginMethod) =>
+  network === 'googlemessages' && method === undefined
 
 /** Google Messages: the emoji to pick on the phone, large. */
 const googleMessagesEmoji = (emoji: string, h: Html.H<Message>) => {
@@ -568,6 +580,28 @@ const waysOf = (model: Model, h: Html.H<Message>): ReadonlyArray<LoginWay> => {
     ]
   }
   if (login.network === 'googlemessages' && asksBeside(model, login)) {
+    if (login.id === undefined && choosesListing(login.network, login.method)) {
+      return [
+        {
+          icon: devicesIcon(h),
+          title: t('Log in as a tablet'),
+          message: Message.ClickedNetwork({
+            network: 'googlemessages',
+            method: 'Window',
+            beside: true,
+          }),
+        },
+        {
+          icon: globeIcon(h),
+          title: t('Log in as a website'),
+          message: Message.ClickedNetwork({
+            network: 'googlemessages',
+            method: 'Window',
+            beside: false,
+          }),
+        },
+      ]
+    }
     const beside = login.beside === true
     return [
       {

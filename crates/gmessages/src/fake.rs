@@ -37,6 +37,8 @@ struct World {
     /// The next request reaches the phone, but the relay answers with an
     /// error of its own, and refuses the one after.
     unclear: Option<bool>,
+    /// So many long polls find no network.
+    unreachable: usize,
     /// Requests to the phone the relay refused, by their ids.
     refused: Vec<String>,
     /// Renewals give short tokens too, so every request asks for one.
@@ -69,8 +71,10 @@ struct World {
     account: Account,
     /// Where pushes go: the kind, the endpoint and the two keys.
     pushes: Option<Vec<String>>,
-    /// The relay takes no push address.
-    no_pushes: bool,
+    /// The relay takes no push address, and answers this to one.
+    no_pushes: Option<(u16, &'static str)>,
+    /// How often it was given one.
+    pushes_given: usize,
     /// RCS does not work, though conversations are of that kind.
     no_rcs: bool,
     /// The phone's cards, once it tells of them.
@@ -390,8 +394,12 @@ impl Fake {
         session.save(dir).unwrap();
     }
 
-    pub fn takes_no_pushes(&self) {
-        self.world().no_pushes = true;
+    pub fn takes_no_pushes(&self, status: u16, body: &'static str) {
+        self.world().no_pushes = Some((status, body));
+    }
+
+    pub fn pushes_given(&self) -> usize {
+        self.world().pushes_given
     }
 
     /// The relay forgets the token it gave last; the login it still renews.
@@ -636,6 +644,18 @@ impl Fake {
             .collect()
     }
 
+    /// The device loses its network: the long poll ends, and the next `times`
+    /// do not come through.
+    pub fn cut_off(&self, times: usize) {
+        let mut world = self.world();
+        world.poll = None;
+        world.unreachable = times;
+    }
+
+    pub fn still_cut_off(&self) -> bool {
+        self.world().unreachable > 0
+    }
+
     pub fn drop_poll(&self) {
         self.world().poll = None;
     }
@@ -842,8 +862,9 @@ impl Fake {
                 if !said.is_null() {
                     assert_eq!(at(said, &[1]), 3);
                     let address = at(said, &[102]).as_array().unwrap();
-                    if world.no_pushes {
-                        return (400, b"[3]".to_vec());
+                    world.pushes_given += 1;
+                    if let Some((status, body)) = world.no_pushes {
+                        return (status, body.as_bytes().to_vec());
                     }
                     let address: Vec<String> = address.iter().map(pblite::read_text).collect();
                     world.pushes = (!address.is_empty()).then_some(address);
@@ -901,6 +922,10 @@ impl Fake {
         let (sender, mut receiver) = mpsc::unbounded_channel();
         let first = {
             let mut world = self.world();
+            if world.unreachable > 0 {
+                world.unreachable -= 1;
+                return;
+            }
             let token = pblite::read_bytes(at(&body, &[1, 6]));
             assert_eq!(at(&body, &[1, 3]), "GDitto");
             let known = token == world.token

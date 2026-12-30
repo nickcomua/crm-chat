@@ -144,6 +144,25 @@ async fn the_emoji_tapped_on_the_phone_pairs_and_the_chats_come() {
     }
 }
 
+/// On the phone Google Messages is on, the person leaves this app for the
+/// emoji, and Android takes its network away.
+#[tokio::test]
+async fn the_login_outlives_the_network_while_the_emoji_is_tapped() {
+    let setup = Setup::new(Fake::start().await).await;
+    setup.window_done("a").await;
+    let emoji = setup.emoji("a").await;
+    setup.fake.cut_off(7);
+    setup.fake.tap(&emoji);
+    until("the network", || async {
+        let step = setup.network.poll("a").await;
+        assert!(step.is_ok(), "{step:?}");
+        (!setup.fake.still_cut_off()).then_some(())
+    })
+    .await;
+    setup.authorized("a").await;
+    assert!(setup.fake.cancelled().is_empty());
+}
+
 #[tokio::test]
 async fn beside_messages_for_web_it_is_listed_as_a_tablet() {
     let setup = Setup::new(Fake::start().await).await;

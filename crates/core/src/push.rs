@@ -95,6 +95,25 @@ pub struct WebPushAddress {
     pub auth: String,
 }
 
+/// How an account's pushes stand, for its page in Settings. Times are in Unix
+/// seconds.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PushState {
+    /// There is an address for them on this device.
+    pub address: bool,
+    /// When the network took that very address. It does not say that the
+    /// network sends anything there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub given: Option<i64>,
+    /// Why the network did not take it, the last time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
+    /// When a push last came.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last: Option<i64>,
+}
+
 /// One chat's notification as it stands now. No notices: take it down.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

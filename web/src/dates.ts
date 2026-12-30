@@ -22,6 +22,17 @@ export const momentOf = (seconds: number, now: number): string => {
     : dayOf(seconds)
 }
 
+/** "today at 14:05", or the day with the time. */
+export const clockOf = (seconds: number, now: number): string => {
+  const date = new Date(seconds * 1000)
+  return date.toDateString() === new Date(now).toDateString()
+    ? momentOf(seconds, now)
+    : `${dayOf(seconds)}, ${date.toLocaleTimeString(locale('en-GB'), {
+        hour: '2-digit',
+        minute: '2-digit',
+      })}`
+}
+
 /** A month's name by itself, from 1. */
 export const monthName = (month: number): string =>
   new Date(2000, month - 1, 1).toLocaleDateString(locale('en-GB'), {

@@ -87,6 +87,7 @@ pub const COMMANDS: &[&str] = &[
     "top_people",
     "spam_chats",
     "not_spam",
+    "push_state",
     "new_chat_timer",
     "set_new_chat_timer",
     "storage",
@@ -320,6 +321,8 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
         "report_spam" => json(spam()?.report_spam(&a.id()?, &a.text("chatId")?).await?),
         "spam_chats" => json(spam()?.spam_chats(&a.id()?).await?),
         "not_spam" => json(spam()?.not_spam(&a.id()?, &a.text("chatId")?).await?),
+        "push_state" if !n.pushes() => Err(Error::unsupported(v::PUSH)),
+        "push_state" => json(n.push_state(&a.id()?).await?),
         "new_chat_timer" => json(timers()?.new_chat_timer(&a.id()?).await?),
         "set_new_chat_timer" => json(
             timers()?

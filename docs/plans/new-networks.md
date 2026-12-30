@@ -31,7 +31,7 @@ real account has used them; the list is `EXPERIMENTAL` in
 | Typing | Both ways | Both ways, RCS chats only | Both ways |
 | Mute, archive | Shown as not possible | Yes | No (mute is read, not set) |
 | Works while the phone is off | Yes | No | No phone involved |
-| Push while the app is closed | No | No: built for Android, switched off and not tried live ([android.md](android.md)) | No |
+| Push while the app is closed | No | Built and on for Android; whether Google sends any is not known yet ([android.md](android.md)) | No |
 
 What each can do with people, groups and chats is in
 [networks-features.md](networks-features.md).
@@ -333,6 +333,18 @@ Since then (`crates/gmessages/src/client.rs`):
   ended. No names, numbers or words. After the next such end, look there
   first: `journalctl --user | grep crm_chat_gmessages`.
 
+**On the phone itself, beside the desktop.** Read through on 2026-12-30, not
+tried live. The person says first how the phone is to list this app, and only
+then Google's page opens: on Android it covers the whole screen, so that a
+choice under it was never seen, and a login as a website takes the place of
+the desktop's (which says so and can take over again; it is not unpaired). A
+login again asks the same. Once the emoji shows, the person leaves the app to
+tap it in Google Messages, and Android may take the app's network away
+meanwhile: the wait for the phone goes on trying until the five minutes are
+over. Giving a try up ends only that try, and logging out on one device only
+its own pairing. Unknown until tried: whether Google lets an Android WebView
+log in, and whether its Messages page opens there for the click.
+
 **The statement.** With its last pairing message Google's page sends a fixed
 sentence (field 8): that this is an undocumented API, whose use without
 Google's express authorization its API terms prohibit. It is the same for
@@ -442,8 +454,21 @@ proves nothing about a real one. In particular:
   pairing is the phone's to answer.
 - Signing out at Google when the account is removed here.
 
-**Not there.** Editing, adding people to a group or renaming it, push,
-Google Fi's "sync to your Google Account", and several Google accounts in one
+**Pushes on Android: on since 2026-12-30, by the owner's word, and not seen
+to work yet.** Google is given this phone's address once, with a renewal of
+the login, and again only when the address changes. A refusal is logged with
+its code, leaves the login as it is, and is not tried again for an hour.
+Regular renewals say the address only once Google has taken it, and go
+without it where it is refused. Logging out makes Google forget it. Settings →
+the account says whether Google took the address and when the last push came:
+that is where to look first. The same place has "Notifications on this
+phone", for one account alone: off, its network forgets the address and the
+phone shows nothing of it (Google Messages' own notifications stay). A push
+makes the account connect, which counts as using it: logged in as a website,
+it takes the place of Messages for web or of the desktop each time, so on a
+phone beside the desktop the login as a tablet is the one to take.
+
+**Not there.** Editing, adding people to a group or renaming it, Google Fi's "sync to your Google Account", and several Google accounts in one
 login.
 
 **Risk to the account: it is the whole Google account.** The session holds Google's login cookies (`google.json`, kept

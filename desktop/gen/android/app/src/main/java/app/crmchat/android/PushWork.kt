@@ -243,6 +243,9 @@ class PushWork : Service() {
       payload: String,
       started: Long,
     ) {
+      if (Pushes.isSilent(context, account)) {
+        return
+      }
       val data = dataDir(context)
       // What the push says shows now, before the account connects.
       val pushed = if (payload.isEmpty()) {

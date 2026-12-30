@@ -310,12 +310,21 @@ decrypts both `aesgcm` so framed and `aes128gcm` (RFC 8291):
     (`crates/gmessages/src/relay.rs`; kept and given by the account kit,
     `crates/account-kit/src/push.rs`). Its addresses are made for the page's
     public key (`Network::push_key`), so nobody but Google can push to them.
-    **Switched off**: `googlemessages` is not in `WOKEN` (`Pushes.kt`), so
-    no account registers. Read in the page's code on 2026-12-23 and never
-    tried live: whether
+    On since 2026-12-30 (`WOKEN` in `Pushes.kt`), by the owner's word. Google
+    refusing the address does not touch the login (`set_push` and `renewed`
+    in `crates/gmessages/src/client.rs`); logging out makes it forget the
+    address. Read in the page's code on 2026-12-23 and never tried live:
+    whether
     Google sends to an address that is not a browser's, how soon, and what a
     push holds are not known. A push only wakes the account; the phone must be
     on for the account to learn what came.
+
+  An account's page in Settings has a switch for its notifications on this
+  phone alone (`accountPushes.ts`; `Pushes.silence`), and for the networks of
+  the account kit how its pushes stand: whether the network took the address,
+  why not, and when the last push came (`push_state`, kept in `push.json`).
+  Google Messages' log lines, with codes and without addresses, are in
+  Android's log under `crm-chat-net` (`desktop/src/logs.rs`).
 
   WhatsApp, Messenger and Instagram are sent an address only when it
   changed since they were last given one, and none is asked to forget it.

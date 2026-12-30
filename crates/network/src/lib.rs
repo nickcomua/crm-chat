@@ -60,7 +60,7 @@ use std::time::Duration;
 pub use async_trait::async_trait;
 use crm_chat_core::{
     Account, AuthStep, ChatPreview, Connection, LiveEvent, MediaKind, Message, MessageActions,
-    NoticeGroup, PushAddress, SendOptions, StickerSpec, Talk, Talked, Upload,
+    NoticeGroup, PushAddress, PushState, SendOptions, StickerSpec, Talk, Talked, Upload,
 };
 
 pub mod browser;
@@ -454,6 +454,18 @@ pub trait Network: MaybeSendSync {
     /// without a push service ([`pushes`](Self::pushes) false) answers `Ok`
     /// and keeps nothing.
     async fn set_push_address(&self, id: &str, address: Option<PushAddress>) -> Result<()>;
+
+    /// How the account's pushes stand; `None` where this client keeps no
+    /// account of it.
+    async fn push_state(&self, id: &str) -> Result<Option<PushState>> {
+        let _ = id;
+        Ok(None)
+    }
+
+    /// A push came for the account, for [`push_state`](Self::push_state).
+    fn push_came(&self, id: &str) {
+        let _ = id;
+    }
 
     /// What a push (decrypted, as text) shows from the push alone, without
     /// connecting: possibly nothing. Groups carry

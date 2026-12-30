@@ -1,5 +1,5 @@
 //! What the network crates say to their log goes to standard error, which the
-//! desktop's journal keeps: why a login or a message failed is not to be
+//! desktop's journal keeps, and on Android to its log (tag `crm-chat-net`): why a login or a message failed is not to be
 //! guessed afterwards. Only the crates whose lines hold codes and no words of
 //! anybody's are heard by themselves; `CRM_CHAT_LOG` asks for others, as
 //! tracing's own filter (`crm_chat_signal=info`). Ids and numbers of people
@@ -12,13 +12,54 @@ use tracing_subscriber::EnvFilter;
 
 const HEARD: &str = "crm_chat_gmessages=info";
 
-/// Writes the log from now on.
+/// Where the log goes.
+#[cfg(not(target_os = "android"))]
+fn out() -> impl Write {
+    std::io::stderr()
+}
+
+#[cfg(target_os = "android")]
+fn out() -> impl Write {
+    Logcat
+}
+
+/// Android's log, a line at a time.
+#[cfg(target_os = "android")]
+struct Logcat;
+
+#[cfg(target_os = "android")]
+impl Write for Logcat {
+    fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
+        use std::ffi::{c_char, c_int, CString};
+        #[link(name = "log")]
+        unsafe extern "C" {
+            fn __android_log_write(level: c_int, tag: *const c_char, text: *const c_char) -> c_int;
+        }
+        const INFO: c_int = 4;
+        if let Ok(text) = CString::new(line.trim_ascii_end()) {
+            unsafe { __android_log_write(INFO, c"crm-chat-net".as_ptr(), text.as_ptr()) };
+        }
+        Ok(line.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Writes the log from now on. Once in a process: on Android a push may have
+/// started it before there is a window.
 pub fn start() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(begin);
+}
+
+fn begin() {
     let wanted = std::env::var("CRM_CHAT_LOG").unwrap_or_else(|_| HEARD.to_owned());
     let started = tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::new(wanted))
         .with_ansi(false)
-        .with_writer(|| Nameless(std::io::stderr()))
+        .with_writer(|| Nameless(out()))
         .try_init();
     if let Err(error) = started {
         eprintln!("no log: {error}");

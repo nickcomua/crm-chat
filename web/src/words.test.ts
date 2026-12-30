@@ -19,6 +19,7 @@ const languages = { uk: ukrainian }
 const MOVED = [
   'accountManager',
   'accountPanel',
+  'accountPushes',
   'accountTrouble',
   'activity',
   'addressBookState',

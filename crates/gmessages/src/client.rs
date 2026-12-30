@@ -10,8 +10,8 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use crm_chat_account_kit::model::{Chat, Message};
 use crm_chat_account_kit::{
-    async_trait, push_address, Accounts, Client, DeleteScope, End, Features, Hub, Identity,
-    LoginDesk, OutFile, Outgoing, Protocol, Sent,
+    async_trait, has_push_address, taken_push_address, Accounts, Client, DeleteScope, End,
+    Features, Hub, Identity, LoginDesk, OutFile, Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{
     Activity, ButtonAnswer, Carriage, Closed, Contact, ContactMatch, EditRule, MediaKind,
@@ -75,6 +75,9 @@ const RCS_OFF: &str = "RCS is off on your phone or not connected yet, so this wo
 const NO_REPLIES: &str = "This sender takes no answers";
 const NOT_ASKED: &str = "Your phone does not answer, so nothing was sent: while SMS and MMS are not allowed, the app first asks it whether the chat goes by RCS";
 
+/// How long Google may take to forget the push address as the account logs out:
+/// the rest of that has to have its time too.
+const PUSH_OFF_WAIT: Duration = Duration::from_secs(5);
 /// What Google's page subscribes to pushes with; public, as every such key.
 const PUSH_KEY: &str =
     "BKXiqRFb-3xiLFDOB8MjGiShfSfD2mf5TEeOtL9FLiI3gGxxm5LDb4pOmrsv4cY_6n4TD_GQ67uCtblfErqu9d0";
@@ -447,11 +450,16 @@ impl Phone {
             return Err(Failed::Proof(why));
         }
         // Google's page tells the relay of its subscription each time it
-        // loads, so a renewal here says it again.
-        let pushes = push_address(&self.dir).map_or(Pushes::Same, Pushes::To);
+        // loads, so a renewal here says it again: one that Google has taken.
+        let pushes = taken_push_address(&self.dir).map_or(Pushes::Same, Pushes::To);
         let mut answer = self.renew(&session, &pushes).await;
-        if pushes != Pushes::Same && matches!(answer, Err(Failed::Other(_))) {
+        let over_address = pushes != Pushes::Same && !matches!(answer, Err(Failed::Proof(_)));
+        if let (Err(failed), true) = (&answer, over_address) {
             // The login must not end over the address.
+            tracing::warn!(
+                "not renewed with the push address (code {:?}): trying without",
+                failed.code()
+            );
             answer = self.renew(&session, &Pushes::Same).await;
         }
         if let Err(Failed::Proof(why)) = &answer {
@@ -1582,10 +1590,25 @@ impl Client for Phone {
             return Err(Failed::Proof(why).into());
         }
         let pushes = address.map_or(Pushes::Off, |address| Pushes::To(address.clone()));
-        self.renew(&self.session(), &pushes)
-            .await
-            .map(drop)
-            .map_err(Error::from)
+        let on = address.is_some();
+        match self.renew(&self.session(), &pushes).await {
+            Ok(_) => {
+                tracing::info!("Google took the push address (one: {on})");
+                Ok(())
+            }
+            // Nothing else follows from it: the login has its token still, and
+            // its own renewal says whether it is over.
+            Err(failed) => {
+                tracing::warn!(
+                    "Google did not take the push address (one: {on}, code {:?})",
+                    failed.code()
+                );
+                Err(Error::new(match failed.code() {
+                    Some(code) => format!("Google did not take the address (code {code})"),
+                    None => "Google did not take the address: it could not be reached, or gave no reason".to_owned(),
+                }))
+            }
+        }
     }
 
     async fn top_people(&self) -> Result<Vec<Person>> {
@@ -1775,6 +1798,15 @@ impl Client for Phone {
     async fn logout(&self) -> Result<()> {
         if let Some(profile) = profile::of_account(&self.dir) {
             profile::discard(&profile);
+        }
+        if has_push_address(&self.dir) {
+            // While Google still knows the login.
+            let _one = self.renewing.lock().await;
+            let session = self.session();
+            let off = self.renew(&session, &Pushes::Off);
+            if !matches!(tokio::time::timeout(PUSH_OFF_WAIT, off).await, Ok(Ok(_))) {
+                tracing::warn!("Google was not told to forget the push address");
+            }
         }
         let attempt = self.session().account.attempt;
         let unpair = wire::Attempt { attempt };

@@ -84,7 +84,7 @@ pub use places::{
 pub use polls::{NewPoll, Poll, PollOption};
 pub use preview::{ChatPreview, ReadMark, Receipt};
 pub use profile::{ChatProfile, SavedTopic, SharedCount, SharedKind, SharedPage, Shop};
-pub use push::{FcmToken, Notice, NoticeGroup, PushAddress, WebPushAddress};
+pub use push::{FcmToken, Notice, NoticeGroup, PushAddress, PushState, WebPushAddress};
 pub use quick::QuickReply;
 pub use rich::{BigEmoji, CustomEmoji, EmojiPack, Entity, EntityKind, PackEmoji};
 pub use rooms::{

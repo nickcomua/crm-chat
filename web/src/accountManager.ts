@@ -6,6 +6,7 @@ import { ownLabel } from './accountLabels'
 import type { AccountChooser } from './accountManagerSchema'
 import { pages as accountPages, pagesOf } from './accountPanel'
 import type { AccountPanel } from './accountPanelSchema'
+import { accountNotices } from './accountPushes'
 import { ownStatusOn } from './aside'
 import { carrierSwitch } from './carriage'
 import {
@@ -576,6 +577,7 @@ export const accountPage = (
         ),
       ]),
       group('here', t('This device'), rows('Storage')),
+      removes ? null : accountNotices(model, account, panel, h),
       removes ? null : carrierSwitch(model, account, h),
       proxyRow(model, account.network, h),
       settingsGroup(

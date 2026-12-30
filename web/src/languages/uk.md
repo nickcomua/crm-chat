@@ -1179,6 +1179,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Point your phone at this screen and confirm the login | Наведіть телефон на цей екран і підтвердьте вхід |
 | Discord’s own checks, such as a code from your authenticator app or a captcha, appear in that window. | Власні перевірки Discord, як-от код із програми автентифікації чи капча, з’являються в тому вікні. |
 | The login did not finish. | Вхід не завершено. |
+| Your phone keeps one website connected at a time: Messages for web, or this app on another device. As a tablet, this app works beside it; that is not yet tried with a real phone. | Телефон тримає під’єднаним лише один вебсайт: Messages для вебу або цю програму на іншому пристрої. Як планшет ця програма працює поряд із ним; зі справжнім телефоном це ще не перевірено. |
 | Opening Google’s login page… | Відкривається сторінка входу Google… |
 | Log in to Google in the window that opened. | Увійдіть у Google у вікні, що відкрилося. |
 | On your Android phone, open Google Messages, tap your picture, then Device pairing, and choose your Google account | На телефоні Android відкрийте Google Messages, торкніться свого зображення, потім «Підключення пристрою» (Device pairing) і виберіть свій обліковий запис Google |
@@ -1196,6 +1197,8 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Use a QR code instead | Натомість скористатися QR-кодом |
 | Link with a phone number instead | Натомість під’єднати за номером телефону |
 | Log in with email or phone instead | Натомість увійти за поштою чи телефоном |
+| Log in as a tablet | Увійти як планшет |
+| Log in as a website | Увійти як вебсайт |
 | Log in as a website instead | Натомість увійти як вебсайт |
 | I also use Messages for web: log in as a tablet instead | Я також користуюся Messages для вебу: увійти як планшет |
 | Use your email or phone and password. Continuing with Google, Microsoft or Apple does not work here. | Скористайтеся поштою чи телефоном і паролем. Вхід через Google, Microsoft або Apple тут не працює. |
@@ -2832,6 +2835,19 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Slow mode is on: one message at a time | Увімкнено повільний режим: по одному повідомленню |
 | Slow mode: the next message can go in {time} | Повільний режим: наступне повідомлення можна надіслати через {time} |
 
+## accountPushes
+
+| English | Ukrainian |
+| --- | --- |
+| This phone has no address for notifications yet. It comes from an app such as Sunup. | Цей телефон ще не має адреси для сповіщень. Її дає програма на кшталт Sunup. |
+| {network} took this phone’s address: {when}. | {network} має адресу цього телефону: {when}. |
+| {network} did not take this phone’s address: {why}. | {network} не приймає адреси цього телефону: {why}. |
+| {network} is given this phone’s address when it connects next. | {network} отримає адресу цього телефону під час наступного з’єднання. |
+| No push has come yet. | Жодного push-сповіщення ще не було. |
+| Last push: {when}. | Останнє push-сповіщення: {when}. |
+| This phone shows no notifications of this account. | Цей телефон не показує сповіщень цього облікового запису. |
+| Notifications on this phone | Сповіщення на цьому телефоні |
+
 ## chatPick
 
 | English | Ukrainian |
@@ -4148,6 +4164,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | The Messenger login window was closed. | Вікно входу в Messenger закрито. |
 | The app's folder was not found. | Папку програми не знайдено. |
 | The TikTok login window was closed. | Вікно входу в TikTok закрито. |
+| Google did not take the address: it could not be reached, or gave no reason | Google не приймає адреси: він недоступний або не назвав причини |
 | The login window was closed before the login was through. Try again | Вікно входу закрито, перш ніж вхід завершився. Спробуйте ще раз |
 
 Below, `{…}` stands for a value. What follows a stroke in it says how the
@@ -4249,6 +4266,7 @@ value is written: `time` as "2 год", `people` as "вас" for "you".
 | --- | --- |
 | You left the group, but it is not deleted: {error} | Ви вийшли з групи, але її не видалено: {error\|told} |
 | The pairing key is not usable: {error} | Ключ сполучення непридатний: {error\|told} |
+| Google did not take the address (code {code}) | Google не приймає адреси (код {code}) |
 | Google refused this (code {code}), though this device is still paired. Nothing was sent. Try again in a few minutes | Google відхиляє цю дію (код {code}), хоча цей пристрій і далі в парі з телефоном. Нічого не надіслано. Спробуйте ще раз за кілька хвилин |
 | Your phone did not pair (code {other}). Try again | Не вдалося створити пару з телефоном (код {other}). Спробуйте ще раз |
 | {} has no end-to-end encryption, and the group would lose it. Add them on your phone if you want that | {1} не має наскрізного шифрування, і група його втратить. Якщо ви цього хочете, додайте цю людину з телефона |
