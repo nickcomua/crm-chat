@@ -39,6 +39,9 @@ pub const B: &str = "b";
 pub const C: &str = "c";
 
 /// A user's display name.
+/// What the id of an account that is not A's begins with; the user follows.
+const OWN_TOO: &str = "as-";
+
 pub fn name_of(user: &str) -> &'static str {
     match user {
         A => "A",
@@ -129,6 +132,8 @@ pub struct Setup {
     pub password: Option<String>,
     /// See [`Settings::email`].
     pub email: bool,
+    /// B's account is the person's own as well, in the app beside A's.
+    pub b_is_mine: bool,
     /// A starts outside "Test channel".
     pub not_in_channel: bool,
 }
@@ -816,9 +821,11 @@ pub struct Who<'a> {
 }
 
 impl<'a> Who<'a> {
+    /// The account `as-b` is B's own, for a person who has B's account beside
+    /// A's (`Setup::b_is_mine`); every other one is A's.
     pub fn device(account: &'a str) -> Self {
         Self {
-            user: A,
+            user: account.strip_prefix(OWN_TOO).unwrap_or(A),
             account: Some(account),
         }
     }
@@ -986,7 +993,9 @@ impl State {
             chat.username = "b_mock".into();
             self.world.chats.insert(key.into(), chat);
         }
-        let mut group = ChatData::new(keys::GROUP, ChatKind::Group, "Test group", &[A, B], B);
+        // Somebody who is neither of the person's own accounts writes there.
+        let in_group: &[&str] = if setup.b_is_mine { &[A, B, C] } else { &[A, B] };
+        let mut group = ChatData::new(keys::GROUP, ChatKind::Group, "Test group", in_group, B);
         group.username = "test_group".into();
         self.world.chats.insert(keys::GROUP.into(), group);
         let channel_members: &[&str] = if setup.not_in_channel { &[B] } else { &[B, A] };
@@ -1029,7 +1038,8 @@ impl State {
         if !setup.logged_out {
             let account = setup.account.clone().unwrap_or_else(|| A.into());
             let twice = setup.twice.then(|| (format!("{account}-twice"), 1));
-            for (account, added) in [(account, 2)].into_iter().chain(twice) {
+            let too = setup.b_is_mine.then(|| (format!("{OWN_TOO}{B}"), 3));
+            for (account, added) in [(account, 2)].into_iter().chain(twice).chain(too) {
                 self.world.sessions.insert(
                     account.clone(),
                     SessionData {
@@ -1792,6 +1802,7 @@ impl State {
     // Live events and pushes.
 
     /// Hands every open session of A an event made for its account.
+    /// One that is another user's (`as-b`) hears of that user's chats only.
     pub fn tell_a(&mut self, make: impl Fn(&State, &str) -> Option<LiveEvent>) {
         let accounts: Vec<String> = self
             .rt
@@ -1801,13 +1812,29 @@ impl State {
             .map(|(account, _)| account.clone())
             .collect();
         for account in accounts {
-            if let Some(event) = make(self, &account) {
+            if let Some(event) = make(self, &account).filter(|event| self.concerns(&account, event))
+            {
                 let event = manners::dressed(self.pose, event);
                 if let Some(rt) = self.rt.sessions.get_mut(&account) {
                     rt.queue.push_back(event);
                 }
             }
         }
+    }
+
+    /// Whether an event is of a chat the account's user is in.
+    fn concerns(&self, account: &str, event: &LiveEvent) -> bool {
+        let user = Who::device(account).user;
+        if user == A {
+            return true;
+        }
+        let told = serde_json::to_value(event).unwrap_or_default();
+        let id = ["/chatId", "/preview/id"]
+            .iter()
+            .find_map(|at| told.pointer(at)?.as_str());
+        id.and_then(|id| self.parse_chat(account, id).ok())
+            .and_then(|(key, _)| self.world.chats.get(&key))
+            .is_none_or(|chat| chat.members.iter().any(|m| m == user))
     }
 
     /// A is no longer in the chat: its row goes from each of A's sessions'
@@ -1833,7 +1860,8 @@ impl State {
     pub fn refresh(&mut self, key: &str) {
         self.tell_a(|state, account| {
             let chat = state.world.chats.get(key)?;
-            if !chat.is_of(Who::device(account)) || !state.listed(chat, A) {
+            let who = Who::device(account);
+            if !chat.is_of(who) || !state.listed(chat, who.user) {
                 return None;
             }
             Some(LiveEvent::Preview {
@@ -2305,14 +2333,14 @@ impl State {
                 return None;
             }
             let chat = state.world.chats.get(key)?;
-            if chat.request_for.as_deref() == Some(A)
-                || !chat.members.iter().any(|m| m == A)
-                || !chat.is_of(Who::device(account))
+            let viewer = Who::device(account);
+            if chat.request_for.as_deref() == Some(viewer.user)
+                || !chat.members.iter().any(|m| m == viewer.user)
+                || !chat.is_of(viewer)
             {
                 return None;
             }
             let m = chat.msg(id)?;
-            let viewer = Who::device(account);
             let event_thread = thread.as_deref().filter(|t| t.starts_with('c'));
             Some(LiveEvent::Message {
                 chat_id: Self::chat_id(viewer, key, event_thread),
@@ -2320,7 +2348,14 @@ impl State {
             })
         });
         self.refresh(key);
-        if user != A {
+        // A's own message is news to another own account (`b_is_mine`).
+        if user != A
+            || self
+                .world
+                .sessions
+                .keys()
+                .any(|id| Who::device(id).user != A)
+        {
             self.push(Some(key), "message");
         }
     }
@@ -2354,10 +2389,11 @@ impl State {
         if self.rt.sessions.get(account).is_some_and(|rt| rt.cut()) {
             return;
         }
+        let user = Who::device(account).user;
         let mut sent = Vec::new();
         for chat in self.world.chats.values_mut() {
             for m in chat.messages.iter_mut() {
-                if m.pending && !m.uploading && m.failed.is_none() && m.from == A {
+                if m.pending && !m.uploading && m.failed.is_none() && m.from == user {
                     m.pending = false;
                     sent.push((chat.key.clone(), m.id));
                 }
@@ -2422,7 +2458,7 @@ impl State {
             .flat_map(|chat| {
                 chat.messages
                     .iter()
-                    .filter(|m| m.uploading && m.from == A)
+                    .filter(|m| m.uploading && m.from == Who::device(account).user)
                     .map(|m| (chat.key.clone(), m.id))
             })
             .collect();
@@ -2503,7 +2539,8 @@ impl State {
         let session = self.session_mut(account)?;
         let local = session.local_read.entry(key.to_owned()).or_default();
         *local = (*local).max(upto);
-        self.chat_mut(key)?.member(A).marked_unread = false;
+        let user = Who::device(account).user;
+        self.chat_mut(key)?.member(user).marked_unread = false;
         self.refresh(key);
         Ok(())
     }
@@ -2993,7 +3030,7 @@ impl State {
             id: account.into(),
             title: match self.world.sessions.get(account) {
                 Some(session) if !session.title.is_empty() => session.title.clone(),
-                _ => "A".into(),
+                _ => name_of(who.user).into(),
             },
             network: crm_chat_core::Network::Telegram,
             chats: self
@@ -3008,9 +3045,13 @@ impl State {
             // The mock's phone number for A.
             user: match self.world.sessions.get(account) {
                 Some(session) if !session.user.is_empty() => session.user.clone(),
-                _ => A.into(),
+                _ => who.user.into(),
             },
-            handle: "+15550100".into(),
+            handle: if who.user == A {
+                "+15550100".into()
+            } else {
+                format!("@{}_mock", who.user)
+            },
             added: self.world.sessions.get(account).map_or(0, |s| s.added),
         }
     }
@@ -3025,8 +3066,9 @@ impl State {
         rt.dropped = cut;
         rt.queue.clear();
         rt.last_conn = None;
+        let user = Who::device(account).user;
         for chat in self.world.chats.values_mut() {
-            if chat.members.iter().any(|m| m == A) {
+            if chat.members.iter().any(|m| m == user) {
                 let last = chat
                     .messages
                     .iter()
@@ -3034,7 +3076,7 @@ impl State {
                     .map(|m| m.id)
                     .max()
                     .unwrap_or(0);
-                let member = chat.member(A);
+                let member = chat.member(user);
                 member.delivered = member.delivered.max(last);
             }
         }
@@ -3321,7 +3363,7 @@ impl State {
         let who = Who::device(account);
         let mut groups = Vec::new();
         for chat in self.world.chats.values() {
-            if !self.listed(chat, A) {
+            if !self.listed(chat, who.user) {
                 continue;
             }
             let preview = self.preview(chat, who);

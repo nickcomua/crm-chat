@@ -8,7 +8,7 @@ use crm_chat_network::{Error, Result};
 
 use crate::format;
 use crate::network::MockNetwork;
-use crate::world::{ChatData, State, Who, A};
+use crate::world::{ChatData, State, Who};
 
 impl State {
     /// WhatsApp mutes a channel for good or not at all.
@@ -50,7 +50,7 @@ impl MockNetwork {
     pub(crate) fn mute_until(&self, id: &str, chat: &str, muted: bool, until: i32) -> Result<()> {
         let (key, _) = self.chat(id, chat)?;
         self.write(|state| {
-            state.set_member(A, &key, |m, _| {
+            state.set_member(Who::device(id).user, &key, |m, _| {
                 m.muted = muted;
                 m.muted_until = until;
             })
@@ -60,20 +60,21 @@ impl MockNetwork {
     pub(crate) fn level_of(&self, id: &str, chat: &str) -> Result<NoticeLevel> {
         let (key, _) = self.chat(id, chat)?;
         self.read(|state| {
-            let member = state.chat(&key)?.users.get(A);
+            let member = state.chat(&key)?.users.get(Who::device(id).user);
             Ok(member.map_or(NoticeLevel::All, |member| member.notices))
         })
     }
 
     pub(crate) fn set_level(&self, id: &str, chat: &str, level: NoticeLevel) -> Result<()> {
         let (key, _) = self.chat(id, chat)?;
-        self.write(|state| state.set_member(A, &key, |m, _| m.notices = level))
+        self.write(|state| state.set_member(Who::device(id).user, &key, |m, _| m.notices = level))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::A;
     use crm_chat_network::peer::{Conversation, Peer};
     use crm_chat_network::Network;
 

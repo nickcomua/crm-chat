@@ -115,7 +115,7 @@
 //!
 //! | op | body | answers |
 //! |---|---|---|
-//! | `reset` | `{loggedOut?, account?, dialogs?, password?, email?, notInChannel?, twice?}` | `{}` |
+//! | `reset` | `{loggedOut?, account?, dialogs?, password?, email?, notInChannel?, twice?, bIsMine?}` | `{}` |
 //! | `state` | | the whole world and the running sessions |
 //! | `settings` | `{pollMs?, connectMs?, pieceMs?, qrSeconds?, page?, code?, password?}` | the settings |
 //! | `seed_history` | `{chat, count}` | `{}`: `count` older read messages, B and A in turn |
