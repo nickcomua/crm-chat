@@ -204,11 +204,20 @@ const storeSettings = ($: Step, settings: Settings): Step =>
     Commands.StoreSettings.make({ json: JSON.stringify(settings) }),
   )
 
+/**
+ * A look at whether anything changed, which nobody asked for: no button waits
+ * for it, or a press on "Save" just then would be lost.
+ */
+const isQuiet = (people: AddressBookState, request: PeopleRequest): boolean =>
+  people.loaded && request._tag === 'Book'
+
 /** Asks the shell; the book comes back with `GotBook`. */
 const ask = ($: Step, request: PeopleRequest): Step =>
   $.model.fixturePreview
     ? $
-    : evolvePeople($, () => ({ busy: true, error: '' })).run(
+    : evolvePeople($, people =>
+        isQuiet(people, request) ? {} : { busy: true, error: '' },
+      ).run(
         CallPeople.make({
           request,
           chats: everyMember($.model),
@@ -540,8 +549,7 @@ export const addressBookUpdates = ({ openFace, readOpen }: PeopleSteps) => ({
     const kept = evolvePeople($, people => ({
       book: Struct.omit(book, ['file']),
       loaded: true,
-      busy: false,
-      error: '',
+      ...(isQuiet(people, request) ? {} : { busy: false, error: '' }),
       ...(request._tag === 'Import'
         ? { notice: addedText(book.added ?? 0) }
         : {}),

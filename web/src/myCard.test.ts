@@ -243,7 +243,11 @@ test('two accounts of a contact on one network never look the same', () => {
 })
 
 test('one account seen from two of one’s own says as whom', () => {
-  const seen = [theirs('a', '21', 'bohdan'), theirs('b', '21', 'bohdan')]
+  // By their chats alone, as before a profile was read.
+  const seen = [
+    { ...theirs('a', '21', 'bohdan'), user: '' },
+    { ...theirs('b', '21', undefined), user: '' },
+  ]
   const model = withContact(seen)
   expect(seen.map(member => shortOf(model, member))).toEqual([
     'Telegram, you as @olha',

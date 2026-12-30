@@ -51,8 +51,16 @@ const numberInId = ({ network, chat, user }: Member): string | undefined =>
 
 /** Whether both are one person of the network, seen from two own accounts. */
 export const isSamePerson = (a: Member, b: Member): boolean => {
-  const account = a.account
-  return idsOf(a).some(id => idsOf({ ...b, account }).includes(id))
+  // Everybody's ids without the own account they are seen from. Google
+  // Messages' are one phone's alone.
+  const known = (member: Member) =>
+    idsOf(member).map(id =>
+      member.network === 'googlemessages'
+        ? id
+        : id.replace(`\u0000${member.account}\u0000`, '\u0000'),
+    )
+  const ids = known(a)
+  return known(b).some(id => ids.includes(id))
 }
 
 /** What each of somebody's accounts is called beside the others. */

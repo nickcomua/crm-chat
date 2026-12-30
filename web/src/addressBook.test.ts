@@ -1114,3 +1114,24 @@ test('the contacts are written to a file only after the question, which says wha
     expect(s.model.addressBook.notice).toContain('Downloads/contacts.json')
   }).pipe(Effect.scoped, Effect.runSync)
 })
+
+test('a look at the contacts by itself turns no button off', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(base).send(Message.ClickedContacts())
+    // The first one is waited for.
+    expect(s.model.addressBook.busy).toBe(true)
+    s.resolve(
+      CallPeople,
+      Message.GotBook({ book: book(), request: PeopleRequest.Book() }),
+    )
+    s.send(Message.AskedPeople({ request: PeopleRequest.Book() }))
+    expect(pendingArgs(s, 'CallPeople')).toHaveLength(1)
+    expect(s.model.addressBook.busy).toBe(false)
+    s.resolve(
+      CallPeople,
+      Message.GotBook({ book: book(), request: PeopleRequest.Book() }),
+    )
+    expect(s.model.addressBook.busy).toBe(false)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
