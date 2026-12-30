@@ -3,11 +3,11 @@
 The first three come first; [Slack, LinkedIn and X](#slack-linkedin-and-x)
 have their own part below.
 
-Status (2026-12-22): built and tested offline only. **Google Messages: one
-real account was refused twice with code 49**, the second time because the
-window of Google's check was not logged in; that is mended, and no real login
-has tried it since ([below](#google-messages),
-[gmessages-session.md](gmessages-session.md)). No account of the other two has been used, and
+Status (2026-12-30): **Google Messages: one real account is logged in** (on
+2026-12-22, after two refusals with code 49, and anew on 2026-12-30), and a
+text by RCS to an own number arrived ([below](#google-messages),
+[gmessages-session.md](gmessages-session.md)). The other two are built and
+tested offline only. No account of the other two has been used, and
 nothing has been asked of their services. Of Google Messages, the public web
 page and its script were read without an account before that login.
 "Works" below means: against a fake of the service written for the tests,
@@ -308,6 +308,31 @@ nothing here, and is signed out at Google as far as Google hears it. An account 
 renewed says so and waits for the person. No part of this goes round in
 circles: at most one registration a login, two requests a renewal.
 
+**When a login ends.** Live, 2026-12-30, on the desktop: a login of eight days
+still brought messages in the night, the computer slept for hours, and the
+first text sent after that was refused as "not paired" while the account
+looked connected. "Log in again" then worked, with the click and the emoji.
+Why Google ended it is **not known**: the release app wrote no log. It can be
+the token, which ran out while no renewal could be made, or Google's cookies,
+which a browser renews by itself and this app only as answers bring new ones.
+Since then (`crates/gmessages/src/client.rs`):
+
+- After a sleep of a minute or more the account connects anew within seconds,
+  so an ended login shows without anybody sending something. The long poll
+  is dead by then, and only its silence of a minute told so before.
+- A refusal of any one request (HTTP 401 or 404, code 5 or 16) renews the
+  login once, before its time, and repeats the same request with the same
+  ids. Where the relay had trouble of its own before it refused, the message
+  may have gone, and is not repeated. Another such renewal comes ten minutes
+  later at the earliest.
+- Only a refused renewal ends the login: "Log in again" stands in the
+  message field's place. A request refused with a renewed login says so, with
+  the code; one possible reason is that the phone registered with Google anew.
+- Standard error (the journal) has the codes: what was refused, how long the
+  token had left at each renewal, how long the device slept, how a connection
+  ended. No names, numbers or words. After the next such end, look there
+  first: `journalctl --user | grep crm_chat_gmessages`.
+
 **The statement.** With its last pairing message Google's page sends a fixed
 sentence (field 8): that this is an undocumented API, whose use without
 Google's express authorization its API terms prohibit. It is the same for
@@ -459,6 +484,28 @@ wait for another day.
    myaccount.google.com → Security → Your devices, and sign out the login.
 
 If "Your phone does not answer" stays, open Google Messages on the phone.
+
+**Ten minutes with the real phone** (points 1 to 10 below, for the owner or
+the coordinator; nothing here goes to anybody but the owner's own numbers).
+Before it: the phone awake with RCS "Connected", the account "Connected", SMS
+and MMS **off** and left off, and a chat with an own number whose header says
+RCS. If the header says SMS, or anything else surprises, stop and write the
+words down. The owner looks at the phone where it says so.
+
+| Minute | Do | Must be |
+|---|---|---|
+| 0 | Open the chat with the own number, scroll up; open a picture in any chat (1) | As on the phone; "RCS chat with …" once, no "now goes by RCS" between messages |
+| 1 | New chat: search a contact by name, then by number, send nothing (2) | Found both ways, with the picture |
+| 2 | Quit the app and start it (3) | The chats at once, no login |
+| 3 | In the own chat: mark unread, then read; mute, unmute; archive, take back (4, 5) | The same on the phone each time |
+| 5 | Send "test 1"; reply to it with "test 2"; react to it, take that back (6) | Once each, with RCS under it on the phone; delivered, then read |
+| 6 | Send a picture without words, then one with words (7) | The words come as a message of their own |
+| 7 | New chat with a second own number without a conversation, "test 3" (8). None: skip | A chat by RCS. If it says SMS is off: right, that number has no RCS now |
+| 8 | Delete "test 1", then the chat of minute 7 (9) | Gone on the phone |
+| 9 | Block the second own number, look at the phone, unblock (10) | Under "Spam & blocked", then not |
+| later | Put the computer to sleep for over an hour, wake it, wait 15 s, send "test 4" | Sent once, or the account says by itself that it is logged out; then keep the journal's lines |
+
+Known so far (live, 2026-12-30): the login, coming messages, and "test 1".
 
 **What to check after the first login, smallest first.** Stop at the first
 surprise. "Own number" is one of the person's own, or a friend's who agreed.
