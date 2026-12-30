@@ -233,7 +233,7 @@ const countryButton = (model: Model, h: H) => {
     .on('click', Message.ClickedCountry())
     .children(
       flag(iso, h),
-      h.span.class('min-w-0 flex-1 truncate').children(name),
+      h.span.class('min-w-0 flex-1 break-words').children(name),
       h.span.class('text-tg-muted').attr('aria-hidden', 'true').children('▾'),
     )
 }
@@ -281,11 +281,13 @@ export const phoneFields = (model: Model, onEnter: Message, h: H) =>
       .class(`${box} flex items-center focus-within:border-tg-primary`)
       .children(
         h.input
-          .class(`${partClass} w-[5.25rem] shrink-0 pl-4`)
+          .class(`${partClass} shrink-0 pl-4`)
           .attrs({
             id: 'phone-code',
             type: 'tel',
             autocomplete: 'tel-country-code',
+            // As wide as "+380" is, in the largest letters too.
+            size: '5',
             placeholder: '+',
             'aria-label': t('Country code'),
           })
@@ -304,7 +306,7 @@ export const phoneFields = (model: Model, onEnter: Message, h: H) =>
           value: Redacted.value(model.phone),
           placeholder: t('Phone number'),
           type: 'tel',
-          className: `${partClass} w-full flex-1 px-4`,
+          className: `${partClass} w-full flex-1 px-3`,
           describedBy: 'phone-read-over',
           onInput: value =>
             Message.UpdatedPhone({ value: Redacted.make(value) }),
