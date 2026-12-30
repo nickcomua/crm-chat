@@ -9,13 +9,15 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { settingsPage } from '../../settings-pages.mjs'
-import { DEFAULT, eventually, stays } from '../world.mjs'
+import { DEFAULT, NETWORK_NAMES, eventually, stays } from '../world.mjs'
 
 export const B_PHONE = '+1 555 0102'
 
 /** B's number, or the third account's where that one plays B. */
 export const phoneOfB = w => (w.b === 'c' ? '+1 555 0103' : B_PHONE)
 const B_ROW = { kind: 'direct' }
+
+const NETWORKS = new Set(Object.values(NETWORK_NAMES))
 
 const vcf = cards =>
   cards.map(([name, phone]) => `BEGIN:VCARD\r\nVERSION:3.0\r\nFN:${name}\r\nTEL;TYPE=CELL:${phone}\r\nEND:VCARD\r\n`).join('')
@@ -82,8 +84,20 @@ export const openPanel = async w => {
   return panel
 }
 
+/** The list as it stays: a search has narrowed it, and no row moves under the press. */
+const settledRows = async w => {
+  let before
+  await eventually(DEFAULT, async () => {
+    const seen = (await contactsOf(w).locator('.contact-row').evaluateAll(all => all.map(one => `${one.getAttribute('aria-label')} ${one.getBoundingClientRect().top}`))).join('|')
+    const same = seen !== '' && seen === before
+    before = seen
+    return same || { seen }
+  }, 'the list stands still')
+}
+
 /** Someone's own page, from their row. */
 export const openContact = async (w, name) => {
+  await settledRows(w)
   await rowOf(w, name).first().click()
   await contactPage(w).getByRole('heading', { name, exact: true }).waitFor({ timeout: DEFAULT })
 }
@@ -123,12 +137,22 @@ const setPhoneBook = async (w, on) => {
 /** The list draws only what is in view: a search brings somebody there. */
 export const searchFor = (w, text) => contactsOf(w).getByRole('searchbox', { name: 'Search contacts', exact: true }).fill(text)
 
-/** The names of the accounts on the open contact's page. */
-export const accountNames = w =>
-  contactPage(w)
+/**
+ * The names of the accounts on the open contact's page: what a row says beside
+ * the network, a username, a number and as whom A writes; nothing of these
+ * where the account is called as the contact is.
+ */
+export const accountNames = async w => {
+  const page = contactPage(w)
+  const rows = await page
     .getByRole('list', { name: 'Accounts', exact: true })
     .locator('[data-who]')
-    .evaluateAll(all => all.map(one => one.querySelector('span.truncate')?.textContent ?? ''))
+    .evaluateAll(all => all.map(one => [...one.querySelectorAll(':scope > span:last-child > span')].map(line => line.textContent ?? '')))
+  if (rows.length === 0) return []
+  const heading = (await page.getByRole('heading').evaluateAll(all => all.map(one => one.textContent ?? ''))).find(text => text !== 'Contact') ?? ''
+  const other = part => !NETWORKS.has(part) && !/^(@|\+\d|you as |Connected by )/u.test(part)
+  return rows.map(lines => lines.flatMap(line => line.split(' · ')).find(other) ?? heading)
+}
 
 /** Whether the contact has B's account of the network, by the row and its page. */
 const foundAsB = async (w, name) => {
