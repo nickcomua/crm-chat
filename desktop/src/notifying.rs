@@ -11,7 +11,14 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 /// A new message's notification; a chat's next one takes its place.
 #[tauri::command]
-pub(crate) async fn desktop_notify(chat_id: String, title: String, line: String) {
+pub(crate) async fn desktop_notify(
+    chat_id: String,
+    title: String,
+    line: String,
+    // The chat's round picture, a PNG as a data address; "" for none.
+    picture: Option<String>,
+) {
+    let picture = picture.filter(|_| crate::app_lock::names());
     if crate::background::is_leaving() {
         return;
     }
@@ -19,15 +26,29 @@ pub(crate) async fn desktop_notify(chat_id: String, title: String, line: String)
     {
         // What the desktop gets: no words while the app is locked.
         let (title, line) = crate::app_lock::words(&chat_id, &title, &line);
-        crate::mock::notified(&chat_id, &title, &line);
+        crate::mock::notified(&chat_id, &title, &line, picture.as_deref());
     }
     #[cfg(target_os = "linux")]
-    if let Err(error) = crate::bus::notify(&title, &line, &chat_id).await {
+    if let Err(error) = crate::bus::notify(&title, &line, &chat_id, picture.as_deref()).await {
         // The chat list shows it.
         eprintln!("messages: no notification: {error}");
     }
     #[cfg(not(target_os = "linux"))]
-    let _ = (chat_id, title, line);
+    let _ = (chat_id, title, line, picture);
+}
+
+/// The bytes of a PNG in a data address of the page's.
+#[cfg_attr(
+    not(any(target_os = "linux", feature = "mock-network", test)),
+    allow(dead_code)
+)]
+pub(crate) fn png(address: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    let data = address.strip_prefix("data:image/png;base64,")?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .ok()?;
+    bytes.starts_with(b"\x89PNG").then_some(bytes)
 }
 
 /// A chat was read: its notification comes down.

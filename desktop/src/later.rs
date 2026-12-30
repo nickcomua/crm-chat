@@ -237,7 +237,7 @@ async fn show(reminder: &Reminder) {
     #[cfg(target_os = "linux")]
     {
         let (title, line) = words(reminder);
-        if let Err(error) = crate::bus::notify(&title, &line, &token(reminder)).await {
+        if let Err(error) = crate::bus::notify(&title, &line, &token(reminder), None).await {
             // It stays in the page's list, marked due.
             eprintln!("reminders: no notification: {error}");
         }

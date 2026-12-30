@@ -18,7 +18,8 @@ use std::time::Duration;
 use crm_chat_core::{NoticeGroup, PushAddress, SendOptions};
 use crm_chat_network::notices::{self, Shown};
 use crm_chat_network::{Network, Result};
-use crm_chat_share::shown as rules;
+use crm_chat_share::own_chats::Told;
+use crm_chat_share::{faces, shown as rules};
 
 /// Whether ghost mode is on in a chat now.
 type Ghost<'a> = &'a (dyn Fn(&str) -> bool + Send + Sync);
@@ -74,6 +75,60 @@ pub(crate) fn named(groups: &mut [NoticeGroup]) {
     if let Some(file) = kept_in(crm_chat_share::people::FILE) {
         crm_chat_share::people::names::tell(&file, groups);
     }
+}
+
+/// The notifications answered so far whose photos were not asked for yet
+/// ([`photos`]), with their networks.
+static FACELESS: Mutex<Vec<(String, Told)>> = Mutex::new(Vec::new());
+
+/// As many as wait there; the last ones stay.
+const WAITING: usize = 50;
+
+/// `groups` as the shell gets them: with the photos on this device
+/// (`crm_chat_share::faces`). `data` is the app's data folder.
+pub(crate) fn faced(
+    data: &std::path::Path,
+    network: &str,
+    groups: &[Told],
+) -> Vec<serde_json::Value> {
+    let mut waiting = FACELESS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for one in groups {
+        waiting.retain(|(on, known)| {
+            (on.as_str(), &known.group.account, known.group.group)
+                != (network, &one.group.account, one.group.group)
+        });
+        if !one.group.notices.is_empty() {
+            waiting.push((network.to_owned(), one.clone()));
+        }
+    }
+    let over = waiting.len().saturating_sub(WAITING);
+    waiting.drain(..over);
+    drop(waiting);
+    faces::tell(data, network, groups)
+}
+
+/// Asks for the photos the notifications of `network` were shown without, and
+/// answers those that have others now, as [`faced`] does.
+pub(crate) async fn photos(
+    data: &std::path::Path,
+    network: &str,
+    networks: faces::Networks<'_>,
+) -> Vec<serde_json::Value> {
+    let told = {
+        let mut waiting = FACELESS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (theirs, others) = std::mem::take(&mut *waiting)
+            .into_iter()
+            .partition(|(on, _)| on == network);
+        *waiting = others;
+        let theirs: Vec<(String, Told)> = theirs;
+        theirs.into_iter().map(|(_, told)| told).collect()
+    };
+    let changed = faces::look(data, network, told, networks).await;
+    faces::tell(data, network, &changed)
 }
 
 /// A push for `account`: what it shows from the push alone (maybe nothing).

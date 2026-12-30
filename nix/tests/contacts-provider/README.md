@@ -8,7 +8,11 @@ tests too:
 
     nix build .#checks.x86_64-linux.android-tests --accept-flake-config -L
 
-It is here because two faults reached the phone that neither the compiler nor
+`NoticeFacesTest.kt` is here for the same Android: it reads the pictures back
+out of the notification and out of the app's shortcuts. Whether Android's own
+screens then draw them it cannot say: Robolectric has no such screens.
+
+The contacts' test is here because two faults reached the phone that neither the compiler nor
 a reading of the app could show: a column the provider does not give out, and
 a new contact without a single value, on which the provider fails.
 

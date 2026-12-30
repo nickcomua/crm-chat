@@ -16,9 +16,10 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Command, type Component, Subscription } from 'effect/ui'
 
-import type { ChatLine, StoredFace } from './chatFace'
-import { contactNameOf, senderIn } from './contactBook'
+import { type ChatLine, type StoredFace, fileKey } from './chatFace'
+import { contactNameOf, photoChatOf, senderIn } from './contactBook'
 import { isExtra } from './duplicates'
+import type { ChatKind } from './generated/core'
 import { type Model, storeSettings } from './main'
 import { Message } from './message'
 import { accountOfChat } from './networks'
@@ -34,6 +35,7 @@ import {
   rowOf,
 } from './ones'
 import { previewText } from './overlays'
+import { roundLetter, roundPicture } from './shareIn'
 import { askTalk, mayNotify } from './shownChat'
 import { invoke } from './telegram'
 import { t } from './words'
@@ -106,6 +108,42 @@ const isTold = (
   return before
 }
 
+type Face = { readonly photo: string; readonly kind: ChatKind }
+
+/** The round picture of a notification; "" for none. */
+const pictureOf = async (
+  title: string,
+  face: Face | undefined,
+): Promise<string> =>
+  face === undefined
+    ? ''
+    : (await roundPicture(face.photo)) || roundLetter(title, face.kind)
+
+/** What the chat list shows for the chat, as far as it is loaded. */
+export const faceOf = (model: Model, chatId: string): Face | undefined => {
+  const account = accountOfChat(model.accounts, chatId)
+  const chat = account?.chats.find(({ id }) => id === chatId)
+  if (chat === undefined || model.settings.streamer) {
+    return undefined
+  }
+  const photoOf = photoChatOf(model, chatId)
+  const face = model.faces.find(({ id }) => id === photoOf)
+  const owner = accountOfChat(model.accounts, photoOf)?.id
+  const loaded =
+    owner === undefined || face?.photo === undefined
+      ? undefined
+      : model.files[fileKey(owner, face.photo)]
+  return {
+    kind: chat.kind,
+    photo:
+      loaded === undefined || loaded === '' || loaded === 'failed'
+        ? face?.mini === undefined
+          ? ''
+          : `data:image/jpeg;base64,${face.mini}`
+        : loaded,
+  }
+}
+
 export const NotifyNew = Command.make(
   'NotifyNew',
   {
@@ -117,6 +155,13 @@ export const NotifyNew = Command.make(
       date: Schema.Number,
       // The chat is open on the page.
       open: Schema.Boolean,
+      // Its photo, "" for its letter; none where the page hides who it is.
+      face: Schema.optional(
+        Schema.Struct({
+          photo: Schema.String,
+          kind: Schema.Literals(['Dialog', 'Group', 'Channel', 'Saved']),
+        }),
+      ),
       // Several own accounts are in the chat: its name for all of them, and
       // the one it came to.
       one: Schema.optional(
@@ -129,7 +174,7 @@ export const NotifyNew = Command.make(
       ),
     },
   },
-  ({ chatId, title, text, date, open, one, ask }) =>
+  ({ chatId, title, text, date, open, face, one, ask }) =>
     Effect.suspend(() =>
       (one !== undefined && isTold(one.name, one.accountId, date, text)) ||
       (open && document.visibilityState === 'visible' && document.hasFocus()) ||
@@ -147,8 +192,13 @@ export const NotifyNew = Command.make(
               found?.talk === 'unanswered' || found?.talk === 'service'
                 ? Effect.void
                 : Effect.ignore(
-                    Effect.tryPromise(() =>
-                      invoke('desktop_notify', { chatId, title, line: text }),
+                    Effect.tryPromise(async () =>
+                      invoke('desktop_notify', {
+                        chatId,
+                        title,
+                        line: text,
+                        picture: await pictureOf(title, face),
+                      }),
                     ),
                   ),
             ),
@@ -224,13 +274,16 @@ export const arrived = (
   const notice = noticeOf(model, accountId, chatId, line)
   const name =
     chatsOfOne(model, chatId).length > 1 ? nameOfOne(model, chatId) : undefined
+  const chosen = chosenChat(model, chatId)
+  const shown = faceOf(model, chosen)
   return notice === undefined
     ? $
     : $.run(
         NotifyNew.make({
           // One notification, which opens the account the chat is written as.
-          chatId: chosenChat(model, chatId),
+          chatId: chosen,
           ...notice,
+          ...(shown === undefined ? {} : { face: shown }),
           ...(name === undefined ? {} : { one: { name, accountId } }),
           // Behind the lock nobody sees it.
           open:
