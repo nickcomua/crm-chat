@@ -1915,7 +1915,7 @@ class DesktopShell extends Driver {
 
   /** Presses a key, or a chord such as `Control+a`. */
   async press(chord) {
-    const values = chord.split('+').map(key => KEYS[key] ?? key)
+    const values = (chord === '+' ? ['+'] : chord.split('+')).map(key => KEYS[key] ?? key)
     const down = values.map(value => ({ type: 'keyDown', value }))
     const up = values.toReversed().map(value => ({ type: 'keyUp', value }))
     await this.call('POST', '/actions', {

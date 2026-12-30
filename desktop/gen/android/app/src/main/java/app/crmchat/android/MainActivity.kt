@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.telephony.TelephonyManager
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -449,6 +450,17 @@ class MainActivity : TauriActivity() {
      */
     @JavascriptInterface
     fun build(): String = buildStamp
+
+    /**
+     * The country of the SIM, or of the network without one, as "vn": the
+     * phone number form begins with it (web/src/phoneForm.ts). It needs no
+     * permission. "" when the phone does not say.
+     */
+    @JavascriptInterface
+    fun simCountry(): String {
+      val phone = getSystemService(TelephonyManager::class.java) ?: return ""
+      return phone.simCountryIso.orEmpty().ifEmpty { phone.networkCountryIso.orEmpty() }
+    }
 
     /**
      * The chat a tapped notification opens, once (`TakeNotifiedChat` in

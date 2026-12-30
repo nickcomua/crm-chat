@@ -812,6 +812,41 @@ export const uiOnly = [
       return (await field.count()) > 0 || { seen: await w.pageText() }
     }, 'the phone number field shows')
   }],
+  // The number of the login: any country's, typed or pasted.
+  [/^A chooses (.+) from the countries by "([^"]*)"$/u, async (w, a) => {
+    await w.page.getByRole('button', { name: 'Country', exact: true }).click()
+    const list = w.page.getByRole('dialog', { name: 'Country', exact: true })
+    await list.getByRole('searchbox', { name: 'Search by name or code', exact: true }).fill(a.text(1))
+    await list.getByRole('button', { name: new RegExp(`^${q(a.text(0))}, `, 'u') }).click()
+    await list.waitFor({ state: 'detached', timeout: DEFAULT })
+  }],
+  [/^A types the number "([^"]*)"$/u, async (w, a) => {
+    const field = w.page.getByLabel('Phone number', { exact: true })
+    await field.fill('')
+    await field.click()
+    await keyed(w, a.text(0))
+  }],
+  [/^A pastes the number "([^"]*)"$/u, async (w, a) => w.page.getByLabel('Phone number', { exact: true }).fill(a.text(0))],
+  [/^the login's country is (.+), with the code "([^"]*)"$/u, async (w, a) => {
+    const country = w.page.getByRole('button', { name: 'Country', exact: true })
+    const code = w.page.getByLabel('Country code', { exact: true })
+    await eventually(DEFAULT, async () => {
+      const seen = { country: await country.innerText(), code: await code.evaluate(el => el.value) }
+      return (seen.country.includes(a.text(0)) && seen.code === a.text(1)) || seen
+    }, `the country is ${a.text(0)}`)
+  }],
+  [/^the login says the number will be sent as "([^"]*)"$/u, async (w, a) =>
+    eventually(DEFAULT, async () => {
+      const seen = await w.page.locator('#phone-read-over').innerText()
+      return seen.split('\n').some(line => line.trim() === `Will be sent as ${a.text(0)}`) || { seen }
+    }, 'the whole number shows')],
+  [/^the network is given "([^"]*)"$/u, async (w, a) => {
+    await w.page.getByRole('button', { name: 'Next', exact: true }).click()
+    await eventually(DEFAULT, async () => {
+      const seen = Object.values((await w.world('login', {})).logins).map(({ phone }) => phone)
+      return seen.includes(a.text(0)) || { seen }
+    }, `a login begins with ${a.text(0)}`)
+  }],
   [/^A presses Enter with no number$/u, async w => (await firstField(w, 'Phone number'), w.page.press('Enter'))],
   [/^A goes back to change its number$/u, async w => w.page.getByRole('button', { name: 'Change number', exact: true }).click()],
   [/^A's number is still there to correct$/u, async w => {
@@ -920,6 +955,7 @@ export const uiOnly = [
   [/^nobody can be found by the next number A looks for$/u, async w => w.world('refuse', { what: 'people', error: NOBODY_BY_NUMBER })],
   [/^A looks for "([^"]*)" on the network$/u, async (w, a) => lookFor(w, a.text(0))],
   [/^A looks for B's number in New chat$/u, async w => lookInNewChat(w, phoneOfB(w))],
+  [/^A looks for B's number in New chat, written with 00$/u, async w => lookInNewChat(w, phoneOfB(w).replace('+', '00 '))],
   [/^A looks for "([^"]*)" in New chat$/u, async (w, a) => lookInNewChat(w, a.text(0))],
   [/^New chat is closed$/u, async w => w.page.getByRole('dialog', { name: 'New chat', exact: true }).waitFor({ state: 'detached', timeout: DEFAULT })],
   [/^A alone is found, as A's own account$/u, async w => {

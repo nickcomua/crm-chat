@@ -21,12 +21,12 @@ import {
   userIcon,
 } from './icons'
 import type { Login } from './login'
-import { countryPicker, phoneRow } from './loginFields'
 import { type LoginWay, loginWays } from './loginWays'
 import type { Model } from './main'
 import { Message } from './message'
 import { NETWORKS, type Network, isExperimental, networkName } from './networks'
 import { isPasting, ownPageWay, pasteLogin, pasteWays } from './pasteLogin'
+import { phoneFields } from './phoneForm'
 import { slackLogin } from './slackLogin'
 import { english, t } from './words'
 
@@ -115,8 +115,7 @@ const whatsappNumber: LoginView = (model, h) =>
             'Enter the phone number of your WhatsApp. You get a code to type in WhatsApp there, also when it is on this same phone.',
           ),
         ),
-      countryPicker(model, h),
-      phoneRow(model, Message.ClickedPhoneLogin(), h),
+      phoneFields(model, Message.ClickedPhoneLogin(), h),
       h.button
         .class(primaryClass)
         .attrs({ type: 'button' })

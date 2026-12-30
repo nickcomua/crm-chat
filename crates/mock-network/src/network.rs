@@ -814,8 +814,13 @@ impl Network for MockNetwork {
         if let LoginMethod::Keys { keys } = &method {
             return self.paste_login(id, keys);
         }
+        // Kept for the tests: what the form made of the number typed.
+        let number = match &method {
+            LoginMethod::Phone { phone } => phone.clone(),
+            _ => String::new(),
+        };
         self.write(|state| {
-            Ok(match method {
+            let step = match method {
                 LoginMethod::Qr => state.begin_login(id, "qr"),
                 LoginMethod::Phone { .. } if self.has(v::LOGIN_PAIR_CODE) => {
                     state.begin_login(id, "pair")
@@ -826,7 +831,11 @@ impl Network for MockNetwork {
                 LoginMethod::Phone { .. } => state.begin_login(id, "code"),
                 LoginMethod::Window => state.begin_login(id, "window"),
                 LoginMethod::Keys { .. } => return Err(Error::unsupported("loginKeys")),
-            })
+            };
+            if let Some(login) = state.world.logins.get_mut(id) {
+                login.phone = number;
+            }
+            Ok(step)
         })
     }
 

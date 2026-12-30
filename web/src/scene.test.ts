@@ -18,6 +18,7 @@ import {
   SubmitAnswer,
   initialModel,
 } from './main'
+import { StoreRecentCountries } from './phoneForm'
 import { RecordButton } from './recordButton'
 import { wordless } from './shellView'
 import { settleStartLoads } from './startLoads'
@@ -48,9 +49,10 @@ test('phone login requests 2FA then loads distinct chat types', () => {
       .click(HtmlLocator.role('button', { name: 'Log in by phone number' }))
       .type(
         HtmlLocator.role('textbox', { name: 'Phone number' }),
-        '+31000000000',
+        '+31612345678',
       )
       .click(HtmlLocator.role('button', { name: 'Next' }))
+      .resolve(StoreRecentCountries, Message.CompletedQuietly())
       .resolve(
         BeginLogin,
         Message.SucceededAuthenticate({
@@ -228,7 +230,7 @@ test('invalid 2FA answers announce the error and allow another attempt', () => {
 test('the login card asks for no application credentials', () => {
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, {})
-    s.given(initialModel)
+    s.given({ ...initialModel, countryIso: 'NL', countryDial: '31' })
       .expect(HtmlLocator.label('API ID'))
       .toBeAbsent()
       .expect(HtmlLocator.label('API hash'))
@@ -246,8 +248,8 @@ test('the login card asks for no application credentials', () => {
       .toExist()
       .expect(HtmlLocator.role('textbox', { name: 'Phone number' }))
       .toExist()
-      .expect(HtmlLocator.role('region', { name: 'Telegram login' }))
-      .toHaveText(/\+31/)
+      .expect(HtmlLocator.role('textbox', { name: 'Country code' }))
+      .toHaveValue('+31')
       .expect(HtmlLocator.role('checkbox', { name: 'Keep me signed in' }))
       .toBeAbsent()
   }).pipe(Effect.scoped, Effect.runSync)

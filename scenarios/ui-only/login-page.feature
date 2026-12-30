@@ -71,6 +71,34 @@ Feature: The login page and staying logged in
     When A enters the code it was sent
     Then A is logged in within 30 seconds
 
+  # What the network is given is asked of the mock, not read from the page.
+  @needs:loginCode
+  Scenario: A number of any country is typed or pasted as it is written
+    Given A is logged out
+    When A opens the phone number login
+    And A chooses Vietnam from the countries by "viet"
+    Then the login's country is Vietnam, with the code "+84"
+    When A types the number "0912 345 678"
+    Then the login says the number will be sent as "+84 912 345 678"
+    When A types the number "+380 67 123 45 67"
+    Then the login's country is Ukraine, with the code "+380"
+    And the login says the number will be sent as "+380 67 123 4567"
+    When A pastes the number "+39 06 1234 5678"
+    Then the login's country is Italy, with the code "+39"
+    And the login says the number will be sent as "+39 061 234 5678"
+    When A pastes the number "0084 (0)912-345-678"
+    Then the login's country is Vietnam, with the code "+84"
+    And the network is given "+84912345678"
+
+  @shell:desktop
+  Scenario: WhatsApp takes a number of any country
+    Given the mock network is WhatsApp
+    And A is logged out
+    When A opens WhatsApp's phone number login
+    And A pastes the number "+7 (701) 234-56-78"
+    Then the login's country is Kazakhstan, with the code "+7"
+    And the network is given "+77012345678"
+
   @shell:web
   Scenario: The website keeps the account in its own file system, not IndexedDB
     Given A is online

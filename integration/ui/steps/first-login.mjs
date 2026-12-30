@@ -10,24 +10,30 @@ import { DEFAULT, NETWORK_NAMES, eventually } from '../world.mjs'
 const list = w => w.page.locator('section[aria-label="Add account"]')
 const row = (w, name) => list(w).locator(`button[aria-label="${name}"]`)
 
+/** The number's form, where a code typed on the phone links this device. */
+const openPairForm = async w => {
+  await w.ensureShell()
+  const other = w.page.getByRole('button', { name: 'Link with a phone number instead', exact: true })
+  const field = w.page.getByLabel('Phone number', { exact: true })
+  await eventually(
+    30_000,
+    async () => {
+      if ((await field.count()) > 0) return true
+      await chooseNetwork(w.page, NETWORK_NAMES[w.pose])
+      if ((await other.count()) > 0 && (await other.isEnabled())) await other.click({ timeout: 3000 })
+      return (await field.count()) > 0 || { seen: 'no phone field' }
+    },
+    'the phone number field shows',
+  )
+  return field
+}
+
 /** The code to type on the phone: shared (scenarios/login.feature). */
 export const pairCodeSteps = [
   [
     'A begins logging in with a code for its phone',
     async w => {
-      await w.ensureShell()
-      const other = w.page.getByRole('button', { name: 'Link with a phone number instead', exact: true })
-      const field = w.page.getByLabel('Phone number', { exact: true })
-      await eventually(
-        30_000,
-        async () => {
-          if ((await field.count()) > 0) return true
-          await chooseNetwork(w.page, NETWORK_NAMES[w.pose])
-          if ((await other.count()) > 0 && (await other.isEnabled())) await other.click({ timeout: 3000 })
-          return (await field.count()) > 0 || { seen: 'no phone field' }
-        },
-        'the phone number field shows',
-      )
+      const field = await openPairForm(w)
       await field.fill('5550100')
       await w.page.getByRole('button', { name: 'Next', exact: true }).click()
     },
@@ -59,6 +65,7 @@ export const firstLogin = [
       w.pose = 'whatsapp'
     },
   ],
+  ["A opens WhatsApp's phone number login", async w => void (await openPairForm(w))],
   ['A types the code on its phone', async w => w.peer('elsewhere', 'approve_qr', { link: w.pairCode })],
   [
     'the page lists the networks to log in to, Telegram and {text} among them',

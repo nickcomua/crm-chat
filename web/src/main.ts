@@ -95,7 +95,6 @@ import { connectDialog } from './contactConnect'
 import * as ContactShared from './contactShared'
 import { contactDialog, contactsPage } from './contactsPage'
 import * as Contacts from './contactsView'
-import { countryByIso, defaultCountryIso, dialFor } from './countries'
 import { LoadCrashReport } from './crash'
 import * as Deleted from './deleted'
 import { deletedPanel } from './deletedView'
@@ -215,6 +214,7 @@ import { hasPaste, isPasting } from './pasteLogin'
 import * as People from './people'
 import { PeopleState, noPeople } from './people'
 import * as PeopleView from './peopleView'
+import * as PhoneForm from './phoneForm'
 import * as PhotoAppsView from './photoApps'
 import { PhotoApps, Picked, noPhotoApps } from './photoAppsSchema'
 import { notSent, sendKey, whyOf } from './pictureFailure'
@@ -462,7 +462,13 @@ export const Model = Schema.Struct({
   // Voice messages as text (speech.ts).
   speech: SpeechState,
   phone: Secret,
+  // The number a login begins with (phoneForm.ts): its country, '' for none,
+  // and the code's field, digits only.
   countryIso: Schema.String,
+  countryDial: Schema.String,
+  countryQuery: Schema.String,
+  recentCountries: Schema.Array(Schema.String),
+  guessedCountry: Schema.String,
   countryOpen: Schema.Boolean,
   authEntry: Schema.Literals(['Qr', 'Phone']),
   theme: Schema.Literals(['Day', 'Night']),
@@ -3971,13 +3977,6 @@ const closedMenus = {
   ghostMenuOpen: false,
   muteMenuOpen: false,
 } as const
-const phoneForLogin = (model: Model) => {
-  const typed = Redacted.value(model.phone).trim()
-  if (typed === '' || typed.startsWith('+')) {
-    return model.phone
-  }
-  return Redacted.make(`${dialFor(model.countryIso)}${typed}`)
-}
 const startLogin = (
   $: Component.Step<Model, Message, never>,
   qr: boolean,
@@ -3993,11 +3992,15 @@ const startLogin = (
     return $
   }
   // Without a number only the country's code would go to Telegram.
-  if (!qr && !/\d/.test(Redacted.value(model.phone))) {
-    return $.evolve({ error: t('Enter your phone number') })
+  const missing = qr ? '' : PhoneForm.phoneMissing(model)
+  if (missing !== '') {
+    return $.evolve({ error: missing })
   }
-  const begun = $.evolve({ status: 'Busy', error: '' })
-  const phone = phoneForLogin(model)
+  const begun = (qr ? $ : PhoneForm.usedCountry($)).evolve({
+    status: 'Busy',
+    error: '',
+  })
+  const phone = Redacted.make(PhoneForm.phoneToSend(model))
   return byNumber
     ? begun.run(
         BeginNetworkLogin.make({
@@ -5370,15 +5373,8 @@ export const update = AppDef.update({
           }).run(LoadHistory.make({ accountId, chatId, before: face.oldestId }))
     },
   }),
-  UpdatedPhone: ($, { value }) => $.evolve({ phone: value }),
-  ClickedCountry: $ => $.evolve({ countryOpen: open => !open }),
-  SelectedCountry: ($, { iso }) =>
-    Option.isNone(countryByIso(iso))
-      ? $
-      : $.evolve({
-          countryIso: iso,
-          countryOpen: false,
-        }),
+  // The number of a login (phoneForm.ts).
+  ...PhoneForm.phoneUpdates,
   ClickedPhoneForm: $ => {
     const { model } = $
     if (model.status === 'Busy') {
@@ -8528,7 +8524,11 @@ export const initialModel: Model = {
   later: initialLater,
   addressBook: initialAddressBook,
   phone: Redacted.make(''),
-  countryIso: defaultCountryIso,
+  countryIso: '',
+  countryDial: '',
+  countryQuery: '',
+  recentCountries: [],
+  guessedCountry: '',
   countryOpen: false,
   authEntry: 'Qr',
   theme: 'Day',
@@ -9603,22 +9603,25 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
 export const App = AppDef.make({
   init: $ =>
     $.set(
-      UiStruct.evolve(initialModel, {
-        theme: () => startTheme(storedSettings(), storedTheme()),
-        settings: () => storedSettings(),
-        readHere: () => ReadHere.kept(),
-        shownChats: () => restoredShownChats(),
-        wallpaper: () => storedPicture(),
-        recentEmoji: () => storedRecentEmoji(),
-        stories: () => initialStories(storedSeen()),
-        outgoing: () => Outgoing.restored(),
-        unsentOf: () => Unsent.accountsWithTexts(),
-        starting: () => true,
-        status: () => 'Busy' as const,
-        inApp: () => inApp(),
-        androidApp: () => inAndroidApp(),
-        appLock: () => Lock.restoredLock(),
-      }),
+      UiStruct.evolve(
+        { ...initialModel, ...PhoneForm.startCountries() },
+        {
+          theme: () => startTheme(storedSettings(), storedTheme()),
+          settings: () => storedSettings(),
+          readHere: () => ReadHere.kept(),
+          shownChats: () => restoredShownChats(),
+          wallpaper: () => storedPicture(),
+          recentEmoji: () => storedRecentEmoji(),
+          stories: () => initialStories(storedSeen()),
+          outgoing: () => Outgoing.restored(),
+          unsentOf: () => Unsent.accountsWithTexts(),
+          starting: () => true,
+          status: () => 'Busy' as const,
+          inApp: () => inApp(),
+          androidApp: () => inAndroidApp(),
+          appLock: () => Lock.restoredLock(),
+        },
+      ),
     ).pipe(next => {
       const shell = [
         ...Lock.lockStarts(next.model.appLock),
