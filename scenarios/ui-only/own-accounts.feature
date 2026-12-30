@@ -88,3 +88,10 @@ Feature: The same chat in several accounts of one's own
   Scenario: Somebody who writes to both accounts has a chat with each
     When C writes "hello you two" to both accounts
     Then C is in the chat list twice, each by the account
+
+  @needs:forums
+  Scenario: What the other account wrote in a topic is unread nowhere
+    When B sends "from my other one" in the topic "Test topic" of the forum "Test forum"
+    Then the group "Test forum" shows 0 unread
+    When A opens the forum "Test forum"
+    Then no topic in the list is unread

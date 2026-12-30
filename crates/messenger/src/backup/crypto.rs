@@ -115,10 +115,7 @@ pub fn open_hpke(
 }
 
 /// X25519, refusing a public key that forces the result to zero.
-pub fn agreement(
-    private: &PrivateKey,
-    public: &PublicKey,
-) -> Result<Zeroizing<[u8; 32]>, Broken> {
+pub fn agreement(private: &PrivateKey, public: &PublicKey) -> Result<Zeroizing<[u8; 32]>, Broken> {
     let shared = private.calculate_agreement(public).map_err(|_| Broken)?;
     if shared == [0; 32] {
         return Err(Broken);
@@ -148,7 +145,10 @@ pub mod sealing {
     pub fn seal(key: &[u8], plain: &[u8], aad: &[u8]) -> Vec<u8> {
         let salt: [u8; 16] = rand::random();
         let nonce: [u8; 12] = rand::random();
-        let mut padded = u32::try_from(plain.len()).expect("short").to_be_bytes().to_vec();
+        let mut padded = u32::try_from(plain.len())
+            .expect("short")
+            .to_be_bytes()
+            .to_vec();
         padded.extend(plain);
         padded.resize(padded.len().max(14) + 5, 0);
         let key = extended_key(key, &salt).expect("a 32-byte key");
@@ -202,7 +202,10 @@ mod tests {
     fn opens_what_was_sealed_and_nothing_changed() {
         let key = [7; 32];
         let sealed = seal(&key, b"hello", b"thread");
-        assert_eq!(open(&key, &sealed, b"thread").expect("opens").as_slice(), b"hello");
+        assert_eq!(
+            open(&key, &sealed, b"thread").expect("opens").as_slice(),
+            b"hello"
+        );
         assert_eq!(open(&key, &sealed, b"other"), Err(Broken));
         assert_eq!(open(&[8; 32], &sealed, b"thread"), Err(Broken));
         for at in [0, 16, 28, sealed.len() - 1] {
@@ -228,7 +231,13 @@ mod tests {
     fn hpke_binds_both_keys_the_psk_and_the_data() {
         let mut rng = rand::rng();
         let (sender, recipient) = (KeyPair::generate(&mut rng), KeyPair::generate(&mut rng));
-        let sealed = seal_hpke(&recipient.public_key, &sender, &[5; 32], b"epoch__1", b"entropy");
+        let sealed = seal_hpke(
+            &recipient.public_key,
+            &sender,
+            &[5; 32],
+            b"epoch__1",
+            b"entropy",
+        );
         let from = sender.public_key.public_key_bytes();
         let opened = open_hpke(&recipient.private_key, from, &[5; 32], b"epoch__1", &sealed);
         assert_eq!(opened.expect("opens").as_slice(), b"entropy");
@@ -236,11 +245,29 @@ mod tests {
         let not_from = other.public_key.public_key_bytes();
         for wrong in [
             open_hpke(&other.private_key, from, &[5; 32], b"epoch__1", &sealed),
-            open_hpke(&recipient.private_key, not_from, &[5; 32], b"epoch__1", &sealed),
+            open_hpke(
+                &recipient.private_key,
+                not_from,
+                &[5; 32],
+                b"epoch__1",
+                &sealed,
+            ),
             open_hpke(&recipient.private_key, from, &[6; 32], b"epoch__1", &sealed),
             open_hpke(&recipient.private_key, from, &[5; 32], b"epoch__2", &sealed),
-            open_hpke(&recipient.private_key, from, &[5; 32], b"epoch__1", &sealed[..40]),
-            open_hpke(&recipient.private_key, &[0; 32], &[5; 32], b"epoch__1", &sealed),
+            open_hpke(
+                &recipient.private_key,
+                from,
+                &[5; 32],
+                b"epoch__1",
+                &sealed[..40],
+            ),
+            open_hpke(
+                &recipient.private_key,
+                &[0; 32],
+                &[5; 32],
+                b"epoch__1",
+                &sealed,
+            ),
         ] {
             assert_eq!(wrong, Err(Broken));
         }

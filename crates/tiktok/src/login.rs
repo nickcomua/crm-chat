@@ -21,14 +21,22 @@ use std::sync::Arc;
 const PAGE: &str = "www.tiktok.com/login/qrcode";
 const PAGE_URL: &str = "https://www.tiktok.com/login/qrcode";
 /// The passport hosts the page polls at once (one per data-centre group).
-const POLL_HOSTS: [&str; 3] = ["login-us.www.tiktok.com", "login-eu.www.tiktok.com", "web-sg.tiktok.com"];
+const POLL_HOSTS: [&str; 3] = [
+    "login-us.www.tiktok.com",
+    "login-eu.www.tiktok.com",
+    "web-sg.tiktok.com",
+];
 
 /// Where a QR login stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoginStep {
     /// Show this QR code: `link` is what it encodes, `png` an image of it,
     /// `text` the same code drawn with block characters for a terminal.
-    Qr { link: String, png: Vec<u8>, text: String },
+    Qr {
+        link: String,
+        png: Vec<u8>,
+        text: String,
+    },
     /// Nothing new: the code is still waiting to be scanned.
     Waiting,
     /// Scanned; the person still has to confirm in the app.
@@ -128,7 +136,9 @@ impl QrLogin {
         let context = PageContext::parse(&html);
         {
             let mut browser = web.browser.lock().expect("browser");
-            browser.device_id = context.wid.unwrap_or_else(|| format!("7{}", web::random_text(18, b"0123456789")));
+            browser.device_id = context
+                .wid
+                .unwrap_or_else(|| format!("7{}", web::random_text(18, b"0123456789")));
             if let Some(region) = context.region {
                 browser.region = region;
             }
@@ -146,7 +156,12 @@ impl QrLogin {
         check.referer = Some(PAGE_URL);
         let _ = web.send(check).await;
 
-        let mut login = QrLogin { web, dir: dir.to_owned(), token: String::new(), ttwid_ticket: String::new() };
+        let mut login = QrLogin {
+            web,
+            dir: dir.to_owned(),
+            token: String::new(),
+            ttwid_ticket: String::new(),
+        };
         let step = login.new_code().await?;
         Ok((login, step))
     }
@@ -194,7 +209,10 @@ impl QrLogin {
     fn passport_headers(&self) -> Vec<(&'static str, String)> {
         let mut headers = vec![
             ("accept", "application/json, text/javascript".to_owned()),
-            ("x-tt-passport-csrf-token", self.web.cookie("tt_csrf_token").unwrap_or_default()),
+            (
+                "x-tt-passport-csrf-token",
+                self.web.cookie("tt_csrf_token").unwrap_or_default(),
+            ),
             ("tt-ticket-guard-version", "2".into()),
             ("tt-ticket-guard-iteration-version", "0".into()),
             ("tt-ticket-guard-web-version", "1".into()),
@@ -206,7 +224,10 @@ impl QrLogin {
     }
 
     async fn new_code(&mut self) -> Result<LoginStep> {
-        let mut request = Request::get("https://www.tiktok.com/passport/web/get_qrcode/", self.passport_query(None));
+        let mut request = Request::get(
+            "https://www.tiktok.com/passport/web/get_qrcode/",
+            self.passport_query(None),
+        );
         request.sign_from = Some(PAGE);
         request.referer = Some(PAGE_URL);
         request.accept = "application/json, text/javascript";
@@ -214,12 +235,18 @@ impl QrLogin {
         let response = self.web.send(request).await?;
         let reply: Envelope<serde_json::Value> = response.json()?;
         if reply.message != "success" {
-            return Err(Error::Refused { code: 0, message: format!("get_qrcode: {}", reply.data) });
+            return Err(Error::Refused {
+                code: 0,
+                message: format!("get_qrcode: {}", reply.data),
+            });
         }
         let qr: QrData = serde_json::from_value(reply.data)?;
         self.token = qr.token;
         self.ttwid_ticket = qr.ttwid_migration_ticket;
-        let link = self.shorten(&qr.qrcode_index_url).await.unwrap_or(qr.qrcode_index_url);
+        let link = self
+            .shorten(&qr.qrcode_index_url)
+            .await
+            .unwrap_or(qr.qrcode_index_url);
         let (png, text) = crate::qr::render(&link)?;
         Ok(LoginStep::Qr { link, png, text })
     }
@@ -227,7 +254,8 @@ impl QrLogin {
     /// The short `tiktok.com/t/…` link the page encodes in its QR code.
     async fn shorten(&self, index_url: &str) -> Result<String> {
         let secret = web::random_text(8, web::UPPER_DIGITS);
-        let next = format!("https://www.tiktok.com/passport/web/scan_qrcode/?client_secret={secret}");
+        let next =
+            format!("https://www.tiktok.com/passport/web/scan_qrcode/?client_secret={secret}");
         let target = format!("{index_url}&app_type=m&next_url={}", web::encode(&next));
         let body = web::query_string(&[
             ("belong", "tiktok-webapp-qrcode"),
@@ -236,7 +264,10 @@ impl QrLogin {
             ("targets", target.as_str()),
         ]);
         let mut query = self.web.browser().common_query(false);
-        let at = query.iter().position(|(k, _)| *k == "screen_height").unwrap_or(query.len());
+        let at = query
+            .iter()
+            .position(|(k, _)| *k == "screen_height")
+            .unwrap_or(query.len());
         query.insert(at, ("safe_token", "true".into()));
         let mut request = Request::post(
             "https://www.tiktok.com/shorten/",
@@ -259,7 +290,10 @@ impl QrLogin {
     pub async fn poll(&mut self) -> Result<LoginStep> {
         let query = self.passport_query(Some(&self.token));
         let headers = self.passport_headers();
-        let urls: Vec<String> = POLL_HOSTS.iter().map(|h| format!("https://{h}/passport/web/check_qrconnect/")).collect();
+        let urls: Vec<String> = POLL_HOSTS
+            .iter()
+            .map(|h| format!("https://{h}/passport/web/check_qrconnect/"))
+            .collect();
         let requests = urls.iter().map(|url| {
             let mut request = Request::get(url, query.clone());
             request.sign_from = Some(PAGE);
@@ -299,9 +333,14 @@ impl QrLogin {
                         .header("x-tt-verify-idv-decision-conf")
                         .and_then(|conf| serde_json::from_str::<Decision>(conf).ok())
                         .unwrap_or_default();
-                    return Ok(LoginStep::Verify { to: contact(&decision) });
+                    return Ok(LoginStep::Verify {
+                        to: contact(&decision),
+                    });
                 }
-                last_error = Some(Error::Refused { code: reply.data.error_code, message: reply.data.description });
+                last_error = Some(Error::Refused {
+                    code: reply.data.error_code,
+                    message: reply.data.description,
+                });
                 continue;
             }
             answered = true;
@@ -326,10 +365,19 @@ impl QrLogin {
     /// Reads who logged in from the messages page and saves the session.
     async fn finish(&self) -> Result<Me> {
         if self.web.cookie("sessionid").is_none() && self.web.cookie("sessionid_ss").is_none() {
-            return Err(Error::Protocol("confirmed, but TikTok set no session cookie".into()));
+            return Err(Error::Protocol(
+                "confirmed, but TikTok set no session cookie".into(),
+            ));
         }
         let (me, domains) = whoami(&self.web).await?;
-        let session = Session { browser: self.web.browser(), cookies: self.web.jar(), me: me.clone(), domains, cursors: Default::default(), guard: None };
+        let session = Session {
+            browser: self.web.browser(),
+            cookies: self.web.jar(),
+            me: me.clone(),
+            domains,
+            cursors: Default::default(),
+            guard: None,
+        };
         session.save(&self.dir)?;
         Ok(me)
     }
@@ -368,7 +416,10 @@ pub async fn whoami(web: &Web) -> Result<(Me, Domains)> {
 /// it is not in the parsed app-context.
 fn odin_id(html: &str) -> Option<String> {
     let at = html.find("\"odinId\":\"")? + "\"odinId\":\"".len();
-    let digits: String = html[at..].chars().take_while(char::is_ascii_digit).collect();
+    let digits: String = html[at..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
     (digits.len() > 1).then_some(digits)
 }
 
@@ -396,7 +447,9 @@ pub async fn import_cookies(dir: &Path, time_zone: &str, cookies: &str) -> Resul
 /// tiktok.com/messages shows a signed-in user with it.
 pub async fn import_browser(dir: &Path, mut browser: Browser, jar: Jar) -> Result<Me> {
     if jar.get("sessionid").is_none() && jar.get("sessionid_ss").is_none() {
-        return Err(Error::Protocol("no sessionid cookie: not signed in to TikTok".into()));
+        return Err(Error::Protocol(
+            "no sessionid cookie: not signed in to TikTok".into(),
+        ));
     }
     if let Some(fp) = jar.get("s_v_web_id") {
         browser.verify_fp = fp.to_owned();
@@ -406,7 +459,14 @@ pub async fn import_browser(dir: &Path, mut browser: Browser, jar: Jar) -> Resul
         Error::LoggedOut => Error::Protocol("those cookies are not signed in to TikTok".into()),
         other => other,
     })?;
-    let session = Session { browser: web.browser(), cookies: web.jar(), me: me.clone(), domains, cursors: Default::default(), guard: None };
+    let session = Session {
+        browser: web.browser(),
+        cookies: web.jar(),
+        me: me.clone(),
+        domains,
+        cursors: Default::default(),
+        guard: None,
+    };
     session.save(dir)?;
     Ok(me)
 }
@@ -426,11 +486,17 @@ fn parse_cookies(text: &str) -> Result<Jar> {
         }
         for e in serde_json::from_str::<Vec<Entry>>(trimmed)? {
             let domain = e.domain.trim_start_matches('.');
-            let domain = if domain.is_empty() { "tiktok.com" } else { domain };
+            let domain = if domain.is_empty() {
+                "tiktok.com"
+            } else {
+                domain
+            };
             jar.set(domain, &e.name, &e.value);
         }
     } else if trimmed.starts_with('{') {
-        for (name, value) in serde_json::from_str::<std::collections::BTreeMap<String, String>>(trimmed)? {
+        for (name, value) in
+            serde_json::from_str::<std::collections::BTreeMap<String, String>>(trimmed)?
+        {
             jar.set("tiktok.com", &name, &value);
         }
     } else {
@@ -463,7 +529,8 @@ mod tests {
 
     #[tokio::test]
     async fn refuses_to_save_without_a_sessionid() {
-        let dir = std::env::temp_dir().join(format!("crm-chat-tiktok-nosession-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("crm-chat-tiktok-nosession-{}", std::process::id()));
         let mut jar = Jar::default();
         jar.set("tiktok.com", "ttwid", "1|abc");
         jar.set("tiktok.com", "msToken", "xyz");
@@ -474,7 +541,10 @@ mod tests {
 
     #[test]
     fn finds_odin_id_anywhere_in_the_html() {
-        assert_eq!(odin_id(r#"<script>var x={"odinId":"6900000000000000001","a":1}</script>"#).as_deref(), Some("6900000000000000001"));
+        assert_eq!(
+            odin_id(r#"<script>var x={"odinId":"6900000000000000001","a":1}</script>"#).as_deref(),
+            Some("6900000000000000001")
+        );
         assert_eq!(odin_id(r#"{"odinId":"0"}"#), None);
         assert_eq!(odin_id("no id here"), None);
     }

@@ -744,8 +744,9 @@ impl Peer for MockPeer {
     async fn read(&self, chat: &Conversation) -> Result<()> {
         let place = Place::from(chat);
         self.network.write(|state| {
-            let (key, _) = self.resolve(state, &place)?;
-            state.read_all(self.who(), &key)
+            let (key, thread) = self.resolve(state, &place)?;
+            let last = state.newest(&key)?;
+            state.read_in(self.who(), &key, thread.as_deref(), last)
         })
     }
 

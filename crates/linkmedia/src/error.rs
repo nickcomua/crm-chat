@@ -68,7 +68,13 @@ impl Error {
     /// The site gave this address out and then does not serve it: asked
     /// anew it gives another, which may work.
     pub(crate) fn address_refused(&self) -> bool {
-        matches!(self, Error::Status { status: 401 | 403 | 404 | 410, .. })
+        matches!(
+            self,
+            Error::Status {
+                status: 401 | 403 | 404 | 410,
+                ..
+            }
+        )
     }
 }
 
@@ -85,7 +91,8 @@ pub(crate) fn extract(site: Site, detail: impl Into<String>) -> Error {
 mod tests {
     use super::*;
 
-    const STREAM: &str = "https://rr7---sn-x.googlevideo.com/videoplayback?expire=1&ip=192.0.2.7&id=o-A";
+    const STREAM: &str =
+        "https://rr7---sn-x.googlevideo.com/videoplayback?expire=1&ip=192.0.2.7&id=o-A";
 
     #[test]
     fn no_error_shows_an_addresss_query() {
@@ -93,7 +100,10 @@ mod tests {
             url: STREAM.to_owned(),
             status: 403,
         };
-        assert_eq!(refused.to_string(), "rr7---sn-x.googlevideo.com answered HTTP 403");
+        assert_eq!(
+            refused.to_string(),
+            "rr7---sn-x.googlevideo.com answered HTTP 403"
+        );
         assert_eq!(
             without_queries(&format!("error sending request for url ({STREAM}): timed out? yes")),
             "error sending request for url (https://rr7---sn-x.googlevideo.com/videoplayback): timed out? yes"

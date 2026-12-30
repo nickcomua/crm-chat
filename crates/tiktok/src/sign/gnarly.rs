@@ -68,8 +68,14 @@ impl Fields {
             (11, Value::Int(1)),
             (12, Value::Int(self.total_requests)),
             (13, Value::Int(self.signed_requests)),
-            (14, Value::Int(time_check(self.envcode, self.timestamp, self.field8))),
-            (15, Value::Int(canvas_check(self.timestamp, self.canvas, self.field8))),
+            (
+                14,
+                Value::Int(time_check(self.envcode, self.timestamp, self.field8)),
+            ),
+            (
+                15,
+                Value::Int(canvas_check(self.timestamp, self.canvas, self.field8)),
+            ),
         ];
         // 16: every field XORed, strings as their first four bytes.
         let all = fields.iter().fold(0u32, |acc, (_, v)| {

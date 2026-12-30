@@ -9,7 +9,10 @@ pub enum Error {
     /// TikTok answered something this client does not understand.
     Protocol(String),
     /// TikTok refused: its code and message.
-    Refused { code: i64, message: String },
+    Refused {
+        code: i64,
+        message: String,
+    },
     /// The session is gone (logged out, expired, or revoked by TikTok).
     LoggedOut,
     /// No account is stored in the session directory.

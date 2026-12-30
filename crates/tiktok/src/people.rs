@@ -84,14 +84,21 @@ struct Image {
 impl Image {
     /// The page prefers an address that is not WebP.
     fn url(self) -> Option<String> {
-        let at = self.url_list.iter().position(|url| !url.contains(".webp")).unwrap_or_default();
+        let at = self
+            .url_list
+            .iter()
+            .position(|url| !url.contains(".webp"))
+            .unwrap_or_default();
         self.url_list.into_iter().nth(at)
     }
 }
 
 fn read(answer: Answer) -> Result<Vec<(i64, Person)>> {
     if answer.status_code != 0 {
-        return Err(Error::Refused { code: answer.status_code, message: "people's names".into() });
+        return Err(Error::Refused {
+            code: answer.status_code,
+            message: "people's names".into(),
+        });
     }
     Ok(answer
         .users
@@ -104,8 +111,14 @@ fn read(answer: Answer) -> Result<Vec<(i64, Person)>> {
             };
             let (small, large) = match profile.avatars {
                 Some(a) => {
-                    let large = a.avatar_larger.or(a.avatar_medium.clone()).and_then(Image::url);
-                    (a.avatar_small.or(a.avatar_medium).and_then(Image::url), large)
+                    let large = a
+                        .avatar_larger
+                        .or(a.avatar_medium.clone())
+                        .and_then(Image::url);
+                    (
+                        a.avatar_small.or(a.avatar_medium).and_then(Image::url),
+                        large,
+                    )
                 }
                 None => (None, None),
             };
@@ -125,14 +138,20 @@ fn read(answer: Answer) -> Result<Vec<(i64, Person)>> {
 /// Looks up to [`BATCH`] people up on `site` ([`SITE`]).
 pub async fn profiles(web: &Web, site: &str, ids: &[i64]) -> Result<Vec<(i64, Person)>> {
     let wanted: Vec<String> = ids.iter().take(BATCH).map(i64::to_string).collect();
-    let query = query_string(&[("aid", "1988".to_owned()), ("user_ids", serde_json::to_string(&wanted)?)]);
+    let query = query_string(&[
+        ("aid", "1988".to_owned()),
+        ("user_ids", serde_json::to_string(&wanted)?),
+    ]);
     let url = format!("{site}/tiktok/v1/im/user/profile/");
     let mut request = Request::get(&url, query);
     request.accept = "*/*";
     request.referer = Some("https://www.tiktok.com/messages");
     let response = web.send(request).await?;
     if response.status != 200 {
-        return Err(Error::Protocol(format!("people's names answered HTTP {}", response.status)));
+        return Err(Error::Protocol(format!(
+            "people's names answered HTTP {}",
+            response.status
+        )));
     }
     read(serde_json::from_slice(&response.body)?)
 }
@@ -151,11 +170,17 @@ mod tests {
             {}]}"#;
         let people = read(serde_json::from_str(answer).unwrap()).unwrap();
         assert_eq!(people.len(), 2);
-        assert_eq!((people[0].0, people[0].1.name()), (2, Some("Bo".to_owned())));
+        assert_eq!(
+            (people[0].0, people[0].1.name()),
+            (2, Some("Bo".to_owned()))
+        );
         assert_eq!(people[0].1.avatar, "https://cdn.test/a.jpeg");
         assert_eq!(people[0].1.large, "https://cdn.test/big.jpeg");
         assert_eq!(people[1].1.large, "");
-        assert_eq!((people[1].0, people[1].1.name()), (3, Some("@cy".to_owned())));
+        assert_eq!(
+            (people[1].0, people[1].1.name()),
+            (3, Some("@cy".to_owned()))
+        );
         assert!(read(serde_json::from_str(r#"{"status_code":400}"#).unwrap()).is_err());
     }
 }

@@ -9,11 +9,16 @@ const QUIET: usize = 4;
 
 /// The PNG bytes and a terminal drawing of a QR code for `link`.
 pub fn render(link: &str) -> Result<(Vec<u8>, String)> {
-    let code = QrCode::new(link.as_bytes()).map_err(|e| Error::Protocol(format!("QR code: {e}")))?;
+    let code =
+        QrCode::new(link.as_bytes()).map_err(|e| Error::Protocol(format!("QR code: {e}")))?;
     let width = code.width();
     let colors = code.to_colors();
     let dark = |x: isize, y: isize| -> bool {
-        x >= 0 && y >= 0 && (x as usize) < width && (y as usize) < width && colors[y as usize * width + x as usize] == Color::Dark
+        x >= 0
+            && y >= 0
+            && (x as usize) < width
+            && (y as usize) < width
+            && colors[y as usize * width + x as usize] == Color::Dark
     };
 
     let size = (width + 2 * QUIET) * SCALE;
@@ -34,8 +39,12 @@ pub fn render(link: &str) -> Result<(Vec<u8>, String)> {
         let mut encoder = png::Encoder::new(&mut png, size as u32, size as u32);
         encoder.set_color(png::ColorType::Grayscale);
         encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header().map_err(|e| Error::Protocol(format!("PNG: {e}")))?;
-        writer.write_image_data(&pixels).map_err(|e| Error::Protocol(format!("PNG: {e}")))?;
+        let mut writer = encoder
+            .write_header()
+            .map_err(|e| Error::Protocol(format!("PNG: {e}")))?;
+        writer
+            .write_image_data(&pixels)
+            .map_err(|e| Error::Protocol(format!("PNG: {e}")))?;
     }
 
     // Two rows per line: upper half block, lower half block, full, space.

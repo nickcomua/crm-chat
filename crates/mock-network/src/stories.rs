@@ -27,10 +27,10 @@ use crm_chat_core::{
 use crm_chat_network::{Error, Result};
 use crm_chat_network::{OwnStories, Posts, ProfilePhotos, Stories};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::samples;
-use crate::world::{A, B, C, ChatData, Content, State, Who, keys, name_of};
+use crate::world::{keys, name_of, ChatData, Content, State, Who, A, B, C};
 use crate::{MockNetwork, MockPeer};
 
 /// How long a story stays.
@@ -891,8 +891,8 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use crm_chat_core::MediaKind;
-    use crm_chat_network::Network;
     use crm_chat_network::peer::{Conversation, Peer};
+    use crm_chat_network::Network;
     use serde_json::json;
 
     use super::*;
@@ -1164,14 +1164,12 @@ mod tests {
         let album = &page.posts[2];
         assert!(album.messages.iter().all(|m| m.album.is_some()));
         assert!(album.link.starts_with("https://mock.example/b/p/"));
-        assert!(
-            network
-                .posts(A, "c", None)
-                .await
-                .expect("posts")
-                .posts
-                .is_empty()
-        );
+        assert!(network
+            .posts(A, "c", None)
+            .await
+            .expect("posts")
+            .posts
+            .is_empty());
     }
 
     #[tokio::test]
@@ -1179,11 +1177,10 @@ mod tests {
         let network = online("photos").await;
         let b = network.profile_photos(A, "b", None).await.expect("photos");
         assert_eq!(b.photos.len(), 3);
-        assert!(
-            b.photos
-                .iter()
-                .all(|m| m.media.as_ref().map(|m| m.kind) == Some(MediaKind::Photo))
-        );
+        assert!(b
+            .photos
+            .iter()
+            .all(|m| m.media.as_ref().map(|m| m.kind) == Some(MediaKind::Photo)));
         let direct = network.chat_photos(A, DIRECT, None).await.expect("photos");
         assert_eq!(direct, b);
         let group = network.chat_photos(A, GROUP, None).await.expect("photos");

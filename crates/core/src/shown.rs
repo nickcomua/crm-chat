@@ -337,7 +337,8 @@ mod tests {
     #[test]
     fn the_rule_is_the_pages() {
         let cases: Vec<Case> =
-            serde_json::from_str(include_str!("../../../web/src/shownCases.json")).expect("the cases");
+            serde_json::from_str(include_str!("../../../web/src/shownCases.json"))
+                .expect("the cases");
         for case in cases {
             let mut chat = crate::json_samples::sample_preview();
             chat.id = "a:1".into();

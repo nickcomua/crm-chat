@@ -148,54 +148,30 @@ pub struct ButtonStyle {
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct CommonMsgCard {
     #[prost(btree_map = "string, message", tag = "1")]
-    pub text_map: ::prost::alloc::collections::BTreeMap<
-        ::prost::alloc::string::String,
-        BaseText,
-    >,
+    pub text_map: ::prost::alloc::collections::BTreeMap<::prost::alloc::string::String, BaseText>,
     #[prost(btree_map = "string, message", tag = "2")]
-    pub image_map: ::prost::alloc::collections::BTreeMap<
-        ::prost::alloc::string::String,
-        BaseImage,
-    >,
+    pub image_map: ::prost::alloc::collections::BTreeMap<::prost::alloc::string::String, BaseImage>,
     #[prost(btree_map = "string, message", tag = "3")]
-    pub link_map: ::prost::alloc::collections::BTreeMap<
-        ::prost::alloc::string::String,
-        LinkInfo,
-    >,
+    pub link_map: ::prost::alloc::collections::BTreeMap<::prost::alloc::string::String, LinkInfo>,
     #[prost(btree_map = "string, message", tag = "4")]
-    pub button_map: ::prost::alloc::collections::BTreeMap<
-        ::prost::alloc::string::String,
-        Button,
-    >,
+    pub button_map: ::prost::alloc::collections::BTreeMap<::prost::alloc::string::String, Button>,
     #[prost(btree_map = "string, message", tag = "5")]
-    pub video_map: ::prost::alloc::collections::BTreeMap<
-        ::prost::alloc::string::String,
-        BaseVideo,
-    >,
+    pub video_map: ::prost::alloc::collections::BTreeMap<::prost::alloc::string::String, BaseVideo>,
     #[prost(btree_map = "string, message", tag = "6")]
-    pub user_map: ::prost::alloc::collections::BTreeMap<
-        ::prost::alloc::string::String,
-        BaseUser,
-    >,
+    pub user_map: ::prost::alloc::collections::BTreeMap<::prost::alloc::string::String, BaseUser>,
     #[prost(message, optional, tag = "7")]
     pub fallback_info: ::core::option::Option<FallbackInfo>,
     #[prost(message, optional, tag = "8")]
     pub preview_hint: ::core::option::Option<PreviewHint>,
     #[prost(btree_map = "string, message", tag = "100")]
-    pub business_image_map: ::prost::alloc::collections::BTreeMap<
-        ::prost::alloc::string::String,
-        BaseImage,
-    >,
+    pub business_image_map:
+        ::prost::alloc::collections::BTreeMap<::prost::alloc::string::String, BaseImage>,
     #[prost(btree_map = "string, message", tag = "101")]
-    pub business_video_map: ::prost::alloc::collections::BTreeMap<
-        ::prost::alloc::string::String,
-        BaseVideo,
-    >,
+    pub business_video_map:
+        ::prost::alloc::collections::BTreeMap<::prost::alloc::string::String, BaseVideo>,
     #[prost(btree_map = "string, message", tag = "102")]
-    pub business_user_map: ::prost::alloc::collections::BTreeMap<
-        ::prost::alloc::string::String,
-        BaseUser,
-    >,
+    pub business_user_map:
+        ::prost::alloc::collections::BTreeMap<::prost::alloc::string::String, BaseUser>,
     #[prost(bytes = "vec", optional, tag = "200")]
     pub extra_content: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
     #[prost(message, optional, tag = "201")]
@@ -340,9 +316,7 @@ pub struct ConversationSettingInfo {
     #[prost(int32, optional, tag = "17")]
     pub read_badge_count_v2: ::core::option::Option<i32>,
     #[prost(message, optional, tag = "21")]
-    pub biz_setting_persistent_extra: ::core::option::Option<
-        BizConvSettingPersistentExt,
-    >,
+    pub biz_setting_persistent_extra: ::core::option::Option<BizConvSettingPersistentExt>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct CreateConversationV2RequestBody {
@@ -452,10 +426,8 @@ pub struct DynamicInfo {
     #[prost(string, optional, tag = "20")]
     pub ab_key: ::core::option::Option<::prost::alloc::string::String>,
     #[prost(btree_map = "string, message", tag = "21")]
-    pub ab_dynamic_infos: ::prost::alloc::collections::BTreeMap<
-        ::prost::alloc::string::String,
-        DynamicInfo,
-    >,
+    pub ab_dynamic_infos:
+        ::prost::alloc::collections::BTreeMap<::prost::alloc::string::String, DynamicInfo>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ExtField {
@@ -512,9 +484,7 @@ pub mod frame {
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct GetConversationInfoListV2RequestBody {
     #[prost(message, repeated, tag = "1")]
-    pub conversation_info_list: ::prost::alloc::vec::Vec<
-        GetConversationInfoV2RequestBody,
-    >,
+    pub conversation_info_list: ::prost::alloc::vec::Vec<GetConversationInfoV2RequestBody>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct GetConversationInfoListV2ResponseBody {
@@ -876,10 +846,8 @@ pub struct MessageBody {
     #[prost(string, optional, tag = "14")]
     pub sec_sender: ::core::option::Option<::prost::alloc::string::String>,
     #[prost(btree_map = "string, message", tag = "15")]
-    pub property_list: ::prost::alloc::collections::BTreeMap<
-        ::prost::alloc::string::String,
-        PropertyItemList,
-    >,
+    pub property_list:
+        ::prost::alloc::collections::BTreeMap<::prost::alloc::string::String, PropertyItemList>,
     #[prost(btree_map = "string, string", tag = "16")]
     pub user_profile: ::prost::alloc::collections::BTreeMap<
         ::prost::alloc::string::String,
@@ -1357,35 +1325,22 @@ pub struct RequestBody {
     #[prost(message, optional, tag = "100")]
     pub send_message_body: ::core::option::Option<SendMessageRequestBody>,
     #[prost(message, optional, tag = "203")]
-    pub messages_per_user_init_v2_body: ::core::option::Option<
-        MessagesPerUserInitV2RequestBody,
-    >,
+    pub messages_per_user_init_v2_body: ::core::option::Option<MessagesPerUserInitV2RequestBody>,
     #[prost(message, optional, tag = "204")]
-    pub messages_per_user_combo_body: ::core::option::Option<
-        MessagesPerUserComboRequestBody,
-    >,
+    pub messages_per_user_combo_body: ::core::option::Option<MessagesPerUserComboRequestBody>,
     #[prost(message, optional, tag = "301")]
-    pub messages_in_conversation_body: ::core::option::Option<
-        MessagesInConversationRequestBody,
-    >,
+    pub messages_in_conversation_body: ::core::option::Option<MessagesInConversationRequestBody>,
     #[prost(message, optional, tag = "411")]
     pub send_input_status_body: ::core::option::Option<SendInputStatusRequestBody>,
     #[prost(message, optional, tag = "604")]
-    pub mark_conversation_read_body: ::core::option::Option<
-        MarkConversationReadRequestBody,
-    >,
+    pub mark_conversation_read_body: ::core::option::Option<MarkConversationReadRequestBody>,
     #[prost(message, optional, tag = "609")]
-    pub create_conversation_v2_body: ::core::option::Option<
-        CreateConversationV2RequestBody,
-    >,
+    pub create_conversation_v2_body: ::core::option::Option<CreateConversationV2RequestBody>,
     #[prost(message, optional, tag = "610")]
-    pub get_conversation_info_list_v2_body: ::core::option::Option<
-        GetConversationInfoListV2RequestBody,
-    >,
+    pub get_conversation_info_list_v2_body:
+        ::core::option::Option<GetConversationInfoListV2RequestBody>,
     #[prost(message, optional, tag = "614")]
-    pub dissolve_conversation_body: ::core::option::Option<
-        DissolveConversationRequestBody,
-    >,
+    pub dissolve_conversation_body: ::core::option::Option<DissolveConversationRequestBody>,
     #[prost(message, optional, tag = "652")]
     pub leave_conversation_body: ::core::option::Option<ConversationLeaveRequestBody>,
     #[prost(message, optional, tag = "701")]
@@ -1393,21 +1348,16 @@ pub struct RequestBody {
     #[prost(message, optional, tag = "702")]
     pub recall_message_body: ::core::option::Option<RecallMessageRequestBody>,
     #[prost(message, optional, tag = "705")]
-    pub modify_message_property_body: ::core::option::Option<
-        ModifyMessagePropertyRequestBody,
-    >,
+    pub modify_message_property_body: ::core::option::Option<ModifyMessagePropertyRequestBody>,
     #[prost(message, optional, tag = "2000")]
-    pub participants_read_index_body: ::core::option::Option<
-        GetConversationParticipantsReadIndexV3RequestBody,
-    >,
+    pub participants_read_index_body:
+        ::core::option::Option<GetConversationParticipantsReadIndexV3RequestBody>,
     #[prost(message, optional, tag = "2004")]
     pub get_media_urls_body: ::core::option::Option<GetMediaUrlsRequestBody>,
     #[prost(message, optional, tag = "2005")]
     pub get_ticket_body: ::core::option::Option<GetTicketRequestBody>,
     #[prost(message, optional, tag = "2059")]
-    pub media_upload_config_request_body: ::core::option::Option<
-        GetMediaUploadConfigRequestBody,
-    >,
+    pub media_upload_config_request_body: ::core::option::Option<GetMediaUploadConfigRequestBody>,
     #[prost(message, optional, tag = "2200")]
     pub get_messages_body: ::core::option::Option<GetMessagesRequestBody>,
 }
@@ -1457,49 +1407,33 @@ pub struct ResponseBody {
     #[prost(message, optional, tag = "100")]
     pub send_message_body: ::core::option::Option<SendMessageResponseBody>,
     #[prost(message, optional, tag = "203")]
-    pub messages_per_user_init_v2_body: ::core::option::Option<
-        MessagesPerUserInitV2ResponseBody,
-    >,
+    pub messages_per_user_init_v2_body: ::core::option::Option<MessagesPerUserInitV2ResponseBody>,
     #[prost(message, optional, tag = "204")]
-    pub messages_per_user_combo_body: ::core::option::Option<
-        MessagesPerUserComboResponseBody,
-    >,
+    pub messages_per_user_combo_body: ::core::option::Option<MessagesPerUserComboResponseBody>,
     #[prost(message, optional, tag = "301")]
-    pub messages_in_conversation_body: ::core::option::Option<
-        MessagesInConversationResponseBody,
-    >,
+    pub messages_in_conversation_body: ::core::option::Option<MessagesInConversationResponseBody>,
     #[prost(message, optional, tag = "500")]
     pub has_new_message_notify: ::core::option::Option<NewMessageNotify>,
     #[prost(message, optional, tag = "501")]
-    pub mark_conversation_read_notify: ::core::option::Option<
-        MarkConversationReadNotify,
-    >,
+    pub mark_conversation_read_notify: ::core::option::Option<MarkConversationReadNotify>,
     #[prost(message, optional, tag = "510")]
     pub input_status_notify: ::core::option::Option<InputStatusNotify>,
     #[prost(message, optional, tag = "609")]
-    pub create_conversation_v2_body: ::core::option::Option<
-        CreateConversationV2ResponseBody,
-    >,
+    pub create_conversation_v2_body: ::core::option::Option<CreateConversationV2ResponseBody>,
     #[prost(message, optional, tag = "610")]
-    pub get_conversation_info_list_v2_body: ::core::option::Option<
-        GetConversationInfoListV2ResponseBody,
-    >,
+    pub get_conversation_info_list_v2_body:
+        ::core::option::Option<GetConversationInfoListV2ResponseBody>,
     #[prost(message, optional, tag = "705")]
-    pub modify_message_property_body: ::core::option::Option<
-        ModifyMessagePropertyResponseBody,
-    >,
+    pub modify_message_property_body: ::core::option::Option<ModifyMessagePropertyResponseBody>,
     #[prost(message, optional, tag = "2000")]
-    pub participants_read_index_body: ::core::option::Option<
-        GetConversationParticipantsReadIndexV3ResponseBody,
-    >,
+    pub participants_read_index_body:
+        ::core::option::Option<GetConversationParticipantsReadIndexV3ResponseBody>,
     #[prost(message, optional, tag = "2004")]
     pub get_media_urls_body: ::core::option::Option<GetMediaUrlsResponseBody>,
     #[prost(message, optional, tag = "2005")]
     pub get_ticket_body: ::core::option::Option<GetTicketResponseBody>,
     #[prost(message, optional, tag = "2059")]
-    pub media_upload_config_response_body: ::core::option::Option<
-        GetMediaUploadConfigResponseBody,
-    >,
+    pub media_upload_config_response_body: ::core::option::Option<GetMediaUploadConfigResponseBody>,
     #[prost(message, optional, tag = "2200")]
     pub get_messages_body: ::core::option::Option<GetMessagesResponseBody>,
 }
@@ -1974,9 +1908,7 @@ impl Imcmd {
             Self::ReportGetMessagesCursor => "IMCMD_REPORT_GET_MESSAGES_CURSOR",
             Self::GetMessagesByUserInitV2 => "IMCMD_GET_MESSAGES_BY_USER_INIT_V2",
             Self::GetMessagesByUserCombo => "IMCMD_GET_MESSAGES_BY_USER_COMBO",
-            Self::GetMessagesByConversationSearch => {
-                "IMCMD_GET_MESSAGES_BY_CONVERSATION_SEARCH"
-            }
+            Self::GetMessagesByConversationSearch => "IMCMD_GET_MESSAGES_BY_CONVERSATION_SEARCH",
             Self::CheckMessagesByUser => "IMCMD_CHECK_MESSAGES_BY_USER",
             Self::GetMessageInfoByServerId => "IMCMD_GET_MESSAGE_INFO_BY_SERVER_ID",
             Self::GetConversationList => "IMCMD_GET_CONVERSATION_LIST",
@@ -1996,9 +1928,7 @@ impl Imcmd {
             Self::SendInputStatus => "IMCMD_SEND_INPUT_STATUS",
             Self::NewMsgNotify => "IMCMD_NEW_MSG_NOTIFY",
             Self::MarkReadNotify => "IMCMD_MARK_READ_NOTIFY",
-            Self::ConversationInfoUpdatedNotify => {
-                "IMCMD_CONVERSATION_INFO_UPDATED_NOTIFY"
-            }
+            Self::ConversationInfoUpdatedNotify => "IMCMD_CONVERSATION_INFO_UPDATED_NOTIFY",
             Self::NewDirectPushNotify => "IMCMD_NEW_DIRECT_PUSH_NOTIFY",
             Self::NewInputStatusNotify => "IMCMD_NEW_INPUT_STATUS_NOTIFY",
             Self::NewBroadcastMsgNotify => "IMCMD_NEW_BROADCAST_MSG_NOTIFY",
@@ -2018,9 +1948,7 @@ impl Imcmd {
             Self::GetConversationInfoListByFavoriteV2 => {
                 "IMCMD_GET_CONVERSATION_INFO_LIST_BY_FAVORITE_V2"
             }
-            Self::GetConversationInfoListByTopV2 => {
-                "IMCMD_GET_CONVERSATION_INFO_LIST_BY_TOP_V2"
-            }
+            Self::GetConversationInfoListByTopV2 => "IMCMD_GET_CONVERSATION_INFO_LIST_BY_TOP_V2",
             Self::BatchMarkConversationRead => "IMCMD_BATCH_MARK_CONVERSATION_READ",
             Self::DissolveConversation => "IMCMD_DISSOLVE_CONVERSATION",
             Self::GetConversationsCheckinfo => "IMCMD_GET_CONVERSATIONS_CHECKINFO",
@@ -2028,15 +1956,11 @@ impl Imcmd {
             Self::BatchDeleteConversations => "IMCMD_BATCH_DELETE_CONVERSATIONS",
             Self::ConversationParticipantsList => "IMCMD_CONVERSATION_PARTICIPANTS_LIST",
             Self::AddConversationParticipants => "IMCMD_ADD_CONVERSATION_PARTICIPANTS",
-            Self::RemoveConversationParticipants => {
-                "IMCMD_REMOVE_CONVERSATION_PARTICIPANTS"
-            }
+            Self::RemoveConversationParticipants => "IMCMD_REMOVE_CONVERSATION_PARTICIPANTS",
             Self::LeaveConversation => "IMCMD_LEAVE_CONVERSATION",
             Self::ConversationSetRole => "IMCMD_CONVERSATION_SET_ROLE",
             Self::MgetConversationParticipants => "IMCMD_MGET_CONVERSATION_PARTICIPANTS",
-            Self::UpdateConversationParticipant => {
-                "IMCMD_UPDATE_CONVERSATION_PARTICIPANT"
-            }
+            Self::UpdateConversationParticipant => "IMCMD_UPDATE_CONVERSATION_PARTICIPANT",
             Self::BatchUpdateConversationParticipant => {
                 "IMCMD_BATCH_UPDATE_CONVERSATION_PARTICIPANT"
             }
@@ -2053,27 +1977,19 @@ impl Imcmd {
             Self::GetConversationCoreInfo => "IMCMD_GET_CONVERSATION_CORE_INFO",
             Self::SetConversationCoreInfo => "IMCMD_SET_CONVERSATION_CORE_INFO",
             Self::GetConversationCoreInfoList => "IMCMD_GET_CONVERSATION_CORE_INFO_LIST",
-            Self::UpsertConversationCoreExtInfo => {
-                "IMCMD_UPSERT_CONVERSATION_CORE_EXT_INFO"
-            }
+            Self::UpsertConversationCoreExtInfo => "IMCMD_UPSERT_CONVERSATION_CORE_EXT_INFO",
             Self::GetConversationSettingInfo => "IMCMD_GET_CONVERSATION_SETTING_INFO",
             Self::SetConversationSettingInfo => "IMCMD_SET_CONVERSATION_SETTING_INFO",
-            Self::UpsertConversationSettingExtInfo => {
-                "IMCMD_UPSERT_CONVERSATION_SETTING_EXT_INFO"
-            }
+            Self::UpsertConversationSettingExtInfo => "IMCMD_UPSERT_CONVERSATION_SETTING_EXT_INFO",
             Self::GetStrangerConversationList => "IMCMD_GET_STRANGER_CONVERSATION_LIST",
             Self::GetStrangerMessagesInConversation => {
                 "IMCMD_GET_STRANGER_MESSAGES_IN_CONVERSATION"
             }
             Self::DeleteStrangerMessage => "IMCMD_DELETE_STRANGER_MESSAGE",
             Self::DeleteStrangerConversation => "IMCMD_DELETE_STRANGER_CONVERSATION",
-            Self::DeleteAllStrangerConversations => {
-                "IMCMD_DELETE_ALL_STRANGER_CONVERSATIONS"
-            }
+            Self::DeleteAllStrangerConversations => "IMCMD_DELETE_ALL_STRANGER_CONVERSATIONS",
             Self::MarkStrangerConversationRead => "IMCMD_MARK_STRANGER_CONVERSATION_READ",
-            Self::MarkAllStrangerConversationsRead => {
-                "IMCMD_MARK_ALL_STRANGER_CONVERSATIONS_READ"
-            }
+            Self::MarkAllStrangerConversationsRead => "IMCMD_MARK_ALL_STRANGER_CONVERSATIONS_READ",
             Self::GetStrangerUnreadCount => "IMCMD_GET_STRANGER_UNREAD_COUNT",
             Self::StrangerNewMsgNotify => "IMCMD_STRANGER_NEW_MSG_NOTIFY",
             Self::GetConversationParticipantsReadIndexV3 => {
@@ -2103,9 +2019,7 @@ impl Imcmd {
             Self::BlockConversation => "IMCMD_BLOCK_CONVERSATION",
             Self::ModifyMessageExt => "IMCMD_MODIFY_MESSAGE_EXT",
             Self::GetConversationAuditSwitch => "IMCMD_GET_CONVERSATION_AUDIT_SWITCH",
-            Self::UpdateConversationAuditSwitch => {
-                "IMCMD_UPDATE_CONVERSATION_AUDIT_SWITCH"
-            }
+            Self::UpdateConversationAuditSwitch => "IMCMD_UPDATE_CONVERSATION_AUDIT_SWITCH",
             Self::SendConversationApply => "IMCMD_SEND_CONVERSATION_APPLY",
             Self::AckConversationApply => "IMCMD_ACK_CONVERSATION_APPLY",
             Self::GetConversationApply => "IMCMD_GET_CONVERSATION_APPLY",
@@ -2125,19 +2039,13 @@ impl Imcmd {
             }
             Self::GetRecentMessage => "IMCMD_GET_RECENT_MESSAGE",
             Self::GetCmdMessage => "IMCMD_GET_CMD_MESSAGE",
-            Self::GetMessageInfoByIndexV2Range => {
-                "IMCMD_GET_MESSAGE_INFO_BY_INDEX_V2_RANGE"
-            }
-            Self::BatchGetConversationAuditUnread => {
-                "IMCMD_BATCH_GET_CONVERSATION_AUDIT_UNREAD"
-            }
+            Self::GetMessageInfoByIndexV2Range => "IMCMD_GET_MESSAGE_INFO_BY_INDEX_V2_RANGE",
+            Self::BatchGetConversationAuditUnread => "IMCMD_BATCH_GET_CONVERSATION_AUDIT_UNREAD",
             Self::GetMessageByInit => "IMCMD_GET_MESSAGE_BY_INIT",
             Self::PreviewerGetMessagesByConversation => {
                 "IMCMD_PREVIEWER_GET_MESSAGES_BY_CONVERSATION"
             }
-            Self::PreviewerGetConversationInfoList => {
-                "IMCMD_PREVIEWER_GET_CONVERSATION_INFO_LIST"
-            }
+            Self::PreviewerGetConversationInfoList => "IMCMD_PREVIEWER_GET_CONVERSATION_INFO_LIST",
             Self::SendFriendApply => "IMCMD_SEND_FRIEND_APPLY",
             Self::GetFriendApplyList => "IMCMD_GET_FRIEND_APPLY_LIST",
             Self::GetFriendReceiveApplyList => "IMCMD_GET_FRIEND_RECEIVE_APPLY_LIST",
@@ -2193,9 +2101,7 @@ impl Imcmd {
             "IMCMD_SEND_INPUT_STATUS" => Some(Self::SendInputStatus),
             "IMCMD_NEW_MSG_NOTIFY" => Some(Self::NewMsgNotify),
             "IMCMD_MARK_READ_NOTIFY" => Some(Self::MarkReadNotify),
-            "IMCMD_CONVERSATION_INFO_UPDATED_NOTIFY" => {
-                Some(Self::ConversationInfoUpdatedNotify)
-            }
+            "IMCMD_CONVERSATION_INFO_UPDATED_NOTIFY" => Some(Self::ConversationInfoUpdatedNotify),
             "IMCMD_NEW_DIRECT_PUSH_NOTIFY" => Some(Self::NewDirectPushNotify),
             "IMCMD_NEW_INPUT_STATUS_NOTIFY" => Some(Self::NewInputStatusNotify),
             "IMCMD_NEW_BROADCAST_MSG_NOTIFY" => Some(Self::NewBroadcastMsgNotify),
@@ -2211,9 +2117,7 @@ impl Imcmd {
             "IMCMD_GET_CONVERSATION_INFO_LIST" => Some(Self::GetConversationInfoList),
             "IMCMD_GET_CONVERSATION_INFO_V2" => Some(Self::GetConversationInfoV2),
             "IMCMD_CREATE_CONVERSATION_V2" => Some(Self::CreateConversationV2),
-            "IMCMD_GET_CONVERSATION_INFO_LIST_V2" => {
-                Some(Self::GetConversationInfoListV2)
-            }
+            "IMCMD_GET_CONVERSATION_INFO_LIST_V2" => Some(Self::GetConversationInfoListV2),
             "IMCMD_GET_CONVERSATION_INFO_LIST_BY_FAVORITE_V2" => {
                 Some(Self::GetConversationInfoListByFavoriteV2)
             }
@@ -2223,27 +2127,15 @@ impl Imcmd {
             "IMCMD_BATCH_MARK_CONVERSATION_READ" => Some(Self::BatchMarkConversationRead),
             "IMCMD_DISSOLVE_CONVERSATION" => Some(Self::DissolveConversation),
             "IMCMD_GET_CONVERSATIONS_CHECKINFO" => Some(Self::GetConversationsCheckinfo),
-            "IMCMD_GET_CONVERSATIONS_CHECK_INFO_V2" => {
-                Some(Self::GetConversationsCheckInfoV2)
-            }
+            "IMCMD_GET_CONVERSATIONS_CHECK_INFO_V2" => Some(Self::GetConversationsCheckInfoV2),
             "IMCMD_BATCH_DELETE_CONVERSATIONS" => Some(Self::BatchDeleteConversations),
-            "IMCMD_CONVERSATION_PARTICIPANTS_LIST" => {
-                Some(Self::ConversationParticipantsList)
-            }
-            "IMCMD_ADD_CONVERSATION_PARTICIPANTS" => {
-                Some(Self::AddConversationParticipants)
-            }
-            "IMCMD_REMOVE_CONVERSATION_PARTICIPANTS" => {
-                Some(Self::RemoveConversationParticipants)
-            }
+            "IMCMD_CONVERSATION_PARTICIPANTS_LIST" => Some(Self::ConversationParticipantsList),
+            "IMCMD_ADD_CONVERSATION_PARTICIPANTS" => Some(Self::AddConversationParticipants),
+            "IMCMD_REMOVE_CONVERSATION_PARTICIPANTS" => Some(Self::RemoveConversationParticipants),
             "IMCMD_LEAVE_CONVERSATION" => Some(Self::LeaveConversation),
             "IMCMD_CONVERSATION_SET_ROLE" => Some(Self::ConversationSetRole),
-            "IMCMD_MGET_CONVERSATION_PARTICIPANTS" => {
-                Some(Self::MgetConversationParticipants)
-            }
-            "IMCMD_UPDATE_CONVERSATION_PARTICIPANT" => {
-                Some(Self::UpdateConversationParticipant)
-            }
+            "IMCMD_MGET_CONVERSATION_PARTICIPANTS" => Some(Self::MgetConversationParticipants),
+            "IMCMD_UPDATE_CONVERSATION_PARTICIPANT" => Some(Self::UpdateConversationParticipant),
             "IMCMD_BATCH_UPDATE_CONVERSATION_PARTICIPANT" => {
                 Some(Self::BatchUpdateConversationParticipant)
             }
@@ -2259,37 +2151,21 @@ impl Imcmd {
             "IMCMD_GET_GROUP_INFO_LIST" => Some(Self::GetGroupInfoList),
             "IMCMD_GET_CONVERSATION_CORE_INFO" => Some(Self::GetConversationCoreInfo),
             "IMCMD_SET_CONVERSATION_CORE_INFO" => Some(Self::SetConversationCoreInfo),
-            "IMCMD_GET_CONVERSATION_CORE_INFO_LIST" => {
-                Some(Self::GetConversationCoreInfoList)
-            }
-            "IMCMD_UPSERT_CONVERSATION_CORE_EXT_INFO" => {
-                Some(Self::UpsertConversationCoreExtInfo)
-            }
-            "IMCMD_GET_CONVERSATION_SETTING_INFO" => {
-                Some(Self::GetConversationSettingInfo)
-            }
-            "IMCMD_SET_CONVERSATION_SETTING_INFO" => {
-                Some(Self::SetConversationSettingInfo)
-            }
+            "IMCMD_GET_CONVERSATION_CORE_INFO_LIST" => Some(Self::GetConversationCoreInfoList),
+            "IMCMD_UPSERT_CONVERSATION_CORE_EXT_INFO" => Some(Self::UpsertConversationCoreExtInfo),
+            "IMCMD_GET_CONVERSATION_SETTING_INFO" => Some(Self::GetConversationSettingInfo),
+            "IMCMD_SET_CONVERSATION_SETTING_INFO" => Some(Self::SetConversationSettingInfo),
             "IMCMD_UPSERT_CONVERSATION_SETTING_EXT_INFO" => {
                 Some(Self::UpsertConversationSettingExtInfo)
             }
-            "IMCMD_GET_STRANGER_CONVERSATION_LIST" => {
-                Some(Self::GetStrangerConversationList)
-            }
+            "IMCMD_GET_STRANGER_CONVERSATION_LIST" => Some(Self::GetStrangerConversationList),
             "IMCMD_GET_STRANGER_MESSAGES_IN_CONVERSATION" => {
                 Some(Self::GetStrangerMessagesInConversation)
             }
             "IMCMD_DELETE_STRANGER_MESSAGE" => Some(Self::DeleteStrangerMessage),
-            "IMCMD_DELETE_STRANGER_CONVERSATION" => {
-                Some(Self::DeleteStrangerConversation)
-            }
-            "IMCMD_DELETE_ALL_STRANGER_CONVERSATIONS" => {
-                Some(Self::DeleteAllStrangerConversations)
-            }
-            "IMCMD_MARK_STRANGER_CONVERSATION_READ" => {
-                Some(Self::MarkStrangerConversationRead)
-            }
+            "IMCMD_DELETE_STRANGER_CONVERSATION" => Some(Self::DeleteStrangerConversation),
+            "IMCMD_DELETE_ALL_STRANGER_CONVERSATIONS" => Some(Self::DeleteAllStrangerConversations),
+            "IMCMD_MARK_STRANGER_CONVERSATION_READ" => Some(Self::MarkStrangerConversationRead),
             "IMCMD_MARK_ALL_STRANGER_CONVERSATIONS_READ" => {
                 Some(Self::MarkAllStrangerConversationsRead)
             }
@@ -2321,22 +2197,14 @@ impl Imcmd {
             "IMCMD_BLOCK_MEMBERS" => Some(Self::BlockMembers),
             "IMCMD_BLOCK_CONVERSATION" => Some(Self::BlockConversation),
             "IMCMD_MODIFY_MESSAGE_EXT" => Some(Self::ModifyMessageExt),
-            "IMCMD_GET_CONVERSATION_AUDIT_SWITCH" => {
-                Some(Self::GetConversationAuditSwitch)
-            }
-            "IMCMD_UPDATE_CONVERSATION_AUDIT_SWITCH" => {
-                Some(Self::UpdateConversationAuditSwitch)
-            }
+            "IMCMD_GET_CONVERSATION_AUDIT_SWITCH" => Some(Self::GetConversationAuditSwitch),
+            "IMCMD_UPDATE_CONVERSATION_AUDIT_SWITCH" => Some(Self::UpdateConversationAuditSwitch),
             "IMCMD_SEND_CONVERSATION_APPLY" => Some(Self::SendConversationApply),
             "IMCMD_ACK_CONVERSATION_APPLY" => Some(Self::AckConversationApply),
             "IMCMD_GET_CONVERSATION_APPLY" => Some(Self::GetConversationApply),
             "IMCMD_GET_CONVERSATION_AUDIT_LIST" => Some(Self::GetConversationAuditList),
-            "IMCMD_GET_CONVERSATION_AUDIT_UNREAD" => {
-                Some(Self::GetConversationAuditUnread)
-            }
-            "IMCMD_CLEAR_CONVERSATION_AUDIT_UNREAD" => {
-                Some(Self::ClearConversationAuditUnread)
-            }
+            "IMCMD_GET_CONVERSATION_AUDIT_UNREAD" => Some(Self::GetConversationAuditUnread),
+            "IMCMD_CLEAR_CONVERSATION_AUDIT_UNREAD" => Some(Self::ClearConversationAuditUnread),
             "IMCMD_GET_UNREAD_COUNT" => Some(Self::GetUnreadCount),
             "IMCMD_SEND_MESSAGE_P2P" => Some(Self::SendMessageP2p),
             "IMCMD_GET_BLOCKLIST" => Some(Self::GetBlocklist),
@@ -2350,9 +2218,7 @@ impl Imcmd {
             }
             "IMCMD_GET_RECENT_MESSAGE" => Some(Self::GetRecentMessage),
             "IMCMD_GET_CMD_MESSAGE" => Some(Self::GetCmdMessage),
-            "IMCMD_GET_MESSAGE_INFO_BY_INDEX_V2_RANGE" => {
-                Some(Self::GetMessageInfoByIndexV2Range)
-            }
+            "IMCMD_GET_MESSAGE_INFO_BY_INDEX_V2_RANGE" => Some(Self::GetMessageInfoByIndexV2Range),
             "IMCMD_BATCH_GET_CONVERSATION_AUDIT_UNREAD" => {
                 Some(Self::BatchGetConversationAuditUnread)
             }
@@ -2365,9 +2231,7 @@ impl Imcmd {
             }
             "IMCMD_SEND_FRIEND_APPLY" => Some(Self::SendFriendApply),
             "IMCMD_GET_FRIEND_APPLY_LIST" => Some(Self::GetFriendApplyList),
-            "IMCMD_GET_FRIEND_RECEIVE_APPLY_LIST" => {
-                Some(Self::GetFriendReceiveApplyList)
-            }
+            "IMCMD_GET_FRIEND_RECEIVE_APPLY_LIST" => Some(Self::GetFriendReceiveApplyList),
             "IMCMD_REPLY_FRIEND_APPLY" => Some(Self::ReplyFriendApply),
             "IMCMD_GET_FRIEND_LIST" => Some(Self::GetFriendList),
             "IMCMD_DELETE_FRIEND" => Some(Self::DeleteFriend),
@@ -2383,9 +2247,7 @@ impl Imcmd {
             "IMCMD_GLOBAL_MESSAGE_SEARCH" => Some(Self::GlobalMessageSearch),
             "IMCMD_GLOBAL_GROUP_SEARCH" => Some(Self::GlobalGroupSearch),
             "IMCMD_CONVERSATION_MESSAGE_SEARCH" => Some(Self::ConversationMessageSearch),
-            "IMCMD_CONVERSATION_MESSAGE_PRE_VIEW" => {
-                Some(Self::ConversationMessagePreView)
-            }
+            "IMCMD_CONVERSATION_MESSAGE_PRE_VIEW" => Some(Self::ConversationMessagePreView),
             "IMCMD_GET_MESSAGES" => Some(Self::GetMessages),
             "IMCMD_VCD_CLEAN" => Some(Self::VcdClean),
             _ => None,
@@ -2600,9 +2462,7 @@ impl MessageType {
             Self::LegacyMessageTypeSystem => "MessageType_LEGACY_MESSAGE_TYPE_SYSTEM",
             Self::LegacyMessageTypeEmoji => "MessageType_LEGACY_MESSAGE_TYPE_EMOJI",
             Self::LegacyMessageTypeText => "MessageType_LEGACY_MESSAGE_TYPE_TEXT",
-            Self::LegacyMessageTypeUserCard => {
-                "MessageType_LEGACY_MESSAGE_TYPE_USER_CARD"
-            }
+            Self::LegacyMessageTypeUserCard => "MessageType_LEGACY_MESSAGE_TYPE_USER_CARD",
             Self::MsgTypeShareSubOnlyVideo => "MessageType_MsgTypeShareSubOnlyVideo",
             Self::MsgTypeHelloSticker => "MessageType_MsgTypeHelloSticker",
             Self::MsgTypeForwardComment => "MessageType_MsgTypeForwardComment",
@@ -2628,35 +2488,23 @@ impl MessageType {
             Self::MsgTypeShareLiveEvent => "MessageType_MsgTypeShareLiveEvent",
             Self::MsgTypeSharedSearch => "MessageType_MsgTypeSharedSearch",
             Self::MsgTypeSmallSystemCardMsg => "MessageType_MsgTypeSmallSystemCardMsg",
-            Self::MsgTypeShareSubscribeInvite => {
-                "MessageType_MsgTypeShareSubscribeInvite"
-            }
+            Self::MsgTypeShareSubscribeInvite => "MessageType_MsgTypeShareSubscribeInvite",
             Self::MsgTypeTemplateImageCard => "MessageType_MsgTypeTemplateImageCard",
             Self::MsgTypeTemplatePictureCard => "MessageType_MsgTypeTemplatePictureCard",
             Self::MsgTypeTemplateVideoCard => "MessageType_MsgTypeTemplateVideoCard",
             Self::MsgTypeTemplateInfoCard => "MessageType_MsgTypeTemplateInfoCard",
             Self::MsgTypeTemplateStickerCard => "MessageType_MsgTypeTemplateStickerCard",
-            Self::MsgTypeTemplatePortraitCard => {
-                "MessageType_MsgTypeTemplatePortraitCard"
-            }
-            Self::MsgTypeTemplateBotAnswerCard => {
-                "MessageType_MsgTypeTemplateBotAnswerCard"
-            }
+            Self::MsgTypeTemplatePortraitCard => "MessageType_MsgTypeTemplatePortraitCard",
+            Self::MsgTypeTemplateBotAnswerCard => "MessageType_MsgTypeTemplateBotAnswerCard",
             Self::MsgTypeTemplateInteractiveNoticeCard => {
                 "MessageType_MsgTypeTemplateInteractiveNoticeCard"
             }
             Self::MsgTypeTemplateShareVideo => "MessageType_MsgTypeTemplateShareVideo",
             Self::MsgTypeTemplateBubbleCard => "MessageType_MsgTypeTemplateBubbleCard",
-            Self::MsgTypeTemplateShareCommentCard => {
-                "MessageType_MsgTypeTemplateShareCommentCard"
-            }
-            Self::MsgTypeTemplateAiGroupShotCard => {
-                "MessageType_MsgTypeTemplateAIGroupShotCard"
-            }
+            Self::MsgTypeTemplateShareCommentCard => "MessageType_MsgTypeTemplateShareCommentCard",
+            Self::MsgTypeTemplateAiGroupShotCard => "MessageType_MsgTypeTemplateAIGroupShotCard",
             Self::MsgTypeTemplateAudioCard => "MessageType_MsgTypeTemplateAudioCard",
-            Self::MsgTypeTemplateInteractionCard => {
-                "MessageType_MsgTypeTemplateInteractionCard"
-            }
+            Self::MsgTypeTemplateInteractionCard => "MessageType_MsgTypeTemplateInteractionCard",
             Self::MsgTypeTemplateCommonCard => "MessageType_MsgTypeTemplateCommonCard",
             Self::MsgTypeTemplateDynamicCard => "MessageType_MsgTypeTemplateDynamicCard",
             Self::MsgTypeTemplatePlaylistImageCard => {
@@ -2667,9 +2515,7 @@ impl MessageType {
             Self::LegacyMessageTypeVideo => "MessageType_LEGACY_MESSAGE_TYPE_VIDEO",
             Self::LegacyMessageTypeFile => "MessageType_LEGACY_MESSAGE_TYPE_FILE",
             Self::LegacyMessageTypeToast => "MessageType_LEGACY_MESSAGE_TYPE_TOAST",
-            Self::LegacyMessageTypeGroupCard => {
-                "MessageType_LEGACY_MESSAGE_TYPE_GROUP_CARD"
-            }
+            Self::LegacyMessageTypeGroupCard => "MessageType_LEGACY_MESSAGE_TYPE_GROUP_CARD",
             Self::LegacyMessageTypeSharePlaylist => {
                 "MessageType_LEGACY_MESSAGE_TYPE_SHARE_PLAYLIST"
             }
@@ -2685,12 +2531,8 @@ impl MessageType {
             Self::MessageTypeGsdkAudio => "MessageType_MESSAGE_TYPE_GSDK_AUDIO",
             Self::MessageTypeStatus => "MessageType_MESSAGE_TYPE_STATUS",
             Self::MessageTypeCommand => "MessageType_MESSAGE_TYPE_COMMAND",
-            Self::MessageTypeUpdateMessageExt => {
-                "MessageType_MESSAGE_TYPE_UPDATE_MESSAGE_EXT"
-            }
-            Self::MessageTypeConversationDestroy => {
-                "MessageType_MESSAGE_TYPE_CONVERSATION_DESTROY"
-            }
+            Self::MessageTypeUpdateMessageExt => "MessageType_MESSAGE_TYPE_UPDATE_MESSAGE_EXT",
+            Self::MessageTypeConversationDestroy => "MessageType_MESSAGE_TYPE_CONVERSATION_DESTROY",
             Self::MessageTypeModeChange => "MessageType_MESSAGE_TYPE_MODE_CHANGE",
             Self::MessageTypeReadCommand => "MessageType_MESSAGE_TYPE_READ_COMMAND",
             Self::MessageTypeRefreshMessage => "MessageType_MESSAGE_TYPE_REFRESH_MESSAGE",
@@ -2698,39 +2540,25 @@ impl MessageType {
             Self::MessageTypeHideViolativeMessage => {
                 "MessageType_MESSAGE_TYPE_HIDE_VIOLATIVE_MESSAGE"
             }
-            Self::MessageTypeReFetchMessage => {
-                "MessageType_MESSAGE_TYPE_RE_FETCH_MESSAGE"
-            }
-            Self::MessageTypeResetAllMessages => {
-                "MessageType_MESSAGE_TYPE_RESET_ALL_MESSAGES"
-            }
+            Self::MessageTypeReFetchMessage => "MessageType_MESSAGE_TYPE_RE_FETCH_MESSAGE",
+            Self::MessageTypeResetAllMessages => "MessageType_MESSAGE_TYPE_RESET_ALL_MESSAGES",
             Self::MessageTypeUpdateMessageProperty => {
                 "MessageType_MESSAGE_TYPE_UPDATE_MESSAGE_PROPERTY"
             }
-            Self::MessageTypeUpdateMinIndex => {
-                "MessageType_MESSAGE_TYPE_UPDATE_MIN_INDEX"
-            }
+            Self::MessageTypeUpdateMinIndex => "MessageType_MESSAGE_TYPE_UPDATE_MIN_INDEX",
             Self::MessageTypeUserAction => "MessageType_MESSAGE_TYPE_USER_ACTION",
             Self::MessageTypeBlockCommand => "MessageType_MESSAGE_TYPE_BLOCK_COMMAND",
             Self::MessageTypeMarkCommand => "MessageType_MESSAGE_TYPE_MARK_COMMAND",
-            Self::MessageTypeSendFailedResp => {
-                "MessageType_MESSAGE_TYPE_SEND_FAILED_RESP"
-            }
+            Self::MessageTypeSendFailedResp => "MessageType_MESSAGE_TYPE_SEND_FAILED_RESP",
             Self::MessageTypeNotifyStranger => "MessageType_MESSAGE_TYPE_NOTIFY_STRANGER",
-            Self::MessageTypeBatchUnmarkCommand => {
-                "MessageType_MESSAGE_TYPE_BATCH_UNMARK_COMMAND"
-            }
+            Self::MessageTypeBatchUnmarkCommand => "MessageType_MESSAGE_TYPE_BATCH_UNMARK_COMMAND",
             Self::MessageTypeVisibleMessageCommand => {
                 "MessageType_MESSAGE_TYPE_VISIBLE_MESSAGE_COMMAND"
             }
             Self::MessageTypeNotifyCommand => "MessageType_MESSAGE_TYPE_NOTIFY_COMMAND",
-            Self::MessageTypeMessageProperty => {
-                "MessageType_MESSAGE_TYPE_MESSAGE_PROPERTY"
-            }
+            Self::MessageTypeMessageProperty => "MessageType_MESSAGE_TYPE_MESSAGE_PROPERTY",
             Self::MessageTypeVoipCommand => "MessageType_MESSAGE_TYPE_VOIP_COMMAND",
-            Self::MessageTypeVoipCardCommand => {
-                "MessageType_MESSAGE_TYPE_VOIP_CARD_COMMAND"
-            }
+            Self::MessageTypeVoipCardCommand => "MessageType_MESSAGE_TYPE_VOIP_CARD_COMMAND",
             Self::MessageTypeVoipSingleChatStatusCommand => {
                 "MessageType_MESSAGE_TYPE_VOIP_SINGLE_CHAT_STATUS_COMMAND"
             }
@@ -2746,12 +2574,8 @@ impl MessageType {
             Self::MessageTypeConversationAuditAckNotify => {
                 "MessageType_MESSAGE_TYPE_CONVERSATION_AUDIT_ACK_NOTIFY"
             }
-            Self::MsgTypeStreakCommandMessage => {
-                "MessageType_MsgTypeStreakCommandMessage"
-            }
-            Self::MsgTypeStreakPetCommandMessage => {
-                "MessageType_MsgTypeStreakPetCommandMessage"
-            }
+            Self::MsgTypeStreakCommandMessage => "MessageType_MsgTypeStreakCommandMessage",
+            Self::MsgTypeStreakPetCommandMessage => "MessageType_MsgTypeStreakPetCommandMessage",
             Self::MsgTypeB2cActionBarRefresh => "MessageType_MsgTypeB2CActionBarRefresh",
         }
     }
@@ -2759,17 +2583,11 @@ impl MessageType {
     pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
         match value {
             "MessageType_MESSAGE_TYPE_NOT_USED" => Some(Self::MessageTypeNotUsed),
-            "MessageType_LEGACY_MESSAGE_TYPE_SYSTEM" => {
-                Some(Self::LegacyMessageTypeSystem)
-            }
+            "MessageType_LEGACY_MESSAGE_TYPE_SYSTEM" => Some(Self::LegacyMessageTypeSystem),
             "MessageType_LEGACY_MESSAGE_TYPE_EMOJI" => Some(Self::LegacyMessageTypeEmoji),
             "MessageType_LEGACY_MESSAGE_TYPE_TEXT" => Some(Self::LegacyMessageTypeText),
-            "MessageType_LEGACY_MESSAGE_TYPE_USER_CARD" => {
-                Some(Self::LegacyMessageTypeUserCard)
-            }
-            "MessageType_MsgTypeShareSubOnlyVideo" => {
-                Some(Self::MsgTypeShareSubOnlyVideo)
-            }
+            "MessageType_LEGACY_MESSAGE_TYPE_USER_CARD" => Some(Self::LegacyMessageTypeUserCard),
+            "MessageType_MsgTypeShareSubOnlyVideo" => Some(Self::MsgTypeShareSubOnlyVideo),
             "MessageType_MsgTypeHelloSticker" => Some(Self::MsgTypeHelloSticker),
             "MessageType_MsgTypeForwardComment" => Some(Self::MsgTypeForwardComment),
             "MessageType_MsgTypeShareChallenge" => Some(Self::MsgTypeShareChallenge),
@@ -2784,71 +2602,41 @@ impl MessageType {
             "MessageType_MsgTypeShareEffect" => Some(Self::MsgTypeShareEffect),
             "MessageType_MsgTypeFile" => Some(Self::MsgTypeFile),
             "MessageType_MsgTypeSystemNotice" => Some(Self::MsgTypeSystemNotice),
-            "MessageType_MsgTypeStrongSystemNotice" => {
-                Some(Self::MsgTypeStrongSystemNotice)
-            }
+            "MessageType_MsgTypeStrongSystemNotice" => Some(Self::MsgTypeStrongSystemNotice),
             "MessageType_MsgTypeShareLive" => Some(Self::MsgTypeShareLive),
             "MessageType_MsgTypeShareStory" => Some(Self::MsgTypeShareStory),
-            "MessageType_MsgTypeGroupWelcomeAvatar" => {
-                Some(Self::MsgTypeGroupWelcomeAvatar)
-            }
+            "MessageType_MsgTypeGroupWelcomeAvatar" => Some(Self::MsgTypeGroupWelcomeAvatar),
             "MessageType_MsgTypeGroupNotice" => Some(Self::MsgTypeGroupNotice),
             "MessageType_MsgTypeSystemCardMsg" => Some(Self::MsgTypeSystemCardMsg),
             "MessageType_MsgTypeShareGroupInvite" => Some(Self::MsgTypeShareGroupInvite),
             "MessageType_MsgTypeShareLiveEvent" => Some(Self::MsgTypeShareLiveEvent),
             "MessageType_MsgTypeSharedSearch" => Some(Self::MsgTypeSharedSearch),
-            "MessageType_MsgTypeSmallSystemCardMsg" => {
-                Some(Self::MsgTypeSmallSystemCardMsg)
-            }
-            "MessageType_MsgTypeShareSubscribeInvite" => {
-                Some(Self::MsgTypeShareSubscribeInvite)
-            }
-            "MessageType_MsgTypeTemplateImageCard" => {
-                Some(Self::MsgTypeTemplateImageCard)
-            }
-            "MessageType_MsgTypeTemplatePictureCard" => {
-                Some(Self::MsgTypeTemplatePictureCard)
-            }
-            "MessageType_MsgTypeTemplateVideoCard" => {
-                Some(Self::MsgTypeTemplateVideoCard)
-            }
+            "MessageType_MsgTypeSmallSystemCardMsg" => Some(Self::MsgTypeSmallSystemCardMsg),
+            "MessageType_MsgTypeShareSubscribeInvite" => Some(Self::MsgTypeShareSubscribeInvite),
+            "MessageType_MsgTypeTemplateImageCard" => Some(Self::MsgTypeTemplateImageCard),
+            "MessageType_MsgTypeTemplatePictureCard" => Some(Self::MsgTypeTemplatePictureCard),
+            "MessageType_MsgTypeTemplateVideoCard" => Some(Self::MsgTypeTemplateVideoCard),
             "MessageType_MsgTypeTemplateInfoCard" => Some(Self::MsgTypeTemplateInfoCard),
-            "MessageType_MsgTypeTemplateStickerCard" => {
-                Some(Self::MsgTypeTemplateStickerCard)
-            }
-            "MessageType_MsgTypeTemplatePortraitCard" => {
-                Some(Self::MsgTypeTemplatePortraitCard)
-            }
-            "MessageType_MsgTypeTemplateBotAnswerCard" => {
-                Some(Self::MsgTypeTemplateBotAnswerCard)
-            }
+            "MessageType_MsgTypeTemplateStickerCard" => Some(Self::MsgTypeTemplateStickerCard),
+            "MessageType_MsgTypeTemplatePortraitCard" => Some(Self::MsgTypeTemplatePortraitCard),
+            "MessageType_MsgTypeTemplateBotAnswerCard" => Some(Self::MsgTypeTemplateBotAnswerCard),
             "MessageType_MsgTypeTemplateInteractiveNoticeCard" => {
                 Some(Self::MsgTypeTemplateInteractiveNoticeCard)
             }
-            "MessageType_MsgTypeTemplateShareVideo" => {
-                Some(Self::MsgTypeTemplateShareVideo)
-            }
-            "MessageType_MsgTypeTemplateBubbleCard" => {
-                Some(Self::MsgTypeTemplateBubbleCard)
-            }
+            "MessageType_MsgTypeTemplateShareVideo" => Some(Self::MsgTypeTemplateShareVideo),
+            "MessageType_MsgTypeTemplateBubbleCard" => Some(Self::MsgTypeTemplateBubbleCard),
             "MessageType_MsgTypeTemplateShareCommentCard" => {
                 Some(Self::MsgTypeTemplateShareCommentCard)
             }
             "MessageType_MsgTypeTemplateAIGroupShotCard" => {
                 Some(Self::MsgTypeTemplateAiGroupShotCard)
             }
-            "MessageType_MsgTypeTemplateAudioCard" => {
-                Some(Self::MsgTypeTemplateAudioCard)
-            }
+            "MessageType_MsgTypeTemplateAudioCard" => Some(Self::MsgTypeTemplateAudioCard),
             "MessageType_MsgTypeTemplateInteractionCard" => {
                 Some(Self::MsgTypeTemplateInteractionCard)
             }
-            "MessageType_MsgTypeTemplateCommonCard" => {
-                Some(Self::MsgTypeTemplateCommonCard)
-            }
-            "MessageType_MsgTypeTemplateDynamicCard" => {
-                Some(Self::MsgTypeTemplateDynamicCard)
-            }
+            "MessageType_MsgTypeTemplateCommonCard" => Some(Self::MsgTypeTemplateCommonCard),
+            "MessageType_MsgTypeTemplateDynamicCard" => Some(Self::MsgTypeTemplateDynamicCard),
             "MessageType_MsgTypeTemplatePlaylistImageCard" => {
                 Some(Self::MsgTypeTemplatePlaylistImageCard)
             }
@@ -2857,9 +2645,7 @@ impl MessageType {
             "MessageType_LEGACY_MESSAGE_TYPE_VIDEO" => Some(Self::LegacyMessageTypeVideo),
             "MessageType_LEGACY_MESSAGE_TYPE_FILE" => Some(Self::LegacyMessageTypeFile),
             "MessageType_LEGACY_MESSAGE_TYPE_TOAST" => Some(Self::LegacyMessageTypeToast),
-            "MessageType_LEGACY_MESSAGE_TYPE_GROUP_CARD" => {
-                Some(Self::LegacyMessageTypeGroupCard)
-            }
+            "MessageType_LEGACY_MESSAGE_TYPE_GROUP_CARD" => Some(Self::LegacyMessageTypeGroupCard),
             "MessageType_LEGACY_MESSAGE_TYPE_SHARE_PLAYLIST" => {
                 Some(Self::LegacyMessageTypeSharePlaylist)
             }
@@ -2883,54 +2669,34 @@ impl MessageType {
             }
             "MessageType_MESSAGE_TYPE_MODE_CHANGE" => Some(Self::MessageTypeModeChange),
             "MessageType_MESSAGE_TYPE_READ_COMMAND" => Some(Self::MessageTypeReadCommand),
-            "MessageType_MESSAGE_TYPE_REFRESH_MESSAGE" => {
-                Some(Self::MessageTypeRefreshMessage)
-            }
-            "MessageType_MESSAGE_TYPE_RECALL_MESSAGE" => {
-                Some(Self::MessageTypeRecallMessage)
-            }
+            "MessageType_MESSAGE_TYPE_REFRESH_MESSAGE" => Some(Self::MessageTypeRefreshMessage),
+            "MessageType_MESSAGE_TYPE_RECALL_MESSAGE" => Some(Self::MessageTypeRecallMessage),
             "MessageType_MESSAGE_TYPE_HIDE_VIOLATIVE_MESSAGE" => {
                 Some(Self::MessageTypeHideViolativeMessage)
             }
-            "MessageType_MESSAGE_TYPE_RE_FETCH_MESSAGE" => {
-                Some(Self::MessageTypeReFetchMessage)
-            }
+            "MessageType_MESSAGE_TYPE_RE_FETCH_MESSAGE" => Some(Self::MessageTypeReFetchMessage),
             "MessageType_MESSAGE_TYPE_RESET_ALL_MESSAGES" => {
                 Some(Self::MessageTypeResetAllMessages)
             }
             "MessageType_MESSAGE_TYPE_UPDATE_MESSAGE_PROPERTY" => {
                 Some(Self::MessageTypeUpdateMessageProperty)
             }
-            "MessageType_MESSAGE_TYPE_UPDATE_MIN_INDEX" => {
-                Some(Self::MessageTypeUpdateMinIndex)
-            }
+            "MessageType_MESSAGE_TYPE_UPDATE_MIN_INDEX" => Some(Self::MessageTypeUpdateMinIndex),
             "MessageType_MESSAGE_TYPE_USER_ACTION" => Some(Self::MessageTypeUserAction),
-            "MessageType_MESSAGE_TYPE_BLOCK_COMMAND" => {
-                Some(Self::MessageTypeBlockCommand)
-            }
+            "MessageType_MESSAGE_TYPE_BLOCK_COMMAND" => Some(Self::MessageTypeBlockCommand),
             "MessageType_MESSAGE_TYPE_MARK_COMMAND" => Some(Self::MessageTypeMarkCommand),
-            "MessageType_MESSAGE_TYPE_SEND_FAILED_RESP" => {
-                Some(Self::MessageTypeSendFailedResp)
-            }
-            "MessageType_MESSAGE_TYPE_NOTIFY_STRANGER" => {
-                Some(Self::MessageTypeNotifyStranger)
-            }
+            "MessageType_MESSAGE_TYPE_SEND_FAILED_RESP" => Some(Self::MessageTypeSendFailedResp),
+            "MessageType_MESSAGE_TYPE_NOTIFY_STRANGER" => Some(Self::MessageTypeNotifyStranger),
             "MessageType_MESSAGE_TYPE_BATCH_UNMARK_COMMAND" => {
                 Some(Self::MessageTypeBatchUnmarkCommand)
             }
             "MessageType_MESSAGE_TYPE_VISIBLE_MESSAGE_COMMAND" => {
                 Some(Self::MessageTypeVisibleMessageCommand)
             }
-            "MessageType_MESSAGE_TYPE_NOTIFY_COMMAND" => {
-                Some(Self::MessageTypeNotifyCommand)
-            }
-            "MessageType_MESSAGE_TYPE_MESSAGE_PROPERTY" => {
-                Some(Self::MessageTypeMessageProperty)
-            }
+            "MessageType_MESSAGE_TYPE_NOTIFY_COMMAND" => Some(Self::MessageTypeNotifyCommand),
+            "MessageType_MESSAGE_TYPE_MESSAGE_PROPERTY" => Some(Self::MessageTypeMessageProperty),
             "MessageType_MESSAGE_TYPE_VOIP_COMMAND" => Some(Self::MessageTypeVoipCommand),
-            "MessageType_MESSAGE_TYPE_VOIP_CARD_COMMAND" => {
-                Some(Self::MessageTypeVoipCardCommand)
-            }
+            "MessageType_MESSAGE_TYPE_VOIP_CARD_COMMAND" => Some(Self::MessageTypeVoipCardCommand),
             "MessageType_MESSAGE_TYPE_VOIP_SINGLE_CHAT_STATUS_COMMAND" => {
                 Some(Self::MessageTypeVoipSingleChatStatusCommand)
             }
@@ -2946,15 +2712,11 @@ impl MessageType {
             "MessageType_MESSAGE_TYPE_CONVERSATION_AUDIT_ACK_NOTIFY" => {
                 Some(Self::MessageTypeConversationAuditAckNotify)
             }
-            "MessageType_MsgTypeStreakCommandMessage" => {
-                Some(Self::MsgTypeStreakCommandMessage)
-            }
+            "MessageType_MsgTypeStreakCommandMessage" => Some(Self::MsgTypeStreakCommandMessage),
             "MessageType_MsgTypeStreakPetCommandMessage" => {
                 Some(Self::MsgTypeStreakPetCommandMessage)
             }
-            "MessageType_MsgTypeB2CActionBarRefresh" => {
-                Some(Self::MsgTypeB2cActionBarRefresh)
-            }
+            "MessageType_MsgTypeB2CActionBarRefresh" => Some(Self::MsgTypeB2cActionBarRefresh),
             _ => None,
         }
     }
@@ -3028,9 +2790,7 @@ impl SendMessageStatus {
     pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
         match value {
             "SendMessageStatus_SEND_SUCCEED" => Some(Self::SendSucceed),
-            "SendMessageStatus_USER_NOT_IN_CONVERSATION" => {
-                Some(Self::UserNotInConversation)
-            }
+            "SendMessageStatus_USER_NOT_IN_CONVERSATION" => Some(Self::UserNotInConversation),
             "SendMessageStatus_CHECK_CONV_NOT_PASS" => Some(Self::CheckConvNotPass),
             "SendMessageStatus_CHECK_MSG_NOT_PASS" => Some(Self::CheckMsgNotPass),
             "SendMessageStatus_CHECK_MSG_NOT_PASS_BUT_SELF_VISIBLE" => {
@@ -3170,12 +2930,8 @@ impl StatusMessageType {
             Self::MarkConversationRead => "StatusMessageType_MarkConversationRead",
             Self::DeleteMessage => "StatusMessageType_DeleteMessage",
             Self::DeleteConversation => "StatusMessageType_DeleteConversation",
-            Self::UpdateConversationSetting => {
-                "StatusMessageType_UpdateConversationSetting"
-            }
-            Self::UpdateConversationCoreInfo => {
-                "StatusMessageType_UpdateConversationCoreInfo"
-            }
+            Self::UpdateConversationSetting => "StatusMessageType_UpdateConversationSetting",
+            Self::UpdateConversationCoreInfo => "StatusMessageType_UpdateConversationCoreInfo",
             Self::UpdateConversationParticipant => {
                 "StatusMessageType_UpdateConversationParticipant"
             }
@@ -3199,9 +2955,7 @@ impl StatusMessageType {
             "StatusMessageType_MarkConversationRead" => Some(Self::MarkConversationRead),
             "StatusMessageType_DeleteMessage" => Some(Self::DeleteMessage),
             "StatusMessageType_DeleteConversation" => Some(Self::DeleteConversation),
-            "StatusMessageType_UpdateConversationSetting" => {
-                Some(Self::UpdateConversationSetting)
-            }
+            "StatusMessageType_UpdateConversationSetting" => Some(Self::UpdateConversationSetting),
             "StatusMessageType_UpdateConversationCoreInfo" => {
                 Some(Self::UpdateConversationCoreInfo)
             }
@@ -3215,9 +2969,7 @@ impl StatusMessageType {
             "StatusMessageType_RecallMessage" => Some(Self::RecallMessage),
             "StatusMessageType_HideViolativeMessage" => Some(Self::HideViolativeMessage),
             "StatusMessageType_ReFetchMessage" => Some(Self::ReFetchMessage),
-            "StatusMessageType_UpdateMessageProperty" => {
-                Some(Self::UpdateMessageProperty)
-            }
+            "StatusMessageType_UpdateMessageProperty" => Some(Self::UpdateMessageProperty),
             "StatusMessageType_RefreshAllMessage" => Some(Self::RefreshAllMessage),
             "StatusMessageType_FirstMessage" => Some(Self::FirstMessage),
             "StatusMessageType_MultiPushModeChange" => Some(Self::MultiPushModeChange),

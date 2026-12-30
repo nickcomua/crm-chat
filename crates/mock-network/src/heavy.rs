@@ -301,7 +301,9 @@ impl State {
                     thread: Some(format!("t{topic}")),
                     ..Msg::default()
                 });
-                forum.users.entry(A.into()).or_default().read = id;
+                let member = forum.users.entry(A.into()).or_default();
+                member.read = id;
+                member.topic_reads.insert(format!("t{topic}"), id);
             }
         }
         Ok(())

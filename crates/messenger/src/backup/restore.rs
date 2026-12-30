@@ -233,8 +233,7 @@ impl Backup {
         if let Some(refusal) = status.pin_refusal() {
             return Err(refusal);
         }
-        let vault =
-            Vault::check(self.roots, &init).map_err(|_| BackupError::VaultUnverified)?;
+        let vault = Vault::check(self.roots, &init).map_err(|_| BackupError::VaultUnverified)?;
 
         // From here on an attempt may be gone, whatever happens.
         let login = Login::begin(pin);

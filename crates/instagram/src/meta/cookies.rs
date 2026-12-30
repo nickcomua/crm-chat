@@ -17,8 +17,8 @@
 //!   `#HttpOnly_` before the domain of an HttpOnly cookie);
 //! * a `Cookie:` header: `sessionid=…; csrftoken=…`.
 
-use serde::{Deserialize, Serialize};
 use crm_chat_chrome_net::wreq;
+use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::Error;

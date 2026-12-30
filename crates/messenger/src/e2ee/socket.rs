@@ -2,7 +2,6 @@
 //! carrying WhatsApp's Noise frames (XX handshake, then AES-GCM frames) and
 //! binary stanzas inside them.
 
-
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -32,8 +31,7 @@ pub struct Socket {
     outgoing: mpsc::UnboundedSender<Option<Stanza>>,
 }
 
-type Ws =
-    crate::meta::http::WsStream;
+type Ws = crate::meta::http::WsStream;
 
 async fn next_frame(ws: &mut Ws, decoder: &mut FrameDecoder) -> Result<Vec<u8>, Error> {
     loop {

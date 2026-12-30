@@ -148,6 +148,10 @@ pub struct Setup {
 pub struct Member {
     /// The newest message this user read (told to the network).
     pub read: u64,
+    /// The newest message this user read of each topic, where a topic is read
+    /// by itself (`State::reads_topics`).
+    #[serde(default)]
+    pub topic_reads: BTreeMap<String, u64>,
     /// The newest message that reached this user's device.
     pub delivered: u64,
     pub pinned: bool,
@@ -1255,6 +1259,32 @@ impl State {
         network.max(local)
     }
 
+    /// Whether each topic of the forum has a read mark of its own, apart from
+    /// the forum's: on Telegram reading one says nothing of the other
+    /// (measured with `integration/networks/examples/forum_read.rs`).
+    pub(crate) fn reads_topics(&self, chat: &ChatData) -> bool {
+        chat.forum && self.pose == crm_chat_core::Network::Telegram
+    }
+
+    /// The mark that message `m` is read by: its topic's or the chat's.
+    fn mark_for(&self, chat: &ChatData, who: Who, m: &Msg) -> u64 {
+        self.topic_mark(chat, who, m.thread.as_deref().unwrap_or("t1"))
+    }
+
+    /// How far `who` has read the topic `thread` of a forum.
+    pub(crate) fn topic_mark(&self, chat: &ChatData, who: Who, thread: &str) -> u64 {
+        if !self.reads_topics(chat) {
+            return self.read_mark(chat, who);
+        }
+        let member = chat.users.get(who.user);
+        let network = member.and_then(|m| m.topic_reads.get(thread).copied());
+        let local = who
+            .account
+            .and_then(|a| self.world.sessions.get(a))
+            .and_then(|s| s.local_read.get(&format!("{}~{thread}", chat.key)).copied());
+        network.max(local).unwrap_or(0)
+    }
+
     /// Whether its chat's auto-delete timer took the message.
     fn expired(&self, m: &Msg) -> bool {
         m.deleted
@@ -1319,8 +1349,14 @@ impl State {
         who: Who<'a>,
         thread: Option<&'a str>,
     ) -> impl Iterator<Item = &'a Msg> {
-        let mark = self.read_mark(chat, who);
+        let whole = self.read_mark(chat, who);
         chat.messages.iter().filter(move |m| {
+            // Telegram's own count of a forum goes by the forum's mark.
+            let mark = if thread.is_none() {
+                whole
+            } else {
+                self.mark_for(chat, who, m)
+            };
             m.id > mark && m.from != who.user && !m.deleted && self.visible(chat, m, who, thread)
         })
     }
@@ -1337,7 +1373,7 @@ impl State {
         let (mut read, mut delivered) = (false, false);
         for other in others {
             let member = chat.users.get(other).cloned().unwrap_or_default();
-            read |= member.read >= m.id;
+            read |= self.mark_for(chat, Who::user(other), m) >= m.id;
             delivered |= member.delivered >= m.id;
         }
         if read {
@@ -2565,6 +2601,32 @@ impl State {
         Ok(())
     }
 
+    /// Reads up to `upto` in `thread` of the chat: where a topic is read by
+    /// itself the chat's own mark stays.
+    pub fn read_in(&mut self, who: Who, key: &str, thread: Option<&str>, upto: u64) -> Result<()> {
+        let topic = thread.and_then(|t| t.strip_prefix('t')?.parse::<i32>().ok());
+        let (Some(topic), true) = (topic, self.reads_topics(self.chat(key)?)) else {
+            return self.read(who, key, upto);
+        };
+        let session = who.account.and_then(|a| self.world.sessions.get_mut(a));
+        let mark = match session.filter(|session| session.ghost) {
+            Some(session) => session
+                .local_read
+                .entry(format!("{key}~t{topic}"))
+                .or_default(),
+            None => self
+                .chat_mut(key)?
+                .member(who.user)
+                .topic_reads
+                .entry(format!("t{topic}"))
+                .or_default(),
+        };
+        *mark = (*mark).max(upto);
+        self.topic_changed(key, topic, |_| ())?;
+        self.refresh(key);
+        Ok(())
+    }
+
     /// Reads up to `upto` in the chat for device `account` alone: nobody else
     /// sees it.
     pub fn read_here(&mut self, account: &str, key: &str, upto: u64) -> Result<()> {
@@ -3368,7 +3430,7 @@ impl State {
             .map(|m| {
                 let read_by: Vec<&String> = chat
                     .others(&m.from)
-                    .filter(|o| chat.users.get(*o).is_some_and(|u| u.read >= m.id))
+                    .filter(|o| self.mark_for(chat, Who::user(o), m) >= m.id)
                     .collect();
                 let delivered_to: Vec<&String> = chat
                     .others(&m.from)

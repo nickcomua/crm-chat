@@ -253,15 +253,15 @@ impl Dgw {
                 request.headers_mut().insert(name, value);
             }
         }
-        let socket = super::http::connect_websocket(request)
-            .await
-            .map_err(|e| match e.strip_prefix("HTTP ") {
+        let socket = super::http::connect_websocket(request).await.map_err(|e| {
+            match e.strip_prefix("HTTP ") {
                 Some(status) => Error::Status {
                     what: "the gateway",
                     status: status.parse().unwrap_or_default(),
                 },
                 None => Error::Http(format!("gateway: {e}")),
-            })?;
+            }
+        })?;
         tracing::debug!("gateway socket open");
         let (commands, receiver) = mpsc::unbounded_channel();
         let (events, events_receiver) = mpsc::unbounded_channel();
@@ -303,8 +303,7 @@ impl Dgw {
     }
 }
 
-type Socket =
-    super::http::WsStream;
+type Socket = super::http::WsStream;
 
 async fn run(
     socket: Socket,

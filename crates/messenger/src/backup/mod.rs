@@ -111,7 +111,9 @@ pub enum BackupError {
     VaultUnverified,
     #[error("Messenger's answer to the PIN could not be verified, so the restore stopped. It may have used one PIN attempt. Nothing was tried again.")]
     AnswerUnverified,
-    #[error("The PIN check did not finish. It may have used one PIN attempt. Nothing was tried again.")]
+    #[error(
+        "The PIN check did not finish. It may have used one PIN attempt. Nothing was tried again."
+    )]
     PinInterrupted,
     #[error("Messenger did not accept this recovery code.")]
     CodeRefused,

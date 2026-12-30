@@ -91,7 +91,10 @@ pub struct WebSigner {
 
 impl WebSigner {
     pub fn new(profile: Profile) -> Self {
-        let micros = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_micros() as u32;
+        let micros = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_micros() as u32;
         WebSigner {
             profile,
             extra: dynosaur::Extra::default(),
@@ -119,7 +122,10 @@ impl Signer for WebSigner {
             *counters
         };
         let moment = Moment {
-            timestamp: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as u32,
+            timestamp: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as u32,
             total_requests: total,
             signed_requests: signed,
             gnarly_field8: self.gnarly_field8,
@@ -132,14 +138,22 @@ impl Signer for WebSigner {
 }
 
 fn md5_hex(data: &[u8]) -> String {
-    Md5::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+    Md5::digest(data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// The signed query: `query&X-Dynosaur=…&msToken=…&X-Bogus=1&X-Gnarly=…`.
 /// `X-Dynosaur` covers the query; `X-Gnarly` covers the query with
 /// `X-Dynosaur` and `msToken` appended. Neither value is percent-encoded,
 /// as the web client sends them.
-pub fn sign_at(profile: &Profile, extra: &dynosaur::Extra, request: &SignRequest<'_>, moment: &Moment) -> String {
+pub fn sign_at(
+    profile: &Profile,
+    extra: &dynosaur::Extra,
+    request: &SignRequest<'_>,
+    moment: &Moment,
+) -> String {
     let dyno_record = dynosaur::Fields {
         query: request.query.as_bytes(),
         body: request.body,
@@ -159,7 +173,10 @@ pub fn sign_at(profile: &Profile, extra: &dynosaur::Extra, request: &SignRequest
     .record();
     let dyno = dynosaur::seal(&dynosaur::payload(&dyno_record), moment.dynosaur_key);
 
-    let with_dyno = format!("{}&X-Dynosaur={dyno}&msToken={}", request.query, request.ms_token);
+    let with_dyno = format!(
+        "{}&X-Dynosaur={dyno}&msToken={}",
+        request.query, request.ms_token
+    );
     let gnarly_record = gnarly::Fields {
         envcode: profile.envcode,
         ubcode: profile.ubcode,
@@ -175,7 +192,10 @@ pub fn sign_at(profile: &Profile, extra: &dynosaur::Extra, request: &SignRequest
         signed_requests: moment.signed_requests,
     }
     .record();
-    let gnarly = gnarly::seal(&gnarly::payload(&gnarly_record, &gnarly::ORDER), moment.gnarly_key);
+    let gnarly = gnarly::seal(
+        &gnarly::payload(&gnarly_record, &gnarly::ORDER),
+        moment.gnarly_key,
+    );
     format!("{with_dyno}&X-Bogus=1&X-Gnarly={gnarly}")
 }
 
@@ -186,7 +206,10 @@ pub fn decode(x_gnarly: Option<&str>, x_dynosaur: Option<&str>) -> Vec<(String, 
         for (index, value) in gnarly::fields(&payload).unwrap_or_default() {
             let text = match index {
                 3 | 4 | 5 | 9 | 10 => String::from_utf8_lossy(&value).into_owned(),
-                _ => value.iter().fold(0u64, |acc, b| (acc << 8) | u64::from(*b)).to_string(),
+                _ => value
+                    .iter()
+                    .fold(0u64, |acc, b| (acc << 8) | u64::from(*b))
+                    .to_string(),
             };
             out.push((format!("gnarly.{index}"), text));
         }
@@ -221,7 +244,13 @@ mod tests {
         let (query, rest) = signed.split_once("&X-Dynosaur=").expect("X-Dynosaur");
         let (dyno, rest) = rest.split_once("&msToken=").expect("msToken");
         let (ms_token, rest) = rest.split_once("&X-Bogus=1&X-Gnarly=").expect("X-Gnarly");
-        Captured { query, dyno, ms_token, gnarly: rest, signed }
+        Captured {
+            query,
+            dyno,
+            ms_token,
+            gnarly: rest,
+            signed,
+        }
     }
 
     /// Values the web page had at the time; also in the captured signatures.
@@ -255,7 +284,10 @@ mod tests {
             ms_token: c.ms_token,
             page: "www.tiktok.com/login/qrcode",
         };
-        assert_eq!(sign_at(&Profile::WEBMSSDK_5_3_3, &extra(), &request, &moment), c.signed);
+        assert_eq!(
+            sign_at(&Profile::WEBMSSDK_5_3_3, &extra(), &request, &moment),
+            c.signed
+        );
     }
 
     #[test]
@@ -265,7 +297,13 @@ mod tests {
 
     #[test]
     fn reproduces_the_web_clients_post_signature() {
-        reproduce(vectors::STORE_REGION, vectors::STORE_REGION_BODY.as_bytes(), 1_797_353_179, 59_832, 21_394);
+        reproduce(
+            vectors::STORE_REGION,
+            vectors::STORE_REGION_BODY.as_bytes(),
+            1_797_353_179,
+            59_832,
+            21_394,
+        );
     }
 
     #[test]
@@ -295,8 +333,22 @@ mod tests {
         let c = split(&first);
         let fields = decode(Some(c.gnarly), Some(c.dyno));
         let get = |k: &str| fields.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
-        assert_eq!(get("gnarly.3"), Some(md5_hex(b"aid=1459&did=1&X-Dynosaur=".iter().chain(c.dyno.as_bytes()).chain(b"&msToken=abc").copied().collect::<Vec<_>>().as_slice())));
-        assert_eq!(get("dynosaur.46"), Some(format!("{:08x}", dynosaur::hash(b"aid=1459&did=1"))));
+        assert_eq!(
+            get("gnarly.3"),
+            Some(md5_hex(
+                b"aid=1459&did=1&X-Dynosaur="
+                    .iter()
+                    .chain(c.dyno.as_bytes())
+                    .chain(b"&msToken=abc")
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .as_slice()
+            ))
+        );
+        assert_eq!(
+            get("dynosaur.46"),
+            Some(format!("{:08x}", dynosaur::hash(b"aid=1459&did=1")))
+        );
         assert_eq!(get("gnarly.13"), Some("1".into()));
     }
 }

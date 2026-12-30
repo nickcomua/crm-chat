@@ -693,18 +693,7 @@ impl MockNetwork {
         let messages = state
             .visible_messages(&chat.key, Some(&thread), who)
             .unwrap_or_default();
-        let mark = chat
-            .users
-            .get(Who::device(id).user)
-            .map_or(0, |m| m.read)
-            .max(
-                state
-                    .world
-                    .sessions
-                    .get(id)
-                    .and_then(|s| s.local_read.get(&chat.key).copied())
-                    .unwrap_or(0),
-            );
+        let mark = state.topic_mark(chat, who, &thread);
         let unread = messages
             .iter()
             .filter(|m| !m.outgoing && !m.deleted && mid(&m.id).unwrap_or(0) > mark)
@@ -1091,7 +1080,7 @@ impl Network for MockNetwork {
     }
 
     async fn mark_read(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<()> {
-        let (key, _) = self.chat(id, chat_id)?;
+        let (key, thread) = self.chat(id, chat_id)?;
         // A story is never marked read: `mid` refuses one loudly.
         message_ids
             .iter()
@@ -1107,7 +1096,7 @@ impl Network for MockNetwork {
             self.network_there(id).await?;
             self.write(|state| {
                 state.see_reactions(&key, Some(&ids))?;
-                state.read(Who::device(id), &key, upto)
+                state.read_in(Who::device(id), &key, thread.as_deref(), upto)
             })
         };
         let told = self.inner.ghosts.during(id, chat_id, telling).await;

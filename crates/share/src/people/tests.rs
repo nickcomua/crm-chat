@@ -579,8 +579,14 @@ fn ones_own_number_connects_nobody_and_is_no_contact() {
         own: vec![own("telegram", "11", "+44 1 555 0101")],
         ..Stored::default()
     };
-    let mine = add_card(&mut stored, card("Kay", &["0044 1 555 0101", "+44 1 555 0101"]));
-    let shared = add_card(&mut stored, card("Home", &["+44 1 555 0101", "+44 1 555 0150"]));
+    let mine = add_card(
+        &mut stored,
+        card("Kay", &["0044 1 555 0101", "+44 1 555 0101"]),
+    );
+    let shared = add_card(
+        &mut stored,
+        card("Home", &["+44 1 555 0101", "+44 1 555 0150"]),
+    );
     let seen = with_phone(chat("telegram", "t2", "11", "Kay"), "+4415550101");
     let other = with_phone(chat("whatsapp", "w", "x", "Kay"), "+4415550101");
     after(&mut stored, &[seen, other]);

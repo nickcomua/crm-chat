@@ -36,9 +36,7 @@ use crate::live::{self, Incoming};
 use crate::page::{local, namespaced, Accounts, FILES};
 use crate::session::{store_error, Inner};
 use crate::store::MessageRow;
-use crate::{
-    ids, parse_chat, view, wa_error, ChatKind, Error, Message, Receipt, Update, WhatsApp,
-};
+use crate::{ids, parse_chat, view, wa_error, ChatKind, Error, Message, Receipt, Update, WhatsApp};
 
 /// Where status updates are kept: their own chat key, with no chat row, so
 /// no chat list shows them.

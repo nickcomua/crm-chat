@@ -75,7 +75,8 @@ pub(crate) async fn details(http: &Http, url: &str) -> Result<SongDetails> {
             youtube(&json(http, &api).await?)
         }
         Service::Spotify => {
-            let mut found = named(&json(http, &oembed("https://open.spotify.com/oembed", &parsed)).await?);
+            let mut found =
+                named(&json(http, &oembed("https://open.spotify.com/oembed", &parsed)).await?);
             // oEmbed leaves the artist out; the embed page has it.
             if let Some(embed) = spotify_embed(&parsed) {
                 if let Ok(body) = page(http, &embed).await {
@@ -84,10 +85,14 @@ pub(crate) async fn details(http: &Http, url: &str) -> Result<SongDetails> {
             }
             found
         }
-        Service::SoundCloud => soundcloud(&json(http, &oembed("https://soundcloud.com/oembed", &parsed)).await?),
+        Service::SoundCloud => {
+            soundcloud(&json(http, &oembed("https://soundcloud.com/oembed", &parsed)).await?)
+        }
         Service::Apple => {
             let id = apple_id(&parsed).ok_or_else(|| Error::Unsupported(url.to_owned()))?;
-            let mut api = "https://itunes.apple.com/lookup".parse::<Url>().expect("a constant");
+            let mut api = "https://itunes.apple.com/lookup"
+                .parse::<Url>()
+                .expect("a constant");
             api.query_pairs_mut().append_pair("id", &id);
             if let Some(country) = parsed.path_segments().and_then(|mut parts| parts.next()) {
                 if country.len() == 2 && country.chars().all(|c| c.is_ascii_alphabetic()) {
@@ -186,7 +191,11 @@ fn soundcloud(value: &Value) -> SongDetails {
     let found = named(value);
     let by = format!(" by {}", found.artist);
     SongDetails {
-        title: found.title.strip_suffix(&by).unwrap_or(&found.title).to_owned(),
+        title: found
+            .title
+            .strip_suffix(&by)
+            .unwrap_or(&found.title)
+            .to_owned(),
         ..found
     }
 }
@@ -194,7 +203,10 @@ fn soundcloud(value: &Value) -> SongDetails {
 /// The embed page of a track, an album or a playlist.
 fn spotify_embed(url: &Url) -> Option<String> {
     // The path may start with a language: /intl-de/track/<id>.
-    let parts: Vec<&str> = url.path_segments()?.filter(|part| !part.starts_with("intl-")).collect();
+    let parts: Vec<&str> = url
+        .path_segments()?
+        .filter(|part| !part.starts_with("intl-"))
+        .collect();
     match parts.as_slice() {
         [kind @ ("track" | "album" | "playlist" | "episode"), id, ..]
             if id.chars().all(|c| c.is_ascii_alphanumeric()) =>
@@ -333,10 +345,16 @@ mod tests {
     fn only_music_sites_are_asked() {
         for (link, expected) in [
             ("https://youtu.be/x", Some(Service::YouTube)),
-            ("https://music.youtube.com/watch?v=x", Some(Service::YouTube)),
+            (
+                "https://music.youtube.com/watch?v=x",
+                Some(Service::YouTube),
+            ),
             ("https://open.spotify.com/track/x", Some(Service::Spotify)),
             ("https://on.soundcloud.com/x", Some(Service::SoundCloud)),
-            ("https://music.apple.com/us/album/a/1?i=2", Some(Service::Apple)),
+            (
+                "https://music.apple.com/us/album/a/1?i=2",
+                Some(Service::Apple),
+            ),
             ("https://link.deezer.com/s/x", Some(Service::Deezer)),
             ("https://someone.bandcamp.com/track/x", Some(Service::Page)),
             ("https://notyoutube.com/x", None),
@@ -360,10 +378,20 @@ mod tests {
         let found = youtube(&json!({
             "title": "Song", "author_name": "Singer - Topic", "thumbnail_url": "https://i.ytimg.com/x.jpg"
         }));
-        assert_eq!((found.title.as_str(), found.artist.as_str()), ("Song", "Singer"));
-        assert_eq!(found.cover_url.as_deref(), Some("https://i.ytimg.com/x.jpg"));
-        let found = soundcloud(&json!({ "title": "Day by Day by Singer", "author_name": "Singer" }));
-        assert_eq!((found.title.as_str(), found.artist.as_str()), ("Day by Day", "Singer"));
+        assert_eq!(
+            (found.title.as_str(), found.artist.as_str()),
+            ("Song", "Singer")
+        );
+        assert_eq!(
+            found.cover_url.as_deref(),
+            Some("https://i.ytimg.com/x.jpg")
+        );
+        let found =
+            soundcloud(&json!({ "title": "Day by Day by Singer", "author_name": "Singer" }));
+        assert_eq!(
+            (found.title.as_str(), found.artist.as_str()),
+            ("Day by Day", "Singer")
+        );
     }
 
     #[test]
@@ -372,21 +400,37 @@ mod tests {
             spotify_embed(&url("https://open.spotify.com/intl-de/track/4cOd?si=1")).as_deref(),
             Some("https://open.spotify.com/embed/track/4cOd")
         );
-        assert_eq!(spotify_embed(&url("https://open.spotify.com/artist/4cOd")), None);
+        assert_eq!(
+            spotify_embed(&url("https://open.spotify.com/artist/4cOd")),
+            None
+        );
         let data = json!({ "props": { "pageProps": { "state": { "data": { "entity": {
             "artists": [{ "name": "One" }, { "name": "Two" }], "duration": 213560
         } } } } } });
-        let html = format!("<script id=\"__NEXT_DATA__\" type=\"application/json\">{data}</script>");
+        let html =
+            format!("<script id=\"__NEXT_DATA__\" type=\"application/json\">{data}</script>");
         let mut found = named(&json!({ "title": "Song" }));
         spotify(&html, &mut found);
-        assert_eq!((found.artist.as_str(), found.duration), ("One, Two", 213.56));
+        assert_eq!(
+            (found.artist.as_str(), found.duration),
+            ("One, Two", 213.56)
+        );
     }
 
     #[test]
     fn reads_apple_music_and_deezer() {
-        assert_eq!(apple_id(&url("https://music.apple.com/us/album/a/15?i=16")).as_deref(), Some("16"));
-        assert_eq!(apple_id(&url("https://music.apple.com/us/album/a/15")).as_deref(), Some("15"));
-        assert_eq!(apple_id(&url("https://music.apple.com/us/playlist/a/pl.u-1")), None);
+        assert_eq!(
+            apple_id(&url("https://music.apple.com/us/album/a/15?i=16")).as_deref(),
+            Some("16")
+        );
+        assert_eq!(
+            apple_id(&url("https://music.apple.com/us/album/a/15")).as_deref(),
+            Some("15")
+        );
+        assert_eq!(
+            apple_id(&url("https://music.apple.com/us/playlist/a/pl.u-1")),
+            None
+        );
         let found = apple(&json!({ "results": [{
             "trackName": "Song", "artistName": "Singer", "trackTimeMillis": 1500,
             "artworkUrl100": "https://is1-ssl.mzstatic.com/a/100x100bb.jpg"
@@ -400,7 +444,10 @@ mod tests {
                 cover_url: Some("https://is1-ssl.mzstatic.com/a/300x300bb.jpg".into()),
             }
         );
-        assert_eq!(deezer_track(&url("https://www.deezer.com/en/track/3135556")).as_deref(), Some("3135556"));
+        assert_eq!(
+            deezer_track(&url("https://www.deezer.com/en/track/3135556")).as_deref(),
+            Some("3135556")
+        );
         assert_eq!(deezer_track(&url("https://www.deezer.com/album/1")), None);
         let found = deezer(&json!({
             "title": "Song", "duration": 226, "artist": { "name": "Singer" }, "album": { "cover_medium": "https://c/x.jpg" }
@@ -413,8 +460,14 @@ mod tests {
         let html = r#"<meta charset="utf-8"><meta content="Rock &amp; Roll, by Singer" property="og:title">
             <meta property="og:image" content="https://f4.bcbits.com/img/a1_5.jpg">"#;
         let found = tagged(html);
-        assert_eq!((found.title.as_str(), found.artist.as_str()), ("Rock & Roll", "Singer"));
-        assert_eq!(found.cover_url.as_deref(), Some("https://f4.bcbits.com/img/a1_5.jpg"));
+        assert_eq!(
+            (found.title.as_str(), found.artist.as_str()),
+            ("Rock & Roll", "Singer")
+        );
+        assert_eq!(
+            found.cover_url.as_deref(),
+            Some("https://f4.bcbits.com/img/a1_5.jpg")
+        );
         assert_eq!(tagged("<meta property=og:title>").title, "");
     }
 }

@@ -39,8 +39,8 @@ pub use download::{Downloaded, Progress};
 pub use error::{Error, Result};
 pub use instagram::{InstagramAuth, InstagramSession};
 pub use model::{Author, HttpSource, Item, ItemKind, Kind, LinkMedia, Site, Source};
-pub use song::SongDetails;
 pub use mp4mux::merge as merge_fragmented_mp4;
+pub use song::SongDetails;
 
 /// One site's extractor.
 pub(crate) trait Extractor {
@@ -193,12 +193,27 @@ mod tests {
     #[test]
     fn recognizes_the_four_sites() {
         let cases = [
-            ("https://www.tiktok.com/@a/video/7047596209028074758", Some(Site::TikTok)),
+            (
+                "https://www.tiktok.com/@a/video/7047596209028074758",
+                Some(Site::TikTok),
+            ),
             ("vt.tiktok.com/ZSabc123/", Some(Site::TikTok)),
-            ("https://www.instagram.com/p/BQ0eAlwhDrw/", Some(Site::Instagram)),
-            ("https://instagram.com/reel/Chunk8-jurw/?igsh=abc", Some(Site::Instagram)),
-            ("https://youtube.com/shorts/BGQWPY4IigY?si=x", Some(Site::YouTube)),
-            ("https://music.youtube.com/watch?v=lYBUbBu4W08&si=x", Some(Site::YouTubeMusic)),
+            (
+                "https://www.instagram.com/p/BQ0eAlwhDrw/",
+                Some(Site::Instagram),
+            ),
+            (
+                "https://instagram.com/reel/Chunk8-jurw/?igsh=abc",
+                Some(Site::Instagram),
+            ),
+            (
+                "https://youtube.com/shorts/BGQWPY4IigY?si=x",
+                Some(Site::YouTube),
+            ),
+            (
+                "https://music.youtube.com/watch?v=lYBUbBu4W08&si=x",
+                Some(Site::YouTubeMusic),
+            ),
             ("https://youtu.be/dQw4w9WgXcQ", Some(Site::YouTube)),
             ("https://www.youtube.com/@channel", None),
             ("https://www.instagram.com/nasa/", None),

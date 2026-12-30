@@ -141,9 +141,8 @@ fn open_mek(epoch: &Epoch, sender: &[u8], envelope: &[u8], aad: &[u8]) -> Result
     let sender = sealing_key(sender)?;
     let fresh = PublicKey::from_djb_public_key_bytes(ephemeral).map_err(|_| Broken)?;
     let (fresh, shared) = (agreement(&private, &fresh)?, agreement(&private, &sender)?);
-    let secret = kem.decapsulate(
-        &Ciphertext::<MlKem768>::try_from(kem_ciphertext).map_err(|_| Broken)?,
-    );
+    let secret =
+        kem.decapsulate(&Ciphertext::<MlKem768>::try_from(kem_ciphertext).map_err(|_| Broken)?);
     let secret = Zeroizing::new(secret.to_vec());
     let own = private.public_key().map_err(|_| Broken)?;
     let (key, nonce) = Exchange {
@@ -165,7 +164,10 @@ fn signed(key: &[u8], signature: &[u8], message: &[u8]) -> Result<(), Broken> {
     let signature = signature.strip_prefix(&[SIGNING]).ok_or(Broken)?;
     let key = PublicKey::from_djb_public_key_bytes(key).map_err(|_| Broken)?;
     // A key of small order would let anyone sign.
-    agreement(&PrivateKey::deserialize(&[1; 32]).map_err(|_| Broken)?, &key)?;
+    agreement(
+        &PrivateKey::deserialize(&[1; 32]).map_err(|_| Broken)?,
+        &key,
+    )?;
     if signature.len() != 64 || !key.verify_signature(message, signature) {
         return Err(Broken);
     }
@@ -176,7 +178,10 @@ fn signed(key: &[u8], signature: &[u8], message: &[u8]) -> Result<(), Broken> {
 /// kind and key.
 fn mek_aad(mek: &MekInfo, recipient_head: &[u8], kind: &str, sender: &str) -> Vec<u8> {
     let (suffix, recipient) = match mek.mek_encryption_version {
-        Some(2) => ("_v2", format!(";recipient_epoch={}", hex::encode(recipient_head))),
+        Some(2) => (
+            "_v2",
+            format!(";recipient_epoch={}", hex::encode(recipient_head)),
+        ),
         _ => ("", String::new()),
     };
     format!(
@@ -320,7 +325,11 @@ impl<'a> Reader<'a> {
         }
     }
 
-    pub fn open(&mut self, stanza: &MinosStanza, message_id: &str) -> Result<BackupMessage, Broken> {
+    pub fn open(
+        &mut self,
+        stanza: &MinosStanza,
+        message_id: &str,
+    ) -> Result<BackupMessage, Broken> {
         if stanza.server_origin_content_type.is_some() || stanza.actor_token.is_empty() {
             return Err(Broken);
         }
@@ -332,7 +341,11 @@ impl<'a> Reader<'a> {
         };
         let signing_key = &stanza.transport_sender_signing_pk;
         let text = [MESSAGE_SIGNATURE, &stanza.encrypted_protobuf].concat();
-        signed(signing_key, &stanza.transport_sender_message_signature, &text)?;
+        signed(
+            signing_key,
+            &stanza.transport_sender_message_signature,
+            &text,
+        )?;
 
         let entry = self.keys.get(stanza.mek_fbid.as_str()).ok_or(Broken)?;
         if entry.keys.as_ref().map(|keys| &keys.mek_info.mek_id) != Some(&stanza.mek_id) {
@@ -472,7 +485,11 @@ pub mod sealing {
         }
 
         fn signing_key(&self) -> Vec<u8> {
-            [&[SIGNING], self.device.public_key.public_key_bytes().as_slice()].concat()
+            [
+                &[SIGNING],
+                self.device.public_key.public_key_bytes().as_slice(),
+            ]
+            .concat()
         }
 
         pub fn key(&self, fbid: &str, epoch_id: &str, epoch: &Epoch) -> MessageKey {
@@ -689,7 +706,10 @@ mod tests {
         let stanza = || sender.stanza("40", &message(), ID, ("9", "77"));
         assert!(open(&keys, &stanza(), ID, ("9", "77")));
         assert!(!open(&keys, &stanza(), ID, ("9", "78")), "another chat");
-        assert!(!open(&keys, &stanza(), "7300000000000000002", ("9", "77")), "another id");
+        assert!(
+            !open(&keys, &stanza(), "7300000000000000002", ("9", "77")),
+            "another id"
+        );
         assert!(!open(&[], &stanza(), ID, ("9", "77")), "no key");
         let changes: [fn(&mut MinosStanza); 8] = [
             |s| s.encrypted_protobuf[30] ^= 1,
@@ -723,7 +743,10 @@ mod tests {
             hex::encode(&sealed[24..]),
             "8eee8a4b8a1c8d0ceb7e07e3c834cafe75aa001f2baf00efd298de13055c9a6c39e05aee571583384357635e144fa21444239968"
         );
-        assert_eq!(open_dndk(&key, &sealed, &aad).expect("opens").as_slice(), [0x11, 0, 0, 1]);
+        assert_eq!(
+            open_dndk(&key, &sealed, &aad).expect("opens").as_slice(),
+            [0x11, 0, 0, 1]
+        );
         for at in [0, 20, 25, 45, 75] {
             let mut changed = sealed.clone();
             changed[at] ^= 1;

@@ -120,7 +120,8 @@ pub enum Tick {
     Interrupted,
 }
 
-type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 pub struct Window {
     child: tokio::process::Child,
@@ -139,7 +140,9 @@ pub struct Window {
 async fn read(socket: &mut Socket) -> Result<Incoming, String> {
     loop {
         match socket.next().await {
-            Some(Ok(WsMessage::Text(text))) => return serde_json::from_str(&text).map_err(|e| e.to_string()),
+            Some(Ok(WsMessage::Text(text))) => {
+                return serde_json::from_str(&text).map_err(|e| e.to_string())
+            }
             Some(Ok(_)) => continue,
             Some(Err(e)) => return Err(format!("DevTools: {e}")),
             None => return Err("the browser closed".to_owned()),
@@ -192,7 +195,12 @@ pub async fn wait_released(profile: &Path) -> Result<(), String> {
 /// Phase 1: opens `url` in a plain Chromium window on `profile`, with nothing
 /// attached and no automation flags, and waits until the window is closed
 /// and the browser has fully exited. `headless` only serves to test it.
-pub async fn run_plain(chromium: &str, profile: &Path, url: &str, headless: bool) -> Result<(), String> {
+pub async fn run_plain(
+    chromium: &str,
+    profile: &Path,
+    url: &str,
+    headless: bool,
+) -> Result<(), String> {
     std::fs::create_dir_all(profile).map_err(|e| e.to_string())?;
     wait_released(profile).await?;
     let mut command = tokio::process::Command::new(chromium);
@@ -221,7 +229,12 @@ pub fn unheadless(text: &str) -> String {
 impl Window {
     /// Starts `chromium` with the profile in `profile` on `url` and attaches
     /// to it. `headless` only serves to test the window without a display.
-    pub async fn open(chromium: &str, profile: &Path, url: &str, headless: bool) -> Result<Window, String> {
+    pub async fn open(
+        chromium: &str,
+        profile: &Path,
+        url: &str,
+        headless: bool,
+    ) -> Result<Window, String> {
         Self::open_with(chromium, profile, url, headless, &[]).await
     }
 
@@ -280,9 +293,18 @@ impl Window {
         let targets: Targets = window.call("Target.getTargets", NoParams {}, None).await?;
         if let Some(page) = targets.target_infos.iter().find(|t| t.kind == "page") {
             let attached: Attached = window
-                .call("Target.attachToTarget", AttachToTarget { target_id: &page.target_id, flatten: true }, None)
+                .call(
+                    "Target.attachToTarget",
+                    AttachToTarget {
+                        target_id: &page.target_id,
+                        flatten: true,
+                    },
+                    None,
+                )
                 .await?;
-            let _: serde_json::Value = window.call("Network.enable", NoParams {}, Some(&attached.session_id)).await?;
+            let _: serde_json::Value = window
+                .call("Network.enable", NoParams {}, Some(&attached.session_id))
+                .await?;
             window.page_session = Some(attached.session_id);
         }
         Ok(window)
@@ -295,10 +317,18 @@ impl Window {
     /// context, so Chromium sends them there as it would to tiktok.com.
     /// `HeadlessChrome` is replaced by `Chrome` throughout.
     pub async fn read_profile(&mut self) -> Result<Jar, String> {
-        let session = self.page_session.clone().ok_or("the headless browser has no page")?;
+        let session = self
+            .page_session
+            .clone()
+            .ok_or("the headless browser has no page")?;
         let url = format!("http://127.0.0.1:{}/json/version", self.port);
-        let _: serde_json::Value =
-            self.call("Page.navigate", serde_json::json!({ "url": url }), Some(&session)).await?;
+        let _: serde_json::Value = self
+            .call(
+                "Page.navigate",
+                serde_json::json!({ "url": url }),
+                Some(&session),
+            )
+            .await?;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         loop {
             self.note_headers(|host| host.starts_with("127.0.0.1"));
@@ -326,8 +356,17 @@ impl Window {
     async fn cookies(&mut self) -> Result<Jar, String> {
         let cookies: Cookies = self.call("Storage.getCookies", NoParams {}, None).await?;
         let mut jar = Jar::default();
-        for c in cookies.cookies.into_iter().filter(|c| c.domain.trim_start_matches('.').ends_with("tiktok.com")) {
-            jar.insert(&c.domain, &c.name, &c.value, (c.expires > 0.0).then_some(c.expires as i64));
+        for c in cookies
+            .cookies
+            .into_iter()
+            .filter(|c| c.domain.trim_start_matches('.').ends_with("tiktok.com"))
+        {
+            jar.insert(
+                &c.domain,
+                &c.name,
+                &c.value,
+                (c.expires > 0.0).then_some(c.expires as i64),
+            );
         }
         Ok(jar)
     }
@@ -340,15 +379,25 @@ impl Window {
     ) -> Result<R, String> {
         self.next_id += 1;
         let id = self.next_id;
-        let text = serde_json::to_string(&Command { id, method, params, session_id }).map_err(|e| e.to_string())?;
-        self.socket.send(WsMessage::text(text)).await.map_err(|e| format!("DevTools: {e}"))?;
+        let text = serde_json::to_string(&Command {
+            id,
+            method,
+            params,
+            session_id,
+        })
+        .map_err(|e| e.to_string())?;
+        self.socket
+            .send(WsMessage::text(text))
+            .await
+            .map_err(|e| format!("DevTools: {e}"))?;
         loop {
             let incoming = self.read().await?;
             if incoming.id == Some(id) {
                 if let Some(error) = incoming.error {
                     return Err(format!("{method}: {}", error.message));
                 }
-                return serde_json::from_value(incoming.result.unwrap_or_default()).map_err(|e| format!("{method}: {e}"));
+                return serde_json::from_value(incoming.result.unwrap_or_default())
+                    .map_err(|e| format!("{method}: {e}"));
             }
             if let (Some(method), Some(params)) = (incoming.method, incoming.params) {
                 self.events.push((method, params));
@@ -364,15 +413,24 @@ impl Window {
     /// accepts.
     fn note_headers(&mut self, wanted: impl Fn(&str) -> bool) {
         for (method, params) in std::mem::take(&mut self.events) {
-            if method != "Network.requestWillBeSentExtraInfo" || !self.identity.client_hints.is_empty() {
+            if method != "Network.requestWillBeSentExtraInfo"
+                || !self.identity.client_hints.is_empty()
+            {
                 continue;
             }
             let Ok(extra) = serde_json::from_value::<ExtraInfo>(params) else {
                 continue;
             };
-            let header =
-                |name: &str| extra.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.clone());
-            let on_host = header(":authority").or_else(|| header("host")).is_some_and(|host| wanted(&host));
+            let header = |name: &str| {
+                extra
+                    .headers
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                    .map(|(_, v)| v.clone())
+            };
+            let on_host = header(":authority")
+                .or_else(|| header("host"))
+                .is_some_and(|host| wanted(&host));
             if !on_host {
                 continue;
             }
@@ -415,7 +473,10 @@ impl Window {
     /// Closes the browser if it is still open.
     pub async fn close(mut self) {
         let _: Result<serde_json::Value, _> = self.call("Browser.close", NoParams {}, None).await;
-        if tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await.is_err() {
+        if tokio::time::timeout(Duration::from_secs(5), self.child.wait())
+            .await
+            .is_err()
+        {
             let _ = self.child.kill().await;
             let _ = self.child.wait().await;
         }
@@ -444,7 +505,11 @@ const FIND_STORED: &str = r#"(async (wanted) => {
 /// The values TikTok's page stored under `keys` in the login window's
 /// profile. Works on a copy of the page's database alone (no cookies), in a
 /// browser that can reach no host, so nothing is sent to TikTok.
-pub async fn read_stored(chromium: &str, profile: &Path, keys: &[&str]) -> Result<Vec<Option<String>>, String> {
+pub async fn read_stored(
+    chromium: &str,
+    profile: &Path,
+    keys: &[&str],
+) -> Result<Vec<Option<String>>, String> {
     const DATABASE: &str = "Default/IndexedDB/https_www.tiktok.com_0.indexeddb.leveldb";
     wait_released(profile).await?;
     let copy = profile.with_file_name("browser-storage");
@@ -466,7 +531,11 @@ pub async fn read_stored(chromium: &str, profile: &Path, keys: &[&str]) -> Resul
     released.and(result)
 }
 
-async fn read_copy(chromium: &str, profile: &Path, keys: &[&str]) -> Result<Vec<Option<String>>, String> {
+async fn read_copy(
+    chromium: &str,
+    profile: &Path,
+    keys: &[&str],
+) -> Result<Vec<Option<String>>, String> {
     let offline = "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1";
     let mut window = Window::open_with(chromium, profile, "about:blank", true, &[offline]).await?;
     let read = tokio::time::timeout(Duration::from_secs(30), window.stored(keys)).await;
@@ -478,8 +547,13 @@ impl Window {
     /// Opens an empty page as www.tiktok.com, answered here, and reads its
     /// storage.
     async fn stored(&mut self, keys: &[&str]) -> Result<Vec<Option<String>>, String> {
-        let session = self.page_session.clone().ok_or("the headless browser has no page")?;
-        let _: serde_json::Value = self.call("Fetch.enable", NoParams {}, Some(&session)).await?;
+        let session = self
+            .page_session
+            .clone()
+            .ok_or("the headless browser has no page")?;
+        let _: serde_json::Value = self
+            .call("Fetch.enable", NoParams {}, Some(&session))
+            .await?;
         // The navigation's answer comes only after its request is fulfilled,
         // so it is not waited for.
         self.next_id += 1;
@@ -491,23 +565,36 @@ impl Window {
         };
         let navigation = self.next_id;
         let text = serde_json::to_string(&navigate).map_err(|e| e.to_string())?;
-        self.socket.send(WsMessage::text(text)).await.map_err(|e| format!("DevTools: {e}"))?;
+        self.socket
+            .send(WsMessage::text(text))
+            .await
+            .map_err(|e| format!("DevTools: {e}"))?;
         loop {
             let incoming = self.read().await?;
             if incoming.id == Some(navigation) {
                 break;
             }
             if incoming.method.as_deref() == Some("Fetch.requestPaused") {
-                let request = incoming.params.as_ref().and_then(|p| p["requestId"].as_str()).unwrap_or_default().to_owned();
-                let answer = serde_json::json!({ "requestId": request, "responseCode": 200, "body": "" });
-                let _: serde_json::Value = self.call("Fetch.fulfillRequest", answer, Some(&session)).await?;
+                let request = incoming
+                    .params
+                    .as_ref()
+                    .and_then(|p| p["requestId"].as_str())
+                    .unwrap_or_default()
+                    .to_owned();
+                let answer =
+                    serde_json::json!({ "requestId": request, "responseCode": 200, "body": "" });
+                let _: serde_json::Value = self
+                    .call("Fetch.fulfillRequest", answer, Some(&session))
+                    .await?;
             }
         }
         let keys = serde_json::to_string(keys).map_err(|e| e.to_string())?;
         let script = serde_json::json!({
             "expression": format!("{FIND_STORED}({keys})"), "awaitPromise": true, "returnByValue": true,
         });
-        let answer: serde_json::Value = self.call("Runtime.evaluate", script, Some(&session)).await?;
+        let answer: serde_json::Value = self
+            .call("Runtime.evaluate", script, Some(&session))
+            .await?;
         serde_json::from_value(answer["result"]["value"].clone())
             .map_err(|_| "the login window's storage could not be read".to_owned())
     }

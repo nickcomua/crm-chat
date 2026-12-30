@@ -171,7 +171,9 @@ pub fn decode(text: &str) -> Option<Vec<u8>> {
             None => c as char,
         })
         .collect();
-    base64::engine::general_purpose::STANDARD.decode(standard).ok()
+    base64::engine::general_purpose::STANDARD
+        .decode(standard)
+        .ok()
 }
 
 #[cfg(test)]

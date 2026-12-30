@@ -79,7 +79,9 @@ mod tests {
 
     #[test]
     fn reads_numbers_and_strings() {
-        let t: T = serde_json::from_str(r#"{"size":"5076682","duration":21,"id":7047596209028074758}"#).unwrap();
+        let t: T =
+            serde_json::from_str(r#"{"size":"5076682","duration":21,"id":7047596209028074758}"#)
+                .unwrap();
         assert_eq!(t.size, Some(5_076_682));
         assert_eq!(t.duration, Some(21.0));
         assert_eq!(t.id, "7047596209028074758");

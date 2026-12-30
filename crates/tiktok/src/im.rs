@@ -115,7 +115,12 @@ impl Message {
         let kind = body.message_type.unwrap_or_default();
         let json: Option<serde_json::Value> = serde_json::from_str(&content).ok();
         let text = (kind == TYPE_TEXT)
-            .then(|| json.as_ref().and_then(|j| j.get("text")).and_then(|t| t.as_str()).map(str::to_owned))
+            .then(|| {
+                json.as_ref()
+                    .and_then(|j| j.get("text"))
+                    .and_then(|t| t.as_str())
+                    .map(str::to_owned)
+            })
             .flatten();
         let reply_to = body.reference_info.as_ref().map(|r| ReplyTo {
             server_id: r.referenced_message_id,
@@ -127,7 +132,10 @@ impl Message {
             .iter()
             .filter_map(|(key, list)| {
                 let name = key.strip_prefix(REACTION)?;
-                Some((name.to_owned(), list.items.iter().filter_map(|i| i.uid).collect()))
+                Some((
+                    name.to_owned(),
+                    list.items.iter().filter_map(|i| i.uid).collect(),
+                ))
             })
             .collect();
         let photo = body
@@ -143,8 +151,16 @@ impl Message {
                     thumbnail_urls: thumb.url_list,
                     decrypt_key: image.decrypt_key.unwrap_or_default(),
                     thumbnail_key: thumb.decrypt_key.unwrap_or_default(),
-                    width: image.resolution.as_ref().and_then(|r| r.width).map(i64::from),
-                    height: image.resolution.as_ref().and_then(|r| r.height).map(i64::from),
+                    width: image
+                        .resolution
+                        .as_ref()
+                        .and_then(|r| r.width)
+                        .map(i64::from),
+                    height: image
+                        .resolution
+                        .as_ref()
+                        .and_then(|r| r.height)
+                        .map(i64::from),
                 }
             });
         Message {
@@ -175,7 +191,9 @@ impl Conversation {
             .map(|p| p.participants.iter().filter_map(|p| p.user_id).collect())
             .unwrap_or_default();
         let setting = info.conversation_setting_info.as_ref();
-        let read_badge = setting.and_then(|s| s.read_badge_count_v2).unwrap_or_default();
+        let read_badge = setting
+            .and_then(|s| s.read_badge_count_v2)
+            .unwrap_or_default();
         Conversation {
             id: info.conversation_id.clone().unwrap_or_default(),
             short_id: info.conversation_short_id.unwrap_or_default(),
@@ -184,9 +202,18 @@ impl Conversation {
             inbox_type: info.inbox_type.unwrap_or_default(),
             participants,
             read_index: setting.and_then(|s| s.read_index).unwrap_or_default(),
-            name: info.conversation_core_info.as_ref().and_then(|c| c.name.clone()).unwrap_or_default(),
+            name: info
+                .conversation_core_info
+                .as_ref()
+                .and_then(|c| c.name.clone())
+                .unwrap_or_default(),
             // As the page counts them.
-            unread: i64::from(info.badge_count_v2.unwrap_or_default().saturating_sub(read_badge).max(0)),
+            unread: i64::from(
+                info.badge_count_v2
+                    .unwrap_or_default()
+                    .saturating_sub(read_badge)
+                    .max(0),
+            ),
             muted: setting.and_then(|s| s.mute) == Some(1),
             pinned: setting.and_then(|s| s.stick_on_top) == Some(1),
         }
@@ -194,7 +221,12 @@ impl Conversation {
 
     /// The other person in a one-to-one chat (ids are `0:1:<a>:<b>`).
     pub fn peer(&self, me: i64) -> Option<i64> {
-        let ids: Vec<i64> = self.id.split(':').skip(2).filter_map(|p| p.parse().ok()).collect();
+        let ids: Vec<i64> = self
+            .id
+            .split(':')
+            .skip(2)
+            .filter_map(|p| p.parse().ok())
+            .collect();
         ids.into_iter().find(|id| *id != me)
     }
 }
@@ -226,14 +258,26 @@ pub struct Im {
 }
 
 pub(crate) fn md5_hex(data: &[u8]) -> String {
-    Md5::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+    Md5::digest(data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 impl Im {
     pub fn new(web: Arc<Web>, me: Me, domains: Domains) -> Self {
-        let start = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis()
+        let start = (std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis()
             % 100_000) as i64;
-        Im { web, me, domains, guard: None, sequence: AtomicI64::new(start * 10) }
+        Im {
+            web,
+            me,
+            domains,
+            guard: None,
+            sequence: AtomicI64::new(start * 10),
+        }
     }
 
     /// Signs sent messages with the login's key (`Session::guard`), as the page does.
@@ -263,8 +307,11 @@ impl Im {
         let browser = self.web.browser();
         let ms_token = self.web.cookie("msToken").unwrap_or_default();
         // The page starts from its description of the browser, then sets its own.
-        let mut h: BTreeMap<String, String> =
-            browser.common_query(true).into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
+        let mut h: BTreeMap<String, String> = browser
+            .common_query(true)
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect();
         h.remove("from_page");
         h.insert("data_collection_enabled".into(), "true".into());
         h.insert("from_appID".into(), "1988".into());
@@ -301,7 +348,13 @@ impl Im {
     }
 
     /// Posts one command and returns the answer's body, or TikTok's refusal.
-    async fn call(&self, cmd: i32, path: &str, body: pb::RequestBody, whale_query: bool) -> Result<pb::ResponseBody> {
+    async fn call(
+        &self,
+        cmd: i32,
+        path: &str,
+        body: pb::RequestBody,
+        whale_query: bool,
+    ) -> Result<pb::ResponseBody> {
         self.call_in(INBOX_MAIN, cmd, path, body, whale_query).await
     }
 
@@ -318,7 +371,12 @@ impl Im {
         request.inbox_type = Some(inbox_type);
         // The page signs only sends.
         if let (SEND, Some(guard)) = (cmd, &self.guard) {
-            request.headers.extend(guard.headers(&format!("/{path}"))?.into_iter().map(|(k, v)| (k.to_owned(), v)));
+            request.headers.extend(
+                guard
+                    .headers(&format!("/{path}"))?
+                    .into_iter()
+                    .map(|(k, v)| (k.to_owned(), v)),
+            );
         }
         let url = format!("{}/{path}", self.domains.im_api.trim_end_matches('/'));
         let query = if whale_query {
@@ -331,13 +389,18 @@ impl Im {
         http.referer = Some("https://www.tiktok.com/");
         let response = self.web.send(http).await?;
         if response.header("x-tt-verify-idv-decision-conf").is_some() {
-            return Err(Error::Verification(format!("{path}: TikTok asks for an identity check")));
+            return Err(Error::Verification(format!(
+                "{path}: TikTok asks for an identity check"
+            )));
         }
         if response.status == 401 || response.status == 403 {
             return Err(Error::LoggedOut);
         }
         if response.status != 200 {
-            return Err(Error::Protocol(format!("{path} answered HTTP {}", response.status)));
+            return Err(Error::Protocol(format!(
+                "{path} answered HTTP {}",
+                response.status
+            )));
         }
         let answer = pb::Response::decode(response.body.as_slice())?;
         let code = answer.status_code.unwrap_or_default();
@@ -346,7 +409,10 @@ impl Im {
             if [1, 100, 200_005].contains(&code) {
                 return Err(Error::LoggedOut);
             }
-            return Err(Error::Refused { code: i64::from(code), message });
+            return Err(Error::Refused {
+                code: i64::from(code),
+                message,
+            });
         }
         Ok(answer.body.unwrap_or_default())
     }
@@ -365,16 +431,24 @@ impl Im {
             }),
             ..Default::default()
         };
-        let answer = self.call_in(inbox_type, 203, "v2/message/get_by_user_init", body, false).await?;
+        let answer = self
+            .call_in(inbox_type, 203, "v2/message/get_by_user_init", body, false)
+            .await?;
         let init = answer
             .messages_per_user_init_v2_body
             .ok_or_else(|| Error::Protocol("inbox: no body".into()))?;
         let mut messages: Vec<Message> = init.messages.iter().map(Message::from_body).collect();
         for raw in &init.messages_pb {
-            messages.push(Message::from_body(&pb::MessageBody::decode(raw.as_slice())?));
+            messages.push(Message::from_body(&pb::MessageBody::decode(
+                raw.as_slice(),
+            )?));
         }
         Ok(Inbox {
-            conversations: init.conversations.iter().map(Conversation::from_info).collect(),
+            conversations: init
+                .conversations
+                .iter()
+                .map(Conversation::from_info)
+                .collect(),
             messages,
             next_cursor: init.next_cursor.unwrap_or_default(),
             has_more: init.has_more.unwrap_or_default(),
@@ -382,7 +456,12 @@ impl Im {
     }
 
     /// One chat's history, older than `anchor` (0: from the newest).
-    pub async fn history(&self, conversation: &Conversation, anchor: i64, limit: i32) -> Result<History> {
+    pub async fn history(
+        &self,
+        conversation: &Conversation,
+        anchor: i64,
+        limit: i32,
+    ) -> Result<History> {
         let body = pb::RequestBody {
             messages_in_conversation_body: Some(pb::MessagesInConversationRequestBody {
                 conversation_id: Some(conversation.id.clone()),
@@ -396,15 +475,29 @@ impl Im {
             }),
             ..Default::default()
         };
-        let answer = self.call_in(conversation.inbox_type, 301, "v1/message/get_by_conversation", body, false).await?;
+        let answer = self
+            .call_in(
+                conversation.inbox_type,
+                301,
+                "v1/message/get_by_conversation",
+                body,
+                false,
+            )
+            .await?;
         let page = answer
             .messages_in_conversation_body
             .ok_or_else(|| Error::Protocol("history: no body".into()))?;
         let mut messages: Vec<Message> = page.messages.iter().map(Message::from_body).collect();
         for raw in &page.messages_pb {
-            messages.push(Message::from_body(&pb::MessageBody::decode(raw.as_slice())?));
+            messages.push(Message::from_body(&pb::MessageBody::decode(
+                raw.as_slice(),
+            )?));
         }
-        Ok(History { messages, next_cursor: page.next_cursor.unwrap_or_default(), has_more: page.has_more.unwrap_or_default() })
+        Ok(History {
+            messages,
+            next_cursor: page.next_cursor.unwrap_or_default(),
+            has_more: page.has_more.unwrap_or_default(),
+        })
     }
 }
 
@@ -443,12 +536,24 @@ fn new_client_id() -> String {
     b[6] = b[6] & 0x0f | 0x40;
     b[8] = b[8] & 0x3f | 0x80;
     let hex: String = b.iter().map(|b| format!("{b:02x}")).collect();
-    format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    )
 }
 
 impl Im {
     /// Sends a text, as a reply when `reply_to` is given.
-    pub async fn send_text(&self, conversation: &Conversation, text: &str, reply_to: Option<&Message>) -> Result<Sent> {
+    pub async fn send_text(
+        &self,
+        conversation: &Conversation,
+        text: &str,
+        reply_to: Option<&Message>,
+    ) -> Result<Sent> {
         let client_id = new_client_id();
         let awe_type = if reply_to.is_some() { AWE_REPLY } else { 0 };
         let body = pb::SendMessageRequestBody {
@@ -463,22 +568,45 @@ impl Im {
             ..Default::default()
         };
         let answer = self
-            .call(SEND, "v1/message/send", pb::RequestBody { send_message_body: Some(body), ..Default::default() }, true)
+            .call(
+                SEND,
+                "v1/message/send",
+                pb::RequestBody {
+                    send_message_body: Some(body),
+                    ..Default::default()
+                },
+                true,
+            )
             .await?
             .send_message_body
             .ok_or_else(|| Error::Protocol("send: no body".into()))?;
         let status = answer.status.unwrap_or_default();
         if let Some(reason) = send_refusal(status) {
-            let detail = answer.check_message.filter(|m| !m.is_empty()).map(|m| format!(": {m}")).unwrap_or_default();
-            return Err(Error::Refused { code: i64::from(status), message: format!("{reason}{detail}") });
+            let detail = answer
+                .check_message
+                .filter(|m| !m.is_empty())
+                .map(|m| format!(": {m}"))
+                .unwrap_or_default();
+            return Err(Error::Refused {
+                code: i64::from(status),
+                message: format!("{reason}{detail}"),
+            });
         }
-        Ok(Sent { server_id: answer.server_message_id.unwrap_or_default(), client_id })
+        Ok(Sent {
+            server_id: answer.server_message_id.unwrap_or_default(),
+            client_id,
+        })
     }
 
     /// Sets this account's one emoji reaction on a message, or clears it with
     /// `None`. The double-tap heart (`love`) is separate and stays, unless it
     /// is the one asked for.
-    pub async fn react(&self, conversation: &Conversation, message: &Message, name: Option<&str>) -> Result<()> {
+    pub async fn react(
+        &self,
+        conversation: &Conversation,
+        message: &Message,
+        name: Option<&str>,
+    ) -> Result<()> {
         let changes = reaction_changes(&message.reactions, self.my_id(), name);
         if changes.is_empty() {
             return Ok(());
@@ -505,16 +633,28 @@ impl Im {
             }),
             ticket: Some(conversation.ticket.clone()),
         };
-        let body = pb::RequestBody { modify_message_property_body: Some(body), ..Default::default() };
+        let body = pb::RequestBody {
+            modify_message_property_body: Some(body),
+            ..Default::default()
+        };
         let answer = self
-            .call_in(conversation.inbox_type, 705, "v1/message/set_property", body, false)
+            .call_in(
+                conversation.inbox_type,
+                705,
+                "v1/message/set_property",
+                body,
+                false,
+            )
             .await?
             .modify_message_property_body
             .ok_or_else(|| Error::Protocol("react: no body".into()))?;
         // 0 done, 1 was so already.
         match answer.status.unwrap_or_default() {
             0 | 1 => Ok(()),
-            code => Err(Error::Refused { code: i64::from(code), message: "the reaction was not stored".into() }),
+            code => Err(Error::Refused {
+                code: i64::from(code),
+                message: "the reaction was not stored".into(),
+            }),
         }
     }
 
@@ -528,8 +668,19 @@ impl Im {
             conv_unread_count: Some(0),
             ..Default::default()
         };
-        let body = pb::RequestBody { mark_conversation_read_body: Some(body), ..Default::default() };
-        self.call_in(conversation.inbox_type, 2002, "v3/conversation/mark_read", body, false).await.map(drop)
+        let body = pb::RequestBody {
+            mark_conversation_read_body: Some(body),
+            ..Default::default()
+        };
+        self.call_in(
+            conversation.inbox_type,
+            2002,
+            "v3/conversation/mark_read",
+            body,
+            false,
+        )
+        .await
+        .map(drop)
     }
 
     /// Deletes a message for this account only, as the page's Delete does.
@@ -540,8 +691,19 @@ impl Im {
             conversation_type: Some(conversation.kind),
             message_id: Some(server_id),
         };
-        let body = pb::RequestBody { delete_message_body: Some(body), ..Default::default() };
-        self.call_in(conversation.inbox_type, 701, "v1/message/delete", body, false).await.map(drop)
+        let body = pb::RequestBody {
+            delete_message_body: Some(body),
+            ..Default::default()
+        };
+        self.call_in(
+            conversation.inbox_type,
+            701,
+            "v1/message/delete",
+            body,
+            false,
+        )
+        .await
+        .map(drop)
     }
 
     /// Makes a group chat named `name` of this account and `members` (user
@@ -559,14 +721,21 @@ impl Im {
             name: Some(name.to_owned()),
             ..Default::default()
         };
-        let body = pb::RequestBody { create_conversation_v2_body: Some(body), ..Default::default() };
-        let answer = self.call(609, "v2/conversation/create", body, false).await?;
+        let body = pb::RequestBody {
+            create_conversation_v2_body: Some(body),
+            ..Default::default()
+        };
+        let answer = self
+            .call(609, "v2/conversation/create", body, false)
+            .await?;
         let made = answer
             .create_conversation_v2_body
             .ok_or_else(|| Error::Protocol("making a group answered no conversation".into()))?;
         if made.status.unwrap_or_default() != 0 || made.check_code.unwrap_or_default() != 0 {
             return Err(Error::Refused {
-                code: made.check_code.unwrap_or_else(|| i64::from(made.status.unwrap_or_default())),
+                code: made
+                    .check_code
+                    .unwrap_or_else(|| i64::from(made.status.unwrap_or_default())),
                 message: made.check_message.unwrap_or_default(),
             });
         }
@@ -583,8 +752,19 @@ impl Im {
             conversation_short_id: Some(conversation.short_id),
             conversation_type: Some(conversation.kind),
         };
-        let body = pb::RequestBody { leave_conversation_body: Some(body), ..Default::default() };
-        self.call_in(conversation.inbox_type, 652, "v1/conversation/leave", body, false).await.map(drop)
+        let body = pb::RequestBody {
+            leave_conversation_body: Some(body),
+            ..Default::default()
+        };
+        self.call_in(
+            conversation.inbox_type,
+            652,
+            "v1/conversation/leave",
+            body,
+            false,
+        )
+        .await
+        .map(drop)
     }
 
     /// Dissolves a group chat this account owns: it ends for everyone.
@@ -594,8 +774,19 @@ impl Im {
             conversation_short_id: Some(conversation.short_id),
             conversation_type: Some(conversation.kind),
         };
-        let body = pb::RequestBody { dissolve_conversation_body: Some(body), ..Default::default() };
-        self.call_in(conversation.inbox_type, 614, "v1/conversation/dissolve", body, false).await.map(drop)
+        let body = pb::RequestBody {
+            dissolve_conversation_body: Some(body),
+            ..Default::default()
+        };
+        self.call_in(
+            conversation.inbox_type,
+            614,
+            "v1/conversation/dissolve",
+            body,
+            false,
+        )
+        .await
+        .map(drop)
     }
 
     /// Up to which index each person in the chat has read it, by user id.
@@ -605,13 +796,26 @@ impl Im {
             conversation_type: Some(conversation.kind),
             conversation_id: Some(conversation.id.clone()),
         };
-        let body = pb::RequestBody { participants_read_index_body: Some(body), ..Default::default() };
+        let body = pb::RequestBody {
+            participants_read_index_body: Some(body),
+            ..Default::default()
+        };
         let answer = self
-            .call_in(conversation.inbox_type, 2000, "v3/conversation/get_read_index", body, false)
+            .call_in(
+                conversation.inbox_type,
+                2000,
+                "v3/conversation/get_read_index",
+                body,
+                false,
+            )
             .await?
             .participants_read_index_body
             .ok_or_else(|| Error::Protocol("read positions: no body".into()))?;
-        Ok(answer.indexes.iter().filter_map(|p| Some((p.user_id?, p.index?))).collect())
+        Ok(answer
+            .indexes
+            .iter()
+            .filter_map(|p| Some((p.user_id?, p.index?)))
+            .collect())
     }
 
     /// Downloads a photo (or its thumbnail) and decrypts it.
@@ -660,7 +864,11 @@ fn reference(message: &Message) -> pb::ReferencedMessageInfo {
 
 /// The reactions to add (`true`) and remove so that `wanted` is this
 /// account's only emoji reaction.
-fn reaction_changes(now: &BTreeMap<String, Vec<i64>>, me: i64, wanted: Option<&str>) -> Vec<(String, bool)> {
+fn reaction_changes(
+    now: &BTreeMap<String, Vec<i64>>,
+    me: i64,
+    wanted: Option<&str>,
+) -> Vec<(String, bool)> {
     let mine = |name: &str| now.get(name).is_some_and(|users| users.contains(&me));
     let mut changes: Vec<(String, bool)> = now
         .keys()
@@ -680,10 +888,14 @@ fn decrypt(key: &str, mut file: Vec<u8>) -> Result<Vec<u8>> {
     let bad = |what: &str| Error::Protocol(format!("photo: {what}"));
     let key: Vec<u8> = (0..key.len())
         .step_by(2)
-        .map(|i| key.get(i..i + 2).and_then(|pair| u8::from_str_radix(pair, 16).ok()))
+        .map(|i| {
+            key.get(i..i + 2)
+                .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+        })
         .collect::<Option<_>>()
         .ok_or_else(|| bad("the key is not hex"))?;
-    let key = aead::UnboundKey::new(&aead::AES_256_GCM, &key).map_err(|_| bad("the key is not 256 bits"))?;
+    let key = aead::UnboundKey::new(&aead::AES_256_GCM, &key)
+        .map_err(|_| bad("the key is not 256 bits"))?;
     if file.len() < aead::NONCE_LEN {
         return Err(bad("the file is too short"));
     }
@@ -707,19 +919,37 @@ mod tests {
 
     #[test]
     fn reads_text_replies_and_reactions() {
-        let items = pb::PropertyItemList { items: vec![pb::PropertyItem { uid: Some(2), ..Default::default() }] };
+        let items = pb::PropertyItemList {
+            items: vec![pb::PropertyItem {
+                uid: Some(2),
+                ..Default::default()
+            }],
+        };
         let m = message(pb::MessageBody {
             message_type: Some(TYPE_TEXT),
             content: Some(r#"{"aweType":703,"text":"yes"}"#.into()),
-            reference_info: Some(pb::ReferenceInfo { referenced_message_id: 5, ..Default::default() }),
-            property_list: [("e:wow".to_owned(), items.clone()), ("x:other".to_owned(), items)].into_iter().collect(),
-            ext: [("s:client_message_id".to_owned(), "c".to_owned())].into_iter().collect(),
+            reference_info: Some(pb::ReferenceInfo {
+                referenced_message_id: 5,
+                ..Default::default()
+            }),
+            property_list: [
+                ("e:wow".to_owned(), items.clone()),
+                ("x:other".to_owned(), items),
+            ]
+            .into_iter()
+            .collect(),
+            ext: [("s:client_message_id".to_owned(), "c".to_owned())]
+                .into_iter()
+                .collect(),
             ..Default::default()
         });
         assert_eq!(m.text.as_deref(), Some("yes"));
         assert_eq!(m.client_id, "c");
         assert_eq!(m.reply_to.map(|r| r.server_id), Some(5));
-        assert_eq!(m.reactions, [("wow".to_owned(), vec![2])].into_iter().collect());
+        assert_eq!(
+            m.reactions,
+            [("wow".to_owned(), vec![2])].into_iter().collect()
+        );
     }
 
     #[test]
@@ -730,18 +960,36 @@ mod tests {
             ..Default::default()
         });
         let direct = reference(&m);
-        assert_eq!((direct.root_message_id, direct.root_message_conv_index), (Some(7), Some(70)));
-        m.reply_to = Some(ReplyTo { server_id: 5, root_id: Some(5), root_index: Some(50) });
+        assert_eq!(
+            (direct.root_message_id, direct.root_message_conv_index),
+            (Some(7), Some(70))
+        );
+        m.reply_to = Some(ReplyTo {
+            server_id: 5,
+            root_id: Some(5),
+            root_index: Some(50),
+        });
         let nested = reference(&m);
         assert_eq!(nested.referenced_message_id, 7);
-        assert_eq!((nested.root_message_id, nested.root_message_conv_index), (Some(5), Some(50)));
+        assert_eq!(
+            (nested.root_message_id, nested.root_message_conv_index),
+            (Some(5), Some(50))
+        );
     }
 
     #[test]
     fn one_emoji_reaction_per_person() {
-        let now: BTreeMap<String, Vec<i64>> =
-            [("wow".to_owned(), vec![1, 2]), ("cry".to_owned(), vec![2]), (LOVE.to_owned(), vec![1])].into_iter().collect();
-        assert_eq!(reaction_changes(&now, 1, Some("cry")), [("wow".to_owned(), false), ("cry".to_owned(), true)]);
+        let now: BTreeMap<String, Vec<i64>> = [
+            ("wow".to_owned(), vec![1, 2]),
+            ("cry".to_owned(), vec![2]),
+            (LOVE.to_owned(), vec![1]),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            reaction_changes(&now, 1, Some("cry")),
+            [("wow".to_owned(), false), ("cry".to_owned(), true)]
+        );
         assert_eq!(reaction_changes(&now, 1, Some("wow")), []);
         assert_eq!(reaction_changes(&now, 1, None), [("wow".to_owned(), false)]);
     }
@@ -754,7 +1002,11 @@ mod tests {
         let nonce = [9u8; aead::NONCE_LEN];
         let mut sealed = b"a photo".to_vec();
         aead::LessSafeKey::new(aead::UnboundKey::new(&aead::AES_256_GCM, &key).unwrap())
-            .seal_in_place_append_tag(aead::Nonce::assume_unique_for_key(nonce), aead::Aad::empty(), &mut sealed)
+            .seal_in_place_append_tag(
+                aead::Nonce::assume_unique_for_key(nonce),
+                aead::Aad::empty(),
+                &mut sealed,
+            )
             .unwrap();
         let file = [nonce.to_vec(), sealed].concat();
         assert_eq!(decrypt(&hex, file.clone()).unwrap(), b"a photo");

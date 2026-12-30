@@ -127,7 +127,10 @@ pub enum Source {
     Http(HttpSource),
     /// A video-only and an audio-only fragmented MP4 stream, joined into one
     /// MP4 file on download (YouTube serves only these at good quality).
-    Muxed { video: HttpSource, audio: HttpSource },
+    Muxed {
+        video: HttpSource,
+        audio: HttpSource,
+    },
 }
 
 /// An HTTPS file and the request headers its server wants (Referer, the

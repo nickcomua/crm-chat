@@ -22,7 +22,9 @@ use url::Url;
 use crate::de;
 use crate::error::{extract, Error, Result};
 use crate::http::{Http, BROWSER_UA, NAVIGATE};
-use crate::model::{extension, image_mime, Author, HttpSource, Item, ItemKind, Kind, LinkMedia, Site, Source};
+use crate::model::{
+    extension, image_mime, Author, HttpSource, Item, ItemKind, Kind, LinkMedia, Site, Source,
+};
 use crate::scan;
 use crate::Extractor;
 
@@ -66,10 +68,12 @@ pub(crate) fn parse_link(url: &Url) -> Option<TikTokLink> {
                     id: id.to_owned(),
                 })
             }
-            ["embed", "v2", id] | ["embed", id] | ["player", "v1", id] if is_id(id) => Some(TikTokLink::Post {
-                user: None,
-                id: (*id).to_owned(),
-            }),
+            ["embed", "v2", id] | ["embed", id] | ["player", "v1", id] if is_id(id) => {
+                Some(TikTokLink::Post {
+                    user: None,
+                    id: (*id).to_owned(),
+                })
+            }
             _ => None,
         },
         _ => None,
@@ -236,19 +240,38 @@ fn solve_challenge(html: &str) -> Result<Vec<(String, String)>> {
     let encoded = scan::attr_of_id(html, "cs", "class")
         .ok_or_else(|| extract(SITE, "neither post data nor a challenge in the page"))?;
     let bad = |what: &str| extract(SITE, format!("challenge: bad {what}"));
-    let mut challenge: Challenge =
-        serde_json::from_slice(&STANDARD_PAD_INDIFFERENT.decode(encoded).map_err(|_| bad("data"))?)?;
-    let prefix = STANDARD_PAD_INDIFFERENT.decode(&challenge.v.a).map_err(|_| bad("prefix"))?;
-    let expected = STANDARD_PAD_INDIFFERENT.decode(&challenge.v.c).map_err(|_| bad("digest"))?;
+    let mut challenge: Challenge = serde_json::from_slice(
+        &STANDARD_PAD_INDIFFERENT
+            .decode(encoded)
+            .map_err(|_| bad("data"))?,
+    )?;
+    let prefix = STANDARD_PAD_INDIFFERENT
+        .decode(&challenge.v.a)
+        .map_err(|_| bad("prefix"))?;
+    let expected = STANDARD_PAD_INDIFFERENT
+        .decode(&challenge.v.c)
+        .map_err(|_| bad("digest"))?;
     let base = Sha256::new_with_prefix(&prefix);
     let answer = (0..=1_000_000u32)
         .map(|n| n.to_string())
-        .find(|n| base.clone().chain_update(n.as_bytes()).finalize().as_slice() == expected.as_slice())
+        .find(|n| {
+            base.clone()
+                .chain_update(n.as_bytes())
+                .finalize()
+                .as_slice()
+                == expected.as_slice()
+        })
         .ok_or_else(|| extract(SITE, "challenge has no answer below 1000000"))?;
     challenge.d = Some(STANDARD.encode(answer.as_bytes()));
     let name = scan::attr_of_id(html, "wci", "class").ok_or_else(|| bad("cookie name"))?;
-    let mut cookies = vec![(name.to_owned(), STANDARD.encode(serde_json::to_vec(&challenge)?))];
-    if let (Some(name), Some(value)) = (scan::attr_of_id(html, "rci", "class"), scan::attr_of_id(html, "rs", "class")) {
+    let mut cookies = vec![(
+        name.to_owned(),
+        STANDARD.encode(serde_json::to_vec(&challenge)?),
+    )];
+    if let (Some(name), Some(value)) = (
+        scan::attr_of_id(html, "rci", "class"),
+        scan::attr_of_id(html, "rs", "class"),
+    ) {
         cookies.push((name.to_owned(), value.to_owned()));
     }
     Ok(cookies)
@@ -262,7 +285,9 @@ fn universal_data(html: &str) -> Option<Result<UniversalData>> {
 }
 
 fn first_url(list: &[String]) -> Option<&str> {
-    list.iter().map(String::as_str).find(|u| u.starts_with("http"))
+    list.iter()
+        .map(String::as_str)
+        .find(|u| u.starts_with("http"))
 }
 
 /// Unix seconds from an `expire`/`x-expires` query parameter.
@@ -291,15 +316,20 @@ fn photo_item(url: &str, width: Option<u32>, height: Option<u32>, file_name: Str
 /// Builds the link's media from a post page. `cookies` is the page's
 /// `Cookie` header value, which the video CDN wants.
 fn media_from_page(html: &str, cookies: &str) -> Result<LinkMedia> {
-    let data = universal_data(html).ok_or_else(|| extract(SITE, "no __UNIVERSAL_DATA_FOR_REHYDRATION__"))??;
-    let detail = data
-        .scope
-        .video_detail
-        .ok_or_else(|| extract(SITE, "no webapp.video-detail (deleted, private, or a photo URL)"))?;
+    let data = universal_data(html)
+        .ok_or_else(|| extract(SITE, "no __UNIVERSAL_DATA_FOR_REHYDRATION__"))??;
+    let detail = data.scope.video_detail.ok_or_else(|| {
+        extract(
+            SITE,
+            "no webapp.video-detail (deleted, private, or a photo URL)",
+        )
+    })?;
     if detail.status_code != 0 {
         return Err(Error::Unavailable {
             site: SITE,
-            reason: format!("status {} {}", detail.status_code, detail.status_msg).trim().to_owned(),
+            reason: format!("status {} {}", detail.status_code, detail.status_msg)
+                .trim()
+                .to_owned(),
         });
     }
     let post = detail
@@ -313,18 +343,31 @@ fn media_from_page(html: &str, cookies: &str) -> Result<LinkMedia> {
     let stem = format!("tiktok-{id}");
     let author = post.author.and_then(|a| {
         let handle = (!a.unique_id.is_empty()).then_some(a.unique_id);
-        let name = if a.nickname.is_empty() { handle.clone()? } else { a.nickname };
+        let name = if a.nickname.is_empty() {
+            handle.clone()?
+        } else {
+            a.nickname
+        };
         Some(Author { name, handle })
     });
     let url = format!(
         "https://www.tiktok.com/@{}/video/{id}",
-        author.as_ref().and_then(|a| a.handle.as_deref()).unwrap_or("_")
+        author
+            .as_ref()
+            .and_then(|a| a.handle.as_deref())
+            .unwrap_or("_")
     );
     let title = (!post.desc.trim().is_empty()).then(|| post.desc.trim().to_owned());
     let video = post.video;
     let cover_url = video
         .as_ref()
-        .map(|v| if v.origin_cover.is_empty() { &v.cover } else { &v.origin_cover })
+        .map(|v| {
+            if v.origin_cover.is_empty() {
+                &v.cover
+            } else {
+                &v.origin_cover
+            }
+        })
         .filter(|u| u.starts_with("http"))
         .cloned()
         .or_else(|| {
@@ -340,7 +383,12 @@ fn media_from_page(html: &str, cookies: &str) -> Result<LinkMedia> {
             .enumerate()
             .filter_map(|(i, image)| {
                 let url = first_url(&image.image_url.as_ref()?.url_list)?;
-                Some(photo_item(url, image.image_width, image.image_height, format!("{stem}-{:02}", i + 1)))
+                Some(photo_item(
+                    url,
+                    image.image_width,
+                    image.image_height,
+                    format!("{stem}-{:02}", i + 1),
+                ))
             })
             .collect();
         if items.is_empty() {
@@ -391,13 +439,23 @@ fn media_from_page(html: &str, cookies: &str) -> Result<LinkMedia> {
     // the web player's address; then the watermarked download.
     let rank = |b: &&BitrateInfo| {
         let addr = b.play_addr.as_ref();
-        let pixels = addr.map_or(0, |a| u64::from(a.width.unwrap_or(0)) * u64::from(a.height.unwrap_or(0)));
-        (b.codec_type.starts_with("h264"), pixels, b.bitrate.unwrap_or(0))
+        let pixels = addr.map_or(0, |a| {
+            u64::from(a.width.unwrap_or(0)) * u64::from(a.height.unwrap_or(0))
+        });
+        (
+            b.codec_type.starts_with("h264"),
+            pixels,
+            b.bitrate.unwrap_or(0),
+        )
     };
     let best = video
         .bitrate_info
         .iter()
-        .filter(|b| b.play_addr.as_ref().is_some_and(|a| first_url(&a.url_list).is_some()))
+        .filter(|b| {
+            b.play_addr
+                .as_ref()
+                .is_some_and(|a| first_url(&a.url_list).is_some())
+        })
         .max_by_key(|b| rank(b));
     let (play_url, size, width, height) = match best.and_then(|b| b.play_addr.as_ref()) {
         Some(addr) => (
@@ -406,7 +464,9 @@ fn media_from_page(html: &str, cookies: &str) -> Result<LinkMedia> {
             addr.width.or(video.width),
             addr.height.or(video.height),
         ),
-        None if video.play_addr.starts_with("http") => (video.play_addr.clone(), None, video.width, video.height),
+        None if video.play_addr.starts_with("http") => {
+            (video.play_addr.clone(), None, video.width, video.height)
+        }
         None if video.download_addr.starts_with("http") => {
             (video.download_addr.clone(), None, video.width, video.height)
         }
@@ -456,7 +516,9 @@ fn page_headers(cookie: Option<&str>) -> Vec<(&str, &str)> {
 async fn follow_short(http: &Http, url: &str) -> Result<(Option<String>, String)> {
     let mut current = url.to_owned();
     for _ in 0..6 {
-        if let Some(TikTokLink::Post { user, id }) = Url::parse(&current).ok().as_ref().and_then(parse_link) {
+        if let Some(TikTokLink::Post { user, id }) =
+            Url::parse(&current).ok().as_ref().and_then(parse_link)
+        {
             return Ok((user, id));
         }
         match http.redirect_target(&current, &page_headers(None)).await? {
@@ -483,7 +545,10 @@ impl Extractor for TikTok {
             TikTokLink::Short(short) => follow_short(http, &short).await?,
         };
         // `/video/` serves photo posts' data too; `/photo/` does not.
-        let page_url = format!("https://www.tiktok.com/@{}/video/{id}", user.as_deref().unwrap_or("_"));
+        let page_url = format!(
+            "https://www.tiktok.com/@{}/video/{id}",
+            user.as_deref().unwrap_or("_")
+        );
         let mut page = http.get_page(&page_url, &page_headers(None)).await?;
         if page.url.contains("/login") {
             return Err(Error::LoginRequired {
@@ -500,7 +565,9 @@ impl Extractor for TikTok {
                 .map(|(n, v)| format!("{n}={v}"))
                 .collect::<Vec<_>>()
                 .join("; ");
-            page = http.get_page(&page_url, &page_headers(Some(&cookie))).await?;
+            page = http
+                .get_page(&page_url, &page_headers(Some(&cookie)))
+                .await?;
             // The answer cookies expire at once; keep only the site's own.
             cookies.retain(|(n, _)| !answer.iter().any(|(a, _)| a == n));
             for (name, value) in page.cookies.iter() {
@@ -572,7 +639,9 @@ mod tests {
         );
         assert_eq!(
             link("https://www.tiktok.com/t/ZTabcdef/"),
-            Some(TikTokLink::Short("https://www.tiktok.com/t/ZTabcdef/".into()))
+            Some(TikTokLink::Short(
+                "https://www.tiktok.com/t/ZTabcdef/".into()
+            ))
         );
         assert_eq!(link("https://www.tiktok.com/@hankgreen1"), None);
         assert_eq!(link("https://www.tiktok.com/foryou"), None);
@@ -584,7 +653,10 @@ mod tests {
         let media = media_from_page(&fixture("tiktok-video.html"), "tt_chain_token=abc").unwrap();
         assert_eq!(media.kind, Kind::Video);
         assert_eq!(media.id, "7000000000000000001");
-        assert_eq!(media.url, "https://www.tiktok.com/@example.creator/video/7000000000000000001");
+        assert_eq!(
+            media.url,
+            "https://www.tiktok.com/@example.creator/video/7000000000000000001"
+        );
         assert_eq!(
             media.author,
             Some(Author {
@@ -598,10 +670,21 @@ mod tests {
         let item = &media.items[0];
         assert_eq!(item.kind, ItemKind::Video);
         assert_eq!(item.file_name, "tiktok-7000000000000000001.mp4");
-        assert_eq!((item.width, item.height, item.size), (Some(576), Some(1024), Some(5_076_682)));
-        let Source::Http(source) = &item.source else { panic!("video is one file") };
-        assert!(source.url.contains("normal_540"), "the best H.264 rendition: {}", source.url);
-        assert!(source.headers.contains(&("Cookie".into(), "tt_chain_token=abc".into())));
+        assert_eq!(
+            (item.width, item.height, item.size),
+            (Some(576), Some(1024), Some(5_076_682))
+        );
+        let Source::Http(source) = &item.source else {
+            panic!("video is one file")
+        };
+        assert!(
+            source.url.contains("normal_540"),
+            "the best H.264 rendition: {}",
+            source.url
+        );
+        assert!(source
+            .headers
+            .contains(&("Cookie".into(), "tt_chain_token=abc".into())));
         assert!(source.headers.contains(&("Referer".into(), REFERER.into())));
         assert_eq!(media.expires_at, Some(1_797_515_033));
         let thumb = media.thumbnail.unwrap();
@@ -614,11 +697,31 @@ mod tests {
         assert_eq!(media.kind, Kind::Photos);
         assert_eq!(media.items.len(), 4, "three photos and the music");
         let kinds: Vec<ItemKind> = media.items.iter().map(|i| i.kind).collect();
-        assert_eq!(kinds, [ItemKind::Photo, ItemKind::Photo, ItemKind::Photo, ItemKind::Audio]);
-        assert_eq!(media.items[0].file_name, "tiktok-7000000000000000002-01.jpg");
-        assert_eq!(media.items[2].file_name, "tiktok-7000000000000000002-03.jpg");
-        assert_eq!((media.items[0].width, media.items[0].height), (Some(1080), Some(1080)));
-        assert_eq!(media.items[3].file_name, "tiktok-7000000000000000002-music.mp3");
+        assert_eq!(
+            kinds,
+            [
+                ItemKind::Photo,
+                ItemKind::Photo,
+                ItemKind::Photo,
+                ItemKind::Audio
+            ]
+        );
+        assert_eq!(
+            media.items[0].file_name,
+            "tiktok-7000000000000000002-01.jpg"
+        );
+        assert_eq!(
+            media.items[2].file_name,
+            "tiktok-7000000000000000002-03.jpg"
+        );
+        assert_eq!(
+            (media.items[0].width, media.items[0].height),
+            (Some(1080), Some(1080))
+        );
+        assert_eq!(
+            media.items[3].file_name,
+            "tiktok-7000000000000000002-music.mp3"
+        );
         assert_eq!(media.items[3].duration, Some(179.0));
         assert!(media.thumbnail.is_some());
     }
@@ -633,7 +736,9 @@ mod tests {
     fn solves_the_proof_of_work() {
         // A challenge built here: prefix "abc", answer 4242.
         let prefix = b"abc";
-        let digest = Sha256::new_with_prefix(prefix).chain_update(b"4242").finalize();
+        let digest = Sha256::new_with_prefix(prefix)
+            .chain_update(b"4242")
+            .finalize();
         let challenge = format!(
             r#"{{"v":{{"a":"{}","c":"{}","x":1}},"s":"keep"}}"#,
             STANDARD.encode(prefix),
@@ -646,7 +751,8 @@ mod tests {
         let cookies = solve_challenge(&html).unwrap();
         assert_eq!(cookies.len(), 1);
         assert_eq!(cookies[0].0, "_wafchallengeid");
-        let answer: serde_json::Value = serde_json::from_slice(&STANDARD.decode(&cookies[0].1).unwrap()).unwrap();
+        let answer: serde_json::Value =
+            serde_json::from_slice(&STANDARD.decode(&cookies[0].1).unwrap()).unwrap();
         assert_eq!(answer["d"], STANDARD.encode(b"4242"));
         assert_eq!(answer["s"], "keep");
         assert_eq!(answer["v"]["x"], 1);

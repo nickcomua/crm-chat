@@ -59,7 +59,11 @@ impl Browser {
     pub fn identity_headers(&self) -> Vec<(String, String)> {
         let mut headers = vec![(
             "accept-language".to_owned(),
-            if self.accept_language.is_empty() { "en-US,en;q=0.9".to_owned() } else { self.accept_language.clone() },
+            if self.accept_language.is_empty() {
+                "en-US,en;q=0.9".to_owned()
+            } else {
+                self.accept_language.clone()
+            },
         )];
         // Only Chromium sends client hints: none go out under a WebKit login
         // window's user agent.
@@ -75,7 +79,9 @@ impl Browser {
 
     /// `browser_version`: the user agent without its `Mozilla/` prefix.
     pub fn browser_version(&self) -> &str {
-        self.user_agent.strip_prefix("Mozilla/").unwrap_or(&self.user_agent)
+        self.user_agent
+            .strip_prefix("Mozilla/")
+            .unwrap_or(&self.user_agent)
     }
 
     /// The query parameters tiktok.com's page puts on its API calls.
@@ -134,7 +140,10 @@ pub const UPPER_DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 pub fn random_text(len: usize, alphabet: &[u8]) -> String {
     let mut bytes = vec![0u8; len];
     getrandom::fill(&mut bytes).expect("the system random source failed");
-    bytes.iter().map(|b| alphabet[usize::from(*b) % alphabet.len()] as char).collect()
+    bytes
+        .iter()
+        .map(|b| alphabet[usize::from(*b) % alphabet.len()] as char)
+        .collect()
 }
 
 /// Percent-encodes everything but RFC 3986's unreserved characters, as the
@@ -143,7 +152,9 @@ pub fn encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
             _ => out.push_str(&format!("%{byte:02X}")),
         }
     }
@@ -176,7 +187,10 @@ pub struct Jar {
 }
 
 fn now_secs() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
 }
 
 impl Jar {
@@ -208,7 +222,14 @@ impl Jar {
     /// `expires` (unix seconds) or with the session.
     pub fn insert(&mut self, domain: &str, name: &str, value: &str, expires: Option<i64>) {
         let domain = domain.trim_start_matches('.').to_ascii_lowercase();
-        self.cookies.insert(Self::key(&domain, name), Cookie { value: value.to_owned(), domain, expires });
+        self.cookies.insert(
+            Self::key(&domain, name),
+            Cookie {
+                value: value.to_owned(),
+                domain,
+                expires,
+            },
+        );
     }
 
     /// Applies one `Set-Cookie` header received from `host`.
@@ -237,7 +258,14 @@ impl Jar {
         if value.is_empty() || expires.is_some_and(|e| e <= now_secs()) {
             self.cookies.remove(&key);
         } else {
-            self.cookies.insert(key, Cookie { value: value.to_owned(), domain, expires });
+            self.cookies.insert(
+                key,
+                Cookie {
+                    value: value.to_owned(),
+                    domain,
+                    expires,
+                },
+            );
         }
     }
 
@@ -256,16 +284,21 @@ impl Jar {
 
 /// `Fri, 10 Dec 2027 13:33:30 GMT` → unix seconds.
 fn parse_http_date(text: &str) -> Option<i64> {
-    let parts: Vec<&str> = text.split([' ', ':', '-']).filter(|p| !p.is_empty()).collect();
+    let parts: Vec<&str> = text
+        .split([' ', ':', '-'])
+        .filter(|p| !p.is_empty())
+        .collect();
     // [Fri,] 10 Dec 2027 13 33 30 GMT
     let p: Vec<&str> = parts.into_iter().filter(|p| !p.ends_with(',')).collect();
     if p.len() < 6 {
         return None;
     }
     let day: i64 = p[0].parse().ok()?;
-    let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-        .iter()
-        .position(|m| p[1].eq_ignore_ascii_case(m))? as i64
+    let month = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ]
+    .iter()
+    .position(|m| p[1].eq_ignore_ascii_case(m))? as i64
         + 1;
     let mut year: i64 = p[2].parse().ok()?;
     if year < 100 {
@@ -324,7 +357,12 @@ impl<'a> Request<'a> {
     }
 
     pub fn post(url: &'a str, query: String, body: Vec<u8>, content_type: &'a str) -> Self {
-        Request { method: wreq::Method::POST, body, content_type: Some(content_type), ..Self::get(url, query) }
+        Request {
+            method: wreq::Method::POST,
+            body,
+            content_type: Some(content_type),
+            ..Self::get(url, query)
+        }
     }
 }
 
@@ -338,7 +376,10 @@ pub struct Response {
 impl Response {
     pub fn json<T: serde::de::DeserializeOwned>(&self) -> Result<T> {
         serde_json::from_slice(&self.body).map_err(|e| {
-            Error::Protocol(format!("unexpected JSON ({e}): {}", String::from_utf8_lossy(&self.body[..self.body.len().min(300)])))
+            Error::Protocol(format!(
+                "unexpected JSON ({e}): {}",
+                String::from_utf8_lossy(&self.body[..self.body.len().min(300)])
+            ))
         })
     }
 
@@ -364,7 +405,12 @@ impl Web {
             .timeout(std::time::Duration::from_secs(30))
             .build()
             .map_err(Error::Http)?;
-        Ok(Web { http, browser: Mutex::new(browser), jar: Mutex::new(jar), signer: Box::new(WebSigner::default()) })
+        Ok(Web {
+            http,
+            browser: Mutex::new(browser),
+            jar: Mutex::new(jar),
+            signer: Box::new(WebSigner::default()),
+        })
     }
 
     pub fn browser(&self) -> Browser {
@@ -394,13 +440,21 @@ impl Web {
                 page,
             });
         }
-        let mut url = if query.is_empty() { request.url.to_owned() } else { format!("{}?{query}", request.url) };
+        let mut url = if query.is_empty() {
+            request.url.to_owned()
+        } else {
+            format!("{}?{query}", request.url)
+        };
         for _ in 0..5 {
-            let parsed = url::Url::parse(&url).map_err(|e| Error::Protocol(format!("bad URL {url}: {e}")))?;
+            let parsed = url::Url::parse(&url)
+                .map_err(|e| Error::Protocol(format!("bad URL {url}: {e}")))?;
             let host = parsed.host_str().unwrap_or_default().to_owned();
             let mut headers = HeaderMap::new();
             let mut put = |k: &str, v: &str| {
-                if let (Ok(k), Ok(v)) = (HeaderName::from_bytes(k.as_bytes()), HeaderValue::from_str(v)) {
+                if let (Ok(k), Ok(v)) = (
+                    HeaderName::from_bytes(k.as_bytes()),
+                    HeaderValue::from_str(v),
+                ) {
                     headers.insert(k, v);
                 }
             };
@@ -420,7 +474,14 @@ impl Web {
                 Kind::Fetch => {
                     put("sec-fetch-dest", "empty");
                     put("sec-fetch-mode", "cors");
-                    put("sec-fetch-site", if host == "www.tiktok.com" { "same-origin" } else { "same-site" });
+                    put(
+                        "sec-fetch-site",
+                        if host == "www.tiktok.com" {
+                            "same-origin"
+                        } else {
+                            "same-site"
+                        },
+                    );
                     put("priority", "u=1, i");
                     if host != "www.tiktok.com" || request.method != wreq::Method::GET {
                         put("origin", "https://www.tiktok.com");
@@ -440,7 +501,10 @@ impl Web {
             if !cookies.is_empty() {
                 put("cookie", &cookies);
             }
-            let mut builder = self.http.request(request.method.clone(), parsed.as_str()).headers(headers);
+            let mut builder = self
+                .http
+                .request(request.method.clone(), parsed.as_str())
+                .headers(headers);
             if !request.body.is_empty() {
                 builder = builder.body(request.body.clone());
             }
@@ -462,14 +526,24 @@ impl Web {
             }
             if (300..400).contains(&status) {
                 if let Some(next) = headers.get("location").and_then(|v| v.to_str().ok()) {
-                    url = parsed.join(next).map_err(|e| Error::Protocol(e.to_string()))?.to_string();
+                    url = parsed
+                        .join(next)
+                        .map_err(|e| Error::Protocol(e.to_string()))?
+                        .to_string();
                     continue;
                 }
             }
             let body = response.bytes().await.map_err(Error::Http)?.to_vec();
-            return Ok(Response { status, headers, body });
+            return Ok(Response {
+                status,
+                headers,
+                body,
+            });
         }
-        Err(Error::Protocol(format!("too many redirects from {}", request.url)))
+        Err(Error::Protocol(format!(
+            "too many redirects from {}",
+            request.url
+        )))
     }
 
     /// Loads a tiktok.com page and returns its HTML.
@@ -480,7 +554,10 @@ impl Web {
         request.referer = None;
         let response = self.send(request).await?;
         if response.status != 200 {
-            return Err(Error::Protocol(format!("{url} answered {}", response.status)));
+            return Err(Error::Protocol(format!(
+                "{url} answered {}",
+                response.status
+            )));
         }
         Ok(String::from_utf8_lossy(&response.body).into_owned())
     }
@@ -492,7 +569,10 @@ impl Web {
         request.headers = headers;
         let response = self.send(request).await?;
         if response.status != 200 {
-            return Err(Error::Protocol(format!("download answered {}", response.status)));
+            return Err(Error::Protocol(format!(
+                "download answered {}",
+                response.status
+            )));
         }
         Ok(response.body)
     }
@@ -576,7 +656,9 @@ impl PageContext {
             out.nickname = user.as_ref().and_then(|u| u.nick_name.clone());
             out.sec_uid = user.as_ref().and_then(|u| u.sec_uid.clone());
         }
-        if let Some(domains) = script_json(html, "api-domains").and_then(|json| serde_json::from_str::<ApiDomains>(&json).ok()) {
+        if let Some(domains) = script_json(html, "api-domains")
+            .and_then(|json| serde_json::from_str::<ApiDomains>(&json).ok())
+        {
             out.im_api = domains.im_api;
             out.im_frontier = domains.im_frontier;
         }
@@ -592,26 +674,44 @@ mod tests {
     fn jar_keeps_replaces_and_deletes() {
         let mut jar = Jar::default();
         jar.store("ttwid=1%7Cabc; Domain=.tiktok.com; Path=/; Expires=Fri, 10 Dec 2099 13:33:30 GMT; HttpOnly", "www.tiktok.com");
-        jar.store("tt_csrf_token=x1; path=/; domain=.tiktok.com", "www.tiktok.com");
+        jar.store(
+            "tt_csrf_token=x1; path=/; domain=.tiktok.com",
+            "www.tiktok.com",
+        );
         jar.store("local=1", "www.tiktok.com");
         assert_eq!(jar.get("ttwid"), Some("1%7Cabc"));
-        assert_eq!(jar.header("im-api.tiktok.com"), "tt_csrf_token=x1; ttwid=1%7Cabc");
+        assert_eq!(
+            jar.header("im-api.tiktok.com"),
+            "tt_csrf_token=x1; ttwid=1%7Cabc"
+        );
         assert!(jar.header("www.tiktok.com").contains("local=1"));
-        jar.store("tt_csrf_token=; Max-Age=0; domain=.tiktok.com", "www.tiktok.com");
+        jar.store(
+            "tt_csrf_token=; Max-Age=0; domain=.tiktok.com",
+            "www.tiktok.com",
+        );
         assert_eq!(jar.get("tt_csrf_token"), None);
-        jar.store("old=1; Expires=Thu, 01 Jan 1970 00:00:01 GMT; domain=tiktok.com", "www.tiktok.com");
+        jar.store(
+            "old=1; Expires=Thu, 01 Jan 1970 00:00:01 GMT; domain=tiktok.com",
+            "www.tiktok.com",
+        );
         assert_eq!(jar.get("old"), None);
     }
 
     #[test]
     fn http_dates_parse() {
-        assert_eq!(parse_http_date("Fri, 10 Dec 2027 13:33:30 GMT"), Some(1_828_445_610));
+        assert_eq!(
+            parse_http_date("Fri, 10 Dec 2027 13:33:30 GMT"),
+            Some(1_828_445_610)
+        );
         assert_eq!(parse_http_date("Thu, 01-Jan-1970 00:00:01 GMT"), Some(1));
     }
 
     #[test]
     fn encodes_like_the_page() {
-        assert_eq!(encode("5.0 (X11; Linux x86_64)"), "5.0%20%28X11%3B%20Linux%20x86_64%29");
+        assert_eq!(
+            encode("5.0 (X11; Linux x86_64)"),
+            "5.0%20%28X11%3B%20Linux%20x86_64%29"
+        );
         assert_eq!(encode("\"1.0.19\""), "%221.0.19%22");
     }
 
@@ -620,12 +720,20 @@ mod tests {
         let fp = new_verify_fp();
         let parts: Vec<&str> = fp.split('_').collect();
         assert_eq!(parts[0], "verify");
-        assert_eq!(parts[1..].iter().map(|p| p.len()).collect::<Vec<_>>(), vec![8, 8, 4, 4, 4, 12]);
+        assert_eq!(
+            parts[1..].iter().map(|p| p.len()).collect::<Vec<_>>(),
+            vec![8, 8, 4, 4, 4, 12]
+        );
     }
 
     #[test]
     fn only_chromium_sends_client_hints() {
-        let names = |b: &Browser| b.identity_headers().into_iter().map(|(name, _)| name).collect::<Vec<_>>();
+        let names = |b: &Browser| {
+            b.identity_headers()
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect::<Vec<_>>()
+        };
         let mut browser = Browser::new("UTC");
         assert!(names(&browser).contains(&"sec-ch-ua".to_owned()));
         browser.user_agent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15".into();
@@ -642,6 +750,9 @@ mod tests {
         assert_eq!(c.user_id.as_deref(), Some("6900000000000000001"));
         assert_eq!(c.unique_id.as_deref(), Some("someone"));
         assert_eq!(c.im_api.as_deref(), Some("https://im-api.tiktok.com"));
-        assert_eq!(c.im_frontier.as_deref(), Some("wss://im-ws.tiktok.com/ws/v2"));
+        assert_eq!(
+            c.im_frontier.as_deref(),
+            Some("wss://im-ws.tiktok.com/ws/v2")
+        );
     }
 }

@@ -21,7 +21,10 @@ pub(crate) const BROWSER_UA: &str =
 
 /// Headers a browser sends when it opens a page from the address bar.
 pub(crate) const NAVIGATE: &[(&str, &str)] = &[
-    ("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"),
+    (
+        "Accept",
+        "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    ),
     ("Accept-Language", "en-US,en;q=0.9"),
     ("Sec-Fetch-Dest", "document"),
     ("Sec-Fetch-Mode", "navigate"),
@@ -135,7 +138,11 @@ impl Http {
     }
 
     /// Where a short link redirects to, or `None` when it answers itself.
-    pub async fn redirect_target(&self, url: &str, headers: &[(&str, &str)]) -> Result<Option<String>> {
+    pub async fn redirect_target(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<Option<String>> {
         let response = self
             .manual
             .get(url)
@@ -145,7 +152,11 @@ impl Http {
         if !response.status().is_redirection() {
             return Ok(None);
         }
-        let Some(location) = response.headers().get(LOCATION).and_then(|v| v.to_str().ok()) else {
+        let Some(location) = response
+            .headers()
+            .get(LOCATION)
+            .and_then(|v| v.to_str().ok())
+        else {
             return Ok(None);
         };
         let base = url::Url::parse(url).map_err(|e| Error::Unsupported(format!("{url}: {e}")))?;
@@ -167,7 +178,10 @@ impl Http {
         for (name, value) in headers {
             request = request.header(name.as_str(), value.as_str());
         }
-        if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("user-agent")) {
+        if !headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
+        {
             request = request.header("User-Agent", BROWSER_UA);
         }
         if let Some((start, end)) = range {
@@ -194,7 +208,9 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.append(
             SET_COOKIE,
-            HeaderValue::from_static("tt_chain_token=abc==; path=/; domain=.tiktok.com; secure; httponly"),
+            HeaderValue::from_static(
+                "tt_chain_token=abc==; path=/; domain=.tiktok.com; secure; httponly",
+            ),
         );
         headers.append(SET_COOKIE, HeaderValue::from_static("ttwid=1%7Cx; Path=/"));
         headers.append(SET_COOKIE, HeaderValue::from_static("gone=; Max-Age=0"));

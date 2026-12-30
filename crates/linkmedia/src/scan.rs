@@ -8,11 +8,17 @@ use serde::de::DeserializeOwned;
 /// occurrences of `marker` (for example `"xig_polaris_media":`). Occurrences
 /// whose value does not fit `T` are skipped. `Err` carries the first error
 /// when no occurrence fits.
-pub(crate) fn json_after<T: DeserializeOwned>(text: &str, marker: &str) -> Option<Result<T, serde_json::Error>> {
+pub(crate) fn json_after<T: DeserializeOwned>(
+    text: &str,
+    marker: &str,
+) -> Option<Result<T, serde_json::Error>> {
     let mut first_error = None;
     for (index, _) in text.match_indices(marker) {
         let rest = &text[index + marker.len()..];
-        match serde_json::Deserializer::from_str(rest).into_iter::<T>().next() {
+        match serde_json::Deserializer::from_str(rest)
+            .into_iter::<T>()
+            .next()
+        {
             Some(Ok(value)) => return Some(Ok(value)),
             Some(Err(error)) => {
                 first_error.get_or_insert(error);

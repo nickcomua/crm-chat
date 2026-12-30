@@ -360,7 +360,8 @@ impl State {
                     read_inbox: row.read_inbox,
                     mentions: row.mentions,
                     muted: row.muted,
-                    unread: Some(row.unread),
+                    // Telegram's client does not say how many are left.
+                    unread: (!state.reads_topics(chat)).then_some(row.unread),
                     unread_at_least: row.unread_at_least,
                 }),
             })
