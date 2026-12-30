@@ -2627,7 +2627,53 @@ export const markOpenRead = (
   chatId: string,
   lines: ReadonlyArray<ChatLine>,
 ): Component.Step<Model, Message, never> =>
-  readOthers(readOpenOne($, chatId, lines), chatId)
+  Topics.isTopic(chatId)
+    ? readTopicOfOthers(readOpenOne($, chatId, lines), chatId, lines)
+    : readOthers(readOpenOne($, chatId, lines), chatId)
+
+/**
+ * A topic is read as the other own accounts too, up to the same message:
+ * networks with topics give one the same id for every member.
+ */
+const readTopicOfOthers = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+  lines: ReadonlyArray<ChatLine>,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  const forum = Topics.baseChatId(chatId)
+  const messageIds = lines
+    .flatMap(line =>
+      line.id === undefined || line.sending === true ? [] : [line.id],
+    )
+    .slice(-100)
+  if (
+    messageIds.length === 0 ||
+    !Ones.sharesIds(model, forum) ||
+    // Not read as the open one's account yet.
+    readSkipped(model, chatId, lines, messageIds) !== undefined ||
+    Unseen.holdsReads(model, chatId) ||
+    model.appLock.locked ||
+    model.fixturePreview ||
+    !Option.contains(model.maybeOpenChatId, chatId)
+  ) {
+    return $
+  }
+  return OneIndex.othersOfOne(model, forum).reduce((step, other) => {
+    const id = `${other}${chatId.slice(forum.length)}`
+    const how = Ghost.readHow(step.model, id)
+    return how === 'here'
+      ? readOnlyHere(step, id)
+      : step.run(
+          MarkRead.make({
+            accountId: accountIdOf(step.model, other),
+            chatId: id,
+            messageIds,
+            ...(how === 'quiet' ? { quiet: true } : {}),
+          }),
+        )
+  }, $)
+}
 
 const readOpenOne = (
   $: Component.Step<Model, Message, never>,

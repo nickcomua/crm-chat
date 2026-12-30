@@ -147,3 +147,9 @@ users' ids, whichever side it is seen from.
   message's number, which only supergroups and channels share: a small group
   notifies for each account there. A chat read as one account on another
   device leaves the other worker's notification up until the page opens.
+
+### Forums
+
+- A **topic** read as one account is read as the others up to the same
+  message, by ghost mode's rules for each: the networks with topics number
+  their messages alike for every member.

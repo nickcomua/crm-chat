@@ -307,6 +307,19 @@ test('news of the open chat is read as the other account too', () => {
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('a topic is read as the other account too, up to the same message', () => {
+  const read = (chatId: string, model: Model) =>
+    Story.start(App, {})
+      .given({ ...model, maybeOpenChatId: Option.some(chatId) })
+      .send(Message.LoadedHistory({ id: chatId, lines: [line('7')] }))
+      .pending.filter(({ command }) => command.name === 'MarkRead')
+      .map(({ command }) => command.args)
+  expect(read('a:g~t5', base)).toEqual([
+    expect.objectContaining({ accountId: 'a', chatId: 'a:g~t5' }),
+    { accountId: 'b', chatId: 'b:g~t5', messageIds: ['7'] },
+  ])
+})
+
 test('a list without shared chats stays the same list', () => {
   const alone = UiStruct.evolve(base, {
     accounts: accounts => accounts.slice(0, 1),
