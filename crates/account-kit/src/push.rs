@@ -87,9 +87,11 @@ pub fn taken_push_address(dir: &Path) -> Option<WebPushAddress> {
     }
 }
 
-/// Whether the network has an address of the account kept in `dir`.
+/// Whether the network has an address of the account kept in `dir`, or may:
+/// it is known a moment later than the network took it.
 pub fn has_push_address(dir: &Path) -> bool {
-    load(dir).registered.is_some()
+    let saved = load(dir);
+    saved.registered.is_some() || saved.address.is_some()
 }
 
 /// The folder is not made: an answer of the network that comes late does not

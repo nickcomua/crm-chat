@@ -11,7 +11,6 @@ import { SilenceAccounts } from './duplicates'
 // main.ts first: the page's modules import each other.
 import { App, Message, type Model, initialModel } from './main'
 
-
 const NOW = Date.UTC(2026, 11, 30, 12)
 
 const seeded: Model = UiStruct.evolve(initialModel, {
