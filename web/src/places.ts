@@ -290,7 +290,7 @@ export const foundContacts = (
       )
 }
 
-const vcardText = (text: string): string =>
+export const vcardText = (text: string): string =>
   text
     .replace(/\\/g, '\\\\')
     .replace(/\r?\n/g, '\\n')

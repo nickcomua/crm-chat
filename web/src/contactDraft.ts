@@ -12,11 +12,13 @@ import {
   type DraftEdit,
   type DraftValue,
   type Kept,
+  ME,
   PeopleRequest,
   type PhoneChange,
   type PhoneWrite,
   type ValueChange,
   type Whom,
+  isMe,
 } from './addressBookState'
 import {
   type Entry,
@@ -25,6 +27,7 @@ import {
   entryOf,
   whomOf,
 } from './contactBook'
+import { myName } from './myCard'
 
 /** The phone's own contact that is them. */
 export const phoneCardOf = (entry: Entry): Kept | undefined =>
@@ -34,12 +37,33 @@ export const phoneCardOf = (entry: Entry): Kept | undefined =>
 const editable = (values: ReadonlyArray<Value>): ReadonlyArray<string> =>
   values.flatMap(({ value, from }) => (typeof from === 'string' ? [value] : []))
 
+/** The form of one's own card: its numbers are the accounts'. */
+const myDraft = (model: Known): ContactDraft => {
+  const name = myName(model)
+  const photo = model.addressBook.book.me?.photo ?? ''
+  return {
+    who: Option.some(ME),
+    whom: [],
+    name,
+    was: name,
+    phones: [],
+    emails: [],
+    photo,
+    wasPhoto: photo,
+    toPhone: false,
+    count: 0,
+  }
+}
+
 /** The form of `who`, or of somebody new, who is `of`. */
 export const draftOf = (
   model: Known,
   who: Whom | undefined,
   of: Whom | undefined,
 ): ContactDraft => {
+  if (isMe(who)) {
+    return myDraft(model)
+  }
   const entry = who === undefined ? undefined : entryOf(model, who)
   const made = of === undefined ? undefined : entryOf(model, of)
   const phones = editable(entry?.phones ?? [])

@@ -12,6 +12,7 @@ import {
   Book,
   Card,
   type Member,
+  type Own,
   type PeopleRequest,
   type PhoneChange,
   PhoneSaved,
@@ -94,16 +95,18 @@ const commandOf = (
 
 /**
  * Does `request`; answers the book as it is then. `chats` are the page's
- * private chats, which the suggestions are over.
+ * private chats, which the suggestions are over, and `own` the accounts
+ * logged in here, which are nobody's but the person's own.
  */
 export const askPeople = (
   request: PeopleRequest,
   chats: ReadonlyArray<Member>,
+  own: ReadonlyArray<Own>,
 ): Promise<Book> =>
   inTurn(async () => {
     const [command, args] = commandOf(request)
     return decodeBook(
-      await invoke('across', { command, args: { ...args, chats } }),
+      await invoke('across', { command, args: { ...args, chats, own } }),
     )
   })
 

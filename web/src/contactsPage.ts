@@ -12,14 +12,18 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { VirtualList } from 'effect/ui/kit'
 
+import { networkLabel, usernameShown } from './accountLabels'
 import {
   type ContactDraft,
   DraftEdit,
   type DraftValue,
   type End,
+  ME,
   type Member,
   PeopleRequest,
+  type Whom,
   endOf,
+  isMe,
   memberKey,
   photoKey,
 } from './addressBookState'
@@ -35,11 +39,16 @@ import {
   latestMember,
   listedNetworks,
   matchesOf,
+  noteOf,
   whomOf,
 } from './contactBook'
 import { isKeepable, phoneCardOf } from './contactDraft'
 import {
+  asOwn,
+  eachOnce,
   entryFace,
+  isSamePerson,
+  labelOf,
   memberFace,
   memberIcon,
   networksOfEntry,
@@ -59,10 +68,20 @@ import {
   plusIcon,
   searchIcon,
   trashIcon,
+  userIcon,
   usersIcon,
 } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
+import { isMeFound, myName } from './myCard'
+import {
+  askGiving,
+  myDetails,
+  myFace,
+  myPhotoChoice,
+  myRow,
+  photoPick,
+} from './myCardView'
 import { type Network, networkName } from './networks'
 import { factRow } from './profileParts'
 import { emojiText } from './richText'
@@ -200,7 +219,7 @@ const letterRow = (letter: string, h: H) =>
 /** From this many on a rail of letters is worth its place. */
 const RAIL_FROM = 20
 
-const letterRail = (rows: ReadonlyArray<Row>, h: H) => {
+const letterRail = (rows: ReadonlyArray<Line>, h: H) => {
   const letters = rows.flatMap((row, index) =>
     row._tag === 'Letter' ? [{ letter: row.letter, index }] : [],
   )
@@ -236,12 +255,38 @@ const letterRail = (rows: ReadonlyArray<Row>, h: H) => {
 const LETTER_HEIGHT = 36
 const ROW_HEIGHT = 60
 
-const rowKey = (row: Row): string =>
-  row._tag === 'Letter' ? `letter ${row.letter}` : row.entry.key
+const MY_HEIGHT = 72
+
+/** The list as it is drawn: oneself on top of everyone. */
+type Line = Row | { readonly _tag: 'Me' }
+
+const rowKey = (row: Line): string =>
+  row._tag === 'Letter'
+    ? `letter ${row.letter}`
+    : row._tag === 'Me'
+      ? 'me'
+      : row.entry.key
+
+const heightOf = (row: Line): number =>
+  row._tag === 'Letter'
+    ? LETTER_HEIGHT
+    : row._tag === 'Me'
+      ? MY_HEIGHT
+      : ROW_HEIGHT
+
+const linesOf = (model: Model): ReadonlyArray<Line> => {
+  const { query, network } = model.addressBook
+  const rows = contactRows(model)
+  return network === '' &&
+    model.accounts.length > 0 &&
+    (query.trim() === '' || isMeFound(model, query))
+    ? [{ _tag: 'Me' }, ...rows]
+    : rows
+}
 
 const listOf = (
   model: Model,
-  rows: ReadonlyArray<Row>,
+  rows: ReadonlyArray<Line>,
   shown: Entry | undefined,
   h: H,
 ) => {
@@ -255,9 +300,7 @@ const listOf = (
         key: `contacts ${network} ${query.trim()}`,
         props: {
           itemSize: ROW_HEIGHT,
-          sizes: rows.map(row =>
-            row._tag === 'Letter' ? LETTER_HEIGHT : ROW_HEIGHT,
-          ),
+          sizes: rows.map(heightOf),
           keys: rows.map(rowKey),
           initialCount: 20,
           ...(jump.count === 0
@@ -289,12 +332,21 @@ const listOf = (
                           .children(
                             row._tag === 'Letter'
                               ? letterRow(row.letter, h)
-                              : entryRow(
-                                  model,
-                                  row.entry,
-                                  row.entry.key === shown?.key,
-                                  h,
-                                ),
+                              : row._tag === 'Me'
+                                ? myRow(
+                                    model,
+                                    Option.exists(
+                                      model.addressBook.shown,
+                                      isMe,
+                                    ),
+                                    h,
+                                  )
+                                : entryRow(
+                                    model,
+                                    row.entry,
+                                    row.entry.key === shown?.key,
+                                    h,
+                                  ),
                           ),
                       ]
                 }),
@@ -425,7 +477,8 @@ const listPane = (
   covered: boolean,
   h: H,
 ) => {
-  const rows = contactRows(model)
+  const rows = linesOf(model)
+  const nobody = !rows.some(({ _tag }) => _tag === 'Entry')
   const people = contactList(model).length
   return h.section
     .key('list')
@@ -474,7 +527,9 @@ const listPane = (
         : null,
       // On somebody's page it is said there.
       covered ? null : errorLine(model, h),
-      rows.length === 0 ? noOne(model, h) : listOf(model, rows, shown, h),
+      rows.length === 0 ? null : listOf(model, rows, shown, h),
+      // "Me" alone is a short list, with what it says of others under it.
+      nobody ? noOne(model, h) : null,
     )
 }
 
@@ -511,64 +566,83 @@ const tile = (
     .on('click', message)
     .children(icon, label)
 
-const head = (model: Model, entry: Entry, h: H) => {
-  const latest = latestMember(entry, model.faces)
-  const phone = entry.phones[0]?.value
-  return h.div
+/** The picture, the name and the large buttons. */
+const headOf = (face: Views, name: string, tiles: Views, h: H) =>
+  h.div
     .key('head')
     .class('flex flex-col items-center gap-3 px-3 pt-2 text-center')
     .children(
-      entryFace(model, entry, 'size-[7rem] text-[2.5rem]', h),
+      face,
       h.h2
         .class('m-0 text-[22px] leading-tight font-semibold wrap-anywhere')
-        .children(...emojiText(entry.name, h)),
-      h.div.class('flex w-full max-w-[22rem] gap-2').children(
-        latest === undefined
-          ? null
-          : tile(
-              t('Message##write'),
-              chatIcon(h),
-              Message.ClickedMember({ member: latest }),
-              h,
-              t('Write on {network}', { network: whereOf(model, latest) }),
-            ),
-        phone === undefined
-          ? null
-          : tile(
-              t('Call##verb'),
-              phoneIcon(h),
-              Message.ClickedLink({
-                url: `tel:${phone.replace(/[^\d+]/gu, '')}`,
-              }),
-              h,
-              t('Call {number}', { number: phone }),
-            ),
-        tile(
-          t('Edit'),
-          pencilIcon(h),
-          Message.OpenedContactDraft({ who: whomOf(entry) }),
-          h,
-          t('Edit the contact'),
-        ),
-      ),
+        .children(...emojiText(name, h)),
+      h.div.class('flex w-full max-w-[24rem] gap-2').children(tiles),
     )
+
+const head = (model: Model, entry: Entry, h: H) => {
+  const latest = latestMember(entry, model.faces)
+  const phone = entry.phones[0]?.value
+  return headOf(
+    entryFace(model, entry, 'size-[7rem] text-[2.5rem]', h),
+    entry.name,
+    [
+      latest === undefined
+        ? null
+        : tile(
+            t('Message##write'),
+            chatIcon(h),
+            Message.ClickedMember({ member: latest }),
+            h,
+            t('Write on {network}', { network: whereOf(model, latest) }),
+          ),
+      phone === undefined
+        ? null
+        : tile(
+            t('Call##verb'),
+            phoneIcon(h),
+            Message.ClickedLink({
+              url: `tel:${phone.replace(/[^\d+]/gu, '')}`,
+            }),
+            h,
+            t('Call {number}', { number: phone }),
+          ),
+      tile(
+        t('Edit'),
+        pencilIcon(h),
+        Message.OpenedContactDraft({ who: whomOf(entry) }),
+        h,
+        t('Edit the contact'),
+      ),
+    ],
+    h,
+  )
 }
 
 const accountRow = (model: Model, entry: Entry, member: Member, h: H) => {
   const where = whereOf(model, member)
-  const username = member.username ?? ''
+  const network = networkLabel(member.network)
+  // What tells it from their others there is what is read first.
+  const label = labelOf(model, member)
+  const username = usernameShown(member.network, member.username ?? '')
+  const own = asOwn(model, member)
+  const details = [
+    label.startsWith(network) ? '' : network,
+    member.name === entry.name || label.startsWith(member.name)
+      ? ''
+      : member.name,
+    username === '' || label.startsWith(username) ? '' : username,
+    own,
+  ].filter(part => part !== '')
   const single = entry.members.length + entry.cards.length < 2
   const words = [
     h.span
-      .class(`block truncate ${TYPE.row}`)
-      .children(...emojiText(member.name || entry.name, h)),
-    h.span
-      .class(`block truncate ${TYPE.detail}`)
-      .children(
-        [where, username === '' ? '' : `@${username}`]
-          .filter(part => part !== '')
-          .join(' · '),
-      ),
+      .class(`block ${TYPE.row} [overflow-wrap:anywhere]`)
+      .children(...emojiText(label, h)),
+    details.length === 0
+      ? null
+      : h.span
+          .class(`block ${TYPE.detail} [overflow-wrap:anywhere]`)
+          .children(...emojiText(details.join(' · '), h)),
     member.by === undefined
       ? null
       : h.span.class(`block ${TYPE.detail}`).children(t(REASONS[member.by])),
@@ -645,7 +719,7 @@ const accounts = (model: Model, entry: Entry, h: H) =>
     h,
   )
 
-const fromWhere = (model: Model, { from }: Value): string =>
+const fromWhere = (model: Model, { from, value }: Value): string =>
   typeof from === 'string'
     ? {
         here: t('Added here'),
@@ -653,7 +727,10 @@ const fromWhere = (model: Model, { from }: Value): string =>
         account: t('From an account’s phone'),
         file: t('From a file'),
       }[from]
-    : whereOf(model, from)
+    : // A number does not say that it is from itself.
+      labelOf(model, from) === value
+      ? networkLabel(from.network)
+      : whereOf(model, from)
 
 const valueRow = (model: Model, value: Value, url: string, h: H) =>
   h.div
@@ -837,7 +914,7 @@ const maybe = (model: Model, entry: Entry, h: H) => {
       )
 }
 
-const note = (model: Model, entry: Entry, h: H) =>
+const note = (model: Model, who: Whom, h: H) =>
   settingsGroup(
     {
       key: 'note',
@@ -851,14 +928,9 @@ const note = (model: Model, entry: Entry, h: H) =>
       )
       .attrs({
         'aria-label': t('Private note'),
-        placeholder: t('What to remember about them'),
+        placeholder: isMe(who) ? '' : t('What to remember about them'),
       })
-      .value(
-        Option.getOrElse(
-          model.addressBook.note,
-          () => entry.person?.note ?? '',
-        ),
-      )
+      .value(Option.getOrElse(model.addressBook.note, () => noteOf(model, who)))
       .on('input', ({ value }) => Message.UpdatedContactNote({ value }))
       .on('blur', Message.LeftContactNote()),
     h,
@@ -916,7 +988,7 @@ const contactPage = (model: Model, entry: Entry, h: H) =>
         accounts(model, entry, h),
         maybe(model, entry, h),
         values(model, entry, h),
-        note(model, entry, h),
+        note(model, whomOf(entry), h),
         sharedOfAll(model, entry, h),
         groupsInCommon(model, h),
         cards(entry, h),
@@ -937,6 +1009,42 @@ const contactPage = (model: Model, entry: Entry, h: H) =>
               h,
             ),
       ),
+    )
+
+/** One's own page: every number and username of one's accounts. */
+const myPage = (model: Model, h: H) =>
+  h.div
+    .key('me')
+    .class(`${SCROLLS} px-3 pb-8`)
+    .children(
+      h.div
+        .class('mx-auto flex w-full max-w-[36rem] flex-col gap-5')
+        .children(
+          headOf(
+            myFace(model, 'size-[7rem] text-[2.5rem]', h),
+            myName(model),
+            [
+              tile(t('Copy or share'), copyIcon(h), askGiving('Text'), h),
+              tile(
+                t('Send as contact card'),
+                userIcon(h),
+                askGiving('Card'),
+                h,
+              ),
+              tile(
+                t('Edit'),
+                pencilIcon(h),
+                Message.OpenedContactDraft({ who: ME }),
+                h,
+                t('Edit your name and photo'),
+              ),
+            ],
+            h,
+          ),
+          errorLine(model, h),
+          ...myDetails(model, h),
+          note(model, ME, h),
+        ),
     )
 
 const matchesPage = (model: Model, h: H) => {
@@ -978,7 +1086,8 @@ const detailPane = (
 ) => {
   const { matches } = model.addressBook
   const asked = Option.isSome(model.addressBook.shown)
-  const title = asked ? t('Contact') : t('Possible matches')
+  const me = Option.exists(model.addressBook.shown, isMe)
+  const title = me ? t('Me') : asked ? t('Contact') : t('Possible matches')
   return h.section
     .key('page')
     .class(
@@ -1009,32 +1118,34 @@ const detailPane = (
                 .children(title),
             )
         : null,
-      shown !== undefined
-        ? contactPage(model, shown, h)
-        : asked
-          ? h.p
-              .key('gone')
-              .class('m-0 px-6 py-8 text-center text-[15px] text-tg-muted')
-              .attr('role', 'status')
-              .children(
-                model.addressBook.loaded
-                  ? t('This contact is no longer here.')
-                  : t('Loading…'),
-              )
-          : matches
-            ? matchesPage(model, h)
-            : h.div
-                .key('nobody')
-                .class('flex flex-1 items-center justify-center')
+      me
+        ? myPage(model, h)
+        : shown !== undefined
+          ? contactPage(model, shown, h)
+          : asked
+            ? h.p
+                .key('gone')
+                .class('m-0 px-6 py-8 text-center text-[15px] text-tg-muted')
+                .attr('role', 'status')
                 .children(
-                  emptyState(
-                    {
-                      icon: usersIcon(h),
-                      title: t('Choose somebody to see their contact page'),
-                    },
-                    h,
+                  model.addressBook.loaded
+                    ? t('This contact is no longer here.')
+                    : t('Loading…'),
+                )
+            : matches
+              ? matchesPage(model, h)
+              : h.div
+                  .key('nobody')
+                  .class('flex flex-1 items-center justify-center')
+                  .children(
+                    emptyState(
+                      {
+                        icon: usersIcon(h),
+                        title: t('Choose somebody to see their contact page'),
+                      },
+                      h,
+                    ),
                   ),
-                ),
     )
 }
 
@@ -1099,56 +1210,45 @@ const photoChoice = (
   draft: ContactDraft,
   h: H,
 ) => {
-  const withPhoto = (entry?.members ?? []).filter(({ chat }) => {
-    const face = model.faces.find(({ id }) => id === chat)
-    return face?.photo !== undefined || face?.mini !== undefined
-  })
+  const withPhoto = eachOnce(
+    (entry?.members ?? []).filter(({ chat }) => {
+      const face = model.faces.find(({ id }) => id === chat)
+      return face?.photo !== undefined || face?.mini !== undefined
+    }),
+  )
   const first = withPhoto[0]
   if (first === undefined || withPhoto.length < 2) {
     return null
   }
-  const chosen = withPhoto.some(member => photoKey(member) === draft.photo)
-    ? draft.photo
-    : photoKey(first)
+  const before = entry?.members.find(one => photoKey(one) === draft.photo)
+  const chosen = photoKey(
+    withPhoto.find(one => before !== undefined && isSamePerson(one, before)) ??
+      first,
+  )
   return h.div
     .key('photo')
     .class('flex flex-wrap justify-center gap-2')
     .attrs({ role: 'radiogroup', 'aria-label': t('Photo') })
     .children(
-      ...withPhoto.map(member => {
-        const key = photoKey(member)
-        const on = key === chosen
-        return h.button
-          .key(key)
-          .class(
-            `flex cursor-pointer flex-col items-center gap-1 rounded-tg-well border-0 bg-transparent p-1 ${TYPE.detail} ${PRESS_WHOLE}`,
-          )
-          .attrs({
-            type: 'button',
-            role: 'radio',
-            'aria-checked': on ? 'true' : 'false',
-            'aria-label': t('Photo from {network}', {
-              network: whereOf(model, member),
-            }),
-          })
-          .on('click', edited(DraftEdit.Photo({ photo: key })))
-          .children(
-            h.span
-              .class(
-                `flex rounded-tg-avatar outline-offset-2 ${on ? 'outline-2 outline-tg-primary' : ''}`,
-              )
-              .children(
-                memberFace(
-                  model,
-                  member,
-                  draft.name,
-                  'size-14 text-[1.3rem]',
-                  h,
-                ),
-              ),
-            memberIcon(member, h, 'size-4'),
-          )
-      }),
+      ...withPhoto.map(member =>
+        photoPick(
+          {
+            key: photoKey(member),
+            on: photoKey(member) === chosen,
+            label: labelOf(model, member),
+            said: whereOf(model, member),
+            face: memberFace(
+              model,
+              member,
+              draft.name,
+              'size-14 text-[1.3rem]',
+              h,
+            ),
+            sign: memberIcon(member, h, 'size-4 shrink-0'),
+          },
+          h,
+        ),
+      ),
     )
 }
 
@@ -1162,7 +1262,12 @@ export const contactDialog = (model: Model, h: H) => {
     Option.flatMap(draft.who, who => Option.fromNullishOr(entryOf(model, who))),
   )
   const isNew = Option.isNone(draft.who)
-  const title = isNew ? t('New contact') : t('Edit the contact')
+  const me = Option.exists(draft.who, isMe)
+  const title = isNew
+    ? t('New contact')
+    : me
+      ? t('Edit your name and photo')
+      : t('Edit the contact')
   const onPhone = entry === undefined ? undefined : phoneCardOf(entry)
   const { busy } = model.addressBook
   return h.div
@@ -1181,7 +1286,9 @@ export const contactDialog = (model: Model, h: H) => {
               closeButton(t('Close'), Message.ClosedContactDialog(), h),
             ),
           errorLine(model, h),
-          photoChoice(model, entry, draft, h),
+          me
+            ? myPhotoChoice(model, draft, h)
+            : photoChoice(model, entry, draft, h),
           h.input
             .key('name')
             .class(`${FIELD} flex-none`)
@@ -1193,29 +1300,33 @@ export const contactDialog = (model: Model, h: H) => {
             })
             .value(draft.name)
             .on('input', ({ value }) => edited(DraftEdit.Name({ value }))),
-          draftLines(
-            'phones',
-            draft.phones,
-            {
-              name: t('Phone number'),
-              add: t('Add a number'),
-              off: t('Take the number off'),
-            },
-            'tel',
-            h,
-          ),
-          draftLines(
-            'emails',
-            draft.emails,
-            {
-              name: t('Email address'),
-              add: t('Add an address'),
-              off: t('Take the address off'),
-            },
-            'email',
-            h,
-          ),
-          !model.androidApp
+          me
+            ? null
+            : draftLines(
+                'phones',
+                draft.phones,
+                {
+                  name: t('Phone number'),
+                  add: t('Add a number'),
+                  off: t('Take the number off'),
+                },
+                'tel',
+                h,
+              ),
+          me
+            ? null
+            : draftLines(
+                'emails',
+                draft.emails,
+                {
+                  name: t('Email address'),
+                  add: t('Add an address'),
+                  off: t('Take the address off'),
+                },
+                'email',
+                h,
+              ),
+          !model.androidApp || me
             ? null
             : onPhone === undefined
               ? h.div

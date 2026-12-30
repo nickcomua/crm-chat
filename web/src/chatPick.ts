@@ -6,6 +6,7 @@
 import type { Html } from 'effect/ui/html'
 
 import { isTitled } from './contactBook'
+import { asOwn, cutLabel, tellingChat } from './contactParts'
 import type { Chat } from './generated/core'
 import { checkIcon, networkIcon } from './icons'
 import type { Model } from './main'
@@ -39,6 +40,9 @@ export const pickable = (
         may(chat) &&
         (needle === '' ||
           isTitled(model, chat, needle) ||
+          tellingOf(model, account, chat).some(part =>
+            part.toLowerCase().includes(needle),
+          ) ||
           networkName[account.network].toLowerCase() === needle),
     )
     .sort((a, b) => order(a.chat, b.chat))
@@ -66,32 +70,47 @@ export const pickSearch = (
     .value(query)
     .on('input', ({ value }) => typed(value))
 
+/** What tells it from other rows of its name: with which of a contact's
+ *  accounts it is, and as which of one's own one writes there. */
+const tellingOf = (
+  model: Model,
+  account: Account,
+  chat: Chat,
+): ReadonlyArray<string> =>
+  [
+    tellingChat(model, chat.id) ?? '',
+    asOwn(model, { account: account.id }),
+  ].filter(part => part !== '')
+
+/** The chat in words, for a button of its row. */
+const saidOf = (model: Model, account: Account, chat: Chat): string =>
+  [chat.title, ...tellingOf(model, account, chat)].join(', ')
+
 /** A chat's picture, name and network, as its row in the list. */
 export const chatFace = (model: Model, account: Account, chat: Chat, h: H) => {
-  // Accounts of one network are told apart by their names.
-  const where =
-    model.accounts.filter(known => known.network === account.network).length > 1
-      ? `${networkName[account.network]} · ${account.title}`
-      : networkName[account.network]
+  const telling = tellingOf(model, account, chat)
+  const own = asOwn(model, { account: account.id })
+  const whom = tellingChat(model, chat.id) ?? ''
   return [
     avatar(model, chat, 'size-10 text-sm', h),
-    h.span
-      .class('flex min-w-0 flex-col')
-      .children(
-        h.span
-          .class('truncate text-[15px] font-medium')
-          .children(...emojiText(chat.title, h)),
-        showsBadges(model.accounts)
-          ? h.span
-              .class(
-                'flex items-center gap-1 truncate text-[13px] text-tg-muted',
-              )
-              .children(
+    h.span.class('flex min-w-0 flex-col').children(
+      h.span
+        .class('truncate text-[15px] font-medium')
+        .children(...emojiText(chat.title, h)),
+      showsBadges(model.accounts) || telling.length > 0
+        ? h.span
+            .class('flex min-w-0 flex-wrap gap-x-2 text-[13px] text-tg-muted')
+            .children(
+              h.span.class('flex max-w-full items-center gap-1').children(
                 networkIcon(h, account.network, 'size-3.5 shrink-0'),
-                where,
-              )
-          : null,
-      ),
+                // Its sign says the network where there is more to say.
+                whom === '' ? networkName[account.network] : cutLabel(whom, h),
+              ),
+              // Under it where both do not fit.
+              own === '' ? null : cutLabel(own, h),
+            )
+        : null,
+    ),
   ]
 }
 
@@ -134,8 +153,8 @@ export const pickList = (
                   .attrs({
                     type: 'button',
                     'aria-label':
-                      choose?.label(chat.title) ??
-                      t('Pick {chat}', { chat: chat.title }),
+                      choose?.label(saidOf(model, account, chat)) ??
+                      t('Pick {chat}', { chat: saidOf(model, account, chat) }),
                   })
                   .on(
                     'click',
@@ -150,7 +169,9 @@ export const pickList = (
                     type: 'button',
                     role: 'checkbox',
                     'aria-checked': on ? 'true' : 'false',
-                    'aria-label': t('Select {chat}', { chat: chat.title }),
+                    'aria-label': t('Select {chat}', {
+                      chat: saidOf(model, account, chat),
+                    }),
                   })
                   .on('click', picks.toggle(chat.id))
                   .children(

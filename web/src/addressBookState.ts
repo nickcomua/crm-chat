@@ -143,6 +143,19 @@ export const Whom = Schema.Struct({
 })
 export type Whom = typeof Whom.Type
 
+/** The person who uses the app, as a `Whom`. */
+export const ME: Whom = { person: 'me' }
+export const isMe = (whom: Whom | undefined): boolean =>
+  whom?.person === ME.person
+
+/** An account logged in here, as the shell takes it out of the contacts. */
+export const Own = Schema.Struct({
+  network: Schema.String,
+  user: Schema.String,
+  numbers: Schema.Array(Schema.String),
+})
+export type Own = typeof Own.Type
+
 /** One thing that comes off a person: a contact, or an account of theirs. */
 export const End = Schema.Struct({
   card: Schema.optional(Schema.String),
@@ -171,6 +184,9 @@ export const Book = Schema.Struct({
   books: Schema.optional(Schema.Array(Place)),
   matches: Schema.Array(Matched),
   people: Schema.Array(Joined),
+  // The person who uses the app: their own name, photo and note, and what a
+  // contact that held their accounts had (myCard.ts).
+  me: Schema.optional(Joined),
   suggestions: Schema.Array(Suggestion),
   // The last change of who is who can be taken back.
   undo: Schema.optional(Schema.Boolean),
@@ -326,6 +342,28 @@ export const SharedOfAll = Schema.Struct({
 })
 export type SharedOfAll = typeof SharedOfAll.Type
 
+/** What is done with one's own card (myCard.ts). */
+export const MineEvent = UiSchema.TaggedEnum({
+  // To copy or share it as text, or to send it as a contact card.
+  Opened: { as: Schema.Literals(['Text', 'Card']) },
+  Closed: {},
+  // One value goes in it, or stays out.
+  Toggled: { key: Schema.String },
+  Copied: {},
+  Shared: {},
+  // Into a chat, which is picked next.
+  Sent: {},
+  Saved: {},
+})
+export type MineEvent = typeof MineEvent.Type
+
+/** One's own card being given away: what stays out of it. */
+export const Giving = Schema.Struct({
+  as: Schema.Literals(['Text', 'Card']),
+  off: Schema.Array(Schema.String),
+})
+export type Giving = typeof Giving.Type
+
 /** What happens to that, and to the file the contacts are saved to. */
 export const SharedEvent = UiSchema.TaggedEnum({
   Tab: { tab: SharedKind },
@@ -344,6 +382,7 @@ export const SharedEvent = UiSchema.TaggedEnum({
   // The question before the file, opened or closed.
   AskedExport: { open: Schema.Boolean },
   Exported: { where: Schema.String },
+  Mine: { event: MineEvent },
 })
 export type SharedEvent = typeof SharedEvent.Type
 
@@ -379,6 +418,8 @@ export const AddressBookState = Schema.Struct({
   // Asked before all of them are written to a file.
   exporting: Schema.Boolean,
   shared: SharedOfAll,
+  // One's own card is being given away.
+  giving: Schema.Option(Giving),
   // The note (`Model.notice`) with Undo for the last change of who is who.
   undoIn: Schema.String,
   // Changes for the phone's contacts: the first is on its way.
@@ -423,6 +464,7 @@ export const initialAddressBook: AddressBookState = {
   deleting: false,
   exporting: false,
   shared: noShared,
+  giving: Option.none(),
   undoIn: '',
   writes: [],
   late: Option.none(),
@@ -514,6 +556,7 @@ export const withoutPage = (book: AddressBookState): AddressBookState => ({
   matches: false,
   direct: false,
   shared: noShared,
+  giving: Option.none(),
 })
 
 /** Whether an account's network is asked which contacts it has. */

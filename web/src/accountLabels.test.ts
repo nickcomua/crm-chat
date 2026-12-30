@@ -1,6 +1,12 @@
 import { expect, test } from 'vitest'
 
-import { hasTwin, labelsOf, ownLabel, ownLabelSaid } from './accountLabels'
+import {
+  hasTwin,
+  inTwo,
+  labelsOf,
+  ownLabel,
+  ownLabelSaid,
+} from './accountLabels'
 import type { Account } from './telegram'
 
 const own = (
@@ -51,4 +57,10 @@ test('somebody else’s accounts: user name, number, name, network', () => {
       { network: 'discord', name: 'Olha', username: 'olha' },
     ]),
   ).toEqual(['@olha', '+15550100', 'Telegram', '@OLHA (2)', 'Discord'])
+})
+
+test('a long label is cut before its end, and a name is left whole', () => {
+  expect(inTwo('@shop_in_kyiv_1')).toEqual(['@shop_in_k', 'yiv_1'])
+  expect(inTwo('@olha')).toEqual(['@olha', ''])
+  expect(inTwo('Olha 👩‍👩‍👧 and the rest')).toEqual(['Olha 👩‍👩‍👧 and the rest', ''])
 })

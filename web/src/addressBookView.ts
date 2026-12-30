@@ -36,6 +36,8 @@ import {
   type AddressBookState,
   type Joined,
   Member,
+  MineEvent,
+  Own,
   PeopleRequest,
   PhoneWrite,
   SharedEvent,
@@ -51,7 +53,14 @@ import {
 } from './addressBookState'
 import type { StoredFace } from './chatFace'
 import * as Commands from './commands'
-import { contactOf, entryOf, everyMember, membersKey } from './contactBook'
+import {
+  contactOf,
+  entryOf,
+  everyMember,
+  membersKey,
+  noteOf,
+  ownAccounts,
+} from './contactBook'
 import {
   changedDraft,
   draftOf,
@@ -103,10 +112,14 @@ export type PeopleSteps = {
 export const CallPeople = Command.make(
   'CallPeople',
   {
-    args: { request: PeopleRequest, chats: Schema.Array(Member) },
+    args: {
+      request: PeopleRequest,
+      chats: Schema.Array(Member),
+      own: Schema.Array(Own),
+    },
   },
-  ({ request, chats }) =>
-    Effect.tryPromise(() => askPeople(request, chats)).pipe(
+  ({ request, chats, own }) =>
+    Effect.tryPromise(() => askPeople(request, chats, own)).pipe(
       Effect.match({
         onSuccess: book => Message.GotBook({ book, request }),
         onFailure: error =>
@@ -196,7 +209,11 @@ const ask = ($: Step, request: PeopleRequest): Step =>
   $.model.fixturePreview
     ? $
     : evolvePeople($, () => ({ busy: true, error: '' })).run(
-        CallPeople.make({ request, chats: everyMember($.model) }),
+        CallPeople.make({
+          request,
+          chats: everyMember($.model),
+          own: ownAccounts($.model.accounts),
+        }),
       )
 
 /**
@@ -229,8 +246,7 @@ const keepNote = ($: Step): Step => {
   if (Option.isNone(note)) {
     return $
   }
-  const entry = who === undefined ? undefined : entryOf($.model, who)
-  return who === undefined || (entry?.person?.note ?? '') === note.value
+  return who === undefined || noteOf($.model, who) === note.value
     ? evolvePeople($, () => ({ note: Option.none() }))
     : ask($, PeopleRequest.Change({ who, note: note.value }))
 }
@@ -244,6 +260,7 @@ const leavePage = ($: Step): Step =>
     error: '',
     notWritten: Option.none(),
     shared: noShared,
+    giving: Option.none(),
   }))
 
 /** The first change is on its way; the next go one after the other. */
@@ -696,6 +713,13 @@ export const addressBookUpdates = ({ openFace, readOpen }: PeopleSteps) => ({
 export const addressBookBack = (model: Model): Option.Option<Message> => {
   const { open, shown, matches, draft, connecting, deleting, exporting } =
     model.addressBook
+  if (Option.isSome(model.addressBook.giving)) {
+    return Option.some(
+      Message.ContactShared({
+        event: SharedEvent.Mine({ event: MineEvent.Closed() }),
+      }),
+    )
+  }
   if (exporting) {
     return Option.some(
       Message.ContactShared({

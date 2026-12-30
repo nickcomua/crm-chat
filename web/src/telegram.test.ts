@@ -104,6 +104,7 @@ describe('Telegram commands', () => {
         chats: [{ id: 'acct:7', title: 'Ada', kind: 'Dialog' as const }],
         user: '7',
         handle: '@ada',
+        reach: { username: 'ada', numbers: ['+15550100'], address: '' },
         added: 1,
       },
     }

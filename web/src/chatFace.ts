@@ -7,6 +7,7 @@ import { ChatKeyboard, Extras } from './extrasSchema'
 import type { ChatKind } from './generated/core'
 import { Contact, Location } from './places'
 import { Poll } from './poll'
+import { Reach } from './reachSchema'
 import { Schedule } from './sendOptions'
 import { SimCard } from './simsSchema'
 import { english, locale, t, tCount, toldLine } from './words'
@@ -881,6 +882,8 @@ export const LiveEvent = UiSchema.TaggedEnum({
   // Why the account's chats could not be loaded; '' once they were. `page`:
   // the network's own page where the person has to do something first.
   Trouble: { text: Schema.String, page: Schema.optional(Schema.String) },
+  // Where others find the account was learnt, or changed.
+  Reach: { reach: Reach },
   // The contacts of the phone the account is on changed.
   Contacts: {},
   // Who has stories changed (stories.ts).

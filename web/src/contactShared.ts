@@ -27,6 +27,7 @@ import { photoIcon, usersIcon } from './icons'
 import { sharedItems } from './linkMedia'
 import type { Model } from './main'
 import { Message } from './message'
+import { mineUpdate } from './myCardView'
 import { accountOfChat, canInChat, networkName, ofAccount } from './networks'
 import { gridCell, sharedRow } from './profileView'
 import { emojiText } from './richText'
@@ -253,6 +254,8 @@ export const sharedUpdates = ({ loadAssets, viewGallery }: SharedSteps) => ({
   ): Step => {
     const { shared } = $.model.addressBook
     switch (event._tag) {
+      case 'Mine':
+        return mineUpdate($, event.event)
       case 'Tab':
         return loadOfAll(evolveShared($, () => ({ tab: event.tab, chats: {} })))
       case 'More':

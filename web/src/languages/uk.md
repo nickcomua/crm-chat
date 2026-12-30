@@ -348,6 +348,25 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | group | група |
 | channel | канал |
 
+## Contacts: "Me", one's own card
+
+| English | Ukrainian |
+| --- | --- |
+| Me, {name} | Я, {name} |
+| {count} accounts | {count} обліковий запис / {count} облікові записи / {count} облікових записів / {count} облікового запису |
+| Address | Адреса |
+| {network} tells no username and no number. | {network} не повідомляє ні імені користувача, ні номера. |
+| My accounts | Мої облікові записи |
+| Tap a username or a number to copy it. | Торкніться імені користувача чи номера, щоб скопіювати. |
+| Kept from your own contact | Збережено з вашого власного контакту |
+| Photo from {network} | Фото з {network} |
+| Only what is ticked goes in. | Буде лише те, що позначено. |
+| Only what is ticked goes in. Usernames go as text beside the contact. | Буде лише те, що позначено. Імена користувача надсилаються текстом поруч із контактом. |
+| What goes in | Що ввійде |
+| Share… | Поділитися… |
+| Save as a file | Зберегти як файл |
+| Send in a chat… | Надіслати в чат… |
+
 ## Contacts: connecting an account
 
 | English | Ukrainian |
@@ -458,14 +477,17 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | The change is kept here. The phone’s own contact was not changed: the phone did not take it. | Зміну збережено тут. Контакт у самому телефоні не змінено: телефон її не прийняв. |
 | The phone did not delete its contact. | Телефон не видалив свій контакт. |
 | Delete the contact | Видалити контакт |
+| Copy or share | Копіювати чи поділитися |
+| Send as contact card | Надіслати як контакт |
+| Edit your name and photo | Ваше ім’я та фото |
 | No more possible matches | Можливих збігів більше немає |
 | Possible matches | Можливі збіги |
 | Connecting is kept on this device and can be undone. Nobody is told. | З’єднання зберігаються на цьому пристрої, і їх можна скасувати. Нікого про це не сповіщають. |
+| Me | Я |
 | Back | Назад |
 | This contact is no longer here. | Цього контакту тут більше немає. |
 | Choose somebody to see their contact page | Виберіть людину, щоб побачити сторінку контакту |
 | Photo | Фото |
-| Photo from {network} | Фото з {network} |
 | Name | Ім’я |
 | Phone number | Номер телефону |
 | Add a number | Додати номер |
@@ -503,9 +525,8 @@ says when something fails: that is in `fromRust.uk.json`, and in
 
 | English | Ukrainian |
 | --- | --- |
-| {network} ({account}) | {network} ({account}) |
+| you as {account} | ви як {account} |
 | {member} on {network} | {member} у {network} |
-| {member} on {network} ({account}) | {member} у {network} ({account}) |
 
 ## Dates and timers
 
@@ -1813,7 +1834,6 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | It works: the answer took {count} ms. | Працює: відповідь надійшла за {count} мс. |
 | The address was found. | Адресу знайдено. |
 | {network}'s own | Власний, {network} |
-| Address | Адреса |
 | Look up the name? | Дізнатися адресу за назвою? |
 | Your DNS server will learn that you look for {server}. | Ваш DNS-сервер дізнається, що ви шукаєте {server}. |
 | Look up | Дізнатися |
@@ -2197,6 +2217,12 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Search chats to send to | Пошук чатів для надсилання |
 | Send to {chats} | Надіслати: {chats} |
 | Add to home screen | Додати на головний екран |
+
+## Sharing text with another app
+
+| English | Ukrainian |
+| --- | --- |
+| It could not be shared | Не вдалося поділитися |
 
 ## Sounds of a chat, notes, events, communities
 

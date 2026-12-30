@@ -177,6 +177,7 @@ import {
 } from './messageInfo'
 import { MessageRow, movedRow } from './messageRows'
 import { mutedFor } from './muteMenu'
+import { givingDialog } from './myCardView'
 import { canLogIn, choosesNetwork } from './networkLogin'
 import {
   Network,
@@ -238,6 +239,7 @@ import { PollState, initialPolls, pollMedia } from './poll'
 import * as Polls from './pollView'
 import * as Proxies from './proxy'
 import { ProxyPanel } from './proxySchema'
+import { handleOf } from './reachSchema'
 import * as Reactions from './reactions'
 import { ReactorList } from './reactionsSchema'
 import * as ReadHere from './readHere'
@@ -3721,6 +3723,19 @@ const applyLive = (
           )
         : next
     }
+    case 'Reach':
+      return $.evolve({
+        accounts: accounts =>
+          accounts.map(account =>
+            account.id === accountId
+              ? {
+                  ...account,
+                  reach: event.reach,
+                  handle: handleOf(event.reach),
+                }
+              : account,
+          ),
+      })
     case 'Contacts':
       return AddressBook.readAccountBook($, accountId)
     case 'Stories':
@@ -9106,6 +9121,7 @@ const appView = (h: Html.H<Message>, model: Model) =>
             Later.laterList(model, h),
             connectDialog(model, h),
             contactDialog(model, h),
+            givingDialog(model, h),
             ContactShared.exportQuestion(model, h),
             Later.laterPicker(model, h),
           ]),
