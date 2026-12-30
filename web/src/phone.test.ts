@@ -173,7 +173,7 @@ describe('the search in the countries', () => {
       searchCountries('+7')
         .slice(0, 2)
         .map(({ iso }) => iso)
-        .toSorted(),
+        .sort(),
     ).toEqual(['KZ', 'RU'])
     expect(searchCountries('zzz')).toEqual([])
     expect(searchCountries('')).toHaveLength(245)

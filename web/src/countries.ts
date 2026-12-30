@@ -73,7 +73,7 @@ const simple = (text: string): string =>
 
 const byName = (): ReadonlyArray<Country> => {
   const { compare } = new Intl.Collator(locale())
-  return countries.toSorted((one, other) =>
+  return [...countries].sort((one, other) =>
     compare(countryName(one.iso), countryName(other.iso)),
   )
 }
@@ -131,7 +131,7 @@ export const searchCountries = (query: string): ReadonlyArray<Country> => {
       const at = rank(country, words)
       return at === undefined ? [] : [{ country, at }]
     })
-    .toSorted((one, other) => one.at - other.at)
+    .sort((one, other) => one.at - other.at)
     .map(({ country }) => country)
 }
 
