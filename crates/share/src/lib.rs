@@ -151,6 +151,19 @@ pub(crate) fn title(name: Name) -> &'static str {
     name.title()
 }
 
+/// The future's result, if it comes in time: by tokio's timers, or in the
+/// browser, where there are none, by the page's.
+#[cfg(not(target_os = "emscripten"))]
+pub(crate) async fn within<F: std::future::Future>(
+    longest: std::time::Duration,
+    future: F,
+) -> Option<F::Output> {
+    tokio::time::timeout(longest, future).await.ok()
+}
+
+#[cfg(target_os = "emscripten")]
+pub(crate) use crm_chat_telegram::within;
+
 /// Runs work on files or pictures where it may take its time: a thread of
 /// its own, or in the browser the stack its file system can suspend.
 #[cfg(not(target_os = "emscripten"))]

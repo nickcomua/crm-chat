@@ -770,6 +770,25 @@
             '';
           }
         );
+        # The same crates, type-checked only: linking needs emcc and TDLib's
+        # wasm, which are built on x86_64 alone. A machine without them still
+        # hears of code that the browser cannot have (tokio's timers, once).
+        telegramWebTypes = craneLibWeb.mkCargoDerivation (
+          telegramWebArgs
+          // {
+            pname = "crm-chat-telegram-web-types";
+            cargoArtifacts = null;
+            inherit (telegramWeb) src;
+            inherit cargoVendorDir;
+            nativeBuildInputs = [];
+            TDLIB_WASM_DIR = "${pkgs.emptyDirectory}";
+            doInstallCargoArtifacts = false;
+            buildPhaseCargoCommand = ''
+              cargo check --locked -p crm-chat-telegram-web
+            '';
+            installPhaseCommand = "touch $out";
+          }
+        );
         # One cargo test builds both packages. coreTypes and telegramTests are
         # the same derivation so flake check does not compile the workspace twice.
         cargoTests = craneLib.mkCargoDerivation (
@@ -1475,7 +1494,7 @@
                 grep -q ' 6.0.13 ' ${tdlibWasm}/emscripten-version.txt
                 touch $out
               ''
-            else pkgs.runCommand "telegram-web-skipped" {} "touch $out";
+            else telegramWebTypes;
           # The patched WasmFS (nix/emscripten-wasmfs-sockets.patch): sockets
           # over WebSockets and blocking poll(), against a local echo server.
           emscripten-wasmfs =

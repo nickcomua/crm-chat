@@ -51,7 +51,7 @@ pub(crate) use web::{sleep, spawn_local as detach, timeout};
 pub(crate) use web::{spawn_local, spawn_receiver};
 
 #[cfg(target_os = "emscripten")]
-pub use web::{blocking, run_suspendable_task};
+pub use web::{blocking, run_suspendable_task, within};
 
 /// Runs file access. Native builds call `work` directly.
 #[cfg(not(target_os = "emscripten"))]
@@ -99,6 +99,11 @@ mod web {
             output = future => Ok(output),
             () = sleep(duration) => Err(Elapsed),
         }
+    }
+
+    /// [`timeout`] for crates/share, which has no timers of its own here.
+    pub async fn within<F: Future>(duration: Duration, future: F) -> Option<F::Output> {
+        timeout(duration, future).await.ok()
     }
 
     pub(crate) fn spawn_local(future: impl Future<Output = ()> + 'static) {

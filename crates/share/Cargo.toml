@@ -20,7 +20,7 @@ tokio = { version = "1", features = ["macros", "sync"] }
 crm-chat-telegram = { path = "../telegram" }
 
 [target.'cfg(not(target_os = "emscripten"))'.dependencies]
-tokio = { version = "1", features = ["rt"] }
+tokio = { version = "1", features = ["rt", "time"] }
 
 [dev-dependencies]
 crm-chat-account-kit = { path = "../account-kit", features = ["testing"] }

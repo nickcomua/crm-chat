@@ -13,7 +13,7 @@ use crm_chat_core::{ChatPreview, NoticeGroup, ShownRules, Talk, Talked};
 use crm_chat_network::{Error, Network, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::{aside, Hub};
+use crate::{aside, within, Hub};
 
 /// The file's name, in the app's data folder.
 pub const FILE: &str = ".shown.json";
@@ -198,8 +198,8 @@ pub async fn count(
                 chat: chat.id.clone(),
                 date: chat.date,
             };
-            let found = tokio::time::timeout(ASKED, find(network, path, &asked)).await;
-            if let Ok(Ok(found)) = found {
+            let found = within(ASKED, find(network, path, &asked)).await;
+            if let Some(Ok(found)) = found {
                 talked = Some(found.talked);
             }
         }

@@ -123,6 +123,10 @@ pub use rt::run_suspendable_task;
 #[cfg(target_os = "emscripten")]
 pub use rt::blocking;
 
+/// Browser only: the future's result, if it comes in time. See `rt.rs`.
+#[cfg(target_os = "emscripten")]
+pub use rt::within;
+
 /// Browser only: wakes the receive loop; called on every WebSocket event.
 #[cfg(target_os = "emscripten")]
 pub use rt::socket_activity;
