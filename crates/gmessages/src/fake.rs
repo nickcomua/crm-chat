@@ -37,6 +37,8 @@ struct World {
     /// The next request reaches the phone, but the relay answers with an
     /// error of its own, and refuses the one after.
     unclear: Option<bool>,
+    /// So many long polls find no network.
+    unreachable: usize,
     /// Requests to the phone the relay refused, by their ids.
     refused: Vec<String>,
     /// Renewals give short tokens too, so every request asks for one.
@@ -636,6 +638,18 @@ impl Fake {
             .collect()
     }
 
+    /// The device loses its network: the long poll ends, and the next `times`
+    /// do not come through.
+    pub fn cut_off(&self, times: usize) {
+        let mut world = self.world();
+        world.poll = None;
+        world.unreachable = times;
+    }
+
+    pub fn still_cut_off(&self) -> bool {
+        self.world().unreachable > 0
+    }
+
     pub fn drop_poll(&self) {
         self.world().poll = None;
     }
@@ -901,6 +915,10 @@ impl Fake {
         let (sender, mut receiver) = mpsc::unbounded_channel();
         let first = {
             let mut world = self.world();
+            if world.unreachable > 0 {
+                world.unreachable -= 1;
+                return;
+            }
             let token = pblite::read_bytes(at(&body, &[1, 6]));
             assert_eq!(at(&body, &[1, 3]), "GDitto");
             let known = token == world.token

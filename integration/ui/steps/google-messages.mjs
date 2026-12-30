@@ -36,6 +36,8 @@ export const googleMessages = [
       const settings = w.page.getByRole('dialog', { name: 'Settings', exact: true })
       await settings.getByRole('button', { name: 'Add account', exact: true }).click()
       await w.page.getByRole('button', { name: NAME, exact: true }).click()
+      // Google's page opens only after this.
+      await login(w).getByRole('button', { name: 'Log in as a website', exact: true }).click()
     },
   ],
   ['A is asked to log in to Google in the window', async w => says(w, 'Log in to Google in the window that opened.')],

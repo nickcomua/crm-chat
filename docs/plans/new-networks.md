@@ -333,6 +333,18 @@ Since then (`crates/gmessages/src/client.rs`):
   ended. No names, numbers or words. After the next such end, look there
   first: `journalctl --user | grep crm_chat_gmessages`.
 
+**On the phone itself, beside the desktop.** Read through on 2026-12-30, not
+tried live. The person says first how the phone is to list this app, and only
+then Google's page opens: on Android it covers the whole screen, so that a
+choice under it was never seen, and a login as a website takes the place of
+the desktop's (which says so and can take over again; it is not unpaired). A
+login again asks the same. Once the emoji shows, the person leaves the app to
+tap it in Google Messages, and Android may take the app's network away
+meanwhile: the wait for the phone goes on trying until the five minutes are
+over. Giving a try up ends only that try, and logging out on one device only
+its own pairing. Unknown until tried: whether Google lets an Android WebView
+log in, and whether its Messages page opens there for the click.
+
 **The statement.** With its last pairing message Google's page sends a fixed
 sentence (field 8): that this is an undocumented API, whose use without
 Google's express authorization its API terms prohibit. It is the same for

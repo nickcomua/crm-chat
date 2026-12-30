@@ -178,7 +178,7 @@ import {
 import { MessageRow, movedRow } from './messageRows'
 import { mutedFor } from './muteMenu'
 import { givingDialog } from './myCardView'
-import { canLogIn, choosesNetwork } from './networkLogin'
+import { canLogIn, choosesListing, choosesNetwork } from './networkLogin'
 import {
   Network,
   IDS_IN_ORDER,
@@ -4729,6 +4729,7 @@ const chooseNetwork = (
       model.fixturePreview ||
       !canLogIn(model, network) ||
       takesKeys(network) ||
+      choosesListing(network, method) ||
       method === 'Keys' ||
       method === 'Phone'
     ) {

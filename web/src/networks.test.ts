@@ -963,6 +963,46 @@ describe('Add account', () => {
         Message.FailedAuthenticate({ error: 'No window', sourceId: '' }),
       )
       expect(s.model.error).toBe('No window')
+      // Nothing opens before it is said how the phone lists this app: Google's
+      // page covers a phone's whole screen. So too for a login again.
+      for (const again of [undefined, 'gm-old']) {
+        const story = yield* Story.make(App, {})
+        story
+          .given(
+            UiStruct.evolve(adding(true), {
+              networks: () => ['telegram', 'googlemessages'] as const,
+              accounts: (): ReadonlyArray<Account> => [
+                {
+                  id: 'gm-old',
+                  title: 'Ann',
+                  user: 'ann',
+                  network: 'googlemessages',
+                  chats: [],
+                },
+              ],
+              login: () => Login.Choosing(),
+            }),
+          )
+          .send(
+            again === undefined
+              ? Message.ClickedNetwork({ network: 'googlemessages' })
+              : Message.ClickedAccountLogin({ accountId: again }),
+          )
+        const first = yield* HtmlScene.make(App, {})
+        first
+          .given(story.model)
+          .expect(region)
+          .toHaveText(/one website connected at a time.*Device pairing/)
+          .click(HtmlLocator.role('button', { name: 'Log in as a tablet' }))
+          .resolve(
+            BeginNetworkLogin,
+            Message.FailedAuthenticate({ error: 'No window', sourceId: '' }),
+          )
+          .expect(
+            HtmlLocator.role('button', { name: 'Log in as a website instead' }),
+          )
+          .toExist()
+      }
       // As a tablet, beside Messages for web; and so again when tried again.
       const beside = Login.Network({
         network: 'googlemessages',

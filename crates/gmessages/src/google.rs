@@ -314,20 +314,24 @@ impl Drop for Attempt {
 }
 
 /// Hands on what the phone says, until the relay ends the login. `open`
-/// hears once anything can arrive.
+/// hears once anything can arrive. From then on a connection that does not
+/// come is tried again for as long as the person has: with Google Messages on
+/// this same phone they leave this app to tap the emoji, and the system takes
+/// its network away meanwhile.
 async fn listen(
     relay: &Relay,
     session: &Session,
     heard: mpsc::UnboundedSender<wire::Response>,
     open: &Notify,
+    pause: Duration,
 ) -> Error {
     let id = new_id();
-    let mut failures = 0;
+    let (mut failures, mut opened) = (0, false);
     loop {
         match relay.listen(session, &id).await {
             Ok(answer) => {
                 open.notify_one();
-                failures = 0;
+                opened = true;
                 let mut pieces = answer.bytes_stream();
                 let mut items = Items::default();
                 while let Ok(Some(Ok(piece))) = tokio::time::timeout(SILENCE, pieces.next()).await {
@@ -343,13 +347,13 @@ async fn listen(
                     }
                 }
             }
-            Err(Failed::Other(why)) if failures < 5 => {
+            Err(Failed::Other(why)) if opened || failures < 5 => {
                 tracing::debug!("waiting for the phone: {why}");
                 failures += 1;
             }
             Err(failed) => return refused(failed),
         }
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        tokio::time::sleep(pause).await;
     }
 }
 
@@ -528,7 +532,7 @@ pub async fn pair(
     let (heard, answers) = mpsc::unbounded_channel();
     let open = Notify::new();
     let paired = tokio::select! {
-        error = listen(&relay, &session, heard, &open) => Err(error),
+        error = listen(&relay, &session, heard, &open, pace.settle / 4) => Err(error),
         paired = shake_hands(&relay, &session, (phone, ready(&known).count()), pace, &desk, answers, &open) => paired,
     };
     // The newest cookies, for the next try or for the account.

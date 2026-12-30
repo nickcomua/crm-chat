@@ -1179,6 +1179,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Point your phone at this screen and confirm the login | Наведіть телефон на цей екран і підтвердьте вхід |
 | Discord’s own checks, such as a code from your authenticator app or a captcha, appear in that window. | Власні перевірки Discord, як-от код із програми автентифікації чи капча, з’являються в тому вікні. |
 | The login did not finish. | Вхід не завершено. |
+| Your phone keeps one website connected at a time: Messages for web, or this app on another device. As a tablet, this app works beside it; that is not yet tried with a real phone. | Телефон тримає під’єднаним лише один вебсайт: Messages для вебу або цю програму на іншому пристрої. Як планшет ця програма працює поряд із ним; зі справжнім телефоном це ще не перевірено. |
 | Opening Google’s login page… | Відкривається сторінка входу Google… |
 | Log in to Google in the window that opened. | Увійдіть у Google у вікні, що відкрилося. |
 | On your Android phone, open Google Messages, tap your picture, then Device pairing, and choose your Google account | На телефоні Android відкрийте Google Messages, торкніться свого зображення, потім «Підключення пристрою» (Device pairing) і виберіть свій обліковий запис Google |
@@ -1196,6 +1197,8 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Use a QR code instead | Натомість скористатися QR-кодом |
 | Link with a phone number instead | Натомість під’єднати за номером телефону |
 | Log in with email or phone instead | Натомість увійти за поштою чи телефоном |
+| Log in as a tablet | Увійти як планшет |
+| Log in as a website | Увійти як вебсайт |
 | Log in as a website instead | Натомість увійти як вебсайт |
 | I also use Messages for web: log in as a tablet instead | Я також користуюся Messages для вебу: увійти як планшет |
 | Use your email or phone and password. Continuing with Google, Microsoft or Apple does not work here. | Скористайтеся поштою чи телефоном і паролем. Вхід через Google, Microsoft або Apple тут не працює. |

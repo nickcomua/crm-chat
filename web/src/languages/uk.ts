@@ -782,6 +782,10 @@ export const words: Words = {
     'Якщо це той самий телефон, запам’ятайте емодзі, перейдіть у Google Messages, торкніться його там і поверніться сюди. У вас є п’ять хвилин.',
   'Your phone will list this app as a tablet, so Messages for web can stay open beside it. Not yet tried with a real phone.':
     'Телефон покаже цю програму як планшет, тож Messages для вебу може лишатися відкритим поряд. Зі справжнім телефоном це ще не перевірено.',
+  'Your phone keeps one website connected at a time: Messages for web, or this app on another device. As a tablet, this app works beside it; that is not yet tried with a real phone.':
+    'Телефон тримає під’єднаним лише один вебсайт: Messages для вебу або цю програму на іншому пристрої. Як планшет ця програма працює поряд із ним; зі справжнім телефоном це ще не перевірено.',
+  'Log in as a tablet': 'Увійти як планшет',
+  'Log in as a website': 'Увійти як вебсайт',
   'Log in as a website instead': 'Натомість увійти як вебсайт',
   'I also use Messages for web: log in as a tablet instead':
     'Я також користуюся Messages для вебу: увійти як планшет',
