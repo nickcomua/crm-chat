@@ -355,7 +355,7 @@ async fn listen(
 
 fn refused(failed: Failed) -> Error {
     match failed {
-        Failed::Unknown => Error::new(ENDED),
+        Failed::Unknown(_) => Error::new(ENDED),
         other => other.into(),
     }
 }
@@ -413,7 +413,7 @@ impl Unregistered {
     fn leaves_the_login(&self) -> bool {
         !matches!(
             self,
-            Self::Several | Self::Early(Failed::Unknown) | Self::Refused(Failed::Unknown, _)
+            Self::Several | Self::Early(Failed::Unknown(_)) | Self::Refused(Failed::Unknown(_), _)
         )
     }
 }
@@ -498,7 +498,7 @@ pub async fn pair(
         Ok(registered) => registered,
         Err(why) => {
             match &web {
-                Some(profile) if !why.leaves_the_login() => profile::discard(profile),
+                Some(profile) if !why.leaves_the_login() => profile::no_good(profile),
                 Some(_) => browser.save()?,
                 None if matches!(
                     why,

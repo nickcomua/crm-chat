@@ -30,6 +30,15 @@ struct World {
     tokens: u8,
     /// How long a token is given for, in microseconds.
     life: i64,
+    /// The relay does not know this token any more, though it would renew it.
+    lost: Option<Vec<u8>>,
+    /// Every request to the phone is refused with this code.
+    refuses: Option<i64>,
+    /// The next request reaches the phone, but the relay answers with an
+    /// error of its own, and refuses the one after.
+    unclear: Option<bool>,
+    /// Requests to the phone the relay refused, by their ids.
+    refused: Vec<String>,
     /// Renewals give short tokens too, so every request asks for one.
     brief: bool,
     renewal: Option<VerifyingKey>,
@@ -383,6 +392,30 @@ impl Fake {
 
     pub fn takes_no_pushes(&self) {
         self.world().no_pushes = true;
+    }
+
+    /// The relay forgets the token it gave last; the login it still renews.
+    pub fn loses_token(&self) {
+        let mut world = self.world();
+        world.lost = Some(world.token.clone());
+    }
+
+    /// The relay forgets the whole login, and says so only when asked.
+    pub fn forgets_login(&self) {
+        self.world().paired = false;
+    }
+
+    pub fn refuses_requests(&self, code: Option<i64>) {
+        self.world().refuses = code;
+    }
+
+    pub fn answers_unclearly(&self) {
+        self.world().unclear = Some(false);
+    }
+
+    /// The ids of the requests the relay refused.
+    pub fn refused(&self) -> Vec<String> {
+        self.world().refused.clone()
     }
 
     pub fn tokens_given(&self) -> u8 {
@@ -786,6 +819,15 @@ impl Fake {
         if method != "SendMessage" {
             assert_eq!(at(&ask, &[1, 3]), "GDitto");
         }
+        if method != "RegisterRefresh" {
+            let lost = world.lost.as_ref() == Some(&token);
+            let refuses = world.refuses.filter(|_| method == "SendMessage");
+            if let Some(code) = lost.then_some(16).or(refuses) {
+                world.refused.push(pblite::read_text(at(&ask, &[auth, 1])));
+                let status = if code == 5 { 404 } else { 401 };
+                return (status, json!([code, "no"]).to_string().into_bytes());
+            }
+        }
         match method {
             "RegisterRefresh" => {
                 let id = pblite::read_text(at(&ask, &[1, 1]));
@@ -832,6 +874,21 @@ impl Fake {
                 let kind = pblite::read_int(at(&ask, &[2, 23, 2]));
                 let pairing = matches!(request.action, 44 | 47);
                 assert_eq!(kind == 20, pairing);
+                match world
+                    .unclear
+                    .filter(|_| request.action == Action::SendMessage as i32)
+                {
+                    Some(true) => {
+                        world.unclear = None;
+                        return (401, b"[16]".to_vec());
+                    }
+                    Some(false) => {
+                        world.unclear = Some(true);
+                        world.asked(&request);
+                        return (503, Vec::new());
+                    }
+                    None => {}
+                }
                 world.asked(&request);
                 (200, b"[]".to_vec())
             }
@@ -846,7 +903,9 @@ impl Fake {
             let mut world = self.world();
             let token = pblite::read_bytes(at(&body, &[1, 6]));
             assert_eq!(at(&body, &[1, 3]), "GDitto");
-            let known = token == world.token && !world.account.replaced.contains(&token);
+            let known = token == world.token
+                && !world.account.replaced.contains(&token)
+                && world.lost.as_ref() != Some(&token);
             if !known || !world.paired {
                 None
             } else {

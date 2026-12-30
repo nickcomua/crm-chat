@@ -2,9 +2,9 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
@@ -54,6 +54,13 @@ const FILLED: usize = 25;
 /// So many updates in a row that these keys do not open mean the phone has
 /// others.
 const UNREADABLE: usize = 10;
+
+/// A login renewed because of a refusal is not renewed for another one until
+/// so many milliseconds later: that would not help either.
+const RENEWED_FOR: u64 = 10 * 60 * 1000;
+/// The device slept when the clock on the wall went on so much longer than
+/// the app did: the long poll is dead then, and nobody says so.
+const SLEPT: Duration = Duration::from_secs(60);
 
 const NO_ANSWER: &str =
     "Your phone does not answer. Check that it is on and connected to the internet";
@@ -223,12 +230,25 @@ impl Default for Pace {
     }
 }
 
-#[derive(Default)]
 pub struct GoogleMessages {
     pub(crate) hosts: Hosts,
     pub(crate) pace: Pace,
+    /// The clock on the wall, in Unix milliseconds: it goes on while the
+    /// device sleeps. The tests have their own.
+    pub(crate) wall: fn() -> i64,
     /// Where Google's check runs; without it, requests go without its result.
     pub(crate) window: Option<Arc<dyn CheckWindow>>,
+}
+
+impl Default for GoogleMessages {
+    fn default() -> Self {
+        Self {
+            hosts: Hosts::default(),
+            pace: Pace::default(),
+            wall: now,
+            window: None,
+        }
+    }
 }
 
 #[async_trait]
@@ -286,9 +306,12 @@ impl Protocol for GoogleMessages {
             dir: dir.to_owned(),
             hub,
             pace: self.pace,
+            wall: self.wall,
             window: self.window.clone(),
             unproven: Mutex::default(),
             renewing: tokio::sync::Mutex::default(),
+            renewed_for: AtomicI64::new(0),
+            over: tokio::sync::Notify::new(),
             closed: AtomicBool::new(false),
             waiting: Mutex::default(),
             taken: Mutex::default(),
@@ -336,11 +359,17 @@ pub(crate) struct Phone {
     dir: PathBuf,
     pub(crate) hub: Hub,
     pace: Pace,
+    wall: fn() -> i64,
     window: Option<Arc<dyn CheckWindow>>,
     /// Why Google did not renew the login for want of its check's result: not
     /// asked again until the person connects the account anew.
     unproven: Mutex<Option<String>>,
     renewing: tokio::sync::Mutex<()>,
+    /// When the login was last renewed because a request was refused, in Unix
+    /// milliseconds.
+    renewed_for: AtomicI64,
+    /// Google does not renew this login any more: it is over.
+    over: tokio::sync::Notify,
     /// The account's folder may hold another login by now, or be removed: a
     /// renewal that ends later is not saved. Set under `session`'s lock.
     closed: AtomicBool,
@@ -374,19 +403,24 @@ pub(crate) struct Phone {
 /// How a connection ends whose login the relay was asked about.
 fn end(failed: Failed) -> End {
     match failed {
-        Failed::Unknown => End::LoggedOut,
+        Failed::Unknown(_) => End::LoggedOut,
         Failed::Proof(_) | Failed::NotAllowed => End::Refused(Error::from(failed).to_string()),
+        Failed::Refused(_) => End::Lost(Error::from(failed).to_string()),
         Failed::Other(why) => End::Lost(why),
     }
 }
 
-/// The relay refuses single requests now and then: only the long poll and the
-/// renewal end a login. Asked for Google's proof, though, nothing here tries
-/// again by itself.
-fn lost(failed: Failed) -> End {
+/// Whether the device slept between two looks at both clocks: by the wall, and
+/// by the one that stands still meanwhile.
+fn slept(wall: i64, awake: Duration) -> bool {
+    u64::try_from(wall).is_ok_and(|wall| Duration::from_millis(wall) > awake + SLEPT)
+}
+
+/// A request refused once more, right after the login was renewed.
+fn still(failed: Failed) -> Failed {
     match failed {
-        Failed::Proof(_) => end(failed),
-        failed => End::Lost(Error::from(failed).to_string()),
+        Failed::Unknown(code) => Failed::Refused(code),
+        failed => failed,
     }
 }
 
@@ -427,13 +461,59 @@ impl Phone {
             Ok(session) => Ok(session),
             // It still has some time: tried again later.
             Err(Failed::Other(_)) if session.token_until > now() => Ok(session),
-            Err(failed) => Err(failed),
+            Err(failed) => {
+                if matches!(failed, Failed::Unknown(_)) {
+                    self.over.notify_one();
+                }
+                Err(failed)
+            }
         }
+    }
+
+    /// The relay does not know a request's login, by the token it had when
+    /// `used` was taken: renews it, before its time, and answers what to ask
+    /// with once more. Where Google does not renew it either, the login is
+    /// over, and the account says so.
+    async fn again(&self, used: &Session, code: u16) -> Result<Session, Failed> {
+        let _one = self.renewing.lock().await;
+        let session = self.session();
+        if session.token != used.token {
+            // Somebody else did meanwhile.
+            return Ok(session);
+        }
+        let since = now().abs_diff(self.renewed_for.load(Ordering::Relaxed));
+        if since < RENEWED_FOR || lock(&self.unproven).is_some() {
+            return Err(Failed::Refused(code));
+        }
+        let answer = self.renew(&session, &Pushes::Same).await;
+        match &answer {
+            Ok(_) => {
+                tracing::warn!("the login was renewed after a refusal (code {code})");
+                self.renewed_for.store(now(), Ordering::Relaxed);
+            }
+            Err(Failed::Unknown(why)) => {
+                tracing::warn!("the login is over (code {code}, then {why} for its renewal)");
+                self.over.notify_one();
+            }
+            // The token may have its time yet: only the request is refused.
+            Err(Failed::Proof(why)) => {
+                *lock(&self.unproven) = Some(why.clone());
+                return Err(Failed::Refused(code));
+            }
+            Err(_) => {}
+        }
+        answer
     }
 
     /// Renews the login, which is also how the relay is told where the
     /// account's pushes go. The caller holds `renewing`.
     async fn renew(&self, session: &Session, pushes: &Pushes) -> Result<Session, Failed> {
+        // Whether it ran out (while the device slept) before it was renewed.
+        tracing::info!(
+            "renewing the login; its token has {} minutes left of {}",
+            (session.token_until - now()) / 60_000,
+            session.token_life / 60_000_000
+        );
         let relay = self.relay().await;
         let mut answer = relay.renew(session, None, pushes).await;
         if matches!(answer, Err(Failed::Proof(_))) {
@@ -495,10 +575,17 @@ impl Phone {
         };
         let first_list =
             action == Action::ListConversations && !self.listed.swap(true, Ordering::Relaxed);
-        self.relay()
-            .await
-            .request(&session, &request, first_list)
-            .await
+        let relay = self.relay().await;
+        match relay.request(&session, &request, first_list).await {
+            // Refused is not taken. It is the same request, by the same ids,
+            // so that also a relay that did take it hands it over once.
+            Err(Failed::Unknown(code)) => {
+                let session = self.again(&session, code).await?;
+                let answer = relay.request(&session, &request, first_list).await;
+                answer.map_err(still)
+            }
+            answer => answer,
+        }
     }
 
     /// Asks the phone something its answer does not matter for.
@@ -584,6 +671,7 @@ impl Phone {
 
     async fn listen(&self) -> End {
         let id = new_id();
+        let mut refused = false;
         loop {
             let session = match self.renewed().await {
                 Ok(session) => session,
@@ -591,8 +679,18 @@ impl Phone {
             };
             let answer = match self.relay().await.listen(&session, &id).await {
                 Ok(answer) => answer,
+                // Only a login that is not renewed either is over.
+                Err(Failed::Unknown(code)) => match self.again(&session, code).await {
+                    Ok(_) if !refused => {
+                        refused = true;
+                        continue;
+                    }
+                    Ok(_) => return self.refused(Failed::Refused(code)),
+                    Err(failed) => return self.refused(failed),
+                },
                 Err(failed) => return end(failed),
             };
+            refused = false;
             let mut pieces = answer.bytes_stream();
             let mut items = Items::default();
             loop {
@@ -610,6 +708,27 @@ impl Phone {
                 }
             }
             tokio::time::sleep(self.pace.settle / 4).await;
+        }
+    }
+
+    /// As [`end`]; what Google refuses though the login is good, the person
+    /// reads at the account: it is tried again, but may not help.
+    fn refused(&self, failed: Failed) -> End {
+        if matches!(failed, Failed::Refused(_)) {
+            self.hub.trouble(&Error::from(failed.clone()).to_string());
+            self.silent.store(true, Ordering::Relaxed);
+        }
+        end(failed)
+    }
+
+    /// How a connection ends one of whose first requests failed. Only a
+    /// renewal ends a login ([`Phone::again`]). Asked for Google's proof,
+    /// though, nothing here tries again by itself.
+    fn lost(&self, failed: Failed) -> End {
+        match failed {
+            Failed::Proof(_) => end(failed),
+            Failed::Refused(_) => self.refused(failed),
+            failed => End::Lost(Error::from(failed).to_string()),
         }
     }
 
@@ -967,8 +1086,18 @@ impl Phone {
     // What goes on besides listening.
 
     async fn acknowledging(&self) -> End {
+        let mut looked = ((self.wall)(), Instant::now());
         loop {
             tokio::time::sleep(self.pace.acknowledge).await;
+            let before = std::mem::replace(&mut looked, ((self.wall)(), Instant::now()));
+            if slept(looked.0 - before.0, looked.1 - before.1) {
+                // The login is looked at as it connects, not at the next send.
+                tracing::warn!(
+                    "the device slept for {} minutes: connecting again",
+                    (looked.0 - before.0) / 60_000
+                );
+                return End::Lost("the device slept".to_owned());
+            }
             let session = match self.renewed().await {
                 Ok(session) => session,
                 Err(failed) => return end(failed),
@@ -989,7 +1118,7 @@ impl Phone {
     async fn upkeep(&self) -> End {
         tokio::time::sleep(self.pace.settle).await;
         if let Err(failed) = self.activate().await {
-            return lost(failed);
+            return self.lost(failed);
         }
         while let Err(error) = self.sync().await {
             tracing::debug!("the chats were not fetched: {error}");
@@ -1016,7 +1145,7 @@ impl Phone {
             if was_silent && answer.is_ok() {
                 // Back after a while: what it had meanwhile.
                 if let Err(failed) = self.activate().await {
-                    return lost(failed);
+                    return self.lost(failed);
                 }
                 if let Err(error) = self.sync().await {
                     tracing::debug!("the chats were not fetched: {error}");
@@ -1097,11 +1226,16 @@ impl Phone {
         let session = self.renewed().await?;
         let length = i64::try_from(file.bytes.len()).unwrap_or_default();
         let (sealed, key) = crypto::seal_file(&file.bytes)?;
-        let id = self
-            .relay()
-            .await
-            .put_file(&session, sealed, &file.mime)
-            .await?;
+        let relay = self.relay().await;
+        let id = match relay.put_file(&session, sealed.clone(), &file.mime).await {
+            // Only a file so far: nothing is sent by it.
+            Err(Failed::Unknown(code)) => {
+                let session = self.again(&session, code).await?;
+                let id = relay.put_file(&session, sealed, &file.mime).await;
+                id.map_err(still)?
+            }
+            id => id?,
+        };
         let size = (file.width > 0 && file.height > 0).then(|| wire::Size {
             width: file.width.into(),
             height: file.height.into(),
@@ -1151,7 +1285,9 @@ impl Client for Phone {
             end = self.listen() => end,
             end = self.acknowledging() => end,
             end = self.upkeep() => end,
+            () = self.over.notified() => End::LoggedOut,
         };
+        tracing::info!("the connection ended: {end:?}");
         // No answer can come any more.
         lock(&self.waiting).clear();
         end
@@ -1621,9 +1757,16 @@ impl Client for Phone {
             return Err(Error::new("Your phone does not have this file any more"));
         }
         let session = self.renewed().await?;
-        let sealed = match self.relay().await.get_file(&session, &id).await {
+        let relay = self.relay().await;
+        let mut answer = relay.get_file(&session, &id).await;
+        if let Err(Failed::Unknown(code @ 401)) = answer {
+            // Not the file: the login.
+            let session = self.again(&session, code).await?;
+            answer = relay.get_file(&session, &id).await.map_err(still);
+        }
+        let sealed = match answer {
             Ok(sealed) => sealed,
-            Err(Failed::Unknown) => return Err(Error::new("Google no longer has this file")),
+            Err(Failed::Unknown(_)) => return Err(Error::new("Google no longer has this file")),
             Err(failed) => return Err(failed.into()),
         };
         crypto::open_file(&sealed, &secret)
@@ -1641,7 +1784,7 @@ impl Client for Phone {
         // Its cookies are ended even if the phone could not be told.
         google::log_out(&self.hosts, &self.google).await?;
         match told {
-            Ok(()) | Err(Failed::Unknown) => Ok(()),
+            Ok(()) | Err(Failed::Unknown(_)) => Ok(()),
             Err(failed) => Err(failed.into()),
         }
     }
@@ -1783,5 +1926,20 @@ impl Phone {
         } else {
             Err(Error::new("Your phone did not change the chat"))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sleep_shows_between_the_two_clocks() {
+        let tick = Duration::from_secs(5);
+        assert!(!slept(5_000, tick));
+        assert!(!slept(64_000, tick));
+        assert!(slept(3 * 60 * 60 * 1000, tick));
+        // The clock was set back.
+        assert!(!slept(-60_000, tick));
     }
 }

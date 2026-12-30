@@ -51,6 +51,7 @@ pub(crate) fn network_with(
                 pick: Duration::from_millis(1500),
             },
             window,
+            ..GoogleMessages::default()
         },
     ))
 }
