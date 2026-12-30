@@ -29,6 +29,7 @@ import {
   faceFor,
   facesById,
   kindStatus,
+  rowMoment,
   shownText,
 } from './chatFace'
 import { contactNameOf, isTitled, senderIn } from './contactBook'
@@ -113,13 +114,19 @@ import { canCreatePoll, pollIcon } from './pollView'
 import { personStatus, statusOffAt } from './presence'
 import { profilePanel } from './profileView'
 import { swiped } from './reactions'
-import { faceHere, isUnread, shownFace } from './readHere'
+import { isUnread } from './readHere'
 import { RecordButton, type RecordGesture, recordHint } from './recordButton'
 import { remembered } from './remembered'
 import { emojiText } from './richText'
 import { headcount } from './rooms'
 import { chosenBar, nameBadge } from './roomsView'
 import { scheduledIcon } from './schedule'
+import { countedFace, listedFace, placeIn } from './shownChat'
+import {
+  networkShown,
+  notAnsweredButton,
+  notAnsweredList,
+} from './shownChatView'
 import { SIDE_SCROLL } from './sideScroll'
 import { simBar } from './sims'
 import { canReportSpam, reportSpamLabel } from './spam'
@@ -260,10 +267,11 @@ const unreadByFolder = remembered(
     'settings',
     'addressBook',
     'readHere',
+    'shownChats',
   ],
   (model): ReadonlyMap<string, number> => {
     const unread = listedChats(model).filter(chat => {
-      const face = shownFace(model, chat.id)
+      const face = listedFace(model, chat.id)
       return isUnread(face) && !isSnoozed(model, chat.id) && face.muted !== true
     })
     return new Map(
@@ -417,6 +425,7 @@ export const shownChats = remembered(
     'later',
     'settings',
     'addressBook',
+    'shownChats',
   ],
   (model): ReadonlyArray<Chat> => {
     const needle = model.query.trim().toLowerCase()
@@ -438,6 +447,8 @@ export const shownChats = remembered(
                 ? isArchived(model, chat.id)
                 : // Snoozed (later.ts): off the list for now; a search finds it.
                   !isSnoozed(model, chat.id) &&
+                  // The network's line alone, or never answered.
+                  placeIn(model, chat.id) === 'shown' &&
                   // A Telegram folder holds what it holds, archived or not.
                   (tabFolder(folder) !== undefined
                     ? inFolder(model, chat, folder)
@@ -921,9 +932,9 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
   // A joined person's row: every chat's unread added up (addressBookState.ts).
   const joined = rowFace(mergedPeople(model), chat.id, id => {
     const one = facesById(model.faces).get(id)
-    return one === undefined ? undefined : faceHere(model.readHere, one)
+    return one === undefined ? undefined : countedFace(model, one)
   })
-  const face = Option.getOrElse(joined, () => shownFace(model, chat.id))
+  const face = Option.getOrElse(joined, () => listedFace(model, chat.id))
   const account = Option.isSome(joined)
     ? undefined
     : namesakeAccount(model.accounts, () => shownAccounts(model), chat.id)
@@ -990,7 +1001,7 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
                 : h.span
                     .class('tg-carriage mr-1.5 font-medium')
                     .children(carriageMark(face.carriage)),
-              face.muted === true ? t('Muted') : face.time,
+              face.muted === true ? t('Muted') : rowMoment(face),
             ),
         ),
       h.div.class('flex items-center justify-between gap-3').children(
@@ -1224,7 +1235,7 @@ const searchResults = (
                             .children(...emojiText(title, h)),
                           h.div
                             .class(`${rowMetaClass} shrink-0 text-xs`)
-                            .children(found.line.time),
+                            .children(rowMoment(found.line)),
                         ),
                       h.div
                         .class(`${rowMetaClass} truncate text-[14px]`)
@@ -1308,6 +1319,12 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
   const opened = openChat(model)
   const isOpen = Option.isSome(opened)
   const chats = shownChats(model)
+  const network = networkShown(model, tabNetwork(activeFolder(model)))
+  const asideOpen =
+    model.shownChats.open !== '' &&
+    model.shownChats.open === network &&
+    !model.archiveOpen &&
+    model.query.trim() === ''
   const beside = personPanel(model, h) ?? profilePanel(model, h)
 
   return h.section
@@ -1452,15 +1469,22 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
           chosenBar(model, h),
           model.archiveOpen ? null : dueRow(model, h),
           model.archiveOpen ? null : requestsButton(model, h),
+          asideOpen || model.archiveOpen || model.query.trim() !== ''
+            ? null
+            : notAnsweredButton(model, network, h),
           model.requests.open && !model.archiveOpen
             ? requestsList(model, h)
-            : Array.match(chats, {
+            : Array.match(asideOpen ? [] : chats, {
                 onEmpty: () =>
-                  model.query.trim() !== ''
-                    ? h.div
-                        .class(`${scrollClass} min-h-0 flex-1 overflow-y-auto`)
-                        .children(searchResults(model, chats, h))
-                    : emptyList(model, h),
+                  asideOpen && network !== undefined
+                    ? notAnsweredList(model, network, h)
+                    : model.query.trim() !== ''
+                      ? h.div
+                          .class(
+                            `${scrollClass} min-h-0 flex-1 overflow-y-auto`,
+                          )
+                          .children(searchResults(model, chats, h))
+                      : emptyList(model, h),
                 onNonEmpty: items =>
                   VirtualList(h, {
                     key: 'chat-list',
@@ -1507,7 +1531,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                     .class(
                                       chatRowClass(
                                         selected,
-                                        isUnread(shownFace(model, chat.id)),
+                                        isUnread(listedFace(model, chat.id)),
                                       ),
                                     )
                                     .attrs({

@@ -20,8 +20,9 @@ import { isExtra } from './duplicates'
 import { isSnoozed } from './later'
 import { type Model, storeSettings } from './main'
 import { Message } from './message'
+import { accountOfChat } from './networks'
 import { previewText } from './overlays'
-import { faceHere } from './readHere'
+import { askTalk, countedFace, mayNotify } from './shownChat'
 import { invoke } from './telegram'
 import { t } from './words'
 
@@ -51,16 +52,34 @@ export const NotifyNew = Command.make(
       date: Schema.Number,
       // The chat is open on the page.
       open: Schema.Boolean,
+      // Of somebody who may never have been answered: the network whose
+      // history says so first (shownChat.ts).
+      ask: Schema.optional(
+        Schema.Struct({ network: Schema.String, account: Schema.String }),
+      ),
     },
   },
-  ({ chatId, title, text, date, open }) =>
+  ({ chatId, title, text, date, open, ask }) =>
     Effect.suspend(() =>
       (open && document.visibilityState === 'visible' && document.hasFocus()) ||
       (date > 0 && Date.now() - date * 1_000 > FRESH_MS)
         ? Effect.void
-        : Effect.ignore(
-            Effect.tryPromise(() =>
-              invoke('desktop_notify', { chatId, title, line: text }),
+        : (ask === undefined
+            ? Effect.succeed(undefined)
+            : askTalk({ ...ask, chat: chatId, date }).pipe(
+                Effect.timeoutOption('8 seconds'),
+                Effect.map(Option.getOrUndefined),
+              )
+          ).pipe(
+            // Not known: better one too many than one lost.
+            Effect.flatMap(found =>
+              found?.talk === 'unanswered' || found?.talk === 'service'
+                ? Effect.void
+                : Effect.ignore(
+                    Effect.tryPromise(() =>
+                      invoke('desktop_notify', { chatId, title, line: text }),
+                    ),
+                  ),
             ),
           ),
     ).pipe(Effect.as(Message.CompletedQuietly())),
@@ -103,6 +122,7 @@ export const noticeOf = (
     chat === undefined ||
     chat.kind === 'Saved' ||
     quiet(model, face) ||
+    mayNotify(model, chatId, line) === false ||
     isExtra(model, accountId)
   ) {
     return undefined
@@ -137,6 +157,15 @@ export const arrived = (
           open:
             !$.model.appLock.locked &&
             Option.contains($.model.maybeOpenChatId, chatId),
+          ...(mayNotify($.model, chatId, line) === 'ask'
+            ? {
+                ask: {
+                  network:
+                    accountOfChat($.model.accounts, chatId)?.network ?? '',
+                  account: accountId,
+                },
+              }
+            : {}),
         }),
       )
 }
@@ -162,7 +191,7 @@ export const waiting = (model: Model): number => {
     ),
   )
   return model.faces.reduce((sum, face) => {
-    const { unread, markedUnread } = faceHere(model.readHere, face)
+    const { unread, markedUnread } = countedFace(model, face)
     return !shown.has(face.id) || quiet(model, face)
       ? sum
       : sum + (unread > 0 ? unread : markedUnread ? 1 : 0)

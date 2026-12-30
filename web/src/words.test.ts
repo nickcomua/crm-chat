@@ -127,6 +127,8 @@ const MOVED = [
   'settingsView',
   'shortcuts',
   'shortcutsView',
+  'shownChat',
+  'shownChatView',
   'sims',
   'slackLogin',
   'spam',

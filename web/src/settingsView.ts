@@ -71,6 +71,7 @@ import {
 import type { SettingsTab } from './settingsSchema'
 import { shareChatsSetting } from './shareTargets'
 import { shortcutsSettings } from './shortcutsView'
+import { shownChatSettings } from './shownChatView'
 import { speechSettings } from './speechView'
 import { storyBarSetting } from './storyPlaces'
 import { switchRow } from './switchRow'
@@ -267,6 +268,7 @@ const chatsPage = (model: Model, h: H) =>
     'app-chats',
     [
       quickReactionSetting(model, h),
+      ...shownChatSettings(model, h),
       onePerPersonSetting(model, h),
       storyBarSetting(model, h),
       shareChatsSetting(model, h),
@@ -454,6 +456,11 @@ const ownSettings = (model: Model): ReadonlyArray<Found> => {
     ],
     Chats: [
       t('Double tap reaction'),
+      t('Hide chats nobody wrote in'),
+      ...(accountsWith(model, 'talk').length === 0
+        ? []
+        : [t('Put people I never answered aside')]),
+      t('Shared posts and stories don’t notify'),
       t('One row per person'),
       ...(accountsWith(model, 'stories').length === 0
         ? []
@@ -466,7 +473,10 @@ const ownSettings = (model: Model): ReadonlyArray<Found> => {
       t('GIFs'),
       t('Download all chats in the background'),
     ],
-    Contacts: [t('Import contacts from a file'), t('Find contacts on networks')],
+    Contacts: [
+      t('Import contacts from a file'),
+      t('Find contacts on networks'),
+    ],
     Shortcuts: [],
     Transcription: [t('Auto-Detect'), t('Languages')],
     Language: [],

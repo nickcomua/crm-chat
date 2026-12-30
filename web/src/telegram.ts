@@ -385,6 +385,7 @@ export const TdMessage = Schema.Struct({
   extras: Schema.optional(Extras),
   service: Schema.optional(ServiceEvent),
   unshown: Schema.optional(Schema.String),
+  shared: Schema.optional(Schema.Boolean),
   views: Schema.optional(Schema.Number),
   author: Schema.optional(Schema.String),
 })
@@ -451,6 +452,7 @@ export const lineFrom = (message: TdMessage): ChatLine => ({
   ...(message.extras === undefined ? {} : { extras: message.extras }),
   ...(message.service === undefined ? {} : { service: message.service }),
   ...(message.unshown === undefined ? {} : { unshown: message.unshown }),
+  ...(message.shared === true ? { shared: true } : {}),
   ...(message.views === undefined ? {} : { views: message.views }),
   ...(message.author === undefined ? {} : { author: message.author }),
 })
@@ -2548,6 +2550,8 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
       preview: value['text'],
       // Said also when it is not, over what an older row said.
       label: value['label'] === true ? true : undefined,
+      serviceLine: value['serviceLine'] === true ? true : undefined,
+      shared: value['shared'] === true ? true : undefined,
       unread: value['unread'],
       ...(value['unreadAtLeast'] === true ? { unreadAtLeast: true } : {}),
       receipt:

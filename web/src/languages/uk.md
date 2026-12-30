@@ -2161,6 +2161,9 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Keeps every chat's messages on this device, a chat at a time and slowly. Nothing is marked as read. | Зберігає повідомлення всіх чатів на цьому пристрої, повільно й по одному чату. Нічого не позначається прочитаним. |
 | Download all chats in the background | Завантажувати всі чати у фоні |
 | Storage of {account} | Сховище: {account} |
+| Hide chats nobody wrote in | Ховати чати, де ніхто не писав |
+| Put people I never answered aside | Відкладати тих, кому я не відповідаю |
+| Shared posts and stories don’t notify | Без сповіщень про поширені дописи й історії |
 | Stories above the chat list | Історії над списком чатів |
 | Chats in the share menu | Чати в меню «Поділитися» |
 | Auto-Detect | Автовизначення |
@@ -2986,6 +2989,21 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Android and its home screen then have the names and pictures of these chats. | Тоді Android і його головний екран матимуть назви та зображення цих чатів. |
 | Move {chat} up | Перемістити вище: {chat} |
 | Remove {chat} | Прибрати: {chat} |
+
+## shownChatView
+
+| English | Ukrainian |
+| --- | --- |
+| Not answered yet · {count} | Ще без відповіді · {count} |
+| Not answered yet | Ще без відповіді |
+| People you never answered. They do not notify, and are not told anything. Answer one, and the chat is among the others. | Люди, яким ви ще не відповідали. Сповіщень від них немає, і їм нічого не повідомляють. Дайте відповідь — і чат буде серед інших. |
+| Show {title} in chats | Показувати {title} серед чатів |
+| Show in chats | Показувати серед чатів |
+| Delete the chat with {title} | Видалити чат із {title} |
+| Nobody waits here | Тут нікого немає |
+| “You are now friends”, “joined Telegram” and other lines a network writes by itself. The chat comes back with the first message; until then the search and Contacts find it. | «Ви тепер друзі», «тепер у Telegram» та інші рядки, які мережа пише сама. Чат повернеться з першим повідомленням; доти його знайдуть пошук і Контакти. |
+| They wait under “Not answered yet” over the chats of their network, without a number or a notification. People in your contacts stay in the list. Other networks do not say whether you ever answered. | Вони чекають у «Ще без відповіді» над чатами своєї мережі, без числа й сповіщення. Люди з ваших контактів лишаються у списку. Інші мережі не кажуть, чи ви колись відповідали. |
+| In private chats: a post, a story, a link or a forwarded message without a word of their own. The chat stays in the list, without a number. | В особистих чатах: допис, історія, посилання чи переслане повідомлення без жодного власного слова. Чат лишається у списку, без числа. |
 
 ## storyPlaces
 
