@@ -32,6 +32,7 @@ fn told(account: &str, chat: &str, is_group: bool, senders: &[&str]) -> Told {
         date: id,
         sender: format!("Name of {sender}"),
         sender_id: (*sender).to_owned(),
+        thread: None,
         text: "hello".to_owned(),
         label: false,
         silent: false,
