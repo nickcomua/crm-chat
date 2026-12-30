@@ -16,6 +16,11 @@
 #
 #     nix build .#android.mitmCache.updateScript --accept-flake-config && ./result
 #
+#   and take out what lint asks for to say that a newer version is out: all of
+#   https://maven.google.com (master-index, group-index) and play-sdk/index.
+#   Google changes those files in place, so a pinned one cannot be fetched
+#   again a few weeks later. Lint does without (`lasting` below).
+#
 # The APK is unsigned. `nix run .#android-install` signs it with a key kept
 # outside the repository and installs it with adb.
 {
@@ -66,6 +71,17 @@
   ndkBin ? "${android.ndk}/toolchains/llvm/prebuilt/linux-x86_64/bin",
   aapt2Path ? "${android.home}/build-tools/${android.buildToolsVersion}/aapt2",
 }: let
+  # Gradle's downloads, once none is of a file that Google changes in place.
+  lasting = file: let
+    downloads = lib.importJSON file;
+    changing =
+      lib.filter (lib.hasPrefix "play-sdk/index") (lib.attrNames (downloads."https://dl.google.com" or {}))
+      ++ lib.attrNames (downloads."https://maven.google.com" or {});
+  in
+    lib.throwIf (changing != [])
+    "${toString file}: take out ${toString changing} (see the top of android-app.nix)"
+    file;
+
   # Rust target, and the names desktop/gen/android's RustPlugin.kt uses.
   abiInfo = {
     "arm64-v8a" = {
@@ -279,7 +295,7 @@
 
     mitmCache = gradleJdk.fetchDeps {
       pkg = finalAttrs.finalPackage;
-      data = ./android-gradle-deps.json;
+      data = lasting ./android-gradle-deps.json;
     };
 
     ANDROID_HOME = android.home;
