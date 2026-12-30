@@ -3,6 +3,7 @@ package app.crmchat.android
 import android.Manifest
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
@@ -591,6 +592,25 @@ class MainActivity : TauriActivity() {
         } else {
           bars.show(WindowInsetsCompat.Type.systemBars())
         }
+      }
+    }
+
+    /**
+     * Text to another app, through the phone's share sheet (shareOut.ts). This
+     * app is left out: it has its own way into a chat.
+     */
+    @JavascriptInterface
+    fun shareText(text: String) {
+      runOnUiThread {
+        val send =
+          Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+        val sheet =
+          Intent.createChooser(send, null)
+            .putExtra(
+              Intent.EXTRA_EXCLUDE_COMPONENTS,
+              arrayOf(ComponentName(this@MainActivity, ShareEntry::class.java)),
+            )
+        startActivity(sheet)
       }
     }
 
