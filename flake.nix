@@ -1345,6 +1345,14 @@
             ${pkgs.nodejs}/bin/node scripts/android-early-context.mjs
             touch $out
           '';
+          # What the app writes to the phone's contacts, against Android's own
+          # contacts provider, and the other Kotlin tests.
+          android-tests = pkgs.callPackage ./nix/android-tests.nix {
+            aapt2 =
+              if system == "x86_64-linux"
+              then "${android.buildTools}/aapt2"
+              else androidArm.aapt2Path;
+          };
           # The UI half's coverage alone: every step of every feature bound
           # once with its UI meaning, the shared set the network half's.
           integration-ui-coverage = pkgs.runCommand "crm-chat-integration-ui-coverage" {} ''
