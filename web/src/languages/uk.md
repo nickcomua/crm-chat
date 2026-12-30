@@ -3037,6 +3037,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Not answered yet · {count} | Ще без відповіді · {count} |
 | Not answered yet | Ще без відповіді |
 | People you never answered. They do not notify, and are not told anything. Answer one, and the chat is among the others. | Люди, яким ви ще не відповідали. Сповіщень від них немає, і їм нічого не повідомляють. Дайте відповідь — і чат буде серед інших. |
+| To {account} | Для {account} |
 | Show {title} in chats | Показувати {title} серед чатів |
 | Show in chats | Показувати серед чатів |
 | Delete the chat with {title} | Видалити чат із {title} |
