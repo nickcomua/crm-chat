@@ -122,7 +122,7 @@ export const notAnsweredList = (model: Model, network: Network, h: H) => {
                       ),
                   ),
                 ),
-              h.div.class('ml-12 flex flex-wrap pb-1').children(
+              h.div.class('ml-14 flex flex-wrap pb-1').children(
                 h.button
                   .class(DIALOG.button)
                   .attrs({
