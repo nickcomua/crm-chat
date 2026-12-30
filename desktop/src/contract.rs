@@ -300,6 +300,7 @@ pub const COMMANDS: &[&str] = &[
     "top_people",
     "spam_chats",
     "not_spam",
+    "push_state",
     "new_chat_timer",
     "set_new_chat_timer",
     "storage",

@@ -27,6 +27,7 @@ import {
   Passkey,
   PasswordState,
   PrivacySetting,
+  PushState,
   StorageUse,
 } from './accountPanelSchema'
 import { detailsPage } from './detailsPage'
@@ -178,6 +179,9 @@ const answers: Readonly<
   Record<string, (panel: AccountPanel, value: unknown) => AccountPanel>
 > = {
   devices: keep(DeviceList, (_, value) => ({ devices: Option.some(value) })),
+  push_state: keep(Schema.NullOr(PushState), (_, value) => ({
+    pushes: Option.fromNullishOr(value),
+  })),
   own_details: details,
   change_details: details,
   privacy: keep(Schema.Array(PrivacySetting), (_, value) => ({
@@ -224,6 +228,9 @@ const answers: Readonly<
   remove_passkey: passkeys,
 }
 
+/** Asked beside whatever else goes on, as the account's page opens. */
+const PUSH_STATE = 'push_state'
+
 /** The calls after which the page is asked for again. */
 const reloads: ReadonlySet<string> = new Set([
   'end_device',
@@ -245,6 +252,7 @@ const fresh = (accountId: string, title: string): AccountPanel => ({
   asking: Option.none(),
   fields: {},
   part: '',
+  pushes: Option.none(),
   devices: Option.none(),
   details: Option.none(),
   privacy: Option.none(),
@@ -345,8 +353,17 @@ export const accountPanelUpdates = {
         ),
       ),
     })
-    return wanted === undefined || $.model.fixturePreview
-      ? open
+    if ($.model.fixturePreview) {
+      return open
+    }
+    return wanted === undefined
+      ? // Only shown beside a switch: nothing waits for it, and a network
+        // without pushes says nothing.
+        $.model.androidApp
+        ? open.run(
+            CallAccount.make({ accountId, command: PUSH_STATE, args: {} }),
+          )
+        : open
       : calls(
           withPanel(open, panel => turned(panel, wanted)),
           pages[wanted].load,
@@ -413,7 +430,7 @@ export const accountPanelUpdates = {
     }
     const answer = answers[command]
     const next = withPanel($, known => {
-      const done = { ...known, busy: false }
+      const done = command === PUSH_STATE ? known : { ...known, busy: false }
       return answer === undefined ? done : answer(done, value)
     })
     if (reloads.has(command) && panel.page !== 'Menu') {
@@ -440,9 +457,15 @@ export const accountPanelUpdates = {
   },
   FailedAccountCall: (
     $: Step,
-    { accountId, error }: Of<'FailedAccountCall'>,
+    { accountId, command, error }: Of<'FailedAccountCall'>,
   ): Step =>
-    withPanel($, panel => ({ ...panel, busy: false, note: error }), accountId),
+    command === PUSH_STATE
+      ? $
+      : withPanel(
+          $,
+          panel => ({ ...panel, busy: false, note: error }),
+          accountId,
+        ),
 }
 
 const withTitle = ($: Step, accountId: string, title: string): Step =>

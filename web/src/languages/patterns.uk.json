@@ -81,6 +81,7 @@
     "Google Messages": {
       "You left the group, but it is not deleted: {error}": "Ви вийшли з групи, але її не видалено: {error|told}",
       "The pairing key is not usable: {error}": "Ключ сполучення непридатний: {error|told}",
+      "Google did not take the address (code {code})": "Google не приймає адреси (код {code})",
       "Google refused this (code {code}), though this device is still paired. Nothing was sent. Try again in a few minutes": "Google відхиляє цю дію (код {code}), хоча цей пристрій і далі в парі з телефоном. Нічого не надіслано. Спробуйте ще раз за кілька хвилин",
       "Your phone did not pair (code {other}). Try again": "Не вдалося створити пару з телефоном (код {other}). Спробуйте ще раз",
       "{} has no end-to-end encryption, and the group would lose it. Add them on your phone if you want that": "{1} не має наскрізного шифрування, і група його втратить. Якщо ви цього хочете, додайте цю людину з телефона",

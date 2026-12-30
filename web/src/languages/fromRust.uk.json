@@ -1005,6 +1005,7 @@
     "The Messenger login window was closed.": "Вікно входу в Messenger закрито.",
     "The app's folder was not found.": "Папку програми не знайдено.",
     "The TikTok login window was closed.": "Вікно входу в TikTok закрито.",
+    "Google did not take the address: it could not be reached, or gave no reason": "Google не приймає адреси: він недоступний або не назвав причини",
     "The login window was closed before the login was through. Try again": "Вікно входу закрито, перш ніж вхід завершився. Спробуйте ще раз"
   }
 }

@@ -2834,6 +2834,19 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Slow mode is on: one message at a time | Увімкнено повільний режим: по одному повідомленню |
 | Slow mode: the next message can go in {time} | Повільний режим: наступне повідомлення можна надіслати через {time} |
 
+## accountPushes
+
+| English | Ukrainian |
+| --- | --- |
+| This phone has no address for notifications yet. It comes from an app such as Sunup. | Цей телефон ще не має адреси для сповіщень. Її дає програма на кшталт Sunup. |
+| {network} took this phone’s address: {when}. | {network} має адресу цього телефону: {when}. |
+| {network} did not take this phone’s address: {why}. | {network} не приймає адреси цього телефону: {why}. |
+| {network} is given this phone’s address when it connects next. | {network} отримає адресу цього телефону під час наступного з’єднання. |
+| No push has come yet. | Жодного push-сповіщення ще не було. |
+| Last push: {when}. | Останнє push-сповіщення: {when}. |
+| This phone shows no notifications of this account. | Цей телефон не показує сповіщень цього облікового запису. |
+| Notifications on this phone | Сповіщення на цьому телефоні |
+
 ## chatPick
 
 | English | Ukrainian |
@@ -4150,6 +4163,7 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | The Messenger login window was closed. | Вікно входу в Messenger закрито. |
 | The app's folder was not found. | Папку програми не знайдено. |
 | The TikTok login window was closed. | Вікно входу в TikTok закрито. |
+| Google did not take the address: it could not be reached, or gave no reason | Google не приймає адреси: він недоступний або не назвав причини |
 | The login window was closed before the login was through. Try again | Вікно входу закрито, перш ніж вхід завершився. Спробуйте ще раз |
 
 Below, `{…}` stands for a value. What follows a stroke in it says how the
@@ -4251,6 +4265,7 @@ value is written: `time` as "2 год", `people` as "вас" for "you".
 | --- | --- |
 | You left the group, but it is not deleted: {error} | Ви вийшли з групи, але її не видалено: {error\|told} |
 | The pairing key is not usable: {error} | Ключ сполучення непридатний: {error\|told} |
+| Google did not take the address (code {code}) | Google не приймає адреси (код {code}) |
 | Google refused this (code {code}), though this device is still paired. Nothing was sent. Try again in a few minutes | Google відхиляє цю дію (код {code}), хоча цей пристрій і далі в парі з телефоном. Нічого не надіслано. Спробуйте ще раз за кілька хвилин |
 | Your phone did not pair (code {other}). Try again | Не вдалося створити пару з телефоном (код {other}). Спробуйте ще раз |
 | {} has no end-to-end encryption, and the group would lose it. Add them on your phone if you want that | {1} не має наскрізного шифрування, і група його втратить. Якщо ви цього хочете, додайте цю людину з телефона |

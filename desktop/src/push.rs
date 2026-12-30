@@ -40,6 +40,7 @@ mod android {
     /// app without its page.
     fn speaks(data_dir: &str) {
         crate::crash::start(std::path::Path::new(data_dir));
+        crate::logs::start();
         crate::language::start(std::path::Path::new(data_dir));
         crate::notifier::start(std::path::Path::new(data_dir));
     }

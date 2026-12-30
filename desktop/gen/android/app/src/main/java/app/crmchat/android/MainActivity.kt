@@ -561,7 +561,8 @@ class MainActivity : TauriActivity() {
 
     /**
      * The accounts that get no notifications (ids, by spaces): each is a
-     * user added twice, whose other account has them (duplicates.ts).
+     * user added twice, whose other account has them (duplicates.ts), or one
+     * the person turned them off for (accountPushes.ts).
      */
     @JavascriptInterface
     fun silenceAccounts(accounts: String) {

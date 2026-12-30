@@ -125,6 +125,7 @@ pub(crate) async fn woke(
     now: i64,
     limit: Duration,
 ) -> Result<notices::UnreadSince> {
+    network.push_came(account);
     let since = if since > 0 { since.min(now) } else { now };
     let late = i64::try_from(LATE.as_secs()).unwrap_or(0);
     let told = unread_since(network, account, since - late, Some(limit)).await;

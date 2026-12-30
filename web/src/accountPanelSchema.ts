@@ -26,6 +26,15 @@ export const Device = Schema.Struct({
 })
 export type Device = typeof Device.Type
 
+/** How an account's pushes stand on this phone (crates/core/src/push.rs). */
+export const PushState = Schema.Struct({
+  address: Schema.Boolean,
+  given: Schema.optional(Schema.Number),
+  refused: words,
+  last: Schema.optional(Schema.Number),
+})
+export type PushState = typeof PushState.Type
+
 export const DeviceList = Schema.Struct({
   devices: Schema.Array(Device),
   endsOthers: Schema.Boolean,
@@ -217,6 +226,7 @@ export const AccountPanel = Schema.Struct({
   fields: Schema.Record(Schema.String, Schema.String),
   // The part of the page that is open: a privacy setting, a form.
   part: Schema.String,
+  pushes: Schema.Option(PushState),
   devices: Schema.Option(DeviceList),
   details: Schema.Option(OwnDetails),
   privacy: Schema.Option(Schema.Array(PrivacySetting)),
@@ -242,6 +252,8 @@ export const accountPanelMessages = {
     page: Schema.optional(AccountPage),
   },
   ClosedAccountSettings: {},
+  // The switch of an account's notifications on this phone (accountPushes.ts).
+  ToggledAccountNotices: { accountId: Schema.String },
   OpenedAccountPage: { page: AccountPage },
   OpenedAccountPart: { part: Schema.String },
   UpdatedAccountField: { field: Schema.String, value: Schema.String },

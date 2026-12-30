@@ -785,6 +785,19 @@ export const words: Words = {
   'Your phone keeps one website connected at a time: Messages for web, or this app on another device. As a tablet, this app works beside it; that is not yet tried with a real phone.':
     'Телефон тримає під’єднаним лише один вебсайт: Messages для вебу або цю програму на іншому пристрої. Як планшет ця програма працює поряд із ним; зі справжнім телефоном це ще не перевірено.',
   'Log in as a tablet': 'Увійти як планшет',
+  'Notifications on this phone': 'Сповіщення на цьому телефоні',
+  'This phone shows no notifications of this account.':
+    'Цей телефон не показує сповіщень цього облікового запису.',
+  'This phone has no address for notifications yet. It comes from an app such as Sunup.':
+    'Цей телефон ще не має адреси для сповіщень. Її дає програма на кшталт Sunup.',
+  '{network} took this phone’s address: {when}.':
+    '{network} має адресу цього телефону: {when}.',
+  '{network} did not take this phone’s address: {why}.':
+    '{network} не приймає адреси цього телефону: {why}.',
+  '{network} is given this phone’s address when it connects next.':
+    '{network} отримає адресу цього телефону під час наступного з’єднання.',
+  'No push has come yet.': 'Жодного push-сповіщення ще не було.',
+  'Last push: {when}.': 'Останнє push-сповіщення: {when}.',
   'Log in as a website': 'Увійти як вебсайт',
   'Log in as a website instead': 'Натомість увійти як вебсайт',
   'I also use Messages for web: log in as a tablet instead':

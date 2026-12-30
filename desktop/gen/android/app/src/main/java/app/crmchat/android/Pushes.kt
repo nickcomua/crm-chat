@@ -68,6 +68,11 @@ object Pushes {
     }
     for (gone in before - now) {
       UnifiedPush.unregister(context, gone, keys)
+      // Still on the phone, but silent: its network forgets the address, also
+      // where the distributor does not say that it is gone.
+      if (isSilent(context, instance(gone).account)) {
+        PushWork.address(context, gone, "", "", "")
+      }
     }
     preferences.edit().putStringSet(INSTANCES, now - native).apply()
     syncNative(context)
@@ -177,8 +182,9 @@ object Pushes {
 
   /**
    * The accounts that get no pushes: a user added twice would be notified
-   * twice, so the page names the one it does not use (duplicates.ts). Kept
-   * for the pushes that come while the app is closed.
+   * twice, so the page names the one it does not use (duplicates.ts), and
+   * those whose notifications the person turned off on this phone
+   * (accountPushes.ts). Kept for the pushes that come while the app is closed.
    */
   fun silence(context: Context, accounts: Set<String>) {
     val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
@@ -218,10 +224,7 @@ object Pushes {
   const val TELEGRAM = "telegram"
 
   /** The other networks with notifications, by their folder in the app's data. */
-  // Not "googlemessages", though the rest of its pushes is built: with it here
-  // every account registers with Google by itself, which renews its login.
-  // That waits for the owner's word (docs/plans/other-networks-gaps.md, G1).
-  val WOKEN = listOf("whatsapp", "messenger", "instagram")
+  val WOKEN = listOf("whatsapp", "messenger", "instagram", "googlemessages")
 
   /** A registration's network and account. */
   data class Instance(val network: String, val account: String) {

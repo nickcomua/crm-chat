@@ -393,6 +393,9 @@ export const Settings = Schema.Struct({
   // And to Messenger, which sends no pushes for its encrypted chats. Off
   // unless turned on.
   stayMessenger: Schema.optional(Schema.Boolean),
+  // The accounts whose notifications are off on this Android phone
+  // (accountPushes.ts).
+  quietAccounts: Schema.optional(Schema.Array(Schema.String)),
   // The browser shows new messages as notifications while the site is
   // closed (Web Push, docs/plans/web-push.md). Not in the apps.
   notify: Schema.optional(Schema.Boolean),
@@ -8580,6 +8583,24 @@ export const update = AppDef.update({
     return Clone.askCloneWanted(
       storeSettings($, { ...$.model.settings, nativePush }),
     ).run(Commands.SetPushMode.make({ native: nativePush }))
+  },
+  // An account's notifications on this phone, on its page (accountPushes.ts).
+  ToggledAccountNotices: ($, { accountId }) => {
+    const quiet = Duplicates.quietAccounts($.model)
+    const next = storeSettings($, {
+      ...$.model.settings,
+      quietAccounts: quiet.includes(accountId)
+        ? quiet.filter(id => id !== accountId)
+        : [...quiet, accountId],
+    })
+    return next.run(
+      Duplicates.SilenceAccounts.make({
+        accountIds: Duplicates.silenced(
+          next.model,
+          Duplicates.extraAccounts(next.model),
+        ),
+      }),
+    )
   },
   ToggledStayConnected: ($, { network }) => {
     const { settings } = $.model

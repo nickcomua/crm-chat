@@ -124,7 +124,16 @@ export const renew = (
     transfers: transfers => without(transfers, old.id, ':'),
     customEmoji: known => without(known, old.id, '\u0000'),
     pinnedBar: known => without(known, old.id, ':'),
-    settings: settings => mapGhostChats(settings, moved),
+    settings: settings => ({
+      ...mapGhostChats(settings, moved),
+      ...(settings.quietAccounts === undefined
+        ? {}
+        : {
+            quietAccounts: settings.quietAccounts.map(id =>
+              id === old.id ? account.id : id,
+            ),
+          }),
+    }),
     renewals: renewals => ({
       ...renewals,
       [account.id]: (renewals[account.id] ?? 0) + 1,
@@ -132,6 +141,18 @@ export const renew = (
     notice: t(RENEWED),
   })
 }
+
+/** The accounts whose notifications the person turned off on this phone
+ *  (accountPushes.ts). */
+export const quietAccounts = (model: Model): ReadonlyArray<string> =>
+  model.settings.quietAccounts ?? []
+
+/** Those, and `extra`, which are here twice: they get no pushes. */
+export const silenced = (
+  model: Model,
+  extra: Iterable<string>,
+): ReadonlyArray<string> =>
+  [...new Set([...extra, ...quietAccounts(model)])].sort()
 
 /** The Android app gives these accounts no pushes (`Pushes.silence`). */
 export const SilenceAccounts = Command.make(
@@ -179,7 +200,9 @@ export const changedExtras = (
 ): Step => {
   const { model } = $
   if (model.androidApp) {
-    return $.run(SilenceAccounts.make({ accountIds }))
+    return $.run(
+      SilenceAccounts.make({ accountIds: silenced(model, accountIds) }),
+    )
   }
   const extra = model.accounts
     .filter(
