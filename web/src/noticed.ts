@@ -4,6 +4,10 @@
  * (crates/share/src/noticed.rs), until the page asks: as it starts, when the
  * app comes back on screen, and at once when it is told (`NOTICED_EVENT`).
  * From then on they are what was read on this device (readHere.ts).
+ *
+ * The other way round, the app is told all that was read here
+ * (`seenHere`): the network counts it as unread still, and what the app
+ * notifies of goes by the network.
  */
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
@@ -11,10 +15,12 @@ import * as Stream from 'effect/Stream'
 import { Command, type Component, Subscription } from 'effect/ui'
 import { HtmlSubscription } from 'effect/ui/html'
 
+import { facesById } from './chatFace'
 import type { Model } from './main'
 import { Message } from './message'
 import { type ReadHere, since } from './readHere'
 import { invoke } from './telegram'
+import { isThread } from './topics'
 import { readForumHere } from './topicsHere'
 
 /** Sent by the Android app after "Mark as read" or a reply (PushWork.kt). */
@@ -70,6 +76,70 @@ export const noticedSubscriptions = (
       ]
 
 type Reads = Readonly<Record<string, ReadHere>>
+
+/** The chats that were read here, each up to when. */
+export const seenHere = (
+  model: Pick<Model, 'faces' | 'readHere'>,
+): NoticeReads => {
+  const faces = facesById(model.faces)
+  return Object.fromEntries(
+    Object.entries(model.readHere).flatMap(([chatId, read]) =>
+      read.date === undefined ||
+      isThread(chatId) ||
+      // Of a forum, one topic may have been read, and another not.
+      (faces.get(chatId)?.forum === true && read.whole !== true)
+        ? []
+        : [[chatId, read.date] as const],
+    ),
+  )
+}
+
+/** How many changes this page told the app. */
+let told = 0
+
+const tellSeen = (reads: NoticeReads) =>
+  Effect.tryPromise(async () => {
+    await invoke('across', {
+      command: 'seen_here',
+      // Two changes on their way may overtake each other.
+      args: { reads, page: String(performance.timeOrigin), nth: ++told },
+    })
+    const bridge: unknown = Reflect.get(globalThis, 'CrmAndroid')
+    if (typeof bridge === 'object' && bridge !== null) {
+      const seen: unknown = Reflect.get(bridge, 'seenHere')
+      if (typeof seen === 'function') {
+        Reflect.apply(seen, bridge, [])
+      }
+    }
+  }).pipe(
+    // Told again with the next change.
+    Effect.match({
+      onSuccess: () => Message.CompletedQuietly(),
+      onFailure: () => Message.CompletedQuietly(),
+    }),
+  )
+
+export const seenSubscriptions = (
+  model: Pick<
+    Model,
+    'accounts' | 'faces' | 'fixturePreview' | 'inApp' | 'readHere' | 'starting'
+  >,
+) => {
+  if (
+    !model.inApp ||
+    model.fixturePreview ||
+    model.starting ||
+    model.accounts.length === 0
+  ) {
+    return []
+  }
+  const reads = seenHere(model)
+  return [
+    Subscription.make('seen-here', JSON.stringify(reads), () =>
+      Stream.fromEffect(tellSeen(reads)),
+    ),
+  ]
+}
 
 /** A chat was read here, up to `date`; what is newer is unread still. */
 const readUpTo = (

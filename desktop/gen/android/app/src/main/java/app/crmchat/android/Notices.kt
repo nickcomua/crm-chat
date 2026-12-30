@@ -34,6 +34,10 @@ object Notices {
   /** Marks a notification that has no words to take out. */
   private const val IS_BARE = "app.crmchat.android.bare"
 
+  /** Whose notification it is, and when its newest message was written. */
+  private const val CHAT = "app.crmchat.android.chat"
+  private const val NEWEST = "app.crmchat.android.newest"
+
   /** How long Android gets to take notifications down. */
   private const val GONE_MS = 300L
 
@@ -200,6 +204,7 @@ object Notices {
     val before = Sounded.of(context, key(account, id))
     var newest = before ?: Sounded.Mark(0, 0)
     var loud = false
+    var written = 0L
     for (index in 0 until notices.length()) {
       val notice = notices.optJSONObject(index) ?: continue
       val name = notice.optString("sender").ifEmpty { title }
@@ -210,6 +215,7 @@ object Notices {
       )
       val noticeId = notice.optInt("id")
       val date = notice.optLong("date")
+      written = maxOf(written, date)
       newest = Sounded.Mark(maxOf(newest.id, noticeId), maxOf(newest.date, date))
       // Only a notice not shown before makes a sound, and not a silent one.
       val news = all != null || before?.isBefore(noticeId, date) != false
@@ -255,6 +261,8 @@ object Notices {
       .addAction(reply)
       .addAction(read)
       .build()
+    notification.extras.putString(CHAT, group.optString("chatId"))
+    notification.extras.putLong(NEWEST, written)
     try {
       NotificationManagerCompat.from(context).notify(account, id, notification)
     } catch (error: SecurityException) {
@@ -303,7 +311,10 @@ object Notices {
       for (one in taken.filter { (it.tag to it.id) !in up }) {
         val reminder = one.notification.category == NotificationCompat.CATEGORY_REMINDER
         try {
-          manager.notify(one.tag, one.id, bare(context, reminder, one.notification.contentIntent, true))
+          val again = bare(context, reminder, one.notification.contentIntent, true)
+          again.extras.putString(CHAT, one.notification.extras.getString(CHAT))
+          again.extras.putLong(NEWEST, one.notification.extras.getLong(NEWEST))
+          manager.notify(one.tag, one.id, again)
         } catch (error: SecurityException) {
           // Notifications are not allowed.
         }
@@ -324,6 +335,32 @@ object Notices {
   fun cancel(context: Context, account: String, group: Int) {
     Sounded.forget(context, key(account, group))
     NotificationManagerCompat.from(context).cancel(account, group)
+  }
+
+  /**
+   * Takes down the notifications of messages that were read on this device
+   * only (ghost mode): the network counts them as unread and says nothing.
+   */
+  fun takeDownSeen(context: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+      return
+    }
+    val up = context.getSystemService(NotificationManager::class.java).activeNotifications
+      .filter { it.notification.extras.getLong(NEWEST) > 0 }
+    if (up.isEmpty()) {
+      return
+    }
+    val seen = try {
+      JSONObject(TelegramPush.seen(context.applicationInfo.dataDir))
+    } catch (error: Exception) {
+      return
+    }
+    for (one in up) {
+      val chat = one.notification.extras.getString(CHAT).orEmpty()
+      if (seen.optLong(chat) >= one.notification.extras.getLong(NEWEST)) {
+        cancel(context, one.tag.orEmpty(), one.id)
+      }
+    }
   }
 
   /**

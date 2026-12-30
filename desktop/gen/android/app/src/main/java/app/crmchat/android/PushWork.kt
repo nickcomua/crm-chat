@@ -186,7 +186,16 @@ class PushWork : Service() {
     /** Shows what changed while the app was open: messages read there, say. */
     fun refresh(context: Context) {
       val app = context.applicationContext
-      worker.execute { telegram(app) }
+      worker.execute {
+        telegram(app)
+        Notices.takeDownSeen(app)
+      }
+    }
+
+    /** The page read chats on this device only: no network says so. */
+    fun seen(context: Context) {
+      val app = context.applicationContext
+      worker.execute { Notices.takeDownSeen(app) }
     }
 
     /** The Reply button's intent; the text comes through RemoteInput. */
@@ -332,7 +341,7 @@ class PushWork : Service() {
             val error = if (all != null) {
               TelegramPush.allRead(data, network, all)
             } else if (telegram) {
-              TelegramPush.read(data, account, group)
+              TelegramPush.read(data, account, group, chat)
             } else {
               TelegramPush.networkRead(data, network, account, chat)
             }
