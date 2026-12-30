@@ -18,6 +18,7 @@ import type { Html } from 'effect/ui/html'
 
 import { closedBar as carrierBar } from './carriage'
 import type { Closed } from './carriageSchema'
+import { loginOver, loginOverBar } from './loginOver'
 import type { Model } from './main'
 import { Message } from './message'
 import { canInChat } from './networks'
@@ -281,16 +282,19 @@ const WHY: Record<
 /** What stands in the composer's place where nothing can be written: why. */
 export const closedBar = (model: Model, chatId: string, h: Html.H<Message>) => {
   const why = closedChat(model, chatId)
-  return why === undefined
-    ? null
-    : why === 'NoReplies' || why === 'CarrierOff' || why === 'RcsOff'
-      ? carrierBar(model, chatId, h)
-      : h.div
-          .class(
-            'tg-closed-chat flex min-w-0 flex-1 items-center justify-center px-4 py-2 text-center text-[14px] text-tg-muted',
-          )
-          .attrs({ role: 'note' })
-          .children(t(WHY[why]))
+  // First what holds in every chat of the account.
+  return loginOver(model, chatId) !== undefined
+    ? loginOverBar(model, chatId, h)
+    : why === undefined
+      ? null
+      : why === 'NoReplies' || why === 'CarrierOff' || why === 'RcsOff'
+        ? carrierBar(model, chatId, h)
+        : h.div
+            .class(
+              'tg-closed-chat flex min-w-0 flex-1 items-center justify-center px-4 py-2 text-center text-[14px] text-tg-muted',
+            )
+            .attrs({ role: 'note' })
+            .children(t(WHY[why]))
 }
 
 /** "0:09", "1:00:00": slow mode's wait. */

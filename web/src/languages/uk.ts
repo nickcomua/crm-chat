@@ -630,6 +630,8 @@ export const words: Words = {
     '{name} не бачить, що ви тут читаєте, відтворюєте чи набираєте.',
   'What is chosen here goes before Settings.':
     'Вибране тут важить більше за налаштування.',
+  'This account is logged out, so nothing can be sent from it.':
+    'З цього облікового запису вийшли, тож надіслати з нього нічого не можна.',
   'Ghost mode is on in Settings.': 'У налаштуваннях режим привида ввімкнено.',
   'Ghost mode is off in Settings.': 'У налаштуваннях режим привида вимкнено.',
 

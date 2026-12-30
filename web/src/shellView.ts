@@ -71,6 +71,7 @@ import {
 import { joinBar, joinable, requestsButton, requestsList } from './join'
 import { dueRow } from './later'
 import { linkCardBar } from './linkCard'
+import { loginOver } from './loginOver'
 import type { Model } from './main'
 import { mainMenu } from './mainMenu'
 import { avatar } from './mediaView'
@@ -1654,7 +1655,8 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
               // Nothing can be written there (writing.ts). What is being
               // recorded stays in hand until it is sent or thrown away.
               const closed =
-                closedChat(model, chat.id) !== undefined &&
+                (closedChat(model, chat.id) !== undefined ||
+                  loginOver(model, chat.id) !== undefined) &&
                 Option.isNone(model.recording)
               const wait = waitIn(model, chat.id)
               const selecting = selectionHeader(model, chat, h)

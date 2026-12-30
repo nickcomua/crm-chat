@@ -2906,6 +2906,12 @@ says when something fails: that is in `fromRust.uk.json`, and in
 | Getting {files}… | Отримання: {files}… |
 | It takes long: the file may have to come from the internet first. | Це триває довго: можливо, файл спершу має надійти з інтернету. |
 
+## loginOver
+
+| English | Ukrainian |
+| --- | --- |
+| This account is logged out, so nothing can be sent from it. | З цього облікового запису вийшли, тож надіслати з нього нічого не можна. |
+
 ## looks
 
 | English | Ukrainian |
@@ -4242,6 +4248,7 @@ value is written: `time` as "2 год", `people` as "вас" for "you".
 | --- | --- |
 | You left the group, but it is not deleted: {error} | Ви вийшли з групи, але її не видалено: {error\|told} |
 | The pairing key is not usable: {error} | Ключ сполучення непридатний: {error\|told} |
+| Google refused this (code {code}), though this device is still paired. Nothing was sent. Try again in a few minutes | Google відхиляє цю дію (код {code}), хоча цей пристрій і далі в парі з телефоном. Нічого не надіслано. Спробуйте ще раз за кілька хвилин |
 | Your phone did not pair (code {other}). Try again | Не вдалося створити пару з телефоном (код {other}). Спробуйте ще раз |
 | {} has no end-to-end encryption, and the group would lose it. Add them on your phone if you want that | {1} не має наскрізного шифрування, і група його втратить. Якщо ви цього хочете, додайте цю людину з телефона |
 | {} has no RCS, so they cannot be in this group | {1} не має RCS, тож не може бути в цій групі |

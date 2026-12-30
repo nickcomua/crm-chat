@@ -15,6 +15,7 @@ import type { Html } from 'effect/ui/html'
 
 import { faceFor } from './chatFace'
 import { checkIcon, phoneIcon } from './icons'
+import { loginOver } from './loginOver'
 import type { Model } from './main'
 import { Message } from './message'
 import { accountIdOf } from './networks'
@@ -153,7 +154,11 @@ const simDetail = (card: SimCard): string =>
 /** The line above the message field; null where there is no choice. */
 export const simBar = (model: Model, chatId: string, h: Html.H<Message>) => {
   const { sim, closed } = faceFor(model.faces, chatId)
-  if (sim === undefined || closed === 'NoReplies') {
+  if (
+    sim === undefined ||
+    closed === 'NoReplies' ||
+    loginOver(model, chatId) !== undefined
+  ) {
     return null
   }
   const pick = pickOf(model, chatId)
