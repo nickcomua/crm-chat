@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use crm_chat_account_kit::model::Message;
+use crm_chat_account_kit::model::{Chat, Message};
 use crm_chat_account_kit::{
     async_trait, Accounts, Client, DeleteScope, End, Features, Hub, Identity, Outgoing, Protocol,
     Sent,
 };
-use crm_chat_core::{Activity, Entity, MediaKind, Person, PhotoPage, Relation};
+use crm_chat_core::{Activity, Entity, MediaKind, One, Person, PhotoPage, Relation};
 use crm_chat_network::paste::Wanted;
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use serde_json::{json, Value};
@@ -155,6 +155,14 @@ fn name_of(user: &wire::User) -> &str {
 impl Protocol for GoogleChat {
     fn network(&self) -> crm_chat_core::Network {
         crm_chat_core::Network::GoogleChat
+    }
+
+    fn one(&self, _: &str, chat: &Chat) -> Option<One> {
+        match chat.extra["with"].as_array().map(Vec::as_slice) {
+            _ if chat.group => One::group(&chat.id),
+            Some([with]) => One::with(with.as_str().unwrap_or_default()),
+            _ => None,
+        }
     }
 
     fn blocks(&self) -> bool {

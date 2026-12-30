@@ -775,15 +775,16 @@ async fn notice_group(
     notifications: Vec<types::Notification>,
 ) -> NoticeGroup {
     let chat_id = chat_id.unwrap_or_default();
-    let (title, is_group) = match functions::get_chat(chat_id, client_id).await {
+    let (title, is_group, one) = match functions::get_chat(chat_id, client_id).await {
         Ok(enums::Chat::Chat(chat)) => {
             let is_group = !matches!(
                 chat.r#type,
                 enums::ChatType::Private(_) | enums::ChatType::Secret(_)
             );
-            (chat.title, is_group)
+            let one = crate::one_of(&chat.r#type, chat_id);
+            (chat.title, is_group, one)
         }
-        Err(_) => (String::new(), false),
+        Err(_) => (String::new(), false, None),
     };
     let mut notices = Vec::new();
     for notification in notifications {
@@ -805,6 +806,7 @@ async fn notice_group(
         chat_id: format!("{account}:{chat_id}"),
         title,
         is_group,
+        one,
         notices,
     }
 }

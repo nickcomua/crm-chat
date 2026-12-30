@@ -71,6 +71,7 @@ mod tests {
             chat_id: chat.to_owned(),
             title: title.to_owned(),
             is_group,
+            one: None,
             notices: vec![Notice {
                 id: 1,
                 date: 1,

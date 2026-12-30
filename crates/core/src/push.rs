@@ -109,6 +109,9 @@ pub struct NoticeGroup {
     pub title: String,
     /// A group or channel, not a person: the app shows each sender's name.
     pub is_group: bool,
+    /// As [`ChatPreview::one`](crate::ChatPreview::one).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub one: Option<crate::One>,
     pub notices: Vec<Notice>,
 }
 

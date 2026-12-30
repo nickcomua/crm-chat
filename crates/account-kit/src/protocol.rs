@@ -6,9 +6,9 @@ use std::sync::Arc;
 use crm_chat_core::{
     Activity, BioRule, ButtonAnswer, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList,
     EditRule, Entity, FolderRules, GroupRules, InviteLink, LinkPreview, MediaKind, MemberFilter,
-    MemberPage, MemberRight, Named, Network, OwnDetails, Person, PersonAction, PhotoPage, PostPage,
-    ReadBy, Role, Sender, SimCard, StickerPack, StickerSpec, Story, StoryAuthor, WebPushAddress,
-    WriteRule,
+    MemberPage, MemberRight, Named, Network, One, OwnDetails, Person, PersonAction, PhotoPage,
+    PostPage, ReadBy, Role, Sender, SimCard, StickerPack, StickerSpec, Story, StoryAuthor,
+    WebPushAddress, WriteRule,
 };
 pub use crm_chat_network::async_trait;
 use crm_chat_network::paste::Wanted;
@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use crate::hub::Hub;
-use crate::model::Message;
+use crate::model::{Chat, Message};
 
 /// Told how far a transfer is: so many bytes, of so many.
 pub type Far = Arc<dyn Fn(i64, i64) + Send + Sync>;
@@ -328,6 +328,15 @@ pub trait Protocol: Send + Sync + 'static {
     fn user(&self, dir: &Path, identity: &Identity) -> String {
         let _ = dir;
         identity.me.clone()
+    }
+
+    /// What a chat is for every member, seen by the account of `user`
+    /// ([`Self::user`]): the same chat of another own account is known by
+    /// it. By default a group goes by its id, and nothing is said of a
+    /// private chat. A network whose ids are the account's own says `None`.
+    fn one(&self, user: &str, chat: &Chat) -> Option<One> {
+        let _ = user;
+        chat.group.then(|| One::group(&chat.id)).flatten()
     }
 
     /// Whether a login that was replaced is ended at the network

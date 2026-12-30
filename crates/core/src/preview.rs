@@ -138,6 +138,11 @@ pub struct ChatPreview {
     /// can be muted for a time (`muteFor`): WhatsApp's channels.
     #[serde(rename = "muteForGood", skip_serializing_if = "std::ops::Not::not")]
     pub mute_for_good: bool,
+    /// What the chat is for every member (`one.rs`): the same chat of
+    /// another own account is known by it. None where the network's ids are
+    /// this account's alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub one: Option<crate::One>,
 }
 
 impl ChatPreview {

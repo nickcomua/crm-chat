@@ -811,6 +811,16 @@ fn receipt(chat: &Chat) -> core::Receipt {
 }
 
 /// A chat-list row.
+/// What a chat is for every member. A group goes by the long id: the short
+/// one may be this account's alone.
+pub(crate) fn one_of(chat: &Chat) -> Option<core::One> {
+    match (chat.kind, chat.members.as_slice()) {
+        (ChatKind::Group, _) => core::One::group(&chat.legacy_id),
+        (ChatKind::Dialog, [with]) => core::One::with(&with.id),
+        (ChatKind::Dialog, _) => None,
+    }
+}
+
 fn preview(account: &str, chat: &Chat, unread: i32, photo: Option<i32>) -> core::ChatPreview {
     core::ChatPreview {
         id: namespaced(account, &chat.id),
@@ -850,6 +860,7 @@ fn preview(account: &str, chat: &Chat, unread: i32, photo: Option<i32>) -> core:
         bot: false,
         mute_for_good: false,
         thread_name: None,
+        one: one_of(chat),
     }
 }
 

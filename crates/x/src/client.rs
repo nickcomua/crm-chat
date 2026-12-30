@@ -5,13 +5,13 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crm_chat_account_kit::model::Message;
+use crm_chat_account_kit::model::{Chat, Message};
 use crm_chat_account_kit::{
     async_trait, files, Accounts, Client, DeleteScope, End, Features, Hub, Identity, OutFile,
     Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{
-    Activity, BioRule, MediaKind, MemberPage, Person, PersonAction, PhotoPage, Relation,
+    Activity, BioRule, MediaKind, MemberPage, One, Person, PersonAction, PhotoPage, Relation,
 };
 use crm_chat_network::paste::Wanted;
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
@@ -138,6 +138,15 @@ impl Default for X {
 impl Protocol for X {
     fn network(&self) -> crm_chat_core::Network {
         crm_chat_core::Network::X
+    }
+
+    /// A private conversation's id is both users' ids.
+    fn one(&self, user: &str, chat: &Chat) -> Option<One> {
+        if chat.group {
+            One::group(&chat.id)
+        } else {
+            One::with(chat.id.split('-').find(|one| *one != user)?)
+        }
     }
 
     fn features(&self) -> &'static Features {

@@ -25,6 +25,7 @@ mod live;
 mod media;
 mod message;
 mod notice_level;
+mod one;
 mod origin;
 mod own_status;
 mod people;
@@ -69,6 +70,7 @@ pub use live::{Connection, Folder, LiveEvent, Presence};
 pub use media::{waveform_samples, Destruct, Media, MediaKind, Upload, UploadThumbnail};
 pub use message::{Forward, Message, Reaction, Reply, Sender, Sending};
 pub use notice_level::NoticeLevel;
+pub use one::One;
 pub use origin::{ForwardOrigin, ForwardTarget};
 pub use own_status::{OwnStatus, StatusKind};
 pub use people::{

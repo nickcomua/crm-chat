@@ -90,6 +90,7 @@ pub fn group(account: &str, chat: &ChatPreview, messages: &[Message]) -> NoticeG
         chat_id: chat.id.clone(),
         title: chat.title.clone(),
         is_group: !matches!(chat.kind, ChatKind::Dialog),
+        one: chat.one.clone(),
         notices,
     }
 }

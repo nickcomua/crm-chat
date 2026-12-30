@@ -21,7 +21,7 @@ use crm_chat_core::{
     Account, Activity, Article, AuthStep, BigEmoji, BotMenu, ButtonAnswer, Chat, ChatActivity,
     ChatKeyboard, ChatKind, ChatPreview, Connection, Contact, Entity, Extras, Forward,
     ForwardOrigin, LinkCard, LinkMedia, LinkPreview, LiveEvent, Location, Media, MediaKind,
-    Message, Notice, NoticeGroup, Poll, PollOption, Presence, PushAddress, Reaction, Receipt,
+    Message, Notice, NoticeGroup, One, Poll, PollOption, Presence, PushAddress, Reaction, Receipt,
     Reply, Schedule, Sender, Sending,
 };
 use crm_chat_network::{notices, renewal, Error, Result};
@@ -695,6 +695,8 @@ pub struct PushGroup {
     pub chat_id: String,
     pub title: String,
     pub is_group: bool,
+    #[serde(default)]
+    pub one: Option<One>,
     pub notices: Vec<PushNotice>,
 }
 
@@ -717,6 +719,7 @@ impl From<NoticeGroup> for PushGroup {
             chat_id: group.chat_id,
             title: group.title,
             is_group: group.is_group,
+            one: group.one,
             notices: group
                 .notices
                 .into_iter()
@@ -741,6 +744,7 @@ impl From<PushGroup> for NoticeGroup {
             chat_id: group.chat_id,
             title: group.title,
             is_group: group.is_group,
+            one: group.one,
             notices: group
                 .notices
                 .into_iter()
@@ -1374,6 +1378,23 @@ impl State {
         }
     }
 
+    /// What the chat is for every member, unless the posed network has no
+    /// such id.
+    pub(crate) fn one_of(&self, chat: &ChatData, user: &str) -> Option<One> {
+        if self.pose == crm_chat_core::Network::GoogleMessages {
+            return None;
+        }
+        match chat.kind {
+            ChatKind::Saved => None,
+            // The encrypted chat stands beside the plain one.
+            ChatKind::Dialog => One::with_by(
+                chat.others(user).next()?.clone(),
+                if chat.key.ends_with("-e2e") { "e" } else { "" },
+            ),
+            ChatKind::Group | ChatKind::Channel => One::group(&chat.key),
+        }
+    }
+
     /// The chat's row as `who` sees it.
     pub fn preview(&self, chat: &ChatData, who: Who) -> ChatPreview {
         let last = chat
@@ -1475,6 +1496,7 @@ impl State {
             badge: chat.room.badge,
             bot: self.says_bot(chat),
             mute_for_good: self.mutes_for_good(chat),
+            one: self.one_of(chat, who.user),
         }
     }
 
@@ -1840,6 +1862,7 @@ impl State {
                 chat_id: preview.id,
                 title: preview.title,
                 is_group: chat.kind != ChatKind::Dialog,
+                one: preview.one,
                 notices: Vec::new(),
             })
         }

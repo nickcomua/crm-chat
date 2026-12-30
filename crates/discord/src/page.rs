@@ -29,8 +29,8 @@ use crm_chat_core::{
     Account, Activity, AuthStep, BioRule, BioText, Chat, ChatActivity, ChatKind, ChatPreview,
     Connection, Entity, Extras, ForumTopic, Forward, ForwardOrigin, FoundMessage, GroupMember,
     LinkPreview, LiveEvent, Media, MediaKind, MemberPage, MemberRole, Message, MessageActions,
-    Network, NewPoll, Person, PersonAction, PhotoPage, Poll, Reaction, Receipt, Relation, Reply,
-    Sender, ServiceEvent, TopicInfo, TopicPage, TopicState, Upload,
+    Network, NewPoll, One, Person, PersonAction, PhotoPage, Poll, Reaction, Receipt, Relation,
+    Reply, Sender, ServiceEvent, TopicInfo, TopicPage, TopicState, Upload,
 };
 use crm_chat_network::outbox::{Attempt, Outbox};
 use crm_chat_network::pace::{self, wall_clock, Clock, Pacer};
@@ -2632,6 +2632,12 @@ fn convert_preview(
         encrypted: false,
         bot: chat.bot,
         mute_for_good: false,
+        one: match (chat.kind, chat.recipient_ids.as_slice()) {
+            (dmodel::ChatKind::Dialog, [with]) => One::with(with),
+            (dmodel::ChatKind::Dialog, _) => None,
+            // A server by its own id, a group by its channel's.
+            _ => One::group(&chat.id),
+        },
     }
 }
 

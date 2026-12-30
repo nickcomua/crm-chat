@@ -11,7 +11,7 @@ use crm_chat_account_kit::{
     LoginDesk, OutFile, Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{
-    BioRule, ChatProfile, Entity, MediaKind, MemberPage, Person, PhotoPage, Relation,
+    BioRule, ChatProfile, Entity, MediaKind, MemberPage, One, Person, PhotoPage, Relation,
 };
 use crm_chat_network::{Error, LoginKind, LoginMethod, Recent, Result};
 use serde::{Deserialize, Serialize};
@@ -174,6 +174,16 @@ impl Protocol for Slack {
 
     fn network(&self) -> crm_chat_core::Network {
         crm_chat_core::Network::Slack
+    }
+
+    /// Ids are a workspace's own.
+    fn one(&self, user: &str, chat: &Chat) -> Option<One> {
+        let (team, _) = user.split_once('/')?;
+        if chat.group {
+            One::group(format!("{team}/{}", chat.id))
+        } else {
+            One::with(format!("{team}/{}", chat.extra["with"].as_str()?))
+        }
     }
 
     fn blocks(&self) -> bool {

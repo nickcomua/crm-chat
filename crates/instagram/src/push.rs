@@ -407,6 +407,7 @@ fn notice_of(account: &str, me: &str, chats: &[Chat], payload: &str) -> Option<N
         chat_id: crate::page::namespaced(account, &chat.id),
         title: chat.title.clone(),
         is_group: chat.kind == ChatKind::Group,
+        one: crate::page::one_of(chat),
         notices: vec![Notice {
             // As the woken account's notices are numbered (by date), so
             // the catch-up after it does not sound again.

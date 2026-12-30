@@ -87,6 +87,7 @@ pub fn preview(id: &str, unread: i32, muted: bool) -> ChatPreview {
         bot: false,
         mute_for_good: false,
         thread_name: None,
+        one: None,
     }
 }
 

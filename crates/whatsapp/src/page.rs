@@ -306,6 +306,13 @@ pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
         bot: false,
         mute_for_good: crate::channels::is(&chat.id),
         thread_name: None,
+        one: match chat.kind {
+            model::ChatKind::Group | model::ChatKind::Channel => core::One::group(&chat.id),
+            // An id of WhatsApp's own (a LID) is not the number an account is
+            // known by: such a chat stays apart until its number is known.
+            model::ChatKind::Dialog => core::One::with(&chat.id),
+            model::ChatKind::Saved => None,
+        },
     }
 }
 

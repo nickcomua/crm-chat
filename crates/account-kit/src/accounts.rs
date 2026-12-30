@@ -279,6 +279,9 @@ impl<P: Protocol> Accounts<P> {
         let hub = Hub::open(id, &dir, identity)?;
         hub.go_by(&self.ghosts)?;
         hub.tells(&self.news);
+        let protocol = Arc::clone(&self.protocol);
+        let user = protocol.user(&dir, hub.identity());
+        hub.knows_same(move |chat| protocol.one(&user, chat));
         let _ = std::fs::remove_dir_all(dir.join("parts"));
         let client = self.protocol.open(&dir, hub.clone()).await?;
         let kick = Arc::new(Notify::new());

@@ -262,6 +262,7 @@ fn sample_preview() -> crate::ChatPreview {
         encrypted: false,
         bot: true,
         mute_for_good: true,
+        one: crate::One::group("-1001"),
     }
 }
 

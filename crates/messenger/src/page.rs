@@ -439,6 +439,20 @@ fn receipt(chat: &Chat, read_outbox: i64) -> core::Receipt {
 }
 
 /// A chat-list row.
+/// What a chat is for every member. A person's encrypted chat stands beside
+/// the plain one.
+fn one_of(chat: &Chat) -> Option<core::One> {
+    let id = chat.id.0.as_str();
+    match chat.kind {
+        ChatKind::Dialog => match (chat.id.thread_key(), chat.id.encrypted_user()) {
+            (Some(user), _) => core::One::with(user.to_string()),
+            (None, Some(user)) => core::One::with_by(user, "e"),
+            (None, None) => None,
+        },
+        ChatKind::Group | ChatKind::Channel => core::One::group(id),
+    }
+}
+
 fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
     core::ChatPreview {
         id: namespaced(account, &chat.id),
@@ -483,6 +497,7 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
         bot: false,
         mute_for_good: false,
         thread_name: None,
+        one: one_of(chat),
     }
 }
 

@@ -34,6 +34,9 @@ pub(crate) struct State {
     pub folders: Vec<Folder>,
 }
 
+/// What a chat is for every member ([`Hub::knows_same`]).
+type Same = Box<dyn Fn(&Chat) -> Option<core::One> + Send + Sync>;
+
 struct Inner {
     account: String,
     dir: PathBuf,
@@ -47,6 +50,8 @@ struct Inner {
     /// The connection, for who waits for it ([`Hub::connection`]).
     connection: watch::Sender<Connection>,
     ghosts: Mutex<Arc<Ghosts>>,
+    /// See [`Hub::knows_same`].
+    same: OnceLock<Same>,
     /// Counts what happened in any account ([`Hub::tells`]).
     news: OnceLock<Arc<News>>,
     /// The network is taken away (`Network::lose_network`, for tests).
@@ -94,6 +99,7 @@ impl Hub {
             connection: watch::Sender::new(Connection::Connecting),
             ghosts: Mutex::default(),
             news: OnceLock::new(),
+            same: OnceLock::new(),
             cut: watch::Sender::new(false),
         })))
     }
@@ -210,6 +216,15 @@ impl Hub {
     /// What happens here counts in `news` from now on.
     pub(crate) fn tells(&self, news: &Arc<News>) {
         let _ = self.0.news.set(Arc::clone(news));
+    }
+
+    /// How the network tells what a chat is for every member
+    /// ([`crate::Protocol::one`]).
+    pub(crate) fn knows_same(
+        &self,
+        same: impl Fn(&Chat) -> Option<core::One> + Send + Sync + 'static,
+    ) {
+        let _ = self.0.same.set(Box::new(same));
     }
 
     fn ghosts(&self) -> Arc<Ghosts> {
@@ -1055,6 +1070,7 @@ impl Hub {
             bot: false,
             mute_for_good: false,
             thread_name: None,
+            one: self.0.same.get().and_then(|same| same(chat)),
         })
     }
 

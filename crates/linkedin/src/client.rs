@@ -11,7 +11,7 @@ use crm_chat_account_kit::{
     async_trait, crowd, files, Accounts, Client, DeleteScope, End, Features, Hub, Identity,
     OutFile, Outgoing, Protocol, Sent,
 };
-use crm_chat_core::{Activity, Entity, MediaKind, MemberPage, Person, PhotoPage, Relation};
+use crm_chat_core::{Activity, Entity, MediaKind, MemberPage, One, Person, PhotoPage, Relation};
 use crm_chat_network::paste::Wanted;
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::{now, Session};
@@ -115,6 +115,14 @@ impl Default for LinkedIn {
 impl Protocol for LinkedIn {
     fn network(&self) -> crm_chat_core::Network {
         crm_chat_core::Network::LinkedIn
+    }
+
+    fn one(&self, _: &str, chat: &Chat) -> Option<One> {
+        if chat.group {
+            One::group(&chat.id)
+        } else {
+            One::with(chat.extra["with"].as_str()?)
+        }
     }
 
     fn blocks(&self) -> bool {

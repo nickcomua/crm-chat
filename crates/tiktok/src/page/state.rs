@@ -497,6 +497,13 @@ impl State {
             read_inbox: String::new(),
             reactions: 0,
             badge: None,
+            one: match chat.info.kind {
+                GROUP => core::One::group(&chat.info.id),
+                _ => chat
+                    .info
+                    .peer(viewer.me)
+                    .and_then(|user| core::One::with(user.to_string())),
+            },
         })
     }
 
