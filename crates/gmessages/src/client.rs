@@ -36,6 +36,7 @@ use crate::relay::{new_id, uuid_of, Failed, Hosts, Pushes, Relay};
 use crate::rich;
 use crate::session::{now, Session};
 use crate::sims::{self, Rules};
+use crate::ways;
 use crate::wire::{self, Action};
 
 /// MMS and most carriers' RCS stop at 100 MB.
@@ -43,7 +44,7 @@ const UPLOAD_LIMIT: u64 = 100_000_000;
 /// The relay says something at least every few seconds.
 pub(crate) const SILENCE: Duration = Duration::from_secs(60);
 /// Messages asked for at a time.
-const PAGE: i64 = 30;
+pub(crate) const PAGE: i64 = 30;
 /// Conversations asked for at a time, and at most.
 pub(crate) const CHATS: i64 = 50;
 const CHATS_MOST: usize = 200;
@@ -274,6 +275,7 @@ impl Protocol for GoogleMessages {
         let session = Session::load(dir)?;
         let relay = google::relay(&self.hosts, dir)?;
         sims::settle_chats(&hub)?;
+        ways::settle(&hub)?;
         sims::know_numbers(&hub)?;
         Ok(Arc::new(Phone {
             google: Arc::clone(relay.google()),
@@ -836,6 +838,9 @@ impl Phone {
                 }
             }
         }
+        let new: Vec<&Message> = rows.iter().map(|(row, ..)| row).collect();
+        let needless = ways::needless(&self.hub, chat, &new, !more)?;
+        rows.retain(|(row, ..)| !needless.contains(&row.id));
         self.hub.batch(|batch| {
             let (mut delivered, mut read) = (0, 0);
             for (row, state, replaces) in rows {
@@ -852,6 +857,7 @@ impl Phone {
                 row.read_out = row.read_out.max(read);
             })
         })?;
+        self.hub.deleted(chat, &needless)?;
         Ok(more)
     }
 
@@ -886,7 +892,14 @@ impl Phone {
             let title = text.person.as_ref().map(convert::name);
             hub.chat(&chat, |chat| chat.title = title.unwrap_or_default())?;
         }
-        let messages = convert::message(hub, row.as_ref(), &text)?;
+        let mut messages = convert::message(hub, row.as_ref(), &text)?;
+        if state == State::Notice {
+            let new: Vec<&Message> = messages.iter().collect();
+            let first = hub.newest(&chat, 1)?.is_empty();
+            let needless = ways::needless(hub, &chat, &new, first)?;
+            messages.retain(|line| !needless.contains(&line.id));
+            hub.deleted(&chat, &needless)?;
+        }
         let mut replaces = self.copy_of(&text).await?;
         let at = text.at / 1000;
         for mut message in messages {

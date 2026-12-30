@@ -20,6 +20,7 @@
 //! - `convert`: the phone's conversations and messages as the kit keeps them.
 //! - `relay`: Google's relay over HTTP. `pblite`: its JSON form of protobuf.
 //! - `crypto`: what only the phone and this app can read.
+//! - `ways`: which of the phone's lines about RCS and SMS tell a change.
 //! - `wire`: the messages inside.
 
 mod check;
@@ -62,6 +63,7 @@ mod tests_sims;
 #[cfg(test)]
 mod tests_spam;
 mod ukey2;
+mod ways;
 mod wire;
 
 pub use check::{CheckPage, CheckState, CheckWindow, Checked, NoCheck, CHECK_LISTENER};
