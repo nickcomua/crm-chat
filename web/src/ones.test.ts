@@ -22,6 +22,8 @@ import { chosenChat, oneRowForAll, rowOf } from './ones'
 import { ownChatsSubscriptions, ownChatsTable } from './ownChatsTold'
 import { shareTargets } from './shareTargets'
 import { shownChats } from './shellView'
+import { writerMessage } from './writer'
+import { WriterMessage } from './writerSchema'
 
 const Samples = Schema.decodeUnknownSync(
   Schema.Array(
@@ -224,7 +226,7 @@ test('leaving asks: this account, or all', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
     s.given(base).send(Message.ClickedDeleteListed({ chatId: 'a:g' }))
-    s.send(Message.ToggledDeleteEverywhere())
+    s.send(writerMessage(WriterMessage.ToggledDeleteEverywhere()))
     expect(Option.getOrUndefined(s.model.deletingChat)).toEqual({
       chatId: 'a:g',
       revoke: false,

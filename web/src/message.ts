@@ -90,6 +90,7 @@ import { Shown, unseenMessages } from './unseenSchema'
 import { UnsentText } from './unsentSchema'
 import { videoSizeMessages } from './videoSizesSchema'
 import { whoMessages } from './whoSchema'
+import { writerMessages } from './writerSchema'
 import { writingMessages } from './writingSchema'
 
 export const Secret = Schema.Redacted(Schema.String)
@@ -340,7 +341,6 @@ export const Message = UiSchema.TaggedEnum({
   // for" box, and what Telegram answered.
   ClickedDeleteChat: {},
   ToggledDeleteChatForAll: {},
-  ToggledDeleteEverywhere: {},
   ConfirmedDeleteChat: {},
   ClosedDeleteChatDialog: {},
   DeletedChat: { accountId: Schema.String, chatId: Schema.String },
@@ -669,10 +669,8 @@ export const Message = UiSchema.TaggedEnum({
   ClickedMuteChat: { chatId: Schema.String, muted: Schema.Boolean },
   // What "Mute" opens in a menu (muteMenu.ts).
   ClickedMuteMenu: {},
-  // The small photo at the message field: whom the chat is written as, and
-  // the same chat as another own account has it (writer.ts).
-  ClickedWriter: {},
-  ChoseWriter: { chatId: Schema.String },
+  // Which own account a chat goes as (writerSchema.ts).
+  ...writerMessages,
   ChoseMuteFor: { chatId: Schema.String, seconds: Schema.Number },
   ClickedMuteUntil: { chatId: Schema.String },
   ClickedMarkRead: { chatId: Schema.String, read: Schema.Boolean },

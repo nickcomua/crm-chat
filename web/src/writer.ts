@@ -22,10 +22,14 @@ import { chatsOfOne } from './oneIndex'
 import { chosenChat, nameOfOne } from './ones'
 import { baseChatId } from './topics'
 import { t } from './words'
+import { WriterMessage } from './writerSchema'
 
 type Step = Component.Step<Model, Message, never>
-type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
 type StoreSettings = ($: Step, settings: Settings) => Step
+
+/** The app's message with one of this feature's. */
+export const writerMessage = (message: WriterMessage): Message =>
+  Message.GotWriterMessage({ message })
 
 /** The chat is written as its account from now on. */
 export const wroteAs = (
@@ -70,17 +74,34 @@ export const writerUpdates = (steps: {
   readonly storeSettings: StoreSettings
   readonly showWriter: ($: Step, chatId: string) => Step
 }) => ({
-  ClickedWriter: ($: Step): Step =>
-    $.evolve({ writerOpen: open => !open, headerMenuOpen: false }),
-  ChoseWriter: ($: Step, { chatId }: Of<'ChoseWriter'>): Step => {
-    const closed = $.evolve({ writerOpen: false })
-    const open = Option.getOrUndefined($.model.maybeOpenChatId)
-    return open === undefined ||
-      open === chatId ||
-      !chatsOfOne($.model, baseChatId(open)).includes(chatId)
-      ? closed
-      : steps.showWriter(wroteAs(closed, chatId, steps.storeSettings), chatId)
-  },
+  GotWriterMessage: (
+    $: Step,
+    { message }: { readonly message: WriterMessage },
+  ): Step =>
+    WriterMessage.match(message, {
+      ClickedWriter: () =>
+        $.evolve({ writerOpen: open => !open, headerMenuOpen: false }),
+      ChoseWriter: ({ chatId }) => {
+        const closed = $.evolve({ writerOpen: false })
+        const open = Option.getOrUndefined($.model.maybeOpenChatId)
+        return open === undefined ||
+          open === chatId ||
+          !chatsOfOne($.model, baseChatId(open)).includes(chatId)
+          ? closed
+          : steps.showWriter(
+              wroteAs(closed, chatId, steps.storeSettings),
+              chatId,
+            )
+      },
+      ToggledDeleteEverywhere: () =>
+        $.evolve({
+          deletingChat: deleting =>
+            Option.map(deleting, current => ({
+              ...current,
+              everywhere: current.everywhere !== true,
+            })),
+        }),
+    }),
 })
 
 /** The photo at the message field; nothing where one account is in the chat. */
@@ -110,7 +131,7 @@ export const writerButton = (model: Model, chat: Chat, h: Html.H<Message>) => {
           'aria-haspopup': 'menu',
           'aria-expanded': open ? 'true' : 'false',
         })
-        .on('click', Message.ClickedWriter())
+        .on('click', writerMessage(WriterMessage.ClickedWriter()))
         .children(accountAvatar(model, account, h, 'size-6 text-[11px]')),
       open
         ? h.button
@@ -123,7 +144,7 @@ export const writerButton = (model: Model, chat: Chat, h: Html.H<Message>) => {
               'aria-label': t('Close menu'),
               tabindex: '-1',
             })
-            .on('click', Message.ClickedWriter())
+            .on('click', writerMessage(WriterMessage.ClickedWriter()))
         : null,
       open
         ? h.div
@@ -153,7 +174,12 @@ export const writerButton = (model: Model, chat: Chat, h: Html.H<Message>) => {
                       role: 'menuitemradio',
                       'aria-checked': other === id ? 'true' : 'false',
                     })
-                    .on('click', Message.ChoseWriter({ chatId: other }))
+                    .on(
+                      'click',
+                      writerMessage(
+                        WriterMessage.ChoseWriter({ chatId: other }),
+                      ),
+                    )
                     .children(
                       accountAvatar(model, of, h, 'size-7 text-[12px]'),
                       h.span

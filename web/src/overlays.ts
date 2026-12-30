@@ -116,6 +116,8 @@ import { baseChatId, isTopic } from './topics'
 import { undoable } from './undo'
 import type { Who } from './whoSchema'
 import { t, tCount } from './words'
+import { writerMessage } from './writer'
+import { WriterMessage } from './writerSchema'
 import { closedChat, closedToReactions } from './writing'
 
 export const menuClass = `animate-menu-in ${MENU}`
@@ -769,7 +771,10 @@ export const deleteChatDialog = (model: Model, h: Html.H<Message>) => {
                     .class('size-[1.1rem] accent-[var(--tg-primary)]')
                     .attrs({ type: 'checkbox' })
                     .prop('checked', everywhere)
-                    .on('change', Message.ToggledDeleteEverywhere()),
+                    .on(
+                      'change',
+                      writerMessage(WriterMessage.ToggledDeleteEverywhere()),
+                    ),
                   t('As all my accounts in it'),
                 ),
             ),

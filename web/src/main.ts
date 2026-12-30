@@ -353,6 +353,7 @@ import { type WhoSteps, openWho, whoUpdates } from './who'
 import { WhoState, noWho } from './whoSchema'
 import { english, locale, speak, t, told } from './words'
 import * as Writer from './writer'
+import { WriterMessage } from './writerSchema'
 import * as WritingRules from './writing'
 import { Writing } from './writingSchema'
 
@@ -6996,14 +6997,6 @@ export const update = AppDef.update({
           revoke: !current.revoke,
         })),
     }),
-  ToggledDeleteEverywhere: $ =>
-    $.evolve({
-      deletingChat: deleting =>
-        Option.map(deleting, current => ({
-          ...current,
-          everywhere: current.everywhere !== true,
-        })),
-    }),
   ClosedDeleteChatDialog: $ => $.evolve({ deletingChat: Option.none() }),
   // The chat stays until Telegram has deleted or left it.
   ConfirmedDeleteChat: $ => {
@@ -9246,7 +9239,7 @@ export const backMessage = (model: Model): Option.Option<Message> => {
     return Option.some(Message.ClickedMuteMenu())
   }
   if (model.writerOpen) {
-    return Option.some(Message.ClickedWriter())
+    return Option.some(Writer.writerMessage(WriterMessage.ClickedWriter()))
   }
   if (model.headerMenuOpen) {
     return Option.some(Message.ClickedHeaderMenu())
