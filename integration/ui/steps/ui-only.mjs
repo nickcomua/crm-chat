@@ -707,7 +707,13 @@ export const uiOnly = [
   }],
   [/^the profile is closed$/u, async w => eventually(DEFAULT, async () => (await w.page.getByRole('complementary', { name: 'Profile' }).count()) === 0, 'the profile is closed')],
   [/^B has sent a GIF with no still$/u, async w => w.peer('b', 'send_media', { chat: 'direct', ...(await gifMedia()) })],
-  ['A opens the profile of {chat}', async (w, a) => (await w.open(a.chat(0)), w.page.getByRole('button', { name: 'Chat info' }).click())],
+  // Until the profile has the focus, which it takes a moment after it is drawn
+  // (whoPlace.ts): a key pressed before then goes to its Close button.
+  ['A opens the profile of {chat}', async (w, a) => {
+    await w.open(a.chat(0))
+    await w.page.getByRole('button', { name: 'Chat info' }).click()
+    await eventually(DEFAULT, () => w.page.evaluate(() => document.querySelector('[role=complementary][aria-label=Profile], aside[aria-label=Profile]')?.contains(document.activeElement) === true), 'the profile has the focus')
+  }],
   [/^its members are listed, A as "You" and B$/u, async w => {
     const members = w.page.getByRole('complementary', { name: 'Profile' }).getByRole('tabpanel', { name: 'Members' }).locator('.tg-member')
     await eventually(DEFAULT, async () => {
