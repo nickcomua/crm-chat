@@ -104,6 +104,8 @@ enum Wire {
 #[derive(Default)]
 struct World {
     clock: i64,
+    /// When the newest message was sent.
+    newest: i64,
     /// Everything sent, for a client that was away: who, chat, what.
     log: Vec<(String, String, Wire)>,
     online: BTreeMap<String, mpsc::UnboundedSender<Wire>>,
@@ -500,7 +502,9 @@ impl Client for FakeClient {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as i64);
-            (format!("m{}", world.clock), now)
+            // No two of the same moment: what is read is told by the time.
+            world.newest = now.max(world.newest + 1);
+            (format!("m{}", world.clock), world.newest)
         };
         let media = out.file.as_ref().map(|file| Media {
             kind: file.kind,

@@ -1333,15 +1333,19 @@ async fn who_is_done_as_a_look_ends_is_not_left_waiting() {
 
 /// The live rows of a chat, until one is as `wanted`.
 async fn row_until(pair: &Pair, chat: &str, wanted: impl Fn(&ChatPreview) -> bool) {
-    for _ in 0..200 {
-        for event in pair.a.updates("a", false).await.expect("events") {
-            if matches!(&event, LiveEvent::Preview { preview } if preview.id == chat && wanted(preview))
-            {
-                return;
+    let changed = async {
+        loop {
+            for event in pair.a.updates("a", false).await.expect("events") {
+                if matches!(&event, LiveEvent::Preview { preview } if preview.id == chat && wanted(preview))
+                {
+                    return;
+                }
             }
         }
-    }
-    panic!("the row of {chat} did not change");
+    };
+    // Nothing said is a long wait in `updates`: not one for each try.
+    let in_time = tokio::time::timeout(Duration::from_secs(60), changed).await;
+    assert!(in_time.is_ok(), "the row of {chat} did not change");
 }
 
 async fn listed(pair: &Pair, chat: &str) -> bool {
