@@ -256,6 +256,8 @@ test('a file that stands still is paused and played again, unknown to its page, 
   // It moved a little and stopped: it is opened again where it was. Then
   // less often, but not ever less.
   at.time += 0.02
+  vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS)
+  expect(orders()).toEqual([])
   vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS + 1000)
   expect(orders()).toEqual(['load', 'seek', 'play'])
   expect(at.time).toBe(0.02)
@@ -295,10 +297,13 @@ test('a file that waits for data though it has all of it is opened again where i
   state.readyState = 3
   has(60)
   keepMoving(element, true)
-  vi.advanceTimersByTime(NUDGE_AFTER_MS)
+  vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS)
   expect(orders()).toEqual(['load', 'seek', 'play'])
   expect(at).toMatchObject({ time: 0.28, paused: false, told: 0 })
   expect(element.playbackRate).toBe(1.5)
+  // The new player has longer to start.
+  vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS + 1000)
+  expect(orders()).toEqual([])
 })
 
 test('a file still coming is not opened again while it waits for more', () => {

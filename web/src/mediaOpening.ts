@@ -47,7 +47,8 @@ export const STUCK_AFTER_MS = 10_000
 export const ASIDE_LIMIT = 8
 export const ASIDE_FOR_MS = 300_000
 /** How long a file that plays may stand still before it is nudged: played
- *  again, or opened again. Longer when that did not help twice, up to `NUDGE_SLOWED` times. */
+ *  again, or opened again. Twice as long each time that did not help, up to
+ *  `NUDGE_SLOWED` times. */
 export const NUDGE_AFTER_MS = 1_500
 const NUDGE_SLOWED = 4
 /** The same for a file from the network that has not moved since its start
@@ -224,10 +225,9 @@ export const keepMoving = (
   const wait = () =>
     (isStream(media.src) && media.readyState < FUTURE_DATA
       ? NUDGE_STREAM_AFTER_MS
-      : from === undefined || media.src.startsWith('blob:') || isSpoiled(media)
+      : from === undefined || media.src.startsWith('blob:')
         ? NUDGE_AFTER_MS
-        : NUDGE_AFTER_SEEK_MS) *
-    Math.min(2 ** Math.floor(nudges / 2), NUDGE_SLOWED)
+        : NUDGE_AFTER_SEEK_MS) * Math.min(2 ** nudges, NUDGE_SLOWED)
   const timer = setInterval(() => {
     if (again) {
       return

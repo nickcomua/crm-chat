@@ -504,7 +504,7 @@ export const isGivenUp = (
 
 /** The pill that says so. */
 export const LOAD_AGAIN =
-  'tg-load-again z-3 max-w-[calc(100%-16px)] rounded-tg-pill bg-[rgba(0,0,0,0.55)] px-[12px] py-[6px] text-center text-[13px] leading-tight text-white'
+  'tg-load-again pointer-events-auto z-3 max-w-[calc(100%-16px)] rounded-tg-pill bg-[rgba(0,0,0,0.55)] px-[12px] py-[6px] text-center text-[13px] leading-tight text-white'
 
 /** The same as a button, on the dark ground of the viewer and of stories. */
 export const loadAgain = (
