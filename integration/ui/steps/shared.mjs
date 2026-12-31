@@ -777,9 +777,21 @@ export const shared = [
       // tells Telegram); the photo itself only shows it here.
       const secret = at.getByRole('button', { name: /Open ·/u })
       const open = at.getByRole('button', { name: /^Open/ })
-      if ((await secret.count()) > 0) await secret.first().click()
-      else if ((await open.count()) > 0) await open.first().click()
-      else await at.locator('[aria-label="Open photo"], [aria-label="Play video"], img.tg-media-fill').first().click()
+      const target =
+        (await secret.count()) > 0
+          ? secret
+          : (await open.count()) > 0
+            ? open
+            : at.locator('[aria-label="Open photo"], [aria-label="Play video"], img.tg-media-fill')
+      // A message that just came may still be moving up: a click meant for
+      // it then lands beside it.
+      let box
+      await eventually(DEFAULT, async () => {
+        const before = box
+        box = JSON.stringify(await target.first().boundingBox())
+        return box === before ? true : { seen: box }
+      }, 'what is to be opened stands still')
+      await target.first().click()
     },
   ],
   ['A translates {msg} into English', async (w, a) => messageAction(w, parseMsg(a.text(0)), 'Translate')],
