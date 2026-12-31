@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
-import { firstOf } from './mediaFacts'
+import { AT_ONCE, TRIES, firstOf } from './mediaFacts'
 
 beforeEach(() => void vi.useFakeTimers())
 afterEach(() => void vi.useRealTimers())
@@ -34,7 +34,7 @@ test('a slow file still counts when it opens first', async () => {
   expect(await opened).toBe('first')
 })
 
-test('a file that fails is tried again at once, five times in all', async () => {
+test('a file that fails is tried again at once, up to a limit', async () => {
   let tries = 0
   const opened = firstOf(() => {
     tries += 1
@@ -42,7 +42,7 @@ test('a file that fails is tried again at once, five times in all', async () => 
   }, true)
   await expect(opened).rejects.toThrow('no')
   await vi.advanceTimersByTimeAsync(20_000)
-  expect(tries).toBe(5)
+  expect(tries).toBe(TRIES)
 })
 
 test('a file none of whose tries opens or fails is given up', async () => {
@@ -52,9 +52,24 @@ test('a file none of whose tries opens or fails is given up', async () => {
     return never()
   }, true)
   const given = expect(opened).rejects.toThrow('did not open')
-  await vi.advanceTimersByTimeAsync(140_000)
+  await vi.advanceTimersByTimeAsync(160_000)
   await given
-  expect(tries).toBe(5)
+  expect(tries).toBe(AT_ONCE)
+})
+
+test('one that fails among those that hang makes room for another', async () => {
+  const fails: Array<(error: Error) => void> = []
+  const opened = firstOf(
+    () =>
+      fails.length === AT_ONCE
+        ? Promise.resolve('sixth')
+        : new Promise<string>((_, reject) => fails.push(reject)),
+    true,
+  )
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(fails).toHaveLength(AT_ONCE)
+  fails[2]?.(new Error('no'))
+  expect(await opened).toBe('sixth')
 })
 
 test('elsewhere one try is all', async () => {

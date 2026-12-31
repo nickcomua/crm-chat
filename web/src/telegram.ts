@@ -1272,9 +1272,10 @@ const songOf = async (file: File) => {
   }
 }
 
-// A video's still, opened a second or third time in the Linux app
-// (mediaOpening.ts).
-const STILL_WAIT_MS = 10_000
+// A video's still and length. In the Linux app a big file fails to open every
+// few times (mediaOpening.ts), each time after seconds on a slow machine, and
+// without them the video goes out as an empty box of 0:00.
+const STILL_WAIT_MS = onWebKitGtk() ? 40_000 : 10_000
 
 /** What the page already knows about a file: a recording's length and
  *  waveform (0–31 samples); a round video's side and still. */
@@ -1332,7 +1333,15 @@ const upload = async (
   const [part, size, waveform, thumbnail, song] = await Promise.all([
     step('stream', streamed),
     known.duration === undefined
-      ? step('measure', within(3_000, facts.size, NO_SIZE))
+      ? step(
+          'measure',
+          within(
+            // Its still is waited for anyway.
+            file.type.startsWith('video/') ? STILL_WAIT_MS : 3_000,
+            facts.size,
+            NO_SIZE,
+          ),
+        )
       : Promise.resolve({
           width: known.side ?? 0,
           height: known.side ?? 0,

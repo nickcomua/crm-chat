@@ -122,13 +122,16 @@ const drawStill = async (
 // three of 70 MB. Another try beside the first opens it; the first is never
 // closed for being slow.
 const TRY_BESIDE_MS = 3_000
-const TRIES = 5
+export const TRIES = 10
+/** How many of them are open at once: each reads the whole file. */
+export const AT_ONCE = 5
 /** How long all of them may take, from the last one's start: then the file is
  *  sent without its size and still, rather than never. */
 const GIVE_UP_MS = 120_000
 
 /** The first of up to `TRIES` tries to succeed, each begun when those before
- *  it have failed or taken `TRY_BESIDE_MS`; one alone unless `beside`. */
+ *  it have failed or taken `TRY_BESIDE_MS`, at most `AT_ONCE` together; one
+ *  alone unless `beside`. */
 export const firstOf = <A>(
   attempt: () => Promise<A>,
   beside: boolean,
@@ -148,7 +151,8 @@ export const firstOf = <A>(
         },
         error => {
           failed += 1
-          if (done || failed < begun) {
+          const full = begun - failed === AT_ONCE - 1
+          if (done || (failed < begun && !(full && begun < TRIES))) {
             return
           }
           clearTimeout(timer)
@@ -160,7 +164,7 @@ export const firstOf = <A>(
           }
         },
       )
-      if (beside && begun < TRIES) {
+      if (beside && begun < TRIES && begun - failed < AT_ONCE) {
         timer = setTimeout(begin, TRY_BESIDE_MS)
       } else if (beside) {
         timer = setTimeout(() => {
