@@ -12,12 +12,15 @@ import { t } from './words'
  *   loads, and opens when tried again. What the network sends is served to
  *   the page instead (`servedMediaUrl` in telegram.ts); a file being sent is
  *   not.
- * - A file can stop for good while it plays, mostly at its start or after a
- *   seek: the player pauses to buffer, has its data back before that pause is
- *   done, and never plays on (`MediaPlayerPrivateGStreamer::updateStates`).
- *   It says it plays, and all its data is there. Paused and played again it
- *   goes on (`playAgain`), at times only for a moment, until its next pause
- *   to buffer. A seek is no way out: the player pauses to buffer for each.
+ * - A file can stop for good while it plays, mostly at its start: the player
+ *   pauses to buffer and never plays on. It says it plays, and all its data
+ *   is there. Two threads of GStreamer's download buffer say how full it is,
+ *   and what one says can come late: "16 %" after "100 %". When the download
+ *   ends right then, nothing puts that right (`GstCacheDownloadComplete` in
+ *   `MediaPlayerPrivateGStreamer::handleMessage`), and that player pauses
+ *   again each time it is played, or sought. Only another player helps: the
+ *   file is opened again where it was (`openAgain`). A pause that only came
+ *   at a bad moment is over once it is played again (`playAgain`).
  * - Closing a file while its first data comes in, at the start or after a
  *   seek, freezes the whole page: the page waits for the player's thread,
  *   which holds a pad while it tells the page of the file's tracks
@@ -43,8 +46,8 @@ export const STUCK_AFTER_MS = 10_000
  *  however many: closing those is what freezes the page. */
 export const ASIDE_LIMIT = 8
 export const ASIDE_FOR_MS = 300_000
-/** How long a file that plays may stand still before it is played again;
- *  longer when that did not help twice, up to `NUDGE_SLOWED` times. */
+/** How long a file that plays may stand still before it is nudged: played
+ *  again, or opened again. Longer when that did not help twice, up to `NUDGE_SLOWED` times. */
 export const NUDGE_AFTER_MS = 1_500
 const NUDGE_SLOWED = 4
 /** The same for a file from the network that has not moved since its start
@@ -56,6 +59,9 @@ export const NUDGE_AFTER_SEEK_MS = 3_000
 export const NUDGE_STREAM_AFTER_MS = 20_000
 /** A jump of at least this, in seconds, between two looks is a seek. */
 const JUMPED_BY = 2
+/** How near its ends, in seconds, what is there of a file must come for it to
+ *  be all there. */
+const WHOLE_WITHIN = 0.1
 /** What counts as moving on, in seconds. */
 const MOVED_BY = 0.5
 const LOOK_EVERY_MS = 500
@@ -172,10 +178,34 @@ const playAgain = (media: HTMLMediaElement, then: () => void) => {
   }, PAUSED_FOR_MS)
 }
 
+/** Opens a file anew in the same element, where it was, and plays it on. Only
+ *  for one that is settled: see the last fault above. */
+const openAgain = (media: HTMLMediaElement) => {
+  const { currentTime, playbackRate } = media
+  media.load()
+  // It goes there once it is open.
+  media.currentTime = currentTime
+  media.playbackRate = playbackRate
+  media.play().catch(() => undefined)
+}
+
+/** Whether all of a file is there. */
+const isWhole = ({ buffered, duration }: HTMLMediaElement) =>
+  buffered.length === 1 &&
+  buffered.start(0) <= WHOLE_WITHIN &&
+  buffered.end(0) >= duration - WHOLE_WITHIN
+
+/** Whether a file that stands still waits for data though it has all of it:
+ *  its player is past helping. */
+const isSpoiled = (media: HTMLMediaElement) =>
+  media.readyState === FUTURE_DATA &&
+  media.networkState === LOADING &&
+  isWhole(media)
+
 const moving = new WeakSet<HTMLMediaElement>()
 
-/** Plays a file again each time it stands still while it plays, until it
- *  is paused or ends. */
+/** Plays a file again, or opens it again, each time it stands still while it
+ *  plays, until it is paused or ends. */
 export const keepMoving = (
   media: HTMLMediaElement,
   webKitGtk = onWebKitGtk(),
@@ -194,7 +224,7 @@ export const keepMoving = (
   const wait = () =>
     (isStream(media.src) && media.readyState < FUTURE_DATA
       ? NUDGE_STREAM_AFTER_MS
-      : from === undefined || media.src.startsWith('blob:')
+      : from === undefined || media.src.startsWith('blob:') || isSpoiled(media)
         ? NUDGE_AFTER_MS
         : NUDGE_AFTER_SEEK_MS) *
     Math.min(2 ** Math.floor(nudges / 2), NUDGE_SLOWED)
@@ -229,6 +259,13 @@ export const keepMoving = (
       since = now
       nudges += 1
       nudgedAt = at
+      if (
+        isSpoiled(media) ||
+        (nudges % 2 === 0 && media.readyState >= FUTURE_DATA)
+      ) {
+        openAgain(media)
+        return
+      }
       again = true
       playAgain(media, () => {
         again = false

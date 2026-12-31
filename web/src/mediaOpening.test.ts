@@ -5,6 +5,7 @@ import {
   ASIDE_LIMIT,
   NUDGE_AFTER_MS,
   NUDGE_AFTER_SEEK_MS,
+  NUDGE_STREAM_AFTER_MS,
   PAUSED_FOR_MS,
   STUCK_AFTER_MS,
   apartFromPage,
@@ -227,7 +228,19 @@ const playing = (time: number, src = 'http://127.0.0.1:4000/clip') => {
       vi.advanceTimersByTime(500)
     }
   }
-  return { element, at, moves, orders: () => orders.splice(0) }
+  vi.spyOn(element, 'load').mockImplementation(() => {
+    at.paused = true
+    at.time = 0
+    orders.push('load')
+  })
+  /** What there is of the file, of its 60 s. */
+  const has = (until: number) => {
+    Object.defineProperty(element, 'duration', { get: () => 60 })
+    Object.defineProperty(element, 'buffered', {
+      get: () => ({ length: 1, start: () => 0, end: () => until }),
+    })
+  }
+  return { element, state, at, moves, has, orders: () => orders.splice(0) }
 }
 
 test('a file that stands still is paused and played again, unknown to its page, in WebKitGTK', () => {
@@ -240,17 +253,17 @@ test('a file that stands still is paused and played again, unknown to its page, 
   expect(orders()).toEqual(['pause'])
   vi.advanceTimersByTime(PAUSED_FOR_MS)
   expect(orders()).toEqual(['play'])
-  // It moved a little and stopped: again, and then less often, but not ever
-  // less. Never by a seek.
+  // It moved a little and stopped: it is opened again where it was. Then
+  // less often, but not ever less.
   at.time += 0.02
   vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS + 1000)
-  expect(orders()).toEqual(['pause', 'play'])
+  expect(orders()).toEqual(['load', 'seek', 'play'])
+  expect(at.time).toBe(0.02)
   vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS)
   expect(orders()).toEqual([])
   vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS * 40)
   const many = orders()
   expect(many.filter(one => one === 'play').length).toBeGreaterThan(8)
-  expect(many).not.toContain('seek')
   expect(at.told).toBe(0)
   at.paused = false
   moves()
@@ -274,6 +287,32 @@ test('a file is not played again in other browsers, nor while it moves', () => {
   expect(own.orders()).toEqual([])
   vi.advanceTimersByTime(NUDGE_AFTER_MS + 1000)
   expect(own.orders()).toEqual(['pause', 'play'])
+})
+
+test('a file that waits for data though it has all of it is opened again where it was in WebKitGTK', () => {
+  const { element, state, at, has, orders } = playing(0.28)
+  element.playbackRate = 1.5
+  state.readyState = 3
+  has(60)
+  keepMoving(element, true)
+  vi.advanceTimersByTime(NUDGE_AFTER_MS)
+  expect(orders()).toEqual(['load', 'seek', 'play'])
+  expect(at).toMatchObject({ time: 0.28, paused: false, told: 0 })
+  expect(element.playbackRate).toBe(1.5)
+})
+
+test('a file still coming is not opened again while it waits for more', () => {
+  const { element, state, has, orders } = playing(
+    12,
+    'http://127.0.0.1:4000/secret/play/a',
+  )
+  state.readyState = 2
+  has(12)
+  keepMoving(element, true)
+  vi.advanceTimersByTime(NUDGE_STREAM_AFTER_MS * 10)
+  const all = orders()
+  expect(all).toContain('play')
+  expect(all).not.toContain('load')
 })
 
 test('a file closed while it is paused to be played again stays closed', () => {
