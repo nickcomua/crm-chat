@@ -193,43 +193,6 @@ test('a file that seeks is let go of once the seek is done in WebKitGTK', () => 
   expect(load).toHaveBeenCalledOnce()
 })
 
-test('a file that stands still while it plays is nudged in WebKitGTK', () => {
-  const nudgesOf = (src: string, webKitGtk: boolean) => {
-    const { element, state } = video(src)
-    state.readyState = 2
-    let paused = false
-    const at = { time: 3, nudges: 0 }
-    Object.defineProperty(element, 'paused', { get: () => paused })
-    Object.defineProperty(element, 'currentTime', {
-      get: () => at.time,
-      set: (time: number) => {
-        at.time = time
-        at.nudges += 1
-      },
-    })
-    keepMoving(element, webKitGtk)
-    keepMoving(element, webKitGtk)
-    // It moves.
-    for (let step = 0; step < 10; step++) {
-      vi.advanceTimersByTime(500)
-      at.time += 0.5
-    }
-    expect(at.nudges).toBe(0)
-    vi.advanceTimersByTime(NUDGE_AFTER_MS + 1000)
-    const { nudges } = at
-    // Not again as soon: it may only be slow.
-    vi.advanceTimersByTime(NUDGE_AFTER_MS)
-    expect(at.nudges).toBe(nudges)
-    paused = true
-    vi.advanceTimersByTime(NUDGE_AFTER_MS * 4)
-    expect(at.nudges).toBe(nudges)
-    return nudges
-  }
-  expect(nudgesOf('http://127.0.0.1:4000/clip', true)).toBe(1)
-  expect(nudgesOf('http://127.0.0.1:4000/clip', false)).toBe(0)
-  expect(nudgesOf('blob:clip', true)).toBe(1)
-})
-
 /** A video that plays, what it was told since last asked, and whether its
  *  own page heard of a pause. */
 const playing = (time: number, src = 'http://127.0.0.1:4000/clip') => {
@@ -267,8 +230,9 @@ const playing = (time: number, src = 'http://127.0.0.1:4000/clip') => {
   return { element, at, moves, orders: () => orders.splice(0) }
 }
 
-test('a file that stands still from its start is paused and played again, unknown to its page, in WebKitGTK', () => {
+test('a file that stands still is paused and played again, unknown to its page, in WebKitGTK', () => {
   const { element, at, moves, orders } = playing(0)
+  keepMoving(element, true)
   keepMoving(element, true)
   vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS - 500)
   expect(orders()).toEqual([])
@@ -276,20 +240,40 @@ test('a file that stands still from its start is paused and played again, unknow
   expect(orders()).toEqual(['pause'])
   vi.advanceTimersByTime(PAUSED_FOR_MS)
   expect(orders()).toEqual(['play'])
-  expect(at.told).toBe(0)
-  // That did not help: a seek may, and then in turns, less often.
-  vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS)
-  expect(orders()).toEqual(['seek'])
-  vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS)
-  expect(orders()).toEqual([])
+  // It moved a little and stopped: again, and then less often, but not ever
+  // less. Never by a seek.
+  at.time += 0.02
   vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS + 1000)
   expect(orders()).toEqual(['pause', 'play'])
+  vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS)
+  expect(orders()).toEqual([])
+  vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS * 40)
+  const many = orders()
+  expect(many.filter(one => one === 'play').length).toBeGreaterThan(8)
+  expect(many).not.toContain('seek')
+  expect(at.told).toBe(0)
+  at.paused = false
   moves()
+  orders()
   // The user's own pause is told of, and it stays paused.
   element.pause()
   expect(at.told).toBe(1)
   vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS * 8)
   expect(orders()).toEqual(['pause'])
+})
+
+test('a file is not played again in other browsers, nor while it moves', () => {
+  const other = playing(0)
+  keepMoving(other.element, false)
+  vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS * 8)
+  expect(other.orders()).toEqual([])
+  const own = playing(3, 'blob:clip')
+  keepMoving(own.element, true)
+  own.moves()
+  own.moves()
+  expect(own.orders()).toEqual([])
+  vi.advanceTimersByTime(NUDGE_AFTER_MS + 1000)
+  expect(own.orders()).toEqual(['pause', 'play'])
 })
 
 test('a file closed while it is paused to be played again stays closed', () => {
@@ -316,10 +300,8 @@ test('a file is given longer after its start and after a seek, before it is nudg
     expect(orders()).toEqual(['pause', 'play'])
     moves()
   }
-  // It played, and stopped: a seek first, then played again.
-  vi.advanceTimersByTime(NUDGE_AFTER_MS)
-  expect(orders()).toEqual(['seek'])
-  vi.advanceTimersByTime(NUDGE_AFTER_MS + 1000)
+  // It played, and stopped.
+  vi.advanceTimersByTime(NUDGE_AFTER_MS + 500)
   expect(orders()).toEqual(['pause', 'play'])
 })
 

@@ -4,7 +4,7 @@ import { t } from './words'
 
 /*
  * Opening, playing and closing media files in the Linux app. WebKitGTK
- * 2.54.1 has four faults there.
+ * 2.54.1 has three faults there.
  *
  * - A file of the page's own (a `blob:` address) past 2 MiB now and then
  *   does not open: the player reads it through a 2 MiB ring, whose start is
@@ -12,12 +12,12 @@ import { t } from './words'
  *   loads, and opens when tried again. What the network sends is served to
  *   the page instead (`servedMediaUrl` in telegram.ts); a file being sent is
  *   not.
- * - A file can stop for good while it plays: the player pauses to buffer,
- *   has its data back before that pause is done, and never plays on
- *   (`MediaPlayerPrivateGStreamer::updateStates`). A seek sets it going.
- * - A file can stand still from its start, or from a seek, with all its data
- *   there: it says it plays, and shows no picture. A seek does not help
- *   then; a pause and playing again does (`playAgain`).
+ * - A file can stop for good while it plays, mostly at its start or after a
+ *   seek: the player pauses to buffer, has its data back before that pause is
+ *   done, and never plays on (`MediaPlayerPrivateGStreamer::updateStates`).
+ *   It says it plays, and all its data is there. Paused and played again it
+ *   goes on (`playAgain`), at times only for a moment, until its next pause
+ *   to buffer. A seek is no way out: the player pauses to buffer for each.
  * - Closing a file while its first data comes in, at the start or after a
  *   seek, freezes the whole page: the page waits for the player's thread,
  *   which holds a pad while it tells the page of the file's tracks
@@ -43,23 +43,21 @@ export const STUCK_AFTER_MS = 10_000
  *  however many: closing those is what freezes the page. */
 export const ASIDE_LIMIT = 8
 export const ASIDE_FOR_MS = 300_000
-/** How long a file that plays may stand still before it is nudged; twice as
- *  long each time neither a seek nor playing it again helped. */
+/** How long a file that plays may stand still before it is played again;
+ *  longer when that did not help twice, up to `NUDGE_SLOWED` times. */
 export const NUDGE_AFTER_MS = 1_500
+const NUDGE_SLOWED = 4
 /** The same for a file from the network that has not moved since its start
  *  or a seek: it may be decoding all from its last whole picture on, seconds
- *  for a big video on a slow machine, and a nudge starts that over. */
-export const NUDGE_AFTER_SEEK_MS = 6_000
+ *  for a big video on a slow machine. */
+export const NUDGE_AFTER_SEEK_MS = 3_000
 /** The same for a file still coming from the network (`isStream`) with
- *  nothing more to play: it waits for that, and a nudge only starts the
- *  wait over. */
+ *  nothing more to play: it waits for that. */
 export const NUDGE_STREAM_AFTER_MS = 20_000
 /** A jump of at least this, in seconds, between two looks is a seek. */
 const JUMPED_BY = 2
-/** What counts as moving on after a nudge, in seconds. */
+/** What counts as moving on, in seconds. */
 const MOVED_BY = 0.5
-/** How far a nudge moves it, in seconds: a seek to where it is does nothing. */
-const NUDGE_SECONDS = 0.05
 const LOOK_EVERY_MS = 500
 /** How long a file is paused to be played again: the player takes a moment
  *  to pause, and played again at once it may not notice. */
@@ -176,10 +174,8 @@ const playAgain = (media: HTMLMediaElement, then: () => void) => {
 
 const moving = new WeakSet<HTMLMediaElement>()
 
-/** Nudges a file each time it stands still while it plays, until it
- *  is paused or ends: by a seek and by playing it again, in turns. The
- *  latter comes first for one that has not moved since its start or a
- *  seek. */
+/** Plays a file again each time it stands still while it plays, until it
+ *  is paused or ends. */
 export const keepMoving = (
   media: HTMLMediaElement,
   webKitGtk = onWebKitGtk(),
@@ -193,8 +189,7 @@ export const keepMoving = (
   // Where it started or was sought to, until it has moved on from there.
   let from: number | undefined = at
   let nudges = 0
-  let nudgedTo: number | undefined
-  let seeks = false
+  let nudgedAt = 0
   let again = false
   const wait = () =>
     (isStream(media.src) && media.readyState < FUTURE_DATA
@@ -202,7 +197,7 @@ export const keepMoving = (
       : from === undefined || media.src.startsWith('blob:')
         ? NUDGE_AFTER_MS
         : NUDGE_AFTER_SEEK_MS) *
-    2 ** Math.floor(nudges / 2)
+    Math.min(2 ** Math.floor(nudges / 2), NUDGE_SLOWED)
   const timer = setInterval(() => {
     if (again) {
       return
@@ -222,8 +217,7 @@ export const keepMoving = (
       const was = at
       at = media.currentTime
       since = now
-      if (nudgedTo !== undefined && Math.abs(at - nudgedTo) >= MOVED_BY) {
-        nudgedTo = undefined
+      if (Math.abs(at - nudgedAt) >= MOVED_BY) {
         nudges = 0
       }
       if (at < was || at - was >= JUMPED_BY) {
@@ -233,18 +227,12 @@ export const keepMoving = (
       }
     } else if (now - since >= wait()) {
       since = now
-      seeks = nudges === 0 ? from === undefined : !seeks
       nudges += 1
-      if (seeks) {
-        nudgedTo = at + NUDGE_SECONDS
-        media.currentTime = nudgedTo
-      } else {
-        nudgedTo = at
-        again = true
-        playAgain(media, () => {
-          again = false
-        })
-      }
+      nudgedAt = at
+      again = true
+      playAgain(media, () => {
+        again = false
+      })
     }
   }, LOOK_EVERY_MS)
 }

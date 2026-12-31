@@ -557,6 +557,11 @@ const givenUpPhoto = (
         }
 }
 
+// What is shown in the frame that opens the viewer takes no press itself: the
+// picture and the ring of its download change places as it comes, and a press
+// on one that is gone when it is let go of is no click.
+const PRESS_FRAME = '*:pointer-events-none'
+
 /** Photo, video and GIF: edge to edge in the bubble; a click opens the viewer. */
 const visual = (
   model: Model,
@@ -596,8 +601,8 @@ const visual = (
       h.div
         .class(
           cell === undefined
-            ? `tg-media-clickable ${BOX} cursor-pointer rounded-tg-media bg-[rgba(0,0,0,0.08)]`
-            : 'tg-media-clickable relative size-full cursor-pointer overflow-hidden bg-[rgba(0,0,0,0.08)]',
+            ? `tg-media-clickable ${PRESS_FRAME} ${BOX} cursor-pointer rounded-tg-media bg-[rgba(0,0,0,0.08)]`
+            : `tg-media-clickable ${PRESS_FRAME} relative size-full cursor-pointer overflow-hidden bg-[rgba(0,0,0,0.08)]`,
         )
         .style(cell === undefined ? boxSize(media) : {})
         .attrs({
