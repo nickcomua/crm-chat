@@ -5,6 +5,7 @@ import {
   ASIDE_LIMIT,
   NUDGE_AFTER_MS,
   NUDGE_AFTER_SEEK_MS,
+  PAUSED_FOR_MS,
   STUCK_AFTER_MS,
   apartFromPage,
   changesOf,
@@ -229,46 +230,97 @@ test('a file that stands still while it plays is nudged in WebKitGTK', () => {
   expect(nudgesOf('blob:clip', true)).toBe(1)
 })
 
-test('a file is given longer after its start and after a seek, before it is nudged in WebKitGTK', () => {
-  const { element, state } = video('http://127.0.0.1:4000/clip')
+/** A video that plays, what it was told since last asked, and whether its
+ *  own page heard of a pause. */
+const playing = (time: number, src = 'http://127.0.0.1:4000/clip') => {
+  const { element, state } = video(src)
   state.readyState = 4
-  const at = { time: 0, nudges: 0 }
-  Object.defineProperty(element, 'paused', { get: () => false })
+  const at = { time, paused: false, told: 0 }
+  const orders: Array<string> = []
+  Object.defineProperty(element, 'paused', { get: () => at.paused })
   Object.defineProperty(element, 'currentTime', {
     get: () => at.time,
-    set: (time: number) => {
-      at.time = time
-      at.nudges += 1
+    set: (to: number) => {
+      at.time = to
+      orders.push('seek')
     },
   })
-  const plays = () => {
+  vi.spyOn(element, 'pause').mockImplementation(() => {
+    at.paused = true
+    orders.push('pause')
+    element.dispatchEvent(new Event('pause'))
+  })
+  vi.spyOn(element, 'play').mockImplementation(() => {
+    at.paused = false
+    orders.push('play')
+    return Promise.resolve()
+  })
+  element.addEventListener('pause', () => {
+    at.told += 1
+  })
+  const moves = () => {
     for (let step = 0; step < 4; step++) {
       at.time += 0.5
       vi.advanceTimersByTime(500)
     }
   }
+  return { element, at, moves, orders: () => orders.splice(0) }
+}
+
+test('a file that stands still from its start is paused and played again, unknown to its page, in WebKitGTK', () => {
+  const { element, at, moves, orders } = playing(0)
   keepMoving(element, true)
   vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS - 500)
-  expect(at.nudges).toBe(0)
-  vi.advanceTimersByTime(1000)
-  expect(at.nudges).toBe(1)
-  plays()
+  expect(orders()).toEqual([])
+  vi.advanceTimersByTime(500)
+  expect(orders()).toEqual(['pause'])
+  vi.advanceTimersByTime(PAUSED_FOR_MS)
+  expect(orders()).toEqual(['play'])
+  expect(at.told).toBe(0)
+  // That did not help: a seek may, and then in turns, less often.
+  vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS)
+  expect(orders()).toEqual(['seek'])
+  vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS)
+  expect(orders()).toEqual([])
+  vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS + 1000)
+  expect(orders()).toEqual(['pause', 'play'])
+  moves()
+  // The user's own pause is told of, and it stays paused.
+  element.pause()
+  expect(at.told).toBe(1)
+  vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS * 8)
+  expect(orders()).toEqual(['pause'])
+})
+
+test('a file closed while it is paused to be played again stays closed', () => {
+  const { element, orders } = playing(0)
+  keepMoving(element, true)
+  vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS)
+  expect(orders()).toEqual(['pause'])
+  letGo(element, true)
+  vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS * 8)
+  expect(orders()).not.toContain('play')
+})
+
+test('a file is given longer after its start and after a seek, before it is nudged in WebKitGTK', () => {
+  const { element, at, moves, orders } = playing(0)
+  keepMoving(element, true)
+  moves()
   // Sought on, and back.
-  for (const [to, nudges] of [
-    [40, 1],
-    [10, 2],
-  ] as const) {
+  for (const to of [40, 10]) {
     at.time = to
     vi.advanceTimersByTime(500)
     vi.advanceTimersByTime(NUDGE_AFTER_SEEK_MS - 500)
-    expect(at.nudges).toBe(nudges)
+    expect(orders()).toEqual([])
     vi.advanceTimersByTime(1000)
-    expect(at.nudges).toBe(nudges + 1)
-    plays()
+    expect(orders()).toEqual(['pause', 'play'])
+    moves()
   }
-  // It played, and stopped.
-  vi.advanceTimersByTime(NUDGE_AFTER_MS + 500)
-  expect(at.nudges).toBe(4)
+  // It played, and stopped: a seek first, then played again.
+  vi.advanceTimersByTime(NUDGE_AFTER_MS)
+  expect(orders()).toEqual(['seek'])
+  vi.advanceTimersByTime(NUDGE_AFTER_MS + 1000)
+  expect(orders()).toEqual(['pause', 'play'])
 })
 
 const inPage = () => {

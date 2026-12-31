@@ -4,7 +4,7 @@ import { t } from './words'
 
 /*
  * Opening, playing and closing media files in the Linux app. WebKitGTK
- * 2.54.1 has three faults there.
+ * 2.54.1 has four faults there.
  *
  * - A file of the page's own (a `blob:` address) past 2 MiB now and then
  *   does not open: the player reads it through a 2 MiB ring, whose start is
@@ -15,6 +15,9 @@ import { t } from './words'
  * - A file can stop for good while it plays: the player pauses to buffer,
  *   has its data back before that pause is done, and never plays on
  *   (`MediaPlayerPrivateGStreamer::updateStates`). A seek sets it going.
+ * - A file can stand still from its start, or from a seek, with all its data
+ *   there: it says it plays, and shows no picture. A seek does not help
+ *   then; a pause and playing again does (`playAgain`).
  * - Closing a file while its first data comes in, at the start or after a
  *   seek, freezes the whole page: the page waits for the player's thread,
  *   which holds a pad while it tells the page of the file's tracks
@@ -41,7 +44,7 @@ export const STUCK_AFTER_MS = 10_000
 export const ASIDE_LIMIT = 8
 export const ASIDE_FOR_MS = 300_000
 /** How long a file that plays may stand still before it is nudged; twice as
- *  long each time that did not help. */
+ *  long each time neither a seek nor playing it again helped. */
 export const NUDGE_AFTER_MS = 1_500
 /** The same for a file from the network that has not moved since its start
  *  or a seek: it may be decoding all from its last whole picture on, seconds
@@ -58,6 +61,9 @@ const MOVED_BY = 0.5
 /** How far a nudge moves it, in seconds: a seek to where it is does nothing. */
 const NUDGE_SECONDS = 0.05
 const LOOK_EVERY_MS = 500
+/** How long a file is paused to be played again: the player takes a moment
+ *  to pause, and played again at once it may not notice. */
+export const PAUSED_FOR_MS = 300
 /** How often a file is opened before giving up. */
 const OPENINGS = 3
 
@@ -151,10 +157,29 @@ const onceSettled = (
   return stop
 }
 
+/** Pauses a file that plays and plays it again, and runs `then` after. The
+ *  page is not told of the pause: it would take it for the user's. */
+const playAgain = (media: HTMLMediaElement, then: () => void) => {
+  const { src } = media
+  const untold = (event: Event) => event.stopImmediatePropagation()
+  media.addEventListener('pause', untold, true)
+  media.pause()
+  setTimeout(() => {
+    media.removeEventListener('pause', untold, true)
+    // It may have been closed, or given another file.
+    if (media.src === src && media.hasAttribute('src') && !leaving.has(media)) {
+      media.play().catch(() => undefined)
+    }
+    then()
+  }, PAUSED_FOR_MS)
+}
+
 const moving = new WeakSet<HTMLMediaElement>()
 
 /** Nudges a file each time it stands still while it plays, until it
- *  is paused or ends. */
+ *  is paused or ends: by a seek and by playing it again, in turns. The
+ *  latter comes first for one that has not moved since its start or a
+ *  seek. */
 export const keepMoving = (
   media: HTMLMediaElement,
   webKitGtk = onWebKitGtk(),
@@ -169,14 +194,19 @@ export const keepMoving = (
   let from: number | undefined = at
   let nudges = 0
   let nudgedTo: number | undefined
+  let seeks = false
+  let again = false
   const wait = () =>
     (isStream(media.src) && media.readyState < FUTURE_DATA
       ? NUDGE_STREAM_AFTER_MS
       : from === undefined || media.src.startsWith('blob:')
         ? NUDGE_AFTER_MS
         : NUDGE_AFTER_SEEK_MS) *
-    2 ** nudges
+    2 ** Math.floor(nudges / 2)
   const timer = setInterval(() => {
+    if (again) {
+      return
+    }
     if (media.paused || media.ended) {
       clearInterval(timer)
       moving.delete(media)
@@ -203,9 +233,18 @@ export const keepMoving = (
       }
     } else if (now - since >= wait()) {
       since = now
+      seeks = nudges === 0 ? from === undefined : !seeks
       nudges += 1
-      nudgedTo = at + NUDGE_SECONDS
-      media.currentTime = nudgedTo
+      if (seeks) {
+        nudgedTo = at + NUDGE_SECONDS
+        media.currentTime = nudgedTo
+      } else {
+        nudgedTo = at
+        again = true
+        playAgain(media, () => {
+          again = false
+        })
+      }
     }
   }, LOOK_EVERY_MS)
 }
