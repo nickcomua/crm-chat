@@ -33,9 +33,11 @@ pub enum EntityKind {
     TextUrl {
         url: String,
     },
-    /// @username, #hashtag, $cashtag, /command, an e-mail address or a
-    /// phone number: shown as a link.
+    /// Telegram's @username, #hashtag, $cashtag or /command. A username is a
+    /// link to its t.me page: other networks' mentions are `MentionName`s.
     Mention,
+    /// Somebody's name, which is no address. No `user_id` (""): a channel,
+    /// or everybody.
     #[serde(rename_all = "camelCase")]
     MentionName {
         user_id: String,
@@ -59,6 +61,26 @@ pub struct BigEmoji {
     pub mime: String,
     pub width: i32,
     pub height: i32,
+}
+
+/// Custom emoji of one place, to write with.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmojiPack {
+    pub id: String,
+    pub title: String,
+    pub emoji: Vec<PackEmoji>,
+}
+
+/// One of an [`EmojiPack`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackEmoji {
+    pub emoji: CustomEmoji,
+    /// What it is searched by.
+    pub name: String,
+    /// The text that writes it in a message.
+    pub insert: String,
 }
 
 /// A custom emoji's sticker, for drawing it inline.

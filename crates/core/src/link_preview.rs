@@ -30,12 +30,19 @@ pub struct LinkPreview {
     /// text.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub large: bool,
+    /// The card can be of the other size too (`LinkCards::layouts`): some
+    /// pages have one size alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resizable: bool,
     /// Put the media above the title and description.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub media_above: bool,
     /// Put the whole card above the message's text.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub above_text: bool,
+    /// The page reads as an article in the app (`Articles::article`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub article: bool,
 }
 
 /// A TikTok, Instagram or YouTube link's video, photos or music, which

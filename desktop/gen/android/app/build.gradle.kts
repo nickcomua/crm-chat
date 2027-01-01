@@ -40,6 +40,8 @@ android {
             }
         }
         getByName("release") {
+            // The app itself, but debuggable (nix/android-app.nix, `inspectable`).
+            isDebuggable = providers.gradleProperty("crmChatInspectable").isPresent
             optimization {
                enable = true
             }
@@ -76,6 +78,12 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
+    // Push notifications through a UnifiedPush distributor such as Sunup
+    // (PushReceiver.kt): registration, and decrypting Web Push.
+    implementation("org.unifiedpush.android:connector:3.3.6")
+    // Makes a sound or video the WebView has no player for into one it plays,
+    // with the phone's own decoders (MediaConvert.kt). Apache-2.0.
+    implementation("androidx.media3:media3-transformer:1.8.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")

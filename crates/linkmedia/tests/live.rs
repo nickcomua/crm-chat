@@ -25,7 +25,10 @@ fn out_dir(name: &str) -> PathBuf {
 
 async fn resolve(url: &str) -> (Client, LinkMedia) {
     let client = Client::new().unwrap();
-    let media = client.resolve(url).await.unwrap_or_else(|e| panic!("{url}: {e}"));
+    let media = client
+        .resolve(url)
+        .await
+        .unwrap_or_else(|e| panic!("{url}: {e}"));
     println!("{}", serde_json::to_string_pretty(&media).unwrap());
     (client, media)
 }
@@ -56,10 +59,19 @@ fn check_magic(item: &Item, mime: &str, bytes: &[u8]) {
         "audio/webm" | "video/webm" => bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]),
         "image/jpeg" => bytes.starts_with(&[0xff, 0xd8]) || &bytes[8..12] == b"WEBP",
         "image/webp" => &bytes[8..12] == b"WEBP",
-        "audio/mpeg" => bytes.starts_with(b"ID3") || (bytes[0] == 0xff && bytes[1] & 0xe0 == 0xe0) || &bytes[4..8] == b"ftyp",
+        "audio/mpeg" => {
+            bytes.starts_with(b"ID3")
+                || (bytes[0] == 0xff && bytes[1] & 0xe0 == 0xe0)
+                || &bytes[4..8] == b"ftyp"
+        }
         _ => true,
     };
-    assert!(ok, "{} does not look like {mime}: {:02x?}", item.file_name, &bytes[..12]);
+    assert!(
+        ok,
+        "{} does not look like {mime}: {:02x?}",
+        item.file_name,
+        &bytes[..12]
+    );
 }
 
 #[tokio::test]
@@ -80,9 +92,19 @@ async fn tiktok_photo_post() {
     // the photo-post fixture.
     let (client, media) = resolve("https://www.tiktok.com/@tiktok/photo/7715589198731939103").await;
     assert_eq!((media.site, media.kind), (Site::TikTok, Kind::Photos));
-    assert!(media.items.iter().filter(|i| i.kind == ItemKind::Photo).count() >= 2);
+    assert!(
+        media
+            .items
+            .iter()
+            .filter(|i| i.kind == ItemKind::Photo)
+            .count()
+            >= 2
+    );
     let audio = media.items.iter().position(|i| i.kind == ItemKind::Audio);
-    assert!(audio.is_none_or(|at| at == media.items.len() - 1), "music comes last");
+    assert!(
+        audio.is_none_or(|at| at == media.items.len() - 1),
+        "music comes last"
+    );
     download_all(&client, &media, "tiktok-photo").await;
 }
 
@@ -139,7 +161,10 @@ async fn youtube_music_song() {
     let (client, media) = resolve("https://music.youtube.com/watch?v=lYBUbBu4W08").await;
     assert_eq!((media.site, media.kind), (Site::YouTubeMusic, Kind::Audio));
     assert_eq!(media.items[0].mime, "audio/mp4");
-    assert_eq!(media.author.as_ref().map(|a| a.name.as_str()), Some("Rick Astley"));
+    assert_eq!(
+        media.author.as_ref().map(|a| a.name.as_str()),
+        Some("Rick Astley")
+    );
     download_all(&client, &media, "youtube-music").await;
 }
 
@@ -148,4 +173,36 @@ async fn youtube_music_song() {
 async fn youtube_watch_link_of_a_song() {
     let (_, media) = resolve("https://www.youtube.com/watch?v=lYBUbBu4W08").await;
     assert_eq!((media.site, media.kind), (Site::YouTube, Kind::Audio));
+}
+
+/// What the music library shows of a link: no music is fetched.
+#[tokio::test]
+#[ignore = "network: the music sites' public data"]
+async fn song_details_of_each_music_site() {
+    let client = Client::new().unwrap();
+    for (url, artist) in [
+        (
+            "https://music.youtube.com/watch?v=dQw4w9WgXcQ",
+            "Rick Astley",
+        ),
+        (
+            "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT",
+            "Rick Astley",
+        ),
+        ("https://soundcloud.com/forss/flickermood", "Forss"),
+        (
+            "https://music.apple.com/us/album/a/1440805760?i=1440806723",
+            "Lilla Crawford",
+        ),
+        ("https://www.deezer.com/track/3135556", "Daft Punk"),
+    ] {
+        let details = client
+            .song_details(url)
+            .await
+            .unwrap_or_else(|e| panic!("{url}: {e}"));
+        let cover = client.song_cover(&details).await;
+        println!("{details:?} cover {:?}", cover.as_ref().map(Vec::len));
+        assert_eq!(details.artist, artist, "{url}");
+        assert!(!details.title.is_empty() && cover.is_some(), "{url}");
+    }
 }

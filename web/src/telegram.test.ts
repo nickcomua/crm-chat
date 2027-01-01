@@ -102,6 +102,10 @@ describe('Telegram commands', () => {
         title: 'Ada',
         network: 'telegram' as const,
         chats: [{ id: 'acct:7', title: 'Ada', kind: 'Dialog' as const }],
+        user: '7',
+        handle: '@ada',
+        reach: { username: 'ada', numbers: ['+15550100'], address: '' },
+        added: 1,
       },
     }
     const previews = [
@@ -523,9 +527,61 @@ test('the desktop app saves a file to Downloads itself and plays a big one from 
       command: 'telegram_save_file',
       args: { id: 'acct', fileId: 7, name: 'archive.bin' },
     },
+    { command: 'media_server', args: { id: 'acct', fileId: 9 } },
     { command: 'telegram_file', args: { id: 'acct', fileId: 9 } },
   ])
   expect(wasmInvoke).not.toHaveBeenCalled()
+})
+
+test.each(['whatsapp', 'instagram', 'messenger', 'tiktok', 'discord'] as const)(
+  'a big file of a %s account plays from disk too',
+  async network => {
+    const { beginNetworkLogin, fileUrl } = await import('./telegram')
+    Reflect.set(globalThis, '__TAURI_INTERNALS__', {
+      invoke: (command: string) =>
+        command === 'media_server'
+          ? Promise.resolve(null)
+          : Promise.reject('FILE_TOO_LARGE'),
+      convertFileSrc: (path: string, protocol: string) =>
+        `${protocol}://localhost/${encodeURIComponent(path)}`,
+    })
+    // The page knows an account's network from its login on.
+    await beginNetworkLogin(network, 'other').catch(() => undefined)
+    expect(await fileUrl('other', 9, 'video/mp4')).toBe(
+      'tdfile://localhost/other%2F9%2Fvideo%2Fmp4',
+    )
+  },
+)
+
+test('a file that fails for another reason, or in a page with no app, has no address', async () => {
+  const { fileUrl } = await import('./telegram')
+  const shell = (error: string, app: boolean) =>
+    Reflect.set(globalThis, '__TAURI_INTERNALS__', {
+      invoke: () => Promise.reject(error),
+      ...(app ? { convertFileSrc: () => 'tdfile://localhost/x' } : {}),
+    })
+  shell('No such file', true)
+  await expect(fileUrl('acct', 9, 'video/mp4')).rejects.toBe('No such file')
+  shell('FILE_TOO_LARGE', false)
+  await expect(fileUrl('acct', 9, 'video/mp4')).rejects.toBe('FILE_TOO_LARGE')
+})
+
+test('the Linux app plays a video from the address it says, and shows a big picture as the others do', async () => {
+  const { fileUrl } = await import('./telegram')
+  Reflect.set(globalThis, '__TAURI_INTERNALS__', {
+    invoke: (command: string) =>
+      command === 'media_server'
+        ? Promise.resolve('http://127.0.0.1:4000/secret')
+        : Promise.reject('FILE_TOO_LARGE'),
+    convertFileSrc: (path: string, protocol: string) =>
+      `${protocol}://localhost/${encodeURIComponent(path)}`,
+  })
+  expect(await fileUrl('acct', 9, 'video/mp4')).toBe(
+    'http://127.0.0.1:4000/secret/acct%2F9%2Fvideo%2Fmp4',
+  )
+  expect(await fileUrl('acct', 8, 'image/png')).toBe(
+    'tdfile://localhost/acct%2F8%2Fimage%2Fpng',
+  )
 })
 
 test('the Android app saves on a thread of its own and answers with an event', async () => {
@@ -692,6 +748,37 @@ describe('commands go to the account’s network', () => {
       'discord_poll',
       'discord_logout',
     ])
+    // The way in goes only when the person chose one.
+    expect(calls[0]?.args).toEqual({ id: 'dc-1' })
+    await beginNetworkLogin('discord', 'dc-2', 'Window')
+    expect(calls.at(-1)).toEqual({
+      command: 'discord_begin_login',
+      args: { id: 'dc-2', method: { _tag: 'Window' } },
+    })
+    await beginNetworkLogin('slack', 'sl-1', undefined, ['xapp-1', 'xoxp-1'])
+    expect(calls.at(-1)).toEqual({
+      command: 'slack_begin_login',
+      args: {
+        id: 'sl-1',
+        method: { _tag: 'Keys', keys: ['xapp-1', 'xoxp-1'] },
+      },
+    })
+    // A pasted session, as a renewal.
+    await beginNetworkLogin(
+      'instagram',
+      'ig-2',
+      'Keys',
+      ['sessionid=1', 'Europe/Kyiv'],
+      'ig-1',
+    )
+    expect(calls.at(-1)).toEqual({
+      command: 'instagram_begin_login',
+      args: {
+        id: 'ig-2',
+        method: { _tag: 'Keys', keys: ['sessionid=1', 'Europe/Kyiv'] },
+        again: 'ig-1',
+      },
+    })
   })
 
   test('the browser has Telegram only', async () => {

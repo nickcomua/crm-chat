@@ -7,6 +7,7 @@ description = "TikTok accounts over TikTok's web IM protocol: QR login, chats, m
 
 [dependencies]
 crm-chat-core = { path = "../core" }
+crm-chat-network = { path = "../network" }
 base64 = "0.23"
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 getrandom = "0.3"
@@ -14,22 +15,19 @@ md-5 = "0.10"
 png = "0.18"
 prost = "0.14"
 qrcode = { version = "0.15", default-features = false }
-# rustls with ring and the webpki roots: no aws-lc and no platform verifier
-# to set up, so the Android build stays plain.
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "gzip", "brotli", "deflate"] }
-# AES-256-GCM for received photos (already in the tree through rustls).
+# Connections as Chrome makes them: BoringSSL, Chrome's TLS and HTTP/2
+# (`crm-chat-chrome-net`, which re-exports its `wreq`).
+crm-chat-chrome-net = { path = "../chrome-net" }
+# AES-256-GCM for received photos.
 ring = "0.17"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "net", "io-util", "fs", "process", "signal"] }
 # WebSockets: the im-ws push channel, and the CLI login window's DevTools link.
-# No TLS feature: TLS for im-ws is set up by hand with rustls.
-tokio-tungstenite = "0.30"
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+# No TLS feature: im-ws goes over the Chrome connection (`push.rs`).
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
 tracing = "0.1"
 url = "2"
-webpki-roots = "1"
 
 [dev-dependencies]
 # Regenerate and check the committed protobuf bindings (src/proto/im_proto.rs)

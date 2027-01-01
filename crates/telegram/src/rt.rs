@@ -19,11 +19,13 @@ use std::time::Duration;
 pub(crate) struct Elapsed;
 
 #[cfg(not(target_os = "emscripten"))]
+#[allow(clippy::disallowed_methods)]
 pub(crate) async fn sleep(duration: Duration) {
     tokio::time::sleep(duration).await;
 }
 
 #[cfg(not(target_os = "emscripten"))]
+#[allow(clippy::disallowed_methods)]
 pub(crate) async fn timeout<F: Future>(
     duration: Duration,
     future: F,
@@ -33,14 +35,23 @@ pub(crate) async fn timeout<F: Future>(
         .map_err(|_| Elapsed)
 }
 
+/// Lets work go on by itself. Outside a runtime there is nobody to do it.
+#[cfg(not(target_os = "emscripten"))]
+#[allow(clippy::disallowed_methods)]
+pub(crate) fn detach(work: impl Future<Output = ()> + Send + 'static) {
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        runtime.spawn(work);
+    }
+}
+
 #[cfg(target_os = "emscripten")]
-pub(crate) use web::{sleep, timeout};
+pub(crate) use web::{sleep, spawn_local as detach, timeout};
 
 #[cfg(target_os = "emscripten")]
 pub(crate) use web::{spawn_local, spawn_receiver};
 
 #[cfg(target_os = "emscripten")]
-pub use web::{blocking, run_suspendable_task};
+pub use web::{blocking, run_suspendable_task, within};
 
 /// Runs file access. Native builds call `work` directly.
 #[cfg(not(target_os = "emscripten"))]
@@ -88,6 +99,11 @@ mod web {
             output = future => Ok(output),
             () = sleep(duration) => Err(Elapsed),
         }
+    }
+
+    /// [`timeout`] for crates/share, which has no timers of its own here.
+    pub async fn within<F: Future>(duration: Duration, future: F) -> Option<F::Output> {
+        timeout(duration, future).await.ok()
     }
 
     pub(crate) fn spawn_local(future: impl Future<Output = ()> + 'static) {

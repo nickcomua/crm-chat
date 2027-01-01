@@ -26,7 +26,8 @@ mod tests {
             return;
         }
         let fds = protox::compile([&proto], [dir.join("proto")]).expect("the .proto compiles");
-        let out = std::env::temp_dir().join(format!("crm-chat-tiktok-proto-{}", std::process::id()));
+        let out =
+            std::env::temp_dir().join(format!("crm-chat-tiktok-proto-{}", std::process::id()));
         std::fs::create_dir_all(&out).expect("temp dir");
         prost_build::Config::new()
             .out_dir(&out)

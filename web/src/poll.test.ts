@@ -14,10 +14,12 @@ import {
   barWidth,
   canVote,
   draftProblem,
+  durationLabel,
   newDraft,
   newPollOf,
   optionResult,
   pollKind,
+  pollRules,
   removedOption,
   showsResults,
   toggledSetting,
@@ -28,6 +30,7 @@ import {
 import { SendPoll, StopPoll, Vote } from './pollView'
 import { RecordButton } from './recordButton'
 import { lineFrom } from './telegram'
+import { WatchThread } from './threadWatch'
 
 const quiet = Message.CompletedQuietly()
 
@@ -182,12 +185,20 @@ test('a vote taken back leaves the counts without it', () => {
 })
 
 test('the new-poll dialog keeps an empty option to type into, up to ten', () => {
-  expect(typedOption(['', ''], 1, 'b')).toEqual(['', 'b', ''])
+  expect(typedOption(['', ''], 1, 'b', 10)).toEqual(['', 'b', ''])
   const nine = Array.from({ length: 9 }, (_, at) => String(at))
-  expect(typedOption([...nine, ''], 9, 'x')).toHaveLength(10)
+  expect(typedOption([...nine, ''], 9, 'x', 10)).toHaveLength(10)
   const draft = { ...newDraft('a:2'), options: ['a', 'b', 'c'], correct: 2 }
-  expect(removedOption(draft, 0)).toEqual({ options: ['b', 'c'], correct: 1 })
-  expect(removedOption(draft, 2)).toEqual({ options: ['a', 'b'], correct: -1 })
+  expect(removedOption(draft, 0)).toEqual({
+    options: ['b', 'c'],
+    photos: [],
+    correct: 1,
+  })
+  expect(removedOption(draft, 2)).toEqual({
+    options: ['a', 'b'],
+    photos: [],
+    correct: -1,
+  })
   expect(removedOption({ ...draft, options: ['a', 'b'] }, 0).options).toEqual([
     'b',
     '',
@@ -223,9 +234,61 @@ test('the new-poll dialog says what Telegram would refuse', () => {
     anonymous: true,
     multiple: false,
     quiz: true,
+    duration: 0,
     correct: 1,
     explanation: 'why',
   })
+})
+
+test('an open poll names who adds to it, and is no quiz', () => {
+  const open = toggledSetting(newDraft('a:2'), 'open')
+  expect([open.open, open.anonymous]).toEqual([true, false])
+  expect(toggledSetting(open, 'anonymous').open).toBe(false)
+  const asQuiz = toggledSetting(open, 'quiz')
+  expect(asQuiz.open).toBe(false)
+  expect(toggledSetting(asQuiz, 'open').open).toBe(false)
+  const picture = new File(['x'], 'b.jpg')
+  expect(
+    newPollOf({
+      ...open,
+      question: 'Q',
+      options: ['a', 'b', ''],
+      about: ' more ',
+      photos: [null, picture],
+    }),
+  ).toMatchObject({
+    open: true,
+    about: 'more',
+    optionPhotos: [null, picture, null],
+  })
+})
+
+test('a poll keeps to what its network allows', () => {
+  const ready = { question: 'Q', options: ['a', 'b'] }
+  // WhatsApp and Discord show who voted; Discord's polls always end.
+  const whatsapp = { ...newDraft('a:2', 'whatsapp'), ...ready }
+  expect(newPollOf(whatsapp)).toMatchObject({ anonymous: false, duration: 0 })
+  const discord = { ...newDraft('a:2', 'discord'), ...ready }
+  expect(newPollOf(discord)).toMatchObject({
+    anonymous: false,
+    duration: 86_400,
+  })
+  const long = { options: ['a', 'b'.repeat(56)] }
+  expect(draftProblem({ ...whatsapp, ...long })).toBe('')
+  expect(draftProblem({ ...discord, ...long })).toBe(
+    'An option is longer than 55 characters',
+  )
+  expect(pollRules('whatsapp').options).toBe(12)
+  // A quiz on WhatsApp has no explanation; Discord has no quizzes.
+  expect(pollRules('whatsapp').settings).toContain('quiz')
+  expect(pollRules('whatsapp').explains).toBe(false)
+  expect(pollRules('discord').settings).not.toContain('quiz')
+  expect([0, 3600, 14_400, 86_400].map(durationLabel)).toEqual([
+    'No end',
+    '1 hour',
+    '4 hours',
+    '1 day',
+  ])
 })
 
 test('a message from the client carries its poll into the thread line', () => {
@@ -377,6 +440,7 @@ test('Create poll sends the dialog as a poll, and a refusal brings it back', () 
         anonymous: false,
         multiple: false,
         quiz: false,
+        duration: 0,
       },
     ])
     s.resolve(SendPoll, Message.FailedPoll({ error: 'POLL_ANSWERS_INVALID' }))
@@ -401,13 +465,19 @@ test('Create poll sends the dialog as a poll, and a refusal brings it back', () 
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
-const sceneWith = (shown: Poll, mine = false) =>
+const sceneWith = (shown: Poll, mine = false, sending = false) =>
   UiStruct.evolve(withPoll(shown), {
     faces: [
       face('a:1'),
       face('a:2', {
         history: 'Loaded',
-        lines: [line('1048576', { poll: shown, mine })],
+        lines: [
+          line('1048576', {
+            poll: shown,
+            mine,
+            ...(sending ? { sending } : {}),
+          }),
+        ],
       }),
     ],
   })
@@ -420,6 +490,7 @@ test('an open poll shows its options to tap; a tap votes', () => {
     const s = yield* HtmlScene.make(App, {})
     s.given(sceneWith(poll()))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('group', { name: 'Poll: Lunch?' }))
@@ -436,11 +507,31 @@ test('an open poll shows its options to tap; a tap votes', () => {
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('a poll on its way says that it takes no votes yet', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(sceneWith(poll({ multiple: true }), true, true))
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
+      .expectMount(EmojiField({ text: '' }))
+      .expectMount(RecordButton({}))
+      .expect(HtmlLocator.role('group', { name: 'Poll: Lunch?' }))
+      .toHaveText(/You can vote once it is sent/)
+      .expect(inPoll(HtmlLocator.role('listitem', { name: 'Sushi' })))
+      .toExist()
+      .expect(inPoll(HtmlLocator.role('checkbox')))
+      .toBeAbsent()
+      .expect(inPoll(HtmlLocator.role('button', { name: 'Vote' })))
+      .toBeAbsent()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('a voted poll shows each share and the vote; a quiz its right answer', () => {
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, {})
     s.given(sceneWith(results))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(
@@ -458,6 +549,7 @@ test('a voted poll shows each share and the vote; a quiz its right answer', () =
     const s = yield* HtmlScene.make(App, {})
     s.given(sceneWith({ ...quiz, question: 'Lunch?' }))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('group', { name: 'Poll: Lunch?' }))
@@ -500,6 +592,7 @@ test('a closed poll says Final results; its menu offers no Edit', () => {
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('menuitem', { name: 'Retract vote' }))
@@ -523,6 +616,7 @@ test('the chat menu has Create poll in a group, not in a private chat', () => {
     const s = yield* HtmlScene.make(App, {})
     s.given(sceneWith(poll()))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .click(HtmlLocator.role('button', { name: 'Chat menu' }))

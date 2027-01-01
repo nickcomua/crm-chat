@@ -264,7 +264,10 @@ async fn run(root: &Path, list: bool) -> Checked<()> {
         .await?;
     let read = wait(&accounts, "b", &at_b, |event| match event {
         LiveEvent::Preview { preview } => {
-            preview.read_outbox.parse::<i64>().ok().filter(|r| *r > 0)
+            match crm_chat_core::ReadMark::parse(&preview.read_outbox) {
+                crm_chat_core::ReadMark::Until(r) if r > 0 => Some(r),
+                _ => None,
+            }
         }
         _ => None,
     })

@@ -24,8 +24,9 @@ next to Telegram ones. Research reports with sources were collected on
 - **Login.** A QR code where the network has one (WhatsApp, Discord,
   TikTok), scanned with the network's phone app. Otherwise the network's own
   login page in an in-app window, keeping the cookies it sets (Instagram,
-  Messenger). The page never shows its own password form for another
-  network.
+  Messenger). Discord offers its own login page in a window too, next to
+  its QR code (approved by the owner on 2026-12-20, `client-identity.md`).
+  The page never shows its own password form for another network.
 - **One page model, routed by network.** Each network is its own Rust crate
   (`crates/whatsapp`, `crates/discord`, `crates/instagram`,
   `crates/messenger`, `crates/tiktok`). It turns its chats, messages and
@@ -64,6 +65,8 @@ Reports: kept outside the repository (agent scratchpad), one per network.
 
 TikTok's DM protocol and what it lacks: [tiktok-dm.md](tiktok-dm.md).
 
+How each network's own client presents itself (headers, identity, token rotation, push), how ours compares, and the gaps left: [client-identity.md](client-identity.md).
+
 ## Link media
 
 - **Telegram's link preview first.** A message's link preview (TDLib's
@@ -86,6 +89,14 @@ TikTok's DM protocol and what it lacks: [tiktok-dm.md](tiktok-dm.md).
   plays in the bubble (video, photos as an album) and in the Player (music),
   shows in the chat profile's media and music tabs, and forwards as a real
   file.
+- **One press plays.** Play on a link downloads its media and then plays it:
+  a video in the viewer, music in the Player. A kept file has a negative id
+  the network does not know; `file_piece` reads those from the disk
+  (`kept_piece` in `crates/telegram/src/chat_view.rs`).
+- **Tested with made-up sites.** In the mock build the real downloader and
+  muxer run against files a local server gives
+  (`integration/ui/links.mjs`, `$CRM_CHAT_MOCK_ROOT/links.json`):
+  `scenarios/ui-only/link-media.feature`.
 - **The web shell** has no downloader (the sites refuse the page): it shows
   Telegram's link preview, and a tap opens the link.
 - **Spotify is parked**: [KAM-140](https://linear.app/kaminazuma/issue/KAM-140/play-spotify-links-download-the-tracks-audio).

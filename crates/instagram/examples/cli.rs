@@ -7,6 +7,7 @@
 //!   login --cookies FILE [--user-agent UA]
 //!                                   import a browser's cookie export
 //!   whoami                          load the inbox page, say who is logged in
+//!   bio                             read the account's own bio, say how long it is
 //! ```
 //!
 //! Each account lives in `~/.local/share/crm-chat-dev/instagram/<NAME>/`
@@ -90,6 +91,7 @@ async fn main() -> ExitCode {
     let result = match args.command.as_str() {
         "login" => login(&args, &dir).await,
         "whoami" => whoami(&dir).await,
+        "bio" => bio(&dir).await,
         "page" => page(&args, &dir).await,
         "raw" => raw(&args, &dir).await,
         "chats" => chats(&args, &dir).await,
@@ -100,6 +102,9 @@ async fn main() -> ExitCode {
         "watch" => watch(&args, &dir).await,
         "react" => react(&args, &dir).await,
         "read" => read(&args, &dir).await,
+        "act" => act(&args, &dir).await,
+        "requests" => requests(&dir).await,
+        "people" => people(&args, &dir).await,
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -135,17 +140,15 @@ async fn login(args: &Args, dir: &Path) -> Result<()> {
             chromium,
             &profile,
             "https://www.instagram.com/accounts/login/?next=%2Fdirect%2Finbox%2F",
-            |cookies, identity| {
-                match Session::from_cookies(cookies.clone(), identity.clone())
-                    .and_then(|session| session.save(dir).map(|()| session))
-                {
-                    Ok(session) => println!(
-                        "logged in as Instagram user {}; session saved in {}",
-                        session.user_id,
-                        dir.display()
-                    ),
-                    Err(error) => eprintln!("could not save the session: {error}"),
-                }
+            |cookies, identity| match Session::from_cookies(cookies.clone(), identity.clone())
+                .and_then(|session| session.save(dir).map(|()| session))
+            {
+                Ok(session) => println!(
+                    "logged in as Instagram user {}; session saved in {}",
+                    session.user_id,
+                    dir.display()
+                ),
+                Err(error) => eprintln!("could not save the session: {error}"),
             },
         )
         .await?;
@@ -186,7 +189,12 @@ async fn page(args: &Args, dir: &Path) -> Result<()> {
         .get(url, crm_chat_instagram::meta::http::Fetch::Document)
         .await?;
     std::fs::write(out, &reply.body)?;
-    println!("{} {} ({} bytes)", reply.status, reply.url, reply.body.len());
+    println!(
+        "{} {} ({} bytes)",
+        reply.status,
+        reply.url,
+        reply.body.len()
+    );
     for (name, value) in &reply.headers {
         if name == "set-cookie" {
             let text = value.to_str().unwrap_or_default();
@@ -200,7 +208,9 @@ async fn page(args: &Args, dir: &Path) -> Result<()> {
 /// with VARIABLES (JSON) and writes its `data` to OUT, for reading the
 /// shapes Instagram answers with.
 async fn raw(args: &Args, dir: &Path) -> Result<()> {
-    let (Some(name), Some(variables), Some(out)) = (args.rest.first(), args.rest.get(1), args.rest.get(2)) else {
+    let (Some(name), Some(variables), Some(out)) =
+        (args.rest.first(), args.rest.get(1), args.rest.get(2))
+    else {
         return Err("usage: raw NAME VARIABLES OUT".into());
     };
     use crm_chat_instagram::api;
@@ -210,6 +220,12 @@ async fn raw(args: &Args, dir: &Path) -> Result<()> {
         api::THREAD,
         api::MESSAGES,
         api::DELTAS,
+        api::TOPSEARCH,
+        api::HOVER_CARD,
+        api::FOLLOW_REQUESTS,
+        api::STORY_TRAY,
+        api::STORIES,
+        api::PROFILE_POSTS,
     ]
     .into_iter()
     .find(|o| o.name == name)
@@ -294,7 +310,12 @@ fn print_message(m: &crm_chat_instagram::model::Message) {
         line += &format!(" (reply to {}: {})", reply.message_id, reply.text);
     }
     for r in &m.reactions {
-        line += &format!(" {{{} x{}{}}}", r.emoji, r.count, if r.chosen { " mine" } else { "" });
+        line += &format!(
+            " {{{} x{}{}}}",
+            r.emoji,
+            r.count,
+            if r.chosen { " mine" } else { "" }
+        );
     }
     println!("{line}");
 }
@@ -302,7 +323,12 @@ fn print_message(m: &crm_chat_instagram::model::Message) {
 /// `history CHAT [PAGES]`: a chat's newest messages, PAGES pages deep.
 async fn history(args: &Args, dir: &Path) -> Result<()> {
     let chat = args.rest.first().ok_or("usage: history CHAT [PAGES]")?;
-    let pages: u32 = args.rest.get(1).map(|p| p.parse()).transpose()?.unwrap_or(1);
+    let pages: u32 = args
+        .rest
+        .get(1)
+        .map(|p| p.parse())
+        .transpose()?
+        .unwrap_or(1);
     let (client, _) = connected(dir).await?;
     let mut cursor = None;
     for _ in 0..pages {
@@ -336,10 +362,7 @@ async fn sendfile(args: &Args, dir: &Path) -> Result<()> {
     };
     let path = Path::new(path);
     let data = std::fs::read(path)?;
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("file");
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -365,7 +388,9 @@ async fn sendfile(args: &Args, dir: &Path) -> Result<()> {
         Upload::file(name, mime, data)
     };
     let (client, _) = connected(dir).await?;
-    let id = client.send_media(chat, &upload, args.flag("--reply")).await?;
+    let id = client
+        .send_media(chat, &upload, args.flag("--reply"))
+        .await?;
     println!("sent {id}");
     Ok(())
 }
@@ -373,7 +398,10 @@ async fn sendfile(args: &Args, dir: &Path) -> Result<()> {
 /// `watch [--seconds N] [--raw DIR]`: prints live changes for N seconds
 /// (default 120); with `--raw`, writes each raw change to DIR.
 async fn watch(args: &Args, dir: &Path) -> Result<()> {
-    let seconds: u64 = args.flag("--seconds").and_then(|s| s.parse().ok()).unwrap_or(120);
+    let seconds: u64 = args
+        .flag("--seconds")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(120);
     let raw = args.flag("--raw").map(PathBuf::from);
     let (client, _) = connected(dir).await?;
     let mut live = client.live().await?;
@@ -462,6 +490,114 @@ async fn read(args: &Args, dir: &Path) -> Result<()> {
     client.history(chat, None, 1).await?;
     client.mark_read(chat, message).await?;
     println!("ok");
+    Ok(())
+}
+
+/// `act CHAT mute|unmute|pin|unpin|unread|unmark|hide|edit MESSAGE TEXT|unsend
+/// MESSAGE`: one of the inbox's chat actions, then the chat's row as
+/// Instagram has it.
+async fn act(args: &Args, dir: &Path) -> Result<()> {
+    let (Some(chat), Some(action)) = (args.rest.first(), args.rest.get(1)) else {
+        return Err("usage: act CHAT ACTION [MESSAGE [TEXT]]".into());
+    };
+    let (client, _) = connected(dir).await?;
+    let message = || args.rest.get(2).map(String::as_str).ok_or("which message?");
+    match action.as_str() {
+        "mute" | "unmute" => client.mute(chat, action == "mute").await?,
+        "pin" | "unpin" => client.pin(chat, action == "pin").await?,
+        "unread" | "unmark" => client.mark_unread(chat, action == "unread").await?,
+        "hide" => client.hide_thread(chat).await?,
+        "edit" => {
+            let text = args
+                .rest
+                .get(3)
+                .ok_or("usage: act CHAT edit MESSAGE TEXT")?;
+            client.edit(chat, message()?, text).await?
+        }
+        "unsend" => client.unsend(chat, message()?).await?,
+        _ => return Err(format!("no action {action}").into()),
+    }
+    let page = client.chats(None, 20).await?;
+    match page.chats.iter().find(|row| &row.id == chat) {
+        Some(row) => println!(
+            "ok: muted {} pinned {} unread {}",
+            row.muted, row.pinned, row.unread
+        ),
+        None => println!("ok: not among the newest chats"),
+    }
+    Ok(())
+}
+
+/// `people search QUERY|card USER|follow USER|unfollow USER|asking|tray|stories
+/// USER|posts USERNAME`: people, stories and posts, counted rather than
+/// shown (no names). Nothing here marks a story seen.
+async fn people(args: &Args, dir: &Path) -> Result<()> {
+    use crm_chat_instagram::people::Relate;
+    let what = args.rest.first().map(String::as_str).unwrap_or_default();
+    let arg = args.rest.get(1).map(String::as_str).unwrap_or_default();
+    let client = Client::open(dir)?;
+    client.connect().await?;
+    let state = |user: crm_chat_instagram::api::IgUser| {
+        let f = user.friendship_status.unwrap_or_default();
+        format!(
+            "following {} asked {} asks {} private {}",
+            f.following,
+            f.outgoing_request,
+            f.incoming_request,
+            user.is_private.unwrap_or(false)
+        )
+    };
+    match what {
+        "search" => {
+            let found = client.find_people(arg).await?;
+            let exact = found.iter().any(|user| user.username == arg);
+            println!("{} found, the username among them: {exact}", found.len());
+        }
+        "card" => println!("{}", state(client.person(arg).await?)),
+        "follow" | "unfollow" => {
+            let how = if what == "follow" {
+                Relate::Follow
+            } else {
+                Relate::Unfollow
+            };
+            client.relate(arg, how).await?;
+            println!("{}", state(client.person(arg).await?));
+        }
+        "asking" => println!("{} asking", client.follow_requests().await?.len()),
+        "tray" => println!("{} in the stories tray", client.story_tray().await?.len()),
+        "stories" => {
+            let stories = client.stories(arg).await?;
+            let kinds: Vec<i64> = stories.iter().map(|s| s.media_type).collect();
+            println!("{} stories, media types {kinds:?}", stories.len());
+        }
+        "posts" => {
+            let page = client.posts(arg, None).await?;
+            println!("{} posts, more: {}", page.posts.len(), page.next.is_some());
+        }
+        _ => {
+            return Err(
+                "usage: people search|card|follow|unfollow|asking|tray|stories|posts".into(),
+            )
+        }
+    }
+    Ok(())
+}
+
+/// `requests`: the message requests waiting, without opening them.
+async fn requests(dir: &Path) -> Result<()> {
+    let (client, _) = connected(dir).await?;
+    let requests = client.message_requests(15).await?;
+    println!("{} requests", requests.len());
+    Ok(())
+}
+
+/// Reads the account's own bio, once: whether Instagram answered, and how
+/// long it is.
+async fn bio(dir: &Path) -> Result<()> {
+    let client = Client::open(dir)?;
+    let viewer = client.connect().await?;
+    let bio = client.bio(&viewer.user_id).await?;
+    println!("a bio of {} characters", bio.chars().count());
     Ok(())
 }
 

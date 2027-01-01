@@ -75,7 +75,7 @@ pub struct Destruct {
 }
 
 /// A file the page chose to send.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Upload {
     pub kind: MediaKind,
@@ -100,14 +100,24 @@ pub struct Upload {
     /// video notes only.
     #[serde(default)]
     pub self_destruct: Option<i32>,
+    /// Covered until it is tapped. Photos, videos and GIFs only.
+    #[serde(default)]
+    pub spoiler: bool,
     /// A voice note's waveform, Telegram's packed base64 (see
     /// `encode_waveform`); empty for none.
     #[serde(default)]
     pub waveform: String,
     /// A JPEG still for a video, round video or GIF, as Telegram clients
-    /// send one: without it the video shows as an empty box.
+    /// send one: without it the video shows as an empty box. A music
+    /// file's cover.
     #[serde(default)]
     pub thumbnail: Option<UploadThumbnail>,
+    /// A music file's title and artist, from its tags (web/src/songTags.ts);
+    /// its `thumbnail` is the cover.
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub performer: String,
     /// The message this one replies to, in the same chat.
     #[serde(default)]
     pub reply_to: Option<String>,
@@ -117,8 +127,22 @@ pub struct Upload {
     pub options: crate::SendOptions,
 }
 
+/// A voice note's loudness out of its packed form (an [`Upload`]'s
+/// `waveform`, base64 taken off): samples of 0–31, five bits each, the lowest
+/// bit first.
+pub fn waveform_samples(packed: &[u8]) -> Vec<u8> {
+    let bit = |at: usize| {
+        packed
+            .get(at / 8)
+            .is_some_and(|byte| byte >> (at % 8) & 1 == 1)
+    };
+    (0..packed.len() * 8 / 5)
+        .map(|sample| (0..5).fold(0, |value, at| value | u8::from(bit(sample * 5 + at)) << at))
+        .collect()
+}
+
 /// A thumbnail the page made for an upload.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct UploadThumbnail {
     /// JPEG bytes, base64.
     pub data: String,

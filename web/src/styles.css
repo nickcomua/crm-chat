@@ -1,10 +1,23 @@
 @import 'tailwindcss';
+@import './looks/fonts.css';
+@import './looks/common.css';
+@import './looks/gallery.css';
+@import './looks/reference.css';
+@import './looks/terminal.css';
+@import './looks/broadsheet.css';
+@import './looks/blocks.css';
 
 /*
  * Styling is Tailwind utilities in the views. This file holds only what
- * utilities build on: the two themes' colours (as CSS variables, so a theme
- * switch restyles everything), their Tailwind names, the `night:` variant,
+ * utilities build on: the two themes' colours and the shapes, edges, type,
+ * density and motion of the usual style (as CSS variables, so a theme or a
+ * style restyles everything), their Tailwind names, the `night:` variant,
  * and the animations.
+ *
+ * A view says what a thing is, not how round it is: `rounded-tg-button`,
+ * `shadow-tg-menu`, `case-tg-action`. `rounded-full` is only for what is a
+ * circle in every style (a spinner, a round video, a dot). The names are in
+ * the `@theme` below, their usual values under `[data-style]`.
  *
  * Some elements keep a plain class with no rule here (`tg-bubble`,
  * `tg-media-fill`, `chat-row`, …): tests and group variants find elements
@@ -15,6 +28,44 @@
 @custom-variant night (&:where(.theme-night, .theme-night *));
 
 @theme inline {
+  /* Who and what: people's pictures, counts, ticks. */
+  --radius-tg-avatar: var(--tg-round-avatar);
+  --radius-tg-ring: var(--tg-round-ring);
+  --radius-tg-badge: var(--tg-round-badge);
+  --radius-tg-tick: var(--tg-round-tick);
+  --radius-tg-check: var(--tg-round-check);
+  --radius-tg-switch: var(--tg-round-switch);
+  /* What is pressed: icons, chips, text buttons, the big ones of a form. */
+  --radius-tg-round: var(--tg-round-icon);
+  --radius-tg-pill: var(--tg-round-pill);
+  --radius-tg-button: var(--tg-round-button);
+  --radius-tg-button-lg: var(--tg-round-button-lg);
+  /* What is written in. */
+  --radius-tg-field: var(--tg-round-field);
+  --radius-tg-field-lg: var(--tg-round-field-lg);
+  --radius-tg-search: var(--tg-round-search);
+  /* What is listed: a chat's row, a menu's entry. */
+  --radius-tg-row: var(--tg-round-row);
+  --radius-tg-item: var(--tg-round-item);
+  /* What holds the rest: the header and composer, menus, dialogs and the
+     chat list, boxes in them, the login. */
+  --radius-tg-bar: var(--tg-round-bar);
+  --radius-tg-header: var(--tg-round-header);
+  --radius-tg-list: var(--tg-round-list);
+  --radius-tg-menu: var(--tg-round-menu);
+  --radius-tg-panel: var(--tg-round-panel);
+  --radius-tg-card: var(--tg-round-card);
+  --radius-tg-well: var(--tg-round-well);
+  --radius-tg-login: var(--tg-round-login);
+  /* Messages, their tail's corner, and what is in them. */
+  --radius-tg-bubble: var(--tg-round-bubble);
+  --radius-tg-tail: var(--tg-round-tail);
+  --radius-tg-service: var(--tg-round-service);
+  --radius-tg-media: var(--tg-round-media);
+  --radius-tg-thumb: var(--tg-round-thumb);
+  --radius-tg-inset: var(--tg-round-inset);
+  --radius-tg-code: var(--tg-round-code);
+
   --color-tg-text: var(--tg-text);
   --color-tg-muted: var(--tg-muted);
   --color-tg-primary: var(--tg-primary);
@@ -30,10 +81,44 @@
   --color-tg-bubble-out: var(--tg-bubble-out);
   --color-tg-bubble-text: var(--tg-bubble-text);
   --color-tg-bubble-meta: var(--tg-bubble-meta);
+  --color-tg-link: var(--tg-link);
+  --color-tg-link-out: var(--tg-link-out);
   --color-tg-link-bg: var(--tg-link-bg);
+  --color-tg-selected-meta: var(--tg-selected-meta);
+  --color-tg-selected-badge: var(--tg-selected-badge);
+  --color-tg-selected-badge-text: var(--tg-selected-badge-text);
   --color-tg-badge-muted: var(--tg-badge-muted);
+  --color-tg-badge-text: var(--tg-badge-text);
+  --color-tg-chosen-text: var(--tg-chosen-text);
+  --color-tg-name-1: var(--tg-name-1);
+  --color-tg-name-2: var(--tg-name-2);
+  --color-tg-name-3: var(--tg-name-3);
+  --color-tg-name-4: var(--tg-name-4);
+  --color-tg-name-5: var(--tg-name-5);
+  --color-tg-name-6: var(--tg-name-6);
+  --color-tg-name-7: var(--tg-name-7);
+  --color-tg-name-8: var(--tg-name-8);
   --color-tg-pill: var(--tg-pill);
-  --color-tg-danger: #e53935;
+  --color-tg-pill-text: var(--tg-pill-text);
+  --color-tg-state: var(--tg-state);
+  --color-tg-state-text: var(--tg-state-text);
+  --color-tg-faint: var(--tg-faint);
+  --color-tg-danger: var(--tg-danger);
+  --color-tg-online: var(--tg-online);
+  --color-tg-danger-text: var(--tg-danger-text);
+  --color-tg-tint-person: var(--tg-tint-person);
+  --color-tg-tint-group: var(--tg-tint-group);
+  --color-tg-tint-channel: var(--tg-tint-channel);
+  --color-tg-tint-saved: var(--tg-tint-saved);
+
+  --shadow-tg-edge: var(--tg-edge);
+  --shadow-tg-bubble: var(--tg-edge-bubble);
+  --shadow-tg-list: var(--tg-edge-list);
+  --shadow-tg-menu: var(--tg-edge-menu);
+  --shadow-tg-panel: var(--tg-edge-panel);
+  --shadow-tg-login: var(--tg-edge-login);
+
+  --tracking-tg-action: var(--tg-action-tracking);
 
   --animate-skeleton-sweep: tg-skeleton-sweep 1.4s ease-in-out infinite;
   --animate-skeleton-in: tg-skeleton-in 0.35s ease-out both;
@@ -41,8 +126,182 @@
   --animate-recording-pulse: tg-recording-pulse 1s ease-in-out infinite
     alternate;
   --animate-jump-highlight: tg-jump-highlight 2.2s ease-out both;
-  --animate-menu-in: tg-menu-in 0.14s ease-out both;
+  --animate-menu-in: var(--tg-motion-menu);
   --animate-spin-slow: tg-spin 0.9s linear infinite;
+}
+
+/* The letters of what a button does ("CANCEL", or as they are written). */
+@utility case-tg-action {
+  text-transform: var(--tg-action-case);
+}
+
+/*
+ * Someone with stories: a box round their picture, which it holds inside the
+ * gap; `tg-ring-seen` too once all are watched. A chosen or hovered row sets
+ * `--tg-ring-ground` to its own colour.
+ */
+@utility tg-ring {
+  border: var(--tg-ring-width) solid var(--tg-ring-line, var(--tg-ring-unseen));
+  border-radius: var(--tg-round-ring);
+  padding: var(--tg-ring-gap);
+  background:
+    linear-gradient(var(--tg-ring-ground), var(--tg-ring-ground)) padding-box,
+    var(--tg-ring-paint) border-box;
+}
+
+@utility tg-ring-seen {
+  --tg-ring-line: var(--tg-ring-seen);
+  --tg-ring-paint: none;
+}
+
+/*
+ * The usual style. The element with the theme's class has `data-style` too
+ * (`usual`, or one of src/looks/), so a small preview of one style inside
+ * another starts from here and not from what is around it.
+ */
+:where(:root, [data-style]) {
+  --tg-font: var(
+    --default-font-family,
+    ui-sans-serif,
+    system-ui,
+    sans-serif,
+    'Apple Color Emoji',
+    'Segoe UI Emoji',
+    'Segoe UI Symbol',
+    'Noto Color Emoji'
+  );
+  --tg-tracking: normal;
+  --tg-action-case: uppercase;
+  --tg-action-tracking: 0.04em;
+  --tg-icon-stroke: 1.8;
+
+  --tg-round-avatar: calc(infinity * 1px);
+  --tg-round-ring: calc(infinity * 1px);
+  --tg-round-badge: calc(infinity * 1px);
+  --tg-round-tick: calc(infinity * 1px);
+  --tg-round-check: 0.3rem;
+  --tg-round-switch: calc(infinity * 1px);
+  --tg-round-icon: calc(infinity * 1px);
+  --tg-round-pill: calc(infinity * 1px);
+  --tg-round-button: 0.5rem;
+  --tg-round-button-lg: 0.75rem;
+  --tg-round-field: 0.5rem;
+  --tg-round-field-lg: 0.75rem;
+  --tg-round-search: calc(infinity * 1px);
+  --tg-round-row: 0.75rem;
+  --tg-round-item: 0.5rem;
+  --tg-round-bar: 0.75rem;
+  --tg-round-header: 0.75rem;
+  --tg-round-list: 1rem;
+  --tg-round-menu: 0.75rem;
+  --tg-round-panel: 1rem;
+  --tg-round-card: 0.75rem;
+  --tg-round-well: 0.5rem;
+  --tg-round-login: 28px;
+  --tg-round-bubble: 0.9375rem;
+  --tg-round-tail: 0px;
+  --tg-round-service: 1rem;
+  --tg-round-media: 12px;
+  --tg-round-thumb: 8px;
+  --tg-round-inset: 6px;
+  --tg-round-code: 4px;
+
+  /*
+   * The edge under what stays on the screen: bubbles, bars, the chat list's
+   * card. Not blurred: the desktop app paints without the GPU, and there
+   * blurring them was half the work of a frame while scrolling.
+   */
+  --tg-edge: 0 1px 0 rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.04);
+  --tg-edge-bubble: var(--tg-edge);
+  --tg-edge-list: var(--tg-edge);
+  --tg-edge-menu: 0 0.25rem 1rem rgba(0, 0, 0, 0.35);
+  --tg-edge-panel: 0 0.25rem 1.5rem rgba(0, 0, 0, 0.4);
+  --tg-edge-login: 0 16px 40px rgba(0, 0, 0, 0.12);
+
+  /* Density: a chat's row, a bubble's inside, and the room between them. */
+  --tg-row-x: 0.75rem;
+  --tg-row-y: 0.5625rem;
+  --tg-row-gap: 0.75rem;
+  --tg-row-avatar: 3.375rem;
+  /* The network's mark on an avatar's corner: it leaves the letter free. A
+     square has its corner further out than a circle. */
+  --tg-badge-size: max(0.95rem, calc(var(--tg-row-avatar) * 0.4));
+  --tg-badge-out: 0.125rem;
+  --tg-bubble-y: 0.375rem;
+  --tg-bubble-start: 0.625rem;
+  --tg-bubble-end: 0.5rem;
+  --tg-line-gap: 0.25rem;
+  --tg-run-gap: 0.5rem;
+
+  /* The columns: the room round them (a desktop's), the header's room above
+     and beside it and its widest. All 0 and `none`: columns that touch. */
+  --tg-shell-pad: 1rem;
+  --tg-bar-gap: 0.5rem;
+  --tg-bar-side: 1rem;
+  --tg-column: 45.5rem;
+  --tg-bar-width: var(--tg-column);
+
+  /* The ring round a picture, which means stories and nothing else: its
+     line, the gap inside it, and its colours. A style whose ring is a
+     gradient makes `unseen` transparent, puts the gradient in `paint`, and
+     what the picture is on in `ground`, which fills the gap over it. */
+  --tg-ring-width: 2.5px;
+  --tg-ring-gap: 2px;
+  --tg-ring-unseen: var(--tg-primary);
+  --tg-ring-seen: var(--tg-border);
+  --tg-ring-paint: none;
+  --tg-ring-ground: transparent;
+  /* The two on the chosen row, whose colour may be the ring's own. */
+  --tg-ring-chosen: var(--tg-selected-text);
+  --tg-ring-chosen-seen: color-mix(
+    in srgb,
+    var(--tg-selected-text) 45%,
+    transparent
+  );
+
+  /* A bubble's tail (`none` takes it off), and what own bubbles are painted
+     with over their colour. */
+  --tg-tail: block;
+  --tg-bubble-out-paint: none;
+
+  --tg-motion-menu: tg-menu-in 0.14s ease-out both;
+
+  --tg-pill-text: #ffffff;
+  --tg-state: rgb(0 0 0 / 0.35);
+  --tg-state-text: #ffffff;
+  --tg-faint: #9a9aa8;
+  --tg-danger: #e53935;
+  --tg-online: #2fa84f;
+  --tg-danger-text: #ffffff;
+  --tg-badge-text: #ffffff;
+  /* In the chosen row, and on a chosen reaction in an own bubble. */
+  --tg-selected-meta: var(--tg-selected-text);
+  --tg-selected-badge: var(--tg-selected-text);
+  --tg-selected-badge-text: var(--tg-selected);
+  --tg-chosen-text: var(--tg-primary-text);
+  /* Names in a group, a colour for each person. */
+  --tg-name-1: #e17076;
+  --tg-name-2: #7bc862;
+  --tg-name-3: #e5ca77;
+  --tg-name-4: #65aadd;
+  --tg-name-5: #a695e7;
+  --tg-name-6: #ee7aae;
+  --tg-name-7: #6ec9cb;
+  --tg-name-8: #faa774;
+  --tg-tint-person: #5288c1;
+  --tg-tint-group: #3e9e6a;
+  --tg-tint-channel: #c47a2c;
+  --tg-tint-saved: #3d9de0;
+}
+
+[data-style] {
+  font-family: var(--tg-font);
+  letter-spacing: var(--tg-tracking);
+}
+
+/* The icons' lines (icons.ts writes the usual weight on each). */
+[data-style] svg[stroke-width='1.8'] {
+  stroke-width: var(--tg-icon-stroke);
 }
 
 .theme-day {
@@ -62,12 +321,15 @@
   --tg-bubble-out: #eeffde;
   --tg-bubble-text: #222222;
   --tg-bubble-meta: #6d9a72;
+  --tg-link: #1a73d9;
+  --tg-link-out: #1a6fc4;
   --tg-link-bg: #f1f7fe;
   --tg-badge-muted: #c4c9cc;
   --tg-pill: rgba(36, 60, 30, 0.32);
+  /* Behind the messages: plain gray, as in Telegram Web's default. */
+  --tg-ground: #dfe3e7;
   color: var(--tg-text);
-  /* A plain gray chat background, as in Telegram Web's default. */
-  background-color: #dfe3e7;
+  background-color: var(--tg-ground);
 }
 
 .theme-night {
@@ -87,11 +349,14 @@
   --tg-bubble-out: #8774e1;
   --tg-bubble-text: #ffffff;
   --tg-bubble-meta: rgba(255, 255, 255, 0.55);
+  --tg-link: #6ab3f3;
+  --tg-link-out: #d3ebff;
   --tg-link-bg: #2c2c2c;
   --tg-badge-muted: #5e6166;
   --tg-pill: rgba(0, 0, 0, 0.45);
+  --tg-ground: #181818;
   color: var(--tg-text);
-  background-color: #181818;
+  background-color: var(--tg-ground);
 }
 
 /* The animations named in the theme above. */
@@ -141,10 +406,46 @@
   }
 }
 
+/* A video that another stands in for, or one on trial (mediaOpening.ts). */
+[data-aside] {
+  display: none !important;
+}
+
 @keyframes tg-spin {
   to {
     transform: rotate(360deg);
   }
+}
+
+/*
+ * Scrollbars beside the content in the desktop app (WebKitGTK), not over it:
+ * there they take the clicks on what is under them, seen or not
+ * (webKitGtk.ts). A scrollbar styled here takes room; one with a
+ * scrollbar-width or scrollbar-color of its own is GTK's again, so those are
+ * unset. Rows that scroll sideways have none at all (sideScroll.ts).
+ */
+.webkitgtk *:not(.tg-side-scroll) {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+
+/*
+ * Their room is kept while everything fits, so nothing moves aside as it
+ * grows. WebKitGTK does not heed scrollbar-gutter; with no thumb and no
+ * track, the bar is not seen until it is needed.
+ */
+.webkitgtk .overflow-y-auto {
+  overflow-y: scroll;
+}
+
+.webkitgtk *::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.webkitgtk *::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--tg-muted) 45%, transparent);
 }
 
 /* A spoiler is veiled until tapped or focused, as Telegram veils it. */
@@ -158,4 +459,11 @@
   filter: blur(5px);
   background: color-mix(in srgb, currentColor 18%, transparent);
   user-select: none;
+}
+
+/* A picture that could not be drawn: pictures.ts has it fetched again, and
+ * no web view shows its broken-picture icon meanwhile. */
+img[data-broken],
+img[src=''] {
+  visibility: hidden;
 }

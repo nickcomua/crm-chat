@@ -1,3 +1,5 @@
+import { endBeside, letGo } from './mediaOpening'
+
 /**
  * Stops each video that leaves the page at once, letting go of its file so
  * its player shuts down, instead of leaving that to the garbage collector.
@@ -17,12 +19,14 @@ export const stopRemovedVideos = (records: ReadonlyArray<MutationRecord>) => {
             ? [...node.querySelectorAll('video')]
             : []
       for (const video of videos) {
-        if (video.isConnected || !video.hasAttribute('src')) {
+        if (video.isConnected) {
           continue
         }
-        video.pause()
-        video.removeAttribute('src')
-        video.load()
+        endBeside(video)
+        if (!video.hasAttribute('src')) {
+          continue
+        }
+        letGo(video)
       }
     }
   }

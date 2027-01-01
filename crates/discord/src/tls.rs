@@ -1,47 +1,34 @@
-use std::sync::{Arc, OnceLock};
+//! Connections as Chrome makes them (`crm-chat-chrome-net`): BoringSSL with
+//! the TLS and HTTP/2 fingerprint of the Chrome the account's identity
+//! names, for REST and for both WebSockets.
 
-use rustls::{ClientConfig, RootCertStore};
-use tokio_tungstenite::Connector;
+use crate::error::{Error, Result};
 
-static CRYPTO_INIT: OnceLock<()> = OnceLock::new();
+/// A WebSocket to Discord over the Chrome-profile connection.
+pub type WsStream = tokio_tungstenite::WebSocketStream<crm_chat_chrome_net::wreq::Upgraded>;
 
-/// Installs `ring` as the default `rustls` cryptographic provider once per process.
-///
-/// Using `ring` + bundled Mozilla `webpki-roots` avoids OpenSSL symbol collisions
-/// with TDLib and compiles cleanly for both Linux and Android targets.
-pub fn ensure_crypto_provider() {
-    CRYPTO_INIT.get_or_init(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    });
+/// Opens the WebSocket a `tungstenite` request describes (URL and headers)
+/// as the Chrome of `user_agent`.
+pub async fn connect_ws(
+    request: tokio_tungstenite::tungstenite::handshake::client::Request,
+    user_agent: &str,
+) -> std::result::Result<WsStream, String> {
+    let client = crm_chat_chrome_net::websocket_client(user_agent);
+    let upgraded = crm_chat_chrome_net::websocket_request(&client, request)
+        .await
+        .map_err(|err| err.to_string())?;
+    Ok(tokio_tungstenite::WebSocketStream::from_raw_socket(
+        upgraded.stream,
+        tokio_tungstenite::tungstenite::protocol::Role::Client,
+        None,
+    )
+    .await)
 }
 
-fn root_store() -> RootCertStore {
-    let mut store = RootCertStore::empty();
-    store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    store
-}
-
-/// Builds a `rustls::ClientConfig` for HTTPS requests (`h2` + `http/1.1`).
-pub fn http_client_config() -> ClientConfig {
-    ensure_crypto_provider();
-    let mut config = ClientConfig::builder()
-        .with_root_certificates(root_store())
-        .with_no_client_auth();
-    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-    config
-}
-
-/// Builds a `rustls::ClientConfig` for WebSocket upgrades (`http/1.1`).
-pub fn ws_client_config() -> Arc<ClientConfig> {
-    ensure_crypto_provider();
-    let mut config = ClientConfig::builder()
-        .with_root_certificates(root_store())
-        .with_no_client_auth();
-    config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Arc::new(config)
-}
-
-/// Returns a `tokio-tungstenite` TLS connector backed by `rustls` (`ring` + `webpki-roots`).
-pub fn ws_connector() -> Connector {
-    Connector::Rustls(ws_client_config())
+/// An HTTP client that connects as the Chrome of `user_agent`.
+pub fn http_client(user_agent: &str) -> Result<crm_chat_chrome_net::wreq::Client> {
+    crm_chat_chrome_net::client_builder(user_agent)
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(Error::Http)
 }

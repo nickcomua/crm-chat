@@ -5,6 +5,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
+import { LoadBots } from './botCalls'
 import { ChangeChat, DeleteChat, SetAutoDelete } from './commands'
 import { EmojiField } from './emojiField'
 import { fixtureChats, fixtureFaces } from './fixture'
@@ -20,6 +21,7 @@ import {
   initialModel,
 } from './main'
 import { RecordButton } from './recordButton'
+import { WatchThread } from './threadWatch'
 
 const nth = (locator: Locator.Locator, index: number): Locator.Locator =>
   Locator.make(`${locator.description}[${index}]`, root => {
@@ -63,9 +65,11 @@ test('opens a fixture chat, shows a caption, and returns with back', () => {
       .toHaveText(/Select a chat/)
       .click(nth(HtmlLocator.role('listitem'), 0))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '#0' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .resolve(LoadPresence, Message.CompletedQuietly())
+      .resolve(LoadBots, Message.CompletedQuietly())
       .expect(HtmlLocator.role('region', { name: 'Open chat' }))
       .toHaveText(/See you at the station\./)
       .expect(HtmlLocator.role('region', { name: 'Open chat' }))
@@ -80,8 +84,9 @@ test('opens a fixture chat, shows a caption, and returns with back', () => {
       .toExist()
       .expect(HtmlLocator.role('button', { name: 'Search' }))
       .toExist()
+      // No network's client here calls, so nothing offers to.
       .expect(HtmlLocator.role('button', { name: 'Call' }))
-      .toExist()
+      .toBeAbsent()
       .expect(HtmlLocator.role('button', { name: 'Back' }))
       .toExist()
     expect(
@@ -104,8 +109,11 @@ test('opens the menu and the more flyout', () => {
       .click(HtmlLocator.role('button', { name: 'Menu' }))
       .expect(HtmlLocator.role('menu', { name: 'Menu' }))
       .toHaveText(/Saved messages/)
-      .expect(HtmlLocator.role('button', { name: 'Add account' }))
+      .expect(HtmlLocator.role('button', { name: 'Accounts' }))
       .toExist()
+      // No account to switch to: all of them are under Accounts.
+      .expect(HtmlLocator.role('button', { name: 'Add account' }))
+      .toBeAbsent()
       // Its last line says which build this is.
       .expect(HtmlLocator.label('Build'))
       .toHaveText('crm-chat test')
@@ -118,9 +126,11 @@ test('the open chat menu mutes, sets auto-delete and deletes the chat in Telegra
     s.given(signedIn)
       .click(nth(HtmlLocator.role('listitem'), 0))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '#0' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .resolve(LoadPresence, Message.CompletedQuietly())
+      .resolve(LoadBots, Message.CompletedQuietly())
       .click(HtmlLocator.role('button', { name: 'Chat menu' }))
       .click(HtmlLocator.role('button', { name: 'Auto-delete' }))
       .click(HtmlLocator.role('menuitemradio', { name: '1 week' }))
@@ -128,12 +138,14 @@ test('the open chat menu mutes, sets auto-delete and deletes the chat in Telegra
       .click(HtmlLocator.role('button', { name: 'Chat menu' }))
       .expect(HtmlLocator.role('menu', { name: 'Chat menu' }))
       .toHaveText(/1 week/)
-      .click(HtmlLocator.role('button', { name: 'Mute' }))
+      .click(HtmlLocator.role('menuitem', { name: 'Mute' }))
+      .click(HtmlLocator.role('menuitem', { name: 'Until unmuted' }))
       .resolve(ChangeChat, Message.CompletedQuietly())
       .expect(nth(HtmlLocator.role('listitem'), 0))
       .toHaveText(/Muted/)
       .click(HtmlLocator.role('button', { name: 'Chat menu' }))
-      .expect(HtmlLocator.role('button', { name: 'Unmute' }))
+      .click(HtmlLocator.role('menuitem', { name: 'Mute' }))
+      .expect(HtmlLocator.role('menuitem', { name: 'Unmute' }))
       .toExist()
       .click(HtmlLocator.role('button', { name: 'Delete chat' }))
       .expect(HtmlLocator.role('dialog', { name: 'Delete chat' }))
@@ -168,6 +180,7 @@ test('a channel thread has no composer', () => {
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: false }))
+      .expectMount(WatchThread({ first: '#0' }))
       .expect(HtmlLocator.role('region', { name: 'Open chat' }))
       .toHaveText(/Replies are off/)
       .expect(HtmlLocator.role('textbox', { name: 'Message' }))
@@ -196,12 +209,12 @@ test('the Groups folder shows only groups', () => {
       .click(HtmlLocator.role('tab', { name: 'Groups' }))
       .expect(HtmlLocator.role('listitem'))
       .toHaveCount(4)
-      .expect(HtmlLocator.role('region', { name: 'Telegram chats' }))
+      .expect(HtmlLocator.role('region', { name: 'Chats' }))
       .toHaveText(/Book club/)
-      .expect(HtmlLocator.role('region', { name: 'Telegram chats' }))
+      .expect(HtmlLocator.role('region', { name: 'Chats' }))
       .toHaveText(/Ops/)
     const chatsText = Locator.textOf(
-      s.get(HtmlLocator.role('region', { name: 'Telegram chats' })),
+      s.get(HtmlLocator.role('region', { name: 'Chats' })),
     )
     expect(chatsText).not.toContain('Ada')
     expect(chatsText).not.toContain('Announcements')
@@ -239,9 +252,11 @@ test('Back closes the topmost menu, then the open chat, then the search', () => 
       .toBeAbsent()
       .click(nth(HtmlLocator.role('listitem'), 0))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '#0' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .resolve(LoadPresence, Message.CompletedQuietly())
+      .resolve(LoadBots, Message.CompletedQuietly())
       .click(HtmlLocator.role('button', { name: 'Chat menu' }))
       .fireCustomEvent(BACK_EVENT)
       .expect(HtmlLocator.role('menu', { name: 'Chat menu' }))

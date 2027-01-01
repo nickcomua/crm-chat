@@ -2,9 +2,11 @@ import * as Option from 'effect/Option'
 import * as Redacted from 'effect/Redacted'
 import { UiStruct } from 'effect/ui'
 
-import { type ChatLine, type Media, fileKey } from './chatFace'
+import { type ChatLine, type Media, type StoredFace, fileKey } from './chatFace'
+import { contactsPreview } from './contactsPreview'
 import { fixtureChats, fixtureFaces } from './fixture'
 import { Login } from './login'
+import { lookOf } from './look'
 import {
   AppDef,
   type Model,
@@ -13,6 +15,7 @@ import {
   update,
   view,
 } from './main'
+import { stylesPreview } from './stylesPreview'
 import { topicsPreview } from './topicsPreview'
 
 const previewQrImage =
@@ -222,11 +225,34 @@ const previewModel = (screen: string): Model => {
   const base = UiStruct.evolve(initialModel, {
     // `&theme=night` previews the night theme.
     theme: () => (readParam('theme') === 'night' ? 'Night' : 'Day'),
+    // `&style=gallery` a style (looks.ts), `&colour=`, `&wallpaper=` and
+    // `&text=` what goes with it, `&language=uk` the words.
+    settings: settings => ({
+      ...settings,
+      look: {
+        ...lookOf(settings),
+        colour: readParam('colour') ?? '',
+        wallpaper: readParam('wallpaper') ?? '',
+        text: Number(readParam('text') ?? 16),
+        style: readParam('style') ?? '',
+      },
+      language: readParam('language') === 'uk' ? ('uk' as const) : undefined,
+    }),
     fixturePreview: true,
   })
   if (screen === 'code') {
     return UiStruct.evolve(base, {
       login: Login.Code({ id: 'preview' }),
+    })
+  }
+  if (screen === 'email') {
+    return UiStruct.evolve(base, {
+      login: Login.Email({ id: 'preview' }),
+    })
+  }
+  if (screen === 'email-code') {
+    return UiStruct.evolve(base, {
+      login: Login.EmailCode({ id: 'preview', address: 'a***@example.com' }),
     })
   }
   if (screen === 'password') {
@@ -238,6 +264,25 @@ const previewModel = (screen: string): Model => {
     return UiStruct.evolve(base, {
       authEntry: 'Qr',
       login: Login.Qr({ id: 'preview', image: previewQrImage }),
+    })
+  }
+  // Google Messages' login: Google's window, waiting for the phone, and the
+  // emoji to pick on it.
+  const googleMessages: Readonly<Record<string, string | undefined>> = {
+    'google-messages': undefined,
+    'google-messages-waiting': '',
+    'google-messages-emoji': '🦊',
+  }
+  if (Object.hasOwn(googleMessages, screen)) {
+    const emoji = googleMessages[screen]
+    return UiStruct.evolve(base, {
+      inApp: true,
+      networks: ['telegram', 'googlemessages'] as const,
+      login: Login.Network({
+        network: 'googlemessages',
+        id: 'preview',
+        ...(emoji === undefined ? {} : { emoji }),
+      }),
     })
   }
   if (screen === 'phone') {
@@ -376,6 +421,99 @@ const previewModel = (screen: string): Model => {
             },
     })
   }
+  // `?screen=places`: a location, a place, a live one of the other side's, one
+  // shared from here, an ended one and contacts; `location-picker` and
+  // `contact-picker`: what the attach menu's entries open; `place-map`: a
+  // card's map (the preview's policy lets no tiles in).
+  if (
+    screen === 'places' ||
+    screen === 'location-picker' ||
+    screen === 'contact-picker' ||
+    screen === 'place-map'
+  ) {
+    const model = shell(base)
+    const now = Math.floor(Date.now() / 1000)
+    const accountId = model.selectedAccountId
+    const sent = (
+      id: string,
+      mine: boolean,
+      held: Pick<ChatLine, 'location' | 'contacts'>,
+    ): ChatLine => ({
+      id,
+      text: '',
+      mine,
+      time: '12:00',
+      date: now - 120,
+      ...held,
+    })
+    const live = (left: number, stopped = false) => ({
+      until: now + left,
+      updated: now - 130,
+      ...(stopped ? { stopped } : {}),
+    })
+    const contacts = [
+      { name: 'Grace Hopper', phones: ['+1 555 0107'] },
+      { name: 'Alan Turing', phones: ['+1 555 0108', '+1 555 0109'] },
+      { name: '', phones: ['+1 555 0110'] },
+    ]
+    const point = { latitude: 10.25, longitude: 20.5 }
+    const lines: ReadonlyArray<ChatLine> = [
+      sent('1048576', false, { location: point }),
+      sent('2097152', true, {
+        location: { ...point, title: 'Old well', address: '3 Sand Road' },
+      }),
+      sent('3145728', false, { location: { ...point, live: live(1500) } }),
+      sent('4194304', false, { location: { ...point, live: live(900, true) } }),
+      sent('5242880', false, { contacts: contacts.slice(0, 2) }),
+      sent('6291456', true, { contacts: contacts.slice(2) }),
+      sent('7340032', true, { location: { ...point, live: live(840) } }),
+    ]
+    return UiStruct.evolve(model, {
+      maybeOpenChatId: Option.some('ada'),
+      faces: model.faces.map(face =>
+        face.id === 'ada' ? { ...face, lines } : face,
+      ),
+      places: places => ({
+        ...places,
+        now,
+        shares:
+          screen === 'places'
+            ? {
+                [accountId]: [
+                  { chatId: 'ada', messageId: '7340032', until: now + 840 },
+                ],
+              }
+            : {},
+        viewing:
+          screen === 'place-map'
+            ? Option.some({ chatId: 'ada', messageId: '2097152' })
+            : Option.none(),
+        picker:
+          screen === 'location-picker'
+            ? Option.some({
+                chatId: 'ada',
+                point: Option.some(point),
+                here: Option.none(),
+                flights: 0,
+                locating: false,
+                title: '',
+                choosing: true,
+                error: '',
+              })
+            : Option.none(),
+        contacts:
+          screen === 'contact-picker'
+            ? Option.some({
+                chatId: 'ada',
+                contacts: Option.some(contacts),
+                query: '',
+                chosen: Option.none(),
+                error: '',
+              })
+            : Option.none(),
+      }),
+    })
+  }
   if (screen === 'media' || screen === 'media-viewer') {
     const model = shell(base)
     return UiStruct.evolve(model, {
@@ -453,6 +591,53 @@ const previewModel = (screen: string): Model => {
       ),
     })
   }
+  // "Remind me" and "Snooze": `?screen=remind`, `?screen=snooze`.
+  if (screen === 'remind' || screen === 'snooze') {
+    const model = shell(base)
+    return UiStruct.evolve(model, {
+      maybeOpenChatId: Option.some('ada'),
+      later: later => ({
+        ...later,
+        picker: Option.some({
+          kind: screen === 'remind' ? ('Remind' as const) : ('Snooze' as const),
+          chatId: 'ada',
+          date: '2026-12-21',
+          time: '16:00',
+          error: '',
+        }),
+      }),
+    })
+  }
+  // Links nobody marked, as every network but Telegram sends them.
+  if (screen === 'links') {
+    return UiStruct.evolve(shell(base), {
+      maybeOpenChatId: Option.some('ada'),
+      faces: faces =>
+        faces.map(face =>
+          face.id === 'ada'
+            ? {
+                ...face,
+                lines: [
+                  {
+                    id: 'l1',
+                    text: 'Look: https://example.com/a/very/long/path?with=a&query=string and instagram.com/p/abc',
+                    mine: false,
+                    time: '12:00',
+                    date: 1_766_300_000,
+                  },
+                  {
+                    id: 'l2',
+                    text: 'Mine: www.example.com, or write to me@example.com',
+                    mine: true,
+                    time: '12:00',
+                    date: 1_766_300_000,
+                  },
+                ],
+              }
+            : face,
+        ),
+    })
+  }
   if (screen === 'menu') {
     return UiStruct.evolve(shell(base), {
       menuOpen: true,
@@ -463,6 +648,13 @@ const previewModel = (screen: string): Model => {
       maybeOpenChatId: Option.some('ada'),
       headerMenuOpen: true,
       autoDeleteOpen: true,
+    })
+  }
+  // The composer's attach menu (attachMenu.ts).
+  if (screen === 'attach') {
+    return UiStruct.evolve(shell(base), {
+      maybeOpenChatId: Option.some('ada'),
+      attachMenu: () => Option.some('ada'),
     })
   }
   if (screen === 'chats') {
@@ -497,6 +689,82 @@ const previewModel = (screen: string): Model => {
       accounts: () => accounts,
       selectedAccountId: () => 'telegram',
       folder: () => (screen === 'networks' ? 'All' : 'n:whatsapp'),
+    })
+  }
+  // `?screen=unread-rows`: what is unread and counted, counted in part and
+  // not at all, marked by hand, one server in two accounts, and rows whose
+  // words are not known.
+  if (screen === 'unread-rows') {
+    const row = (id: string, more: Partial<StoredFace>): StoredFace => ({
+      id,
+      time: '12:04',
+      preview: 'See you there',
+      by: 'Ann',
+      unread: 1,
+      unreadAtLeast: true,
+      receipt: 'none',
+      lines: [],
+      order: '1',
+      ...more,
+    })
+    const server = { forum: true, thread: 't2', threadName: 'general' }
+    const untold = {
+      preview: '',
+      by: undefined,
+      unread: 0,
+      unreadAtLeast: false,
+    }
+    const group = (id: string, title: string) => ({
+      id,
+      title,
+      kind: 'Group' as const,
+    })
+    return UiStruct.evolve(shell(base), {
+      accounts: () => [
+        {
+          id: 'one',
+          title: 'Ann',
+          handle: '@ann',
+          network: 'discord' as const,
+          chats: [
+            group('one:1', 'Club'),
+            group('one:2', 'Garden'),
+            group('one:3', 'Trip'),
+            group('one:4', 'Neighbours'),
+            group('one:5', 'Workshop'),
+            group('one:6', 'Library'),
+            group('one:7', 'Cinema'),
+          ],
+        },
+        {
+          id: 'two',
+          title: 'Ann at work',
+          handle: '@ann.works',
+          network: 'discord' as const,
+          chats: [group('two:1', 'Club')],
+        },
+      ],
+      selectedAccountId: () => 'one',
+      maybeOpenChatId: () => Option.none(),
+      faces: () => [
+        row('one:1', { ...server, order: '5' }),
+        row('two:1', { ...server, muted: true, order: '4' }),
+        row('one:2', { ...server, unread: 35, mentions: 2, order: '3' }),
+        row('one:3', { unread: 4, unreadAtLeast: false, order: '2' }),
+        row('one:4', {
+          unread: 0,
+          unreadAtLeast: false,
+          markedUnread: true,
+        }),
+        row('one:5', { ...server, ...untold }),
+        row('one:6', {
+          ...server,
+          ...untold,
+          unread: 1,
+          unreadAtLeast: true,
+        }),
+        row('one:7', untold),
+      ],
     })
   }
   // `?screen=add-account`: Add account's network list; `network-login` is
@@ -571,8 +839,14 @@ const previewModel = (screen: string): Model => {
             }),
     })
   }
-  // `?screen=topics`, `topic` and `comments` (topicsPreview.ts).
-  return topicsPreview(screen, shell(base)) ?? base
+  // `?screen=topics`, `topic` and `comments` (topicsPreview.ts); `talk`,
+  // `stories`, `settings`, `message-menu` and `dialog` (stylesPreview.ts).
+  return (
+    topicsPreview(screen, shell(base)) ??
+    stylesPreview(screen, shell(base)) ??
+    contactsPreview(screen, shell(base)) ??
+    base
+  )
 }
 
 export const PreviewApp = AppDef.make({

@@ -1,0 +1,77 @@
+--- a/td/telegram/MessagesManager.cpp
++++ b/td/telegram/MessagesManager.cpp
+@@ -6248,6 +6248,19 @@
+     return;
+   }
+ 
++  // crm-chat: a profile or a chat list tells the settings as they were when the server wrote its answer. One written
++  // before an own change and received after it would undo the change here, and only here. What another session changes
++  // comes as an update, and what is asked for after a refused change is the settings themselves.
++  if (current_settings->is_synchronized && Slice(source) != Slice("updateNotifySettings") &&
++      Slice(source) != Slice("GetDialogNotifySettingsQuery")) {
++    const Dialog *d = get_dialog(dialog_id);
++    CHECK(d != nullptr);
++    if (d->sent_notification_settings_count > 0 ||
++        (d->notification_settings_sent_time > 0 && Time::now() < d->notification_settings_sent_time + 10)) {
++      return;
++    }
++  }
++
+   DialogNotificationSettings notification_settings =
+       ::td::get_dialog_notification_settings(std::move(peer_notify_settings), current_settings);
+   if (!notification_settings.is_synchronized) {
+@@ -16648,12 +16661,29 @@
+   send_update_dialog_notification_settings_query(d, std::move(promise));
+ }
+ 
+-void MessagesManager::send_update_dialog_notification_settings_query(const Dialog *d, Promise<Unit> &&promise) {
++void MessagesManager::send_update_dialog_notification_settings_query(Dialog *d, Promise<Unit> &&promise) {
+   CHECK(!td_->auth_manager_->is_bot());
+   CHECK(d != nullptr);
++  d->sent_notification_settings_count++;
++  auto query_promise = PromiseCreator::lambda([actor_id = actor_id(this), dialog_id = d->dialog_id,
++                                               promise = std::move(promise)](Result<Unit> result) mutable {
++    send_closure(actor_id, &MessagesManager::on_sent_dialog_notification_settings, dialog_id, std::move(result),
++                 std::move(promise));
++  });
+   // TODO do not send two queries simultaneously or use InvokeAfter
+   td_->notification_settings_manager_->update_dialog_notify_settings(d->dialog_id, ForumTopicId(),
+-                                                                     d->notification_settings, std::move(promise));
++                                                                     d->notification_settings, std::move(query_promise));
++}
++
++void MessagesManager::on_sent_dialog_notification_settings(DialogId dialog_id, Result<Unit> result,
++                                                           Promise<Unit> &&promise) {
++  auto d = get_dialog(dialog_id);
++  CHECK(d != nullptr);
++  d->sent_notification_settings_count--;
++  if (result.is_ok()) {
++    d->notification_settings_sent_time = Time::now();
++  }
++  promise.set_result(std::move(result));
+ }
+ 
+ void MessagesManager::on_updated_dialog_notification_settings(DialogId dialog_id, uint64 generation) {
+--- a/td/telegram/MessagesManager.h
++++ b/td/telegram/MessagesManager.h
+@@ -1361,6 +1361,9 @@
+     unique_ptr<BusinessBotManageBar> business_bot_manage_bar;
+     LogEventIdWithGeneration save_draft_message_log_event_id;
+     LogEventIdWithGeneration save_notification_settings_log_event_id;
++    // crm-chat: own changes of the notification settings the server has not answered yet, and when it took the last one
++    int32 sent_notification_settings_count = 0;
++    double notification_settings_sent_time = 0;
+     LogEventIdWithGeneration set_folder_id_log_event_id;
+     InputGroupCallId active_group_call_id;
+     InputGroupCallId expected_active_group_call_id;
+@@ -3077,7 +3080,9 @@
+ 
+   void update_dialog_notification_settings_on_server(DialogId dialog_id, bool from_binlog);
+ 
+-  void send_update_dialog_notification_settings_query(const Dialog *d, Promise<Unit> &&promise);
++  void send_update_dialog_notification_settings_query(Dialog *d, Promise<Unit> &&promise);
++
++  void on_sent_dialog_notification_settings(DialogId dialog_id, Result<Unit> result, Promise<Unit> &&promise);
+ 
+   void on_updated_dialog_notification_settings(DialogId dialog_id, uint64 generation);
+ 

@@ -5,6 +5,7 @@
 
 use std::sync::{Arc, OnceLock};
 
+use crm_chat_network::LoginMethod;
 use crm_chat_tiktok::page::Accounts;
 use tauri::Manager;
 
@@ -30,9 +31,14 @@ fn accounts(app: &tauri::AppHandle) -> Result<Arc<Accounts>, String> {
         .app_data_dir()
         .map_err(|_| "could not resolve the desktop data directory".to_owned())?
         .join("tiktok");
-    Ok(Arc::clone(
-        ACCOUNTS.get_or_init(|| Arc::new(Accounts::new(root))),
-    ))
+    Ok(accounts_at(root))
+}
+
+/// The accounts under `root` (the app data directory's `tiktok`), made if
+/// they are not yet: the dispatcher (`dispatch.rs`) and these commands share
+/// one instance.
+pub(crate) fn accounts_at(root: std::path::PathBuf) -> Arc<Accounts> {
+    Arc::clone(ACCOUNTS.get_or_init(|| Arc::new(Accounts::new(root))))
 }
 
 /// Opens TikTok's login page in a window (`tiktok_login.rs`).
@@ -55,8 +61,16 @@ pub(crate) async fn tiktok_restore(
 pub(crate) async fn tiktok_begin_login(
     app: tauri::AppHandle,
     id: String,
+    method: Option<LoginMethod>,
 ) -> Result<crm_chat_core::AuthStep, String> {
-    on_heap(async move { begin(&app, &id) }).await
+    on_heap(async move {
+        let Some(LoginMethod::Keys { keys }) = method else {
+            return begin(&app, &id);
+        };
+        let page = &crate::tiktok_login::LOGIN;
+        crate::paste_login::begin(&app, &*accounts(&app)?, page, &id, keys, None).await
+    })
+    .await
 }
 
 #[tauri::command]

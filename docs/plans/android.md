@@ -24,10 +24,11 @@ Everything is a pure flake output, cached like the rest:
   `androidenv`. The SDK is unfree and licence-gated, so `flake.nix` imports
   nixpkgs a second time with `android_sdk.accept_license` and `allowUnfree`
   for the SDK alone.
-- `nix/openssl-android.nix`, `nix/tdlib-android.nix`: OpenSSL as static
+- `nix/boringssl.nix`, `nix/tdlib-android.nix`: BoringSSL as static
   libraries and TDLib's JSON interface as `libtdjson.so`, one per ABI, built
-  the way TDLib's `example/android` scripts build them (static OpenSSL and
-  libc++, 16 KB pages). TDLib's generators run in a native configure first.
+  the way TDLib's `example/android` scripts build them (static TLS library
+  and libc++, 16 KB pages). The Rust side (btls-sys) links the same BoringSSL
+  build for its target; `docs/plans/client-identity.md` has why. TDLib's generators run in a native configure first.
   The cross build uses the SDK's CMake: nixpkgs' CMake drops `/usr` from its
   search prefixes, so it cannot find the NDK sysroot's zlib. `.#tdlibAndroid`
   lays them out as `<abi>/libtdjson.so`.
@@ -139,9 +140,18 @@ between the bars and the composer stays above the keyboard.
 `.#android.debuggable` is the test build: debuggable, installed as
 `app.crmchat.android.test` beside the app, with WebView debugging on. The
 release app never enables WebView debugging. The integration scenarios drive
-it as the `android` shell (`integration/driver.mjs`): Playwright attaches to
-the WebView's DevTools socket through `adb forward`. Opening and closing the
+it as the `android` shell (`integration/driver.mjs`), over the WebView's
+DevTools socket through `adb forward`. Opening and closing the
 shell clears the test app's data; the release app is not touched.
+
+This build and `.#android.inspectable` (the app itself, debuggable, for the
+owner's phone) have Effect UI's inspector in their page. Open
+`chrome://inspect` with the phone on adb and call
+`crmChatInspector.call('get_state', { instance: 0, path: ['model'] })` in its
+console (`crmChatInspector.tools()` lists the rest). It listens on nothing: it
+is reached only through the WebView's DevTools socket, which takes connections
+from adb's shell, root and the app itself, not from other apps. It shows the
+chats of the accounts in it, so put the normal build back afterwards.
 
     CRM_CHAT_SHELLS=android nix run .#integration-test-login --accept-flake-config
     CRM_CHAT_SHELLS=android nix run .#integration-test-media --accept-flake-config
@@ -175,6 +185,25 @@ page treats as its visibility. The account is offline while the app is
 away, and when the app is back after 10 s or more the page has TDLib reopen
 its connections ("Dead connections" in `messaging-features.md`).
 
+### Sharing a live location
+
+`LiveShareService.kt` is a foreground service of type `location`. The page
+starts it (`CrmAndroid.shareLocation`) after the person tapped a time in
+the location picker and allowed the location, never by itself. It holds a
+notification with Stop, moves the account's live locations through
+`desktop/src/live_share.rs`, and ends when the last one's time ends, when
+it is stopped here or on another device, and at logout. It asks for no
+"all the time" location permission: a foreground service started while the
+app is open may go on reading the position. It is not started again after a
+reboot or after Android kills it; the live location then stays where it
+last was until its time ends.
+
+### Contacts
+
+"From the phone…" opens the system's contact picker (`ContactPick.kt`),
+which hands over only the number that is tapped, so the app has no contacts
+permission. Save opens the system's own form, filled in.
+
 ## Touch
 
 A swipe right on the open chat goes back to the chat list, and a swipe left
@@ -200,7 +229,158 @@ Kotlin: no capability names it, so the page cannot.
   start. A WebView without profiles is told to update.
 - It asks for the desktop site, as Chrome's "Desktop site" does: the clients
   speak the desktop site's protocols with the identity the login had.
+- Another site's frame in the page, as a captcha's, loads and keeps its
+  cookies and storage while the window is open: only the window itself is held
+  to the network's sites. The log (tag `crm-chat`) names the site of a page the
+  window did not go to, the site and short path of a request that failed, and
+  the page's console errors: the script's site and a short text without
+  addresses, e-mails, numbers and tokens.
 - Back goes back in the login's page, then closes it; so does the ✕.
+
+## Notifications
+
+New messages on Telegram, Messenger and Instagram show as Android
+notifications while the app is closed (WhatsApp's too, but not by pushes, see
+below), through a UnifiedPush distributor
+such as Sunup: no server of ours, and no Google services. The distributor
+gives the app a Web Push address (an endpoint and its keys) per account; the
+app gives it to the network as the network's web client registers a
+browser's. The network then sends the account's pushes to the distributor's
+server (Mozilla's, for Sunup), and the distributor wakes the app.
+
+Whether each network could instead push through Google's FCM, as its own
+app gets them, and the setting that would choose between the two:
+`android-native-push.md`.
+
+Telegram and Meta encrypt their pushes as `aesgcm` (the older Web Push
+draft), whose salt and key travel in the HTTP headers `Encryption` and
+`Crypto-Key`. Sunup drops them; the fork at
+[github.com/nickcomua/sunup](https://github.com/nickcomua/sunup) puts them
+before the body, as the UnifiedPush gateways do. The app keeps its own
+Web Push keys (`PushKeys.kt`, in place of the connector's key manager) and
+decrypts both `aesgcm` so framed and `aes128gcm` (RFC 8291):
+
+- A Telegram push it reads goes to TDLib as it is
+  (`processPushNotification`), which shows it without connecting first.
+- A push it cannot read (upstream Sunup, or keys from before the app kept
+  its own) still says "this account has something": the app connects the
+  account, waits until it has caught up, and shows what is unread.
+- An Instagram push it reads is shown at once from what it says (the text,
+  the sender's username and ids, the thread's legacy id; see
+  `crates/instagram/src/push.rs`) and the chat list the app keeps
+  (`Accounts::pushed`, JNI `networkPushed`), joining the chat's
+  notification if it is up. Then the account connects as for any push, to
+  bring the notifications up to date; the chat just shown stays up even if
+  Instagram does not count it unread yet. A push for a chat not kept yet,
+  or not a message, is left to that catch-up.
+- Messenger's pushes are not read yet: they wake the account.
+- WhatsApp has never sent a push to a linked device of ours, whatever was
+  registered. The app stays connected to it instead, in a foreground service
+  (`StayConnected.kt`; `android-native-push.md`, "WhatsApp in the
+  background").
+
+- `Pushes.kt` picks the distributor (the one installed) at start and
+  registers one UnifiedPush instance per account: a Telegram account by
+  its folder under `tdlib/`, the others as `network:account`. When the app
+  goes to the background it registers new accounts and unregisters those
+  logged out. With no distributor installed the app says so once.
+- `PushReceiver.kt`, the app's own UnifiedPush receiver (the connector's
+  stands back for it), gets the address and the pushes. The address goes to
+  the account's client, which keeps it in the account's folder
+  (`push.json`) and registers it whenever the account is connected, so an
+  address that arrives while it is not is not lost:
+  - Telegram: TDLib's `registerDevice` (`deviceTokenWebPush`),
+    `crates/telegram/src/push.rs`.
+  - WhatsApp: an IQ in `urn:xmpp:whatsapp:push` with a `web` config, as
+    WhatsApp Web sends it, `crates/whatsapp/src/push.rs`.
+  - Messenger: `/push/register/service_worker/` on facebook.com for the
+    chats that are not end-to-end encrypted, and the WhatsApp IQ on the
+    encrypted chats' connection for those (`E2ee::register_push`),
+    `crates/messenger/src/push.rs`. Facebook takes both, but in a test on
+    2026-12-19 no push came for a message in an encrypted chat (most
+    Messenger chats are). mautrix-meta dropped the second registration in
+    September 2026: "Cookie-only Messenger sessions cannot register native
+    encrypted push notifications" (its PR #351).
+  - Instagram: `/api/v1/web/push/register/` on instagram.com,
+    `crates/instagram/src/push.rs`.
+  - Google Messages: `Registration/RegisterRefresh` at Google's relay, the
+    call that renews the login, as Messages for web gives its browser's
+    subscription: field 13 → 23 = {1: 3, 102: {1: `messages_web`, 2: the
+    endpoint, 3: `p256dh`, 4: `auth`}}, an empty 102 to forget it
+    (`crates/gmessages/src/relay.rs`; kept and given by the account kit,
+    `crates/account-kit/src/push.rs`). Its addresses are made for the page's
+    public key (`Network::push_key`), so nobody but Google can push to them.
+    On since 2026-12-30 (`WOKEN` in `Pushes.kt`), by the owner's word. Google
+    refusing the address does not touch the login (`set_push` and `renewed`
+    in `crates/gmessages/src/client.rs`); logging out makes it forget the
+    address. Read in the page's code on 2026-12-23 and never tried live:
+    whether
+    Google sends to an address that is not a browser's, how soon, and what a
+    push holds are not known. A push only wakes the account; the phone must be
+    on for the account to learn what came.
+
+  An account's page in Settings has a switch for its notifications on this
+  phone alone (`accountPushes.ts`; `Pushes.silence`), and for the networks of
+  the account kit how its pushes stand: whether the network took the address,
+  why not, and when the last push came (`push_state`, kept in `push.json`).
+  Google Messages' log lines, with codes and without addresses, are in
+  Android's log under `crm-chat-net` (`desktop/src/logs.rs`).
+
+  WhatsApp, Messenger and Instagram are sent an address only when it
+  changed since they were last given one, and none is asked to forget it.
+  WhatsApp Web has a request for that (`<clear platform="web"/>` in
+  `urn:xmpp:whatsapp:push`); we do not send it.
+- A push goes to `PushWork.kt`, a foreground service while it works (the
+  distributor raises the app to the foreground for a push, which allows
+  starting one). It calls the Rust library through JNI (`TelegramPush.kt`,
+  `desktop/src/push.rs`). The process may have no window and no Tauri app
+  then, so the clients are the process's own (`telegram_at` in
+  `desktop/src/lib.rs`, `accounts_at` in `whatsapp.rs`, `messenger.rs` and
+  `instagram.rs`), which the Tauri commands use too once the window opens.
+  The Telegram application id and hash the accounts log in with are saved
+  beside them (`tdlib/application.json`) for that.
+- Telegram: TDLib turns what came into notification groups, one per chat
+  (`notification_group_count_max` set), and leaves out muted chats itself;
+  a group that empties (read on another device, or deleted) takes its
+  notification down.
+- The others: once the account is connected and has read its chat list
+  (`caught_up` in `crates/network/src/notices.rs`: at most 8 s; WhatsApp gets
+  2.5 s more, for what it hands over after connecting), every unread chat
+  that is not muted gets a notification with its newest unread messages.
+  The answer is the account's whole list, so the account's other
+  notifications come down.
+- `Notices.kt` shows each chat as one notification (MessagingStyle), tagged
+  by the account, with Reply and Mark read. A tap opens the app on the chat
+  (`takeChat`, then `crm:notified-chat` and `TakeNotifiedChat` in the
+  page).
+- A chat's photo is where Android would draw the app's icon, and in a group
+  each writer's is at their message; without one, the letter and colour of the
+  chat list (`NoticeFaces.kt`, `ChatFace.kt`). Android takes a conversation's
+  picture from a shortcut of the app that the notification names. The shortcut
+  is published, named and taken out of the app's list again at each post:
+  Android keeps it by itself from then on, and the list has room for the
+  chats of the share sheet. Small copies of the photos stay on the device
+  (`crates/share/src/faces.rs`), so one is there at once with the app closed
+  and the account not connected; what is missing is asked for after the
+  notification is up, which then changes without a sound. A member of a
+  WhatsApp group with whom the account has no chat has a letter: WhatsApp would
+  have to be asked about each. A locked app that hides names shows none of it.
+- The app asks for Android 13's notification permission at start.
+
+The website does the same with the browser's own push service in the
+distributor's place: `web-push.md`.
+
+The log has a line per push (`adb logcat -s CrmChatPush`): how long it took,
+or why it was not shown. Never contents.
+
+To see what a network pushes without a phone, run a Web Push receiver on
+the computer and give a test account its address. The receiver connects to
+Mozilla's push service as Sunup does and decrypts with the app's `Aesgcm`
+(PushKeys.kt compiled for the JVM): `integration/push-probe/run.sh OUT`.
+`push_check`, an example in the Instagram and Messenger crates, gives a test account under
+`~/.local/share/crm-chat-dev/` the address (`register ADDRESS_JSON
+ACCOUNT`) and sends from the other one (`send ACCOUNT CHAT_TITLE TEXT`).
+An Instagram push came 0.4 s after the send.
 
 ## Saving files and streamer mode
 
@@ -233,6 +413,17 @@ slow send spent its time. Durations, ids, sizes and Telegram's error codes
 only, never contents. Read them with
 
     adb logcat -s RustStdoutStderr CrmChatPage | grep crm-chat:
+
+## Picking, the camera and playback
+
+- `MediaPicker.kt` answers the page's file inputs that take only photos and
+  videos with Android's photo picker (several, in the order picked; no
+  permission), and those with `capture` with the camera app, which writes to
+  a file of the app's (`FileProvider`). Everything else keeps wry's picker.
+- `PlaybackService.kt` shows what the page plays as a media notification and
+  keeps the app running for it (`docs/plans/music-library.md`).
+- The page asks for the keyboard when a message is chosen to answer or edit
+  (`showKeyboard` in `MainActivity.kt`).
 
 ## A dead renderer
 

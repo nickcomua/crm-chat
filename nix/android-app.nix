@@ -16,6 +16,11 @@
 #
 #     nix build .#android.mitmCache.updateScript --accept-flake-config && ./result
 #
+#   and take out what lint asks for to say that a newer version is out: all of
+#   https://maven.google.com (master-index, group-index) and play-sdk/index.
+#   Google changes those files in place, so a pinned one cannot be fetched
+#   again a few weeks later. Lint does without (`lasting` below).
+#
 # The APK is unsigned. `nix run .#android-install` signs it with a key kept
 # outside the repository and installs it with adb.
 {
@@ -30,23 +35,53 @@
   # crates it needs real; flake.nix srcWith) with the same vendored crates.
   src,
   libSrc ? src,
+  # The dependency layer's source as it is, where crane's own, with every
+  # member of the workspace a stub, will not do: a dependency compiles
+  # against one of them ([patch] in Cargo.toml).
+  depsSrc ? null,
   cargoVendorDir ? null,
   # The library crates real and the app's crate a stub, for a layer between
   # the dependencies and the library. null: no such layer.
   libsSrc ? null,
   website,
+  # The page with the inspector in it, for the debuggable builds.
+  websiteInspect,
   android,
   # What the menu says this build is (web/src/build.ts), added to the APK
   # last as assets/crm-chat-build.txt so a new commit rebuilds nothing else.
   buildStamp ? "",
   # libtdjson.so per ABI, at <abi>/libtdjson.so.
   tdlibAndroid,
+  # BoringSSL per Rust target (nix/boringssl.nix), which btls-sys links; the
+  # same build TDLib links for that ABI.
+  boringsslAndroid,
+  # libvpx (VP9 alone) per Rust target (nix/libvpx.nix), for crates/stickers.
+  libvpxAndroid,
+  # libclang, for btls-sys's bindings.
+  llvmPackages,
   abis,
+  # For a build of one's own (flake.nix, `android.personal`): the app's extra
+  # cargo features, what they need to build, and a word for the names of
+  # everything built with them.
+  features ? [],
+  extraNativeBuildInputs ? [],
+  variant ? "",
   # The NDK's compilers and LLVM tools, and the SDK's aapt2. An aarch64 host
   # passes native stand-ins (nix/android-arm.nix).
   ndkBin ? "${android.ndk}/toolchains/llvm/prebuilt/linux-x86_64/bin",
   aapt2Path ? "${android.home}/build-tools/${android.buildToolsVersion}/aapt2",
 }: let
+  # Gradle's downloads, once none is of a file that Google changes in place.
+  lasting = file: let
+    downloads = lib.importJSON file;
+    changing =
+      lib.filter (lib.hasPrefix "play-sdk/index") (lib.attrNames (downloads."https://dl.google.com" or {}))
+      ++ lib.attrNames (downloads."https://maven.google.com" or {});
+  in
+    lib.throwIf (changing != [])
+    "${toString file}: take out ${toString changing} (see the top of android-app.nix)"
+    file;
+
   # Rust target, and the names desktop/gen/android's RustPlugin.kt uses.
   abiInfo = {
     "arm64-v8a" = {
@@ -73,18 +108,19 @@
   in
     builtins.elemAt parts 0 * 1000000 + builtins.elemAt parts 1 * 1000 + builtins.elemAt parts 2;
 
-  rustLibFor = abi: let
+  rustLibFor = site: abi: let
     inherit (abiInfo.${abi}) rustTarget;
     envTarget = builtins.replaceStrings ["-"] ["_"] rustTarget;
     clang = "${ndkBin}/${rustTarget}${toString android.minSdk}-clang";
     cargoArgs = {
       inherit src version;
-      pname = "crm-chat-android-lib-${abi}";
+      pname = "crm-chat-android-lib${variant}-${abi}";
+      nativeBuildInputs = extraNativeBuildInputs;
       strictDeps = true;
       doCheck = false;
       # custom-protocol: serve the embedded page, not the dev server's URL.
       # `cargo tauri build` turns it on for the desktop app.
-      cargoExtraArgs = "--locked -p crm-chat-desktop --lib --features tauri/custom-protocol";
+      cargoExtraArgs = "--locked -p crm-chat-desktop --lib --features ${lib.concatStringsSep "," (["tauri/custom-protocol"] ++ features)}";
       # Only the build is cached; `cargo check` would compile everything twice.
       cargoCheckCommand = "true";
       CARGO_BUILD_TARGET = rustTarget;
@@ -92,6 +128,18 @@
       "CC_${envTarget}" = clang;
       "CXX_${envTarget}" = "${clang}++";
       "AR_${envTarget}" = "${ndkBin}/llvm-ar";
+      # btls-sys: link this BoringSSL instead of building one, and generate
+      # its bindings against the NDK's sysroot (found from the NDK home).
+      # libc++ is linked in statically, as TDLib links it.
+      "BORING_BSSL_PATH_${envTarget}" = "${boringsslAndroid.${rustTarget}}";
+      "BORING_BSSL_INCLUDE_PATH_${envTarget}" = "${boringsslAndroid.${rustTarget}}/include";
+      "BORING_BSSL_RUST_CPPLIB_${envTarget}" = "c++_static";
+      "CRM_CHAT_VPX_LIB_${envTarget}" = "${libvpxAndroid.${rustTarget}}/lib";
+      "CRM_CHAT_VPX_INCLUDE_${envTarget}" = "${libvpxAndroid.${rustTarget}}/include";
+      # libc++_static.a leaves the C++ ABI to libc++abi.a.
+      "CARGO_TARGET_${lib.toUpper envTarget}_RUSTFLAGS" = "-Clink-arg=-lc++abi";
+      "ANDROID_NDK_HOME_${envTarget}" = "${android.ndk}";
+      LIBCLANG_PATH = "${lib.getLib llvmPackages.libclang}/lib";
       TDLIB_ANDROID_DIR = tdlibAndroid;
       # Tauri's and wry's build scripts write the Kotlin glue and Gradle
       # snippets only while these are set. They run in the dependency build,
@@ -108,12 +156,23 @@
         export TAURI_ANDROID_PROJECT_PATH=$ANDROID_GEN/project
       '';
     };
-    deps = craneLib.buildDepsOnly (cargoArgs
+    deps = craneLib.buildDepsOnly (
+      (
+        if depsSrc == null
+        then cargoArgs
+        else
+          removeAttrs cargoArgs ["src"]
+          // {
+            dummySrc = depsSrc;
+            cargoVendorDir = vendorDir;
+          }
+      )
       // {
         postInstall = ''
           cp -r $ANDROID_GEN $out/android-gen
         '';
-      });
+      }
+    );
     vendorDir =
       if cargoVendorDir != null
       then cargoVendorDir
@@ -130,7 +189,7 @@
     # only crm-chat-desktop.
     libs = craneLib.mkCargoDerivation (cargoArgs
       // {
-        pname = "crm-chat-android-libs-${abi}";
+        pname = "crm-chat-android-libs${variant}-${abi}";
         src = libsSrc;
         cargoArtifacts = deps;
         cargoVendorDir = vendorDir;
@@ -154,7 +213,7 @@
         dontFixup = true;
         buildPhaseCargoCommand = ''
           mkdir -p web/dist
-          cp -a ${website}/. web/dist/
+          cp -a ${site}/. web/dist/
           cargo rustc --release $cargoExtraArgs --crate-type cdylib
         '';
         installPhaseCommand = ''
@@ -182,7 +241,8 @@
         '';
       }
     );
-  rustLibs = lib.genAttrs abis rustLibFor;
+  rustLibs = lib.genAttrs abis (rustLibFor website);
+  inspectLibs = lib.genAttrs abis (rustLibFor websiteInspect);
   # The Kotlin glue and Gradle snippets are the same for every ABI.
   glue = rustLibs.${lib.head abis};
 
@@ -192,9 +252,38 @@
   # app, with WebView debugging on (MainActivity.kt) for the scenarios.
   debugTask = "assembleUniversalDebug";
   csv = f: lib.concatMapStringsSep "," f abis;
+  # Runs in the build and in the mitm-cache update script, with the app's
+  # library per ABI.
+  preBuildWith = libs: ''
+    export HOME=$NIX_BUILD_TOP/home
+    export ANDROID_USER_HOME=$HOME/.android
+    mkdir -p $ANDROID_USER_HOME
+
+    generated=app/src/main/java/${packageDir}/generated
+    mkdir -p $generated
+    cp ${glue}/kotlin/* $generated/
+    ${lib.concatMapStrings (abi: ''
+        mkdir -p app/src/main/jniLibs/${abi}
+        cp ${libs.${abi}}/lib/lib${libName}.so ${tdlibAndroid}/${abi}/libtdjson.so \
+          app/src/main/jniLibs/${abi}/
+      '')
+      abis}
+    cp ${glue}/app/proguard-tauri.pro ${glue}/app/tauri.build.gradle.kts app/
+    cp -r ${glue}/tauri-android tauri-android
+    chmod -R u+w app tauri-android
+    cat > tauri.settings.gradle <<'EOF'
+    include ':tauri-android'
+    project(':tauri-android').projectDir = new File(settingsDir, 'tauri-android')
+    EOF
+    cat > app/tauri.properties <<'EOF'
+    tauri.android.versionName=${version}
+    tauri.android.versionCode=${toString versionCode}
+    EOF
+  '';
+
   # The APK as Gradle builds it, without the build's name.
   apk = stdenv.mkDerivation (finalAttrs: {
-    pname = "crm-chat-android";
+    pname = "crm-chat-android${variant}";
     inherit version;
 
     src = lib.fileset.toSource {
@@ -206,7 +295,7 @@
 
     mitmCache = gradleJdk.fetchDeps {
       pkg = finalAttrs.finalPackage;
-      data = ./android-gradle-deps.json;
+      data = lasting ./android-gradle-deps.json;
     };
 
     ANDROID_HOME = android.home;
@@ -233,34 +322,7 @@
     # the declared configurations, for both APKs.
     gradleUpdateTask = "${releaseTask} ${debugTask}";
 
-    # Runs in the build and in the mitm-cache update script.
-    preBuild = ''
-      export HOME=$NIX_BUILD_TOP/home
-      export ANDROID_USER_HOME=$HOME/.android
-      mkdir -p $ANDROID_USER_HOME
-
-      generated=app/src/main/java/${packageDir}/generated
-      mkdir -p $generated
-      cp ${glue}/kotlin/* $generated/
-      ${lib.concatMapStrings (abi: ''
-          mkdir -p app/src/main/jniLibs/${abi}
-          cp ${rustLibs.${abi}}/lib/lib${libName}.so ${tdlibAndroid}/${abi}/libtdjson.so \
-            app/src/main/jniLibs/${abi}/
-        '')
-        abis}
-      cp ${glue}/app/proguard-tauri.pro ${glue}/app/tauri.build.gradle.kts app/
-      cp -r ${glue}/tauri-android tauri-android
-      chmod -R u+w app tauri-android
-      cat > tauri.settings.gradle <<'EOF'
-      include ':tauri-android'
-      project(':tauri-android').projectDir = new File(settingsDir, 'tauri-android')
-      EOF
-      cat > app/tauri.properties <<'EOF'
-      tauri.android.versionName=${version}
-      tauri.android.versionCode=${toString versionCode}
-      EOF
-    '';
-
+    preBuild = preBuildWith rustLibs;
     installPhase = ''
       runHook preInstall
       mkdir -p $out
@@ -273,7 +335,8 @@
       inherit rustLibs identifier;
       testIdentifier = "${identifier}.test";
       debuggable = finalAttrs.finalPackage.overrideAttrs {
-        pname = "crm-chat-android-test";
+        pname = "crm-chat-android-test${variant}";
+        preBuild = preBuildWith inspectLibs;
         gradleBuildTask = debugTask;
         installPhase = ''
           runHook preInstall
@@ -283,6 +346,15 @@
           runHook postInstall
         '';
       };
+      # The app itself, same identifier, but debuggable: signed with the same
+      # key it installs over the app and keeps its data, and then `adb shell
+      # run-as` reads that data. Only for the owner's own phone; put the
+      # normal build back afterwards.
+      inspectable = finalAttrs.finalPackage.overrideAttrs (old: {
+        pname = "crm-chat-android-inspectable${variant}";
+        preBuild = preBuildWith inspectLibs;
+        gradleFlags = old.gradleFlags ++ ["-PcrmChatInspectable"];
+      });
     };
 
     meta.sourceProvenance = with lib.sourceTypes; [
@@ -309,11 +381,12 @@
       TZ=UTC zip -X -q $out/${file} assets/crm-chat-build.txt
     '';
 in
-  stamp "crm-chat-android-${version}" apk "crm-chat-unsigned.apk" {
+  stamp "crm-chat-android${variant}-${version}" apk "crm-chat-unsigned.apk" {
     passthru = {
       inherit (apk) rustLibs identifier testIdentifier mitmCache;
       unstamped = apk;
-      debuggable = stamp "crm-chat-android-test-${version}" apk.debuggable "crm-chat-test.apk" {};
+      debuggable = stamp "crm-chat-android-test${variant}-${version}" apk.debuggable "crm-chat-test.apk" {};
+      inspectable = stamp "crm-chat-android-inspectable${variant}-${version}" apk.inspectable "crm-chat-unsigned.apk" {};
     };
     inherit (apk) meta;
   }

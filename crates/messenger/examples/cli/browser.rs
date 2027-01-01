@@ -238,7 +238,7 @@ pub async fn login(
     let mut announced = false;
     loop {
         for (method, params) in std::mem::take(&mut cdp.events) {
-            if method != "Network.requestWillBeSentExtraInfo" || !identity.client_hints.is_empty() {
+            if method != "Network.requestWillBeSentExtraInfo" {
                 continue;
             }
             let Ok(extra) = serde_json::from_value::<ExtraInfo>(params) else {
@@ -251,16 +251,28 @@ pub async fn login(
                     .find(|(k, _)| k.eq_ignore_ascii_case(name))
                     .map(|(_, v)| v.clone())
             };
+            // The page's own site: the hints Facebook asks for with Accept-CH
+            // (full version list, platform version, model, dpr, viewport
+            // width, colour scheme) come back to www.facebook.com only.
             let on_facebook = header(":authority")
                 .or_else(|| header("host"))
-                .is_some_and(|host| host.ends_with("facebook.com"));
+                .is_some_and(|host| host == "www.facebook.com");
             if !on_facebook {
                 continue;
             }
-            for name in ["sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform"] {
-                if let Some(value) = header(name) {
-                    identity.client_hints.push((name.to_owned(), value));
-                }
+            let mut hints: Vec<(String, String)> = extra
+                .headers
+                .iter()
+                .filter(|(k, _)| {
+                    let k = k.to_ascii_lowercase();
+                    k.starts_with("sec-ch-") || k == "dpr" || k == "viewport-width"
+                })
+                .map(|(k, v)| (k.to_ascii_lowercase(), v.clone()))
+                .collect();
+            hints.sort();
+            // Later requests carry what Accept-CH asked for: keep the fullest.
+            if hints.len() >= identity.client_hints.len() {
+                identity.client_hints = hints;
             }
             if let Some(language) = header("accept-language") {
                 identity.accept_language = language;

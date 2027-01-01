@@ -2,8 +2,6 @@
 //! carrying WhatsApp's Noise frames (XX handshake, then AES-GCM frames) and
 //! binary stanzas inside them.
 
-use std::sync::Arc;
-
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -33,8 +31,7 @@ pub struct Socket {
     outgoing: mpsc::UnboundedSender<Option<Stanza>>,
 }
 
-type Ws =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+type Ws = crate::meta::http::WsStream;
 
 async fn next_frame(ws: &mut Ws, decoder: &mut FrameDecoder) -> Result<Vec<u8>, Error> {
     loop {
@@ -74,12 +71,9 @@ impl Socket {
                 request.headers_mut().insert(name, value);
             }
         }
-        let connector =
-            tokio_tungstenite::Connector::Rustls(Arc::new(crate::meta::http::tls_config_http1()));
-        let (mut ws, _) =
-            tokio_tungstenite::connect_async_tls_with_config(request, None, true, Some(connector))
-                .await
-                .map_err(|e| Error::Http(format!("encrypted-chat socket: {e}")))?;
+        let mut ws = crate::meta::http::connect_websocket(request)
+            .await
+            .map_err(|e| Error::Http(format!("encrypted-chat socket: {e}")))?;
         let noise_error = |e: wacore_noise::HandshakeError| Error::Protocol(format!("noise: {e}"));
         let mut handshake = XxHandshakeState::new(noise_key, client_payload, &WA_CONN_HEADER)
             .map_err(noise_error)?;

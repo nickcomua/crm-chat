@@ -3,59 +3,13 @@
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 
+pub use crm_chat_network::sound::ogg_opus_duration_secs;
+
 /// Discord `MessageFlags::IS_VOICE_MESSAGE` (`1 << 13`).
 pub const IS_VOICE_MESSAGE_FLAG: u64 = 1 << 13;
 
 /// Maximum waveform sample count accepted by Discord (1 byte per sample, 0..=255).
 pub const MAX_WAVEFORM_SAMPLES: usize = 256;
-
-/// Extracts duration in seconds from an OGG/Opus bitstream (RFC 7845) without C codec deps.
-///
-/// Opus always uses a 48 kHz granule clock in OGG containers. The duration is
-/// `(last_granule_position - pre_skip) / 48_000.0`.
-pub fn ogg_opus_duration_secs(bytes: &[u8]) -> Option<f64> {
-    let mut offset = 0usize;
-    let mut pre_skip: u64 = 0;
-    let mut last_granule: Option<u64> = None;
-
-    while offset + 27 <= bytes.len() {
-        if &bytes[offset..offset + 4] != b"OggS" {
-            // Advance to next capture pattern if resyncing.
-            offset += 1;
-            continue;
-        }
-        let granule = u64::from_le_bytes(bytes[offset + 6..offset + 14].try_into().ok()?);
-        let segment_count = usize::from(bytes[offset + 26]);
-        let seg_table_end = offset + 27 + segment_count;
-        if seg_table_end > bytes.len() {
-            break;
-        }
-        let body_len: usize = bytes[offset + 27..seg_table_end]
-            .iter()
-            .map(|&b| usize::from(b))
-            .sum();
-        let body_start = seg_table_end;
-        let body_end = body_start + body_len;
-        if body_end > bytes.len() {
-            break;
-        }
-
-        let body = &bytes[body_start..body_end];
-        // Parse RFC 7845 OpusHead identification header (magic "OpusHead", pre-skip at offset 10..12).
-        if body.len() >= 12 && &body[0..8] == b"OpusHead" {
-            pre_skip = u64::from(u16::from_le_bytes([body[10], body[11]]));
-        }
-
-        if granule > 0 && granule != u64::MAX {
-            last_granule = Some(granule);
-        }
-
-        offset = body_end;
-    }
-
-    let total_samples = last_granule?.saturating_sub(pre_skip);
-    Some((total_samples as f64 / 48_000.0).max(0.01))
-}
 
 /// Estimates a Discord waveform (0..=255 bytes, up to `sample_count`) from OGG packet sizes
 /// or raw bytes when the caller does not provide precomputed PCM amplitude samples.
@@ -75,7 +29,9 @@ pub fn estimate_waveform(bytes: &[u8], sample_count: usize) -> Vec<u8> {
     let mut result = Vec::with_capacity(out_len);
     for i in 0..out_len {
         let start = i * packet_sizes.len() / out_len;
-        let end = ((i + 1) * packet_sizes.len() / out_len).max(start + 1).min(packet_sizes.len());
+        let end = ((i + 1) * packet_sizes.len() / out_len)
+            .max(start + 1)
+            .min(packet_sizes.len());
         let avg = packet_sizes[start..end].iter().sum::<usize>() as f64 / (end - start) as f64;
         let scaled = ((avg / max_size) * 230.0 + 20.0).clamp(0.0, 255.0) as u8;
         result.push(scaled);
@@ -183,12 +139,18 @@ mod tests {
 
         let mut ogg = Vec::new();
         ogg.extend_from_slice(&make_ogg_page(0, &head));
-        ogg.extend_from_slice(&make_ogg_page(0, b"OpusTags\x00\x00\x00\x00\x00\x00\x00\x00"));
+        ogg.extend_from_slice(&make_ogg_page(
+            0,
+            b"OpusTags\x00\x00\x00\x00\x00\x00\x00\x00",
+        ));
         ogg.extend_from_slice(&make_ogg_page(48_312, &[0xaa; 80]));
         ogg.extend_from_slice(&make_ogg_page(96_312, &[0xbb; 160]));
 
         let duration = ogg_opus_duration_secs(&ogg).expect("duration");
-        assert!((duration - 2.0).abs() < 0.001, "expected ~2.0s, got {duration}");
+        assert!(
+            (duration - 2.0).abs() < 0.001,
+            "expected ~2.0s, got {duration}"
+        );
 
         let wf = estimate_waveform(&ogg, 64);
         assert!(!wf.is_empty());

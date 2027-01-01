@@ -4,12 +4,16 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Mount } from 'effect/ui'
 
+import { apartFromPage, changesOf, keepMoving, letGo } from './mediaOpening'
+
 /** What the player reports: position, length, and whether it plays. */
 export type AudioState = {
   readonly time: number
   readonly duration: number
   readonly playing: boolean
   readonly ended: boolean
+  /** The file does not play. */
+  readonly failed: boolean
 }
 
 /**
@@ -34,40 +38,81 @@ export const PlayAudio = Mount.makeStream(
   (_node: HTMLElement, first, changes) =>
     Stream.callback<AudioState>(
       Effect.fnUntraced(function* (queue) {
-        const audio = yield* Effect.acquireRelease(
-          Effect.sync(() => new Audio()),
-          player =>
-            Effect.sync(() => {
-              player.pause()
-              player.removeAttribute('src')
-              player.load()
-            }),
-        )
-        const report = () =>
+        // Where a file that never came back from a seek was to go on.
+        let lost: { src: string; at: number } | undefined
+        const made = () => {
+          const player = apartFromPage(new Audio())
+          for (const event of [
+            'timeupdate',
+            'play',
+            'pause',
+            'ended',
+            'loadedmetadata',
+          ]) {
+            player.addEventListener(event, () => {
+              if (player === audio) {
+                report()
+              }
+            })
+          }
+          player.addEventListener('error', () => {
+            if (player === audio && !changing.waits()) {
+              Queue.offerUnsafe(queue, {
+                time: 0,
+                duration: 0,
+                playing: false,
+                ended: false,
+                failed: true,
+              })
+            }
+          })
+          // It is not in the page, where `watchOpenings` would see it.
+          player.addEventListener('play', () => keepMoving(player))
+          return player
+        }
+        const report = () => {
+          // Still the file before.
+          if (changing.waits()) {
+            return
+          }
           Queue.offerUnsafe(queue, {
             time: audio.currentTime,
             duration: Number.isFinite(audio.duration) ? audio.duration : 0,
             playing: !audio.paused && !audio.ended,
             ended: audio.ended,
+            failed: false,
           })
-        for (const event of [
-          'timeupdate',
-          'play',
-          'pause',
-          'ended',
-          'loadedmetadata',
-        ]) {
-          audio.addEventListener(event, report)
         }
-        let nonce = first.seekNonce
+        let audio = made()
+        yield* Effect.addFinalizer(() => Effect.sync(() => letGo(audio)))
+        const changing = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            changesOf(audio, () => {
+              lost = { src: audio.src, at: audio.currentTime }
+              audio = made()
+              return audio
+            }),
+          ),
+          waiting => Effect.sync(() => waiting.drop()),
+        )
+        let nonce = 0
         const apply = (args: typeof first) => {
+          // The file is still to come: nothing to seek in or to play, and
+          // saying so would read as a pause.
+          if (args.src === '' && audio.getAttribute('src') === null) {
+            return
+          }
           if (args.src !== '' && audio.getAttribute('src') !== args.src) {
             audio.src = args.src
+            if (lost !== undefined && lost.src === audio.src && lost.at > 0) {
+              audio.currentTime = lost.at
+            }
+            lost = undefined
           }
-          if (args.seekNonce !== nonce) {
+          const sought = args.seekNonce !== nonce
+          if (sought) {
             nonce = args.seekNonce
             audio.currentTime = args.seekAt
-            report()
           }
           if (audio.playbackRate !== args.rate) {
             audio.playbackRate = args.rate
@@ -77,10 +122,14 @@ export const PlayAudio = Mount.makeStream(
           } else if (!args.playing && !audio.paused) {
             audio.pause()
           }
+          // Only now is it known whether it plays on from there.
+          if (sought) {
+            report()
+          }
         }
         apply(first)
         yield* Stream.runForEach(changes, args =>
-          Effect.sync(() => apply(args)),
+          Effect.sync(() => changing.make(() => apply(args))),
         ).pipe(Effect.forkScoped)
       }),
     ),

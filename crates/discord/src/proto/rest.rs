@@ -4,6 +4,19 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::error::CaptchaChallenge;
 
+/// `POST /api/v9/users/@me/channels` request body: a DM (one recipient) or
+/// a group DM (none, or several).
+#[derive(Debug, Clone, Serialize)]
+pub struct CreatePrivateChannelRequest {
+    pub recipients: Vec<String>,
+}
+
+/// `PATCH /api/v9/channels/{id}` request body naming a group DM.
+#[derive(Debug, Clone, Serialize)]
+pub struct RenameChannelRequest {
+    pub name: String,
+}
+
 /// `POST /api/v9/channels/{id}/messages` request body.
 #[derive(Debug, Clone, Serialize)]
 pub struct CreateMessageRequest {
@@ -17,8 +30,12 @@ pub struct CreateMessageRequest {
     pub message_reference: Option<MessageReferenceRequest>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<MessageAttachmentRequest>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sticker_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allowed_mentions: Option<AllowedMentionsRequest>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poll: Option<crate::polls::PollRequest>,
 }
 
 /// Reply (`type = 0`) or forward (`type = 1`) reference attached to `POST /messages`.
@@ -136,6 +153,9 @@ pub struct RemoteAuthLoginResponse {
 pub struct ExperimentsResponse {
     #[serde(default)]
     pub fingerprint: Option<String>,
+    /// The installation id the web client then sends as `X-Installation-ID`.
+    #[serde(default)]
+    pub installation: Option<String>,
 }
 
 /// Structured Discord REST error payload (including rate limit and captcha fields).

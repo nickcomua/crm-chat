@@ -1,18 +1,63 @@
+// The networks' futures end up here, whatsapp-rust's downloads the deepest:
+// the compiler needs more than the default limit to prove them `Send`.
+#![recursion_limit = "256"]
+
 use std::future::Future;
 use std::pin::Pin;
+
+use crm_chat_core::{Contact, LivePoint, LiveShare, NewLocation};
 use tauri::Manager;
 
+#[cfg(desktop)]
+mod app_lock;
+#[cfg_attr(target_os = "android", allow(dead_code))]
+mod background;
+#[cfg(target_os = "linux")]
+mod bus;
+mod contract;
+mod crash;
 mod discord;
+mod dispatch;
+mod export;
 mod files;
+mod google_check;
 mod instagram;
 mod instagram_login;
+mod kit_networks;
+mod language;
+mod later;
 mod linkmedia;
+#[cfg(desktop)]
+mod notifying;
+// The Android service's calls; its rules are tested everywhere.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod live_share;
+#[cfg(target_os = "linux")]
+mod login_browser;
 mod login_window;
+mod logs;
+#[cfg(target_os = "linux")]
+mod media_server;
+#[cfg(target_os = "linux")]
+mod media_stream;
 mod messenger;
 mod messenger_login;
+#[cfg(feature = "mock-network")]
+mod mock;
 mod networks;
+mod notifier;
+#[cfg(target_os = "linux")]
+mod opened;
+mod paste_login;
+mod push;
+mod share;
+mod songs;
+mod speech;
 mod tiktok;
 mod tiktok_login;
+mod trait_login;
+#[cfg(target_os = "linux")]
+mod webgl;
 mod whatsapp;
 
 /// A command's work as a heap future.
@@ -24,32 +69,55 @@ mod whatsapp;
 /// overflowed it at startup. Boxed, a command's own future holds only its
 /// arguments and a pointer; the work is built when the task first runs, on
 /// the async runtime.
-fn on_heap<'a, F: Future + Send + 'a>(
+pub(crate) fn on_heap<'a, F: Future + Send + 'a>(
     work: F,
 ) -> Pin<Box<dyn Future<Output = F::Output> + Send + 'a>> {
     Box::pin(work)
 }
 
-struct TelegramState {
-    client: std::sync::Mutex<Option<std::sync::Arc<crm_chat_telegram::Client>>>,
-}
+/// The process's one Telegram client. TDLib runs one receive loop per
+/// process, so the Tauri commands and Android's push service (`push.rs`),
+/// which may run before any window, share it.
+static TELEGRAM: std::sync::Mutex<Option<std::sync::Arc<crm_chat_telegram::Client>>> =
+    std::sync::Mutex::new(None);
 
-fn client(app: &tauri::AppHandle) -> Result<std::sync::Arc<crm_chat_telegram::Client>, String> {
-    let state = app
-        .try_state::<TelegramState>()
-        .ok_or("Telegram is not running")?;
-    let mut guard = state.client.lock().expect("telegram state");
+/// The Telegram client, opened on `root` (the app data directory's `tdlib`)
+/// if it is not open yet.
+fn telegram_at(
+    root: std::path::PathBuf,
+) -> Result<std::sync::Arc<crm_chat_telegram::Client>, String> {
+    #[cfg(feature = "mock-network")]
+    mock::no_real_network::<()>()?;
+    let mut guard = TELEGRAM.lock().expect("telegram state");
     if let Some(client) = guard.as_ref() {
         return Ok(std::sync::Arc::clone(client));
     }
+    let kept = root.parent().map(dispatch::kept_ghost);
+    let client = std::sync::Arc::new(crm_chat_telegram::Client::open(root)?);
+    if let Some(rules) = kept {
+        client.ghosts().keep(rules);
+    }
+    // The Android app shows notifications (`push.rs`).
+    if cfg!(target_os = "android") {
+        client.enable_push();
+    }
+    *guard = Some(std::sync::Arc::clone(&client));
+    Ok(client)
+}
+
+/// The Telegram client if this process has opened it.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn telegram_open() -> Option<std::sync::Arc<crm_chat_telegram::Client>> {
+    TELEGRAM.lock().expect("telegram state").clone()
+}
+
+fn client(app: &tauri::AppHandle) -> Result<std::sync::Arc<crm_chat_telegram::Client>, String> {
     let root = app
         .path()
         .app_data_dir()
         .map_err(|_| "could not resolve the desktop data directory".to_owned())?
         .join("tdlib");
-    let client = std::sync::Arc::new(crm_chat_telegram::Client::open(root)?);
-    *guard = Some(std::sync::Arc::clone(&client));
-    Ok(client)
+    telegram_at(root)
 }
 
 fn parse_api_id(value: &str) -> Result<i32, String> {
@@ -68,11 +136,12 @@ async fn telegram_begin_login(
     on_heap(async move {
         let client = client(&app)?;
         let api_id = parse_api_id(&api_id)?;
-        if qr {
+        let step = if qr {
             client.begin_qr(&id, api_id, &api_hash).await
         } else {
             client.begin_phone(&id, api_id, &api_hash, &phone).await
-        }
+        };
+        client.renew_login(&id, step).await
     })
     .await
 }
@@ -83,7 +152,26 @@ async fn telegram_submit_code(
     id: String,
     code: String,
 ) -> Result<crm_chat_telegram::AuthStep, String> {
-    on_heap(async move { client(&app)?.submit_code(&id, &code).await }).await
+    on_heap(async move {
+        let client = client(&app)?;
+        let step = client.submit_code(&id, &code).await;
+        client.renew_login(&id, step).await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_submit_email(
+    app: tauri::AppHandle,
+    id: String,
+    address: String,
+) -> Result<crm_chat_telegram::AuthStep, String> {
+    on_heap(async move {
+        let client = client(&app)?;
+        let step = client.submit_email(&id, &address).await;
+        client.renew_login(&id, step).await
+    })
+    .await
 }
 
 #[tauri::command]
@@ -92,7 +180,53 @@ async fn telegram_submit_password(
     id: String,
     password: String,
 ) -> Result<crm_chat_telegram::AuthStep, String> {
-    on_heap(async move { client(&app)?.submit_password(&id, &password).await }).await
+    on_heap(async move {
+        let client = client(&app)?;
+        let step = client.submit_password(&id, &password).await;
+        client.renew_login(&id, step).await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_clone_wanted(
+    app: tauri::AppHandle,
+    id: String,
+    api_id: String,
+) -> Result<bool, String> {
+    on_heap(async move {
+        let api_id = parse_api_id(&api_id)?;
+        Ok(client(&app)?.session_application(&id).await? != api_id)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_clone_login(
+    app: tauri::AppHandle,
+    id: String,
+    api_id: String,
+    api_hash: String,
+) -> Result<crm_chat_telegram::AuthStep, String> {
+    on_heap(async move {
+        let api_id = parse_api_id(&api_id)?;
+        client(&app)?.clone_login(&id, api_id, &api_hash).await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_clone_password(
+    app: tauri::AppHandle,
+    id: String,
+    password: String,
+) -> Result<crm_chat_telegram::AuthStep, String> {
+    on_heap(async move { client(&app)?.clone_password(&id, &password).await }).await
+}
+
+#[tauri::command]
+async fn telegram_clone_cancel(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    on_heap(async move { client(&app)?.clone_cancel(&id).await }).await
 }
 
 #[tauri::command]
@@ -100,7 +234,12 @@ async fn telegram_poll(
     app: tauri::AppHandle,
     id: String,
 ) -> Result<crm_chat_telegram::AuthStep, String> {
-    on_heap(async move { client(&app)?.poll(&id).await }).await
+    on_heap(async move {
+        let client = client(&app)?;
+        let step = client.poll(&id).await;
+        client.renew_login(&id, step).await
+    })
+    .await
 }
 
 #[tauri::command]
@@ -192,6 +331,108 @@ async fn telegram_send_poll(
     .await
 }
 
+// Locations, live locations and contacts (crates/telegram's `places.rs`).
+
+#[tauri::command]
+async fn telegram_send_location(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    location: NewLocation,
+    options: Option<crm_chat_telegram::SendOptions>,
+) -> Result<crm_chat_telegram::Message, String> {
+    on_heap(async move {
+        let options = options.unwrap_or_default();
+        client(&app)?
+            .send_location(&id, &chat_id, &location, &options)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_start_live_location(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    point: LivePoint,
+    seconds: i32,
+) -> Result<crm_chat_telegram::Message, String> {
+    on_heap(async move {
+        client(&app)?
+            .start_live_location(&id, &chat_id, &point, seconds)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_move_live_location(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_id: String,
+    point: LivePoint,
+) -> Result<(), String> {
+    on_heap(async move {
+        client(&app)?
+            .move_live_location(&id, &chat_id, &message_id, &point)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_stop_live_location(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    message_id: String,
+) -> Result<(), String> {
+    on_heap(async move {
+        client(&app)?
+            .stop_live_location(&id, &chat_id, &message_id)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_live_shares(app: tauri::AppHandle, id: String) -> Result<Vec<LiveShare>, String> {
+    on_heap(async move { client(&app)?.live_shares(&id).await }).await
+}
+
+#[tauri::command]
+async fn telegram_send_contact(
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    contact: Contact,
+    options: Option<crm_chat_telegram::SendOptions>,
+) -> Result<crm_chat_telegram::Message, String> {
+    on_heap(async move {
+        let options = options.unwrap_or_default();
+        client(&app)?
+            .send_contact(&id, &chat_id, &contact, &options)
+            .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_contacts(app: tauri::AppHandle, id: String) -> Result<Vec<Contact>, String> {
+    on_heap(async move { client(&app)?.contacts(&id).await }).await
+}
+
+#[tauri::command]
+async fn telegram_contact_chat(
+    app: tauri::AppHandle,
+    id: String,
+    contact: Contact,
+) -> Result<Option<crm_chat_telegram::ChatPreview>, String> {
+    on_heap(async move { client(&app)?.contact_chat(&id, &contact).await }).await
+}
+
 /// The chat's scheduled messages, in the order they go out.
 #[tauri::command]
 async fn telegram_scheduled_messages(
@@ -276,6 +517,46 @@ async fn telegram_save_file(
     .await
 }
 
+/// Saves words of the page's own as a file (the contacts, `web/src/
+/// contactShared.ts`) to Downloads; answers where it went. On Android only
+/// Kotlin can write there, so it answers a file of the app's own to copy,
+/// which goes once the page asks again with no `text`.
+#[tauri::command]
+async fn save_text(
+    app: tauri::AppHandle,
+    text: Option<String>,
+    name: String,
+) -> Result<String, String> {
+    let folder = app
+        .path()
+        .app_cache_dir()
+        .map_err(|_| "Could not save the file.".to_owned())?
+        .join("save-text");
+    let own = folder.join(files::safe_name(&name));
+    let forget = |own: std::path::PathBuf| async move {
+        let _ = tauri::async_runtime::spawn_blocking(move || std::fs::remove_file(own)).await;
+    };
+    let Some(text) = text else {
+        forget(own).await;
+        return Ok(String::new());
+    };
+    let path = own.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        std::fs::create_dir_all(&folder)?;
+        std::fs::write(&path, text)
+    })
+    .await
+    .map_err(|_| "Could not save the file.".to_owned())?
+    .map_err(|error| format!("Could not save the file: {error}"))?;
+    let source = own.to_string_lossy().into_owned();
+    if cfg!(target_os = "android") {
+        return Ok(source);
+    }
+    let saved = save_to_downloads(&app, source, name).await;
+    forget(own).await;
+    saved
+}
+
 /// Copies the file at `source` to the Downloads folder as `name`.
 async fn save_to_downloads(
     app: &tauri::AppHandle,
@@ -292,6 +573,138 @@ async fn save_to_downloads(
     Ok(files::shown(&saved))
 }
 
+/// Where the client's copy of a file is on disk, downloaded first if needed.
+async fn file_on_disk(app: &tauri::AppHandle, wanted: &files::Wanted) -> Result<String, String> {
+    if let Some(path) = discord::file_path_if_owned(&wanted.account, wanted.file_id).await {
+        return path;
+    }
+    let registry = dispatch::registry(app);
+    if let Some(registry) = registry {
+        if let Some(path) = registry.file_path(&wanted.account, wanted.file_id).await {
+            return path;
+        }
+    }
+    if let Some(network) = registry.and_then(|registry| registry.get("telegram")) {
+        // Telegram's commands on the trait (the test build's mock): its
+        // file_path, as the page's other calls for the account go there.
+        return network
+            .file_path(&wanted.account, wanted.file_id)
+            .await
+            .map_err(|error| error.to_string());
+    }
+    client(app)?
+        .file_path(&wanted.account, wanted.file_id)
+        .await
+}
+
+/// Where the page plays a video or audio file from, the file's name to be
+/// added, once it is downloaded: only in the Linux app, and only for a file
+/// its web view would not play from the page's own bytes (media_server.rs).
+#[tauri::command]
+async fn media_server(
+    app: tauri::AppHandle,
+    id: String,
+    file_id: i32,
+) -> Result<Option<String>, String> {
+    #[cfg(target_os = "linux")]
+    return on_heap(async move {
+        let Some(address) = tauri::Manager::try_state::<media_server::Address>(&app) else {
+            return Ok(None);
+        };
+        let wanted = files::Wanted {
+            account: id,
+            file_id,
+            mime: String::new(),
+        };
+        let path = file_on_disk(&app, &wanted).await?;
+        let size = tokio::fs::metadata(path)
+            .await
+            .map_err(|error| error.to_string())?
+            .len();
+        Ok(media_server::serves(size).then(|| address.0.clone()))
+    })
+    .await;
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (app, id, file_id);
+        Ok(None)
+    }
+}
+
+/// A file's first bytes, base64: what it is when its type and name do not
+/// say (`web/src/playable.ts`). Of the client's copy, downloaded first.
+#[tauri::command]
+async fn file_head(app: tauri::AppHandle, id: String, file_id: i32) -> Result<String, String> {
+    on_heap(async move {
+        let wanted = files::Wanted {
+            account: id,
+            file_id,
+            mime: String::new(),
+        };
+        let path = file_on_disk(&app, &wanted).await?;
+        tauri::async_runtime::spawn_blocking(move || files::head(std::path::Path::new(&path)))
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    })
+    .await
+}
+
+/// The network an account is on, if it brings files a piece at a time.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+async fn streaming_network(
+    app: &tauri::AppHandle,
+    account: &str,
+) -> Option<std::sync::Arc<dyn crm_chat_network::Network>> {
+    if let Some(registry) = dispatch::registry(app) {
+        for network in registry.all() {
+            if network.connection(account).await.is_ok() {
+                return network
+                    .streaming()
+                    .is_some()
+                    .then(|| std::sync::Arc::clone(network));
+            }
+        }
+        if registry.get("telegram").is_some() {
+            return None;
+        }
+    }
+    let client = client(app).ok()?;
+    let telegram = crm_chat_telegram::Telegram::new(client, 0, "");
+    crm_chat_network::Network::connection(&telegram, account)
+        .await
+        .ok()?;
+    Some(std::sync::Arc::new(telegram))
+}
+
+/// Where the page plays a video from while it downloads, the file's name to
+/// be added, on a network that brings files a piece at a time: the Linux
+/// app's own server (media_stream.rs), the Android app's `tdfile:` protocol
+/// (`files::coming`). The rest play once they are here.
+#[tauri::command]
+async fn media_stream(app: tauri::AppHandle, id: String) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let address = tauri::Manager::try_state::<media_server::Address>(&app)?;
+        streaming_network(&app, &id).await?;
+        Some(format!("{}/{}", address.0, files::STREAMED))
+    }
+    #[cfg(target_os = "android")]
+    {
+        streaming_network(&app, &id).await?;
+        Some(format!(
+            "http://{}.localhost/{}",
+            files::SCHEME,
+            files::STREAMED
+        ))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    {
+        let _ = (app, id);
+        None
+    }
+}
+
 /// A `tdfile:` request (files.rs): TDLib's copy of a file too big for the
 /// page's byte limit, downloaded first if needed, served a range at a time
 /// so a video plays without the page holding it.
@@ -299,27 +712,52 @@ async fn file_response(
     app: tauri::AppHandle,
     request: tauri::http::Request<Vec<u8>>,
 ) -> tauri::http::Response<Vec<u8>> {
-    let Some(wanted) = files::wanted(request.uri().path()) else {
-        return files::status(tauri::http::StatusCode::BAD_REQUEST);
-    };
-    let path = if let Some(discord_path) =
-        discord::file_path_if_owned(&app, &wanted.account, wanted.file_id).await
-    {
-        discord_path
-    } else {
-        match client(&app) {
-            Ok(client) => client.file_path(&wanted.account, wanted.file_id).await,
-            Err(error) => Err(error),
-        }
-    };
-    let Ok(path) = path else {
-        return files::status(tauri::http::StatusCode::NOT_FOUND);
-    };
     let range = request
         .headers()
         .get(tauri::http::header::RANGE)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
+    let asked = request.uri().path();
+    // What the Android app made of a file its web view cannot play.
+    #[cfg(target_os = "android")]
+    if let Some(name) = files::made(asked) {
+        let Ok(cache) = app.path().app_cache_dir() else {
+            return files::status(tauri::http::StatusCode::NOT_FOUND);
+        };
+        let path = cache.join(files::MADE_FOLDER).join(name);
+        let range = range.unwrap_or_else(|| "bytes=0-".to_owned());
+        return tauri::async_runtime::spawn_blocking(move || {
+            files::response(&path, Some(&range), "video/mp4")
+        })
+        .await
+        .unwrap_or_else(|_| files::status(tauri::http::StatusCode::INTERNAL_SERVER_ERROR));
+    }
+    let streamed = files::streamed(asked);
+    // Without a range the whole file is wanted (to save it, not to play it).
+    #[cfg(target_os = "android")]
+    if let (Some(wanted), Some(range)) = (&streamed, &range) {
+        let Some(network) = streaming_network(&app, &wanted.account).await else {
+            return files::status(tauri::http::StatusCode::NOT_FOUND);
+        };
+        return files::coming(range, &wanted.mime, |offset, length| {
+            let network = std::sync::Arc::clone(&network);
+            async move {
+                network
+                    .streaming()?
+                    .file_piece(&wanted.account, wanted.file_id, offset, length)
+                    .await
+                    .ok()
+                    .map(|piece| (piece.bytes, piece.total))
+            }
+        })
+        .await;
+    }
+    let Some(wanted) = streamed.or_else(|| files::wanted(asked)) else {
+        return files::status(tauri::http::StatusCode::BAD_REQUEST);
+    };
+    let Ok(path) = file_on_disk(&app, &wanted).await else {
+        return files::status(tauri::http::StatusCode::NOT_FOUND);
+    };
     tauri::async_runtime::spawn_blocking(move || {
         files::response(std::path::Path::new(&path), range.as_deref(), &wanted.mime)
     })
@@ -593,19 +1031,41 @@ async fn open_link(url: String) -> Result<(), String> {
     {
         return Err("not a web, mail or phone link".into());
     }
+    open_outside(&url).map_err(|_| "could not open the link".to_owned())
+}
+
+/// Hands a link or a file to the desktop's own app for it.
+fn open_outside(what: &str) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     let opener = "open";
     #[cfg(not(target_os = "macos"))]
     let opener = "xdg-open";
-    let mut child = std::process::Command::new(opener)
-        .arg(&url)
-        .spawn()
-        .map_err(|_| "could not open the link".to_owned())?;
+    let mut child = std::process::Command::new(opener).arg(what).spawn()?;
     // Reaped when it exits, so it leaves no zombie behind.
     std::thread::spawn(move || {
         let _ = child.wait();
     });
     Ok(())
+}
+
+/// Opens a sound or video the page has no player for in the desktop's own
+/// app for it, the client's copy itself. Nothing but those: the page cannot
+/// run a file. (The Android app does it through its bridge.)
+#[tauri::command]
+async fn open_file(app: tauri::AppHandle, id: String, file_id: i32) -> Result<(), String> {
+    on_heap(async move {
+        let wanted = files::Wanted {
+            account: id,
+            file_id,
+            mime: String::new(),
+        };
+        let path = file_on_disk(&app, &wanted).await?;
+        if !files::is_media(std::path::Path::new(&path)) {
+            return Err("not a sound or video".into());
+        }
+        open_outside(&path).map_err(|_| "could not open the file".to_owned())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -992,6 +1452,15 @@ async fn telegram_recent_stickers(
 }
 
 #[tauri::command]
+async fn telegram_search_stickers(
+    app: tauri::AppHandle,
+    id: String,
+    query: String,
+) -> Result<Vec<crm_chat_telegram::StickerItem>, String> {
+    on_heap(async move { client(&app)?.search_stickers(&id, &query).await }).await
+}
+
+#[tauri::command]
 async fn telegram_set_sticker_pack_installed(
     app: tauri::AppHandle,
     id: String,
@@ -1013,10 +1482,17 @@ async fn telegram_send_sticker(
     chat_id: String,
     sticker: crm_chat_telegram::StickerItem,
     reply_to: Option<String>,
+    options: Option<crm_chat_core::SendOptions>,
 ) -> Result<crm_chat_telegram::Message, String> {
     on_heap(async move {
         client(&app)?
-            .send_sticker(&id, &chat_id, sticker, reply_to.as_deref())
+            .send_sticker(
+                &id,
+                &chat_id,
+                sticker,
+                reply_to.as_deref(),
+                &options.unwrap_or_default(),
+            )
             .await
     })
     .await
@@ -1087,9 +1563,79 @@ fn build_stamp() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     }
 }
 
+/// The app's configuration and page (`tauri.conf.json`).
+fn context() -> tauri::Context {
+    #[cfg_attr(not(feature = "mock-network"), expect(unused_mut))]
+    let mut context = tauri::generate_context!();
+    #[cfg(feature = "mock-network")]
+    {
+        mock::choose_page(&mut context);
+        mock::choose_site(&mut context);
+    }
+    context
+}
+
+/// The app's data directory before there is an app to ask, as Tauri has it.
+#[cfg(target_os = "linux")]
+fn data_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".local/share"))
+        })
+        .map(|data| data.join("app.crmchat.desktop"))
+}
+
+/// The microphone and the camera, for voice and video messages: WebKitGTK
+/// refuses a page both unless the app says otherwise (a browser would ask).
+/// The app's own page, which the main window never leaves, uses them when
+/// the person records; a network's login page has no use for them.
+#[cfg(target_os = "linux")]
+fn devices(
+    window: &str,
+    kind: tauri::webview::PermissionKind,
+) -> tauri::webview::PermissionResponse {
+    use tauri::webview::{PermissionKind, PermissionResponse};
+    match kind {
+        PermissionKind::Microphone | PermissionKind::Camera if window == "main" => {
+            PermissionResponse::Allow
+        }
+        _ => PermissionResponse::Default,
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[doc(hidden)]
+pub use google_check::self_test as google_self_test;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    // One app per data directory: a second start shows the first one.
+    // The files either is started with wait for the page (opened.rs).
+    #[cfg(target_os = "linux")]
+    {
+        let files = opened::arguments(
+            std::env::args_os()
+                .skip(1)
+                .filter_map(|arg| arg.into_string().ok()),
+            &std::env::current_dir().unwrap_or_default(),
+        );
+        if let Some(data) = data_dir() {
+            if !tauri::async_runtime::block_on(bus::alone(&data, &files)) {
+                return;
+            }
+            crash::start(&data);
+        }
+        opened::add(files);
+    }
+    logs::start();
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "linux")]
+    let builder = builder.on_permission_request(|webview, kind| devices(webview.label(), kind));
+    #[cfg(feature = "mock-network")]
+    let builder = builder.plugin(mock::first_script());
+    builder
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("stay-local")
                 .on_navigation(|webview, url| {
@@ -1100,9 +1646,13 @@ pub fn run() {
                         &messenger_login::LOGIN,
                         &instagram_login::LOGIN,
                         &tiktok_login::LOGIN,
-                    ] {
+                    ]
+                    .into_iter()
+                    .chain(trait_login::PAGES)
+                    .chain([&google_check::PAGE, &google_check::FOR_PERSON])
+                    {
                         if login.owns(webview.label()) {
-                            return login.allows(url);
+                            return login.loads(url);
                         }
                     }
                     let _ = webview;
@@ -1112,10 +1662,30 @@ pub fn run() {
         )
         .plugin(build_stamp())
         .plugin(login_window::plugin())
-        .manage(TelegramState {
-            client: std::sync::Mutex::new(None),
+        // The networks on the trait may be called from the window
+        // (dispatch.rs).
+        .setup(|app| {
+            if let Ok(data) = app.path().app_data_dir() {
+                crash::start(&data);
+                language::start(&data);
+            }
+            google_check::start(app.handle());
+            dispatch::allow(app.handle())?;
+            #[cfg(target_os = "linux")]
+            {
+                webgl::guard(app);
+                bus::serve(app.handle());
+                media_server::start(app.handle());
+            }
+            tauri::async_runtime::spawn(later::send_due(app.handle().clone()));
+            #[cfg(desktop)]
+            {
+                background::start(app.handle());
+                app_lock::start(app.handle());
+                tauri::async_runtime::spawn(later::watch(app.handle().clone()));
+            }
+            Ok(())
         })
-        .manage(discord::DiscordState::new())
         .register_asynchronous_uri_scheme_protocol(files::SCHEME, |context, request, responder| {
             let app = context.app_handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -1126,9 +1696,15 @@ pub fn run() {
         // Telegram's and the shell's own.
         .invoke_handler(networks::handler(Box::new(tauri::generate_handler![
             networks::networks,
+            dispatch::network_capabilities,
             telegram_begin_login,
             telegram_submit_code,
+            telegram_submit_email,
             telegram_submit_password,
+            telegram_clone_wanted,
+            telegram_clone_login,
+            telegram_clone_password,
+            telegram_clone_cancel,
             telegram_poll,
             telegram_load_account,
             telegram_chat_previews,
@@ -1137,6 +1713,14 @@ pub fn run() {
             telegram_vote,
             telegram_stop_poll,
             telegram_send_poll,
+            telegram_send_location,
+            telegram_start_live_location,
+            telegram_move_live_location,
+            telegram_stop_live_location,
+            telegram_live_shares,
+            telegram_send_contact,
+            telegram_contacts,
+            telegram_contact_chat,
             telegram_scheduled_messages,
             telegram_reschedule,
             telegram_set_draft,
@@ -1146,8 +1730,46 @@ pub fn run() {
             telegram_upload_part,
             telegram_upload_abort,
             telegram_keep,
+            later::later,
+            later::later_change,
+            later::take_notified_chat,
+            background::desktop_settings,
+            background::set_desktop_settings,
+            #[cfg(desktop)]
+            notifying::desktop_notify,
+            #[cfg(desktop)]
+            notifying::desktop_close_notice,
+            #[cfg(desktop)]
+            notifying::desktop_waiting,
+            background::desktop_window,
+            #[cfg(target_os = "linux")]
+            opened::opened_files,
+            #[cfg(target_os = "linux")]
+            opened::read_opened_file,
+            #[cfg(desktop)]
+            app_lock::desktop_lock_state,
+            language::desktop_language,
+            crash::crash_report,
             linkmedia::link_media_sites,
             linkmedia::telegram_link_media,
+            songs::song_link_details,
+            songs::song_link_audio,
+            export::export_chat,
+            export::export_progress,
+            export::stop_export,
+            songs::song_folder,
+            songs::song_folder_file,
+            speech::speech_state,
+            speech::speech_news,
+            speech::speech_choose,
+            speech::speech_download,
+            speech::speech_stop_download,
+            speech::speech_delete,
+            speech::speech_transcribe,
+            speech::speech_cancel,
+            speech::speech_kept,
+            speech::speech_keep,
+            speech::speech_forget,
             telegram_open_secret,
             telegram_presence,
             telegram_saved_messages,
@@ -1158,6 +1780,11 @@ pub fn run() {
             telegram_restore,
             telegram_file_path,
             telegram_save_file,
+            save_text,
+            media_server,
+            file_head,
+            open_file,
+            media_stream,
             telegram_send_album,
             telegram_edit_message,
             telegram_forward_messages,
@@ -1206,20 +1833,61 @@ pub fn run() {
             telegram_sticker_packs,
             telegram_sticker_pack,
             telegram_recent_stickers,
+            telegram_search_stickers,
+            share::across,
             telegram_set_sticker_pack_installed,
             telegram_send_sticker
         ])))
-        .build(tauri::generate_context!())
+        .build(context())
         .expect("error while building tauri application")
-        .run(|app, event| {
+        .run(|_app, event| {
+            // The main window closing may only hide it (background.rs).
+            #[cfg(desktop)]
+            if let tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::CloseRequested { api, .. },
+                ..
+            } = &event
+            {
+                if label == "main" && (background::closing(_app) || background::leaving(_app)) {
+                    api.prevent_close();
+                }
+            }
+            #[cfg(desktop)]
+            if let tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::Focused(_) | tauri::WindowEvent::Resized(_),
+                ..
+            } = &event
+            {
+                if label == "main" {
+                    background::changed(_app);
+                }
+            }
             // The networks' clients write what they still hold before the app
             // ends, so their sessions stay whole.
             if let tauri::RunEvent::Exit = event {
+                tauri::async_runtime::block_on(dispatch::handed_over());
                 tauri::async_runtime::block_on(whatsapp::close());
                 tauri::async_runtime::block_on(messenger::close());
                 tauri::async_runtime::block_on(instagram::close());
-                tauri::async_runtime::block_on(discord::close(app));
+                tauri::async_runtime::block_on(discord::close());
                 tauri::async_runtime::block_on(tiktok::close());
+                if let Some(registry) = dispatch::registered() {
+                    for network in registry.all() {
+                        tauri::async_runtime::block_on(network.close());
+                    }
+                }
+                // TDLib does not live through exit(), which destroys what it
+                // uses: it aborted the app there (docs/plans/crash-reports.md).
+                let ended = crm_chat_telegram::quit::end();
+                // Android means its apps to be killed, not to exit: other
+                // threads, Java's too, run on. So neither there, nor with
+                // TDLib still open, is anything destroyed.
+                #[cfg(any(target_os = "linux", target_os = "android"))]
+                if cfg!(target_os = "android") || !ended {
+                    unsafe { libc::_exit(0) };
+                }
             }
         });
 }

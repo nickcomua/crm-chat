@@ -111,7 +111,10 @@ impl Login {
     /// Checks the server's answer and makes the proof. One login takes one
     /// answer.
     pub fn finish(self, answer: &[u8]) -> Result<Finished, OpaqueError> {
-        let extra = answer.len().checked_sub(ANSWER).ok_or(OpaqueError::Answer)?;
+        let extra = answer
+            .len()
+            .checked_sub(ANSWER)
+            .ok_or(OpaqueError::Answer)?;
         let (response, rest) = answer.split_at(64 + ENVELOPE);
         let (exchange, rest) = rest.split_at(64);
         let (info, mac) = rest.split_at(2 + extra);
@@ -150,7 +153,10 @@ impl Login {
             return Err(OpaqueError::WrongPin);
         }
         let mut private: Zeroizing<[u8; 32]> = expand(&keys, b"Pad");
-        private.iter_mut().zip(sealed).for_each(|(key, byte)| *key ^= byte);
+        private
+            .iter_mut()
+            .zip(sealed)
+            .for_each(|(key, byte)| *key ^= byte);
         let private = Option::<Scalar>::from(Scalar::from_canonical_bytes(*private))
             .map(Zeroizing::new)
             .ok_or(OpaqueError::Answer)?;
@@ -185,10 +191,13 @@ impl Login {
             return Err(OpaqueError::Answer);
         }
         transcript.update(mac);
-        let message = mac_of(client_mac_key.as_slice(), &[transcript.finalize().as_slice()])
-            .finalize()
-            .into_bytes()
-            .into();
+        let message = mac_of(
+            client_mac_key.as_slice(),
+            &[transcript.finalize().as_slice()],
+        )
+        .finalize()
+        .into_bytes()
+        .into();
         Ok(Finished {
             message,
             session_key,
@@ -328,11 +337,7 @@ pub mod server {
                 &self.envelope,
             ]
             .concat();
-            let exchange = [
-                nonce.as_slice(),
-                (BASE * *ephemeral).compress().as_bytes(),
-            ]
-            .concat();
+            let exchange = [nonce.as_slice(), (BASE * *ephemeral).compress().as_bytes()].concat();
             let shared = [
                 client_ephemeral * *ephemeral,
                 client_ephemeral * self.private,
@@ -460,7 +465,14 @@ mod tests {
         mode[64] = 2;
         let mut info = good.clone();
         info[258] = 1;
-        for answer in [&zero, &echo, &mode, &info, &good[..322].to_vec(), &Vec::new()] {
+        for answer in [
+            &zero,
+            &echo,
+            &mode,
+            &info,
+            &good[..322].to_vec(),
+            &Vec::new(),
+        ] {
             assert_eq!(finish(b"123456", answer), Some(OpaqueError::Answer));
         }
     }
@@ -476,6 +488,9 @@ mod tests {
         assert_eq!(*finished.export_key, answer.export_key);
         let login = Login::begin(b"004218");
         let answer = record.answer(login.message());
-        assert_eq!(login.finish(&answer.message).err(), Some(OpaqueError::WrongPin));
+        assert_eq!(
+            login.finish(&answer.message).err(),
+            Some(OpaqueError::WrongPin)
+        );
     }
 }

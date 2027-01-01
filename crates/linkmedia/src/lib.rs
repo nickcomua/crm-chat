@@ -26,6 +26,7 @@ mod instagram;
 mod model;
 mod mp4mux;
 mod scan;
+mod song;
 mod tiktok;
 mod youtube;
 
@@ -39,6 +40,7 @@ pub use error::{Error, Result};
 pub use instagram::{InstagramAuth, InstagramSession};
 pub use model::{Author, HttpSource, Item, ItemKind, Kind, LinkMedia, Site, Source};
 pub use mp4mux::merge as merge_fragmented_mp4;
+pub use song::SongDetails;
 
 /// One site's extractor.
 pub(crate) trait Extractor {
@@ -112,6 +114,17 @@ impl Client {
         }
     }
 
+    /// A music link's title, artist, length and cover, from its site's
+    /// public data (`song`). Fetches no music.
+    pub async fn song_details(&self, url: &str) -> Result<SongDetails> {
+        song::details(&self.http, url).await
+    }
+
+    /// The cover [`Client::song_details`] found, if there is one to show.
+    pub async fn song_cover(&self, details: &SongDetails) -> Option<Vec<u8>> {
+        song::cover(&self.http, details).await
+    }
+
     /// Downloads one item (or a thumbnail) into `dir` as `item.file_name`,
     /// calling `progress` as bytes arrive.
     pub async fn download(
@@ -121,6 +134,34 @@ impl Client {
         mut progress: impl FnMut(Progress) + Send,
     ) -> Result<Downloaded> {
         download::download(&self.http, item, dir, &mut progress).await
+    }
+
+    /// Downloads item `index` of `media`, which [`Client::resolve`] read from
+    /// `url`, as [`Client::download`] does. If the site refuses the address it
+    /// gave, the link is asked for a new one, a few times; `media` is then
+    /// the new answer.
+    pub async fn download_from(
+        &self,
+        url: &str,
+        media: &mut LinkMedia,
+        index: usize,
+        dir: &Path,
+        mut progress: impl FnMut(Progress) + Send,
+    ) -> Result<Downloaded> {
+        let link = Link { client: self, url };
+        download::download_from(&self.http, &link, media, index, dir, &mut progress).await
+    }
+}
+
+struct Link<'a> {
+    client: &'a Client,
+    url: &'a str,
+}
+
+impl download::Fresh for Link<'_> {
+    async fn fresh(&self) -> Result<LinkMedia> {
+        self.client.youtube.forget_visitor();
+        self.client.resolve(self.url).await
     }
 }
 
@@ -152,12 +193,27 @@ mod tests {
     #[test]
     fn recognizes_the_four_sites() {
         let cases = [
-            ("https://www.tiktok.com/@a/video/7047596209028074758", Some(Site::TikTok)),
+            (
+                "https://www.tiktok.com/@a/video/7047596209028074758",
+                Some(Site::TikTok),
+            ),
             ("vt.tiktok.com/ZSabc123/", Some(Site::TikTok)),
-            ("https://www.instagram.com/p/BQ0eAlwhDrw/", Some(Site::Instagram)),
-            ("https://instagram.com/reel/Chunk8-jurw/?igsh=abc", Some(Site::Instagram)),
-            ("https://youtube.com/shorts/BGQWPY4IigY?si=x", Some(Site::YouTube)),
-            ("https://music.youtube.com/watch?v=lYBUbBu4W08&si=x", Some(Site::YouTubeMusic)),
+            (
+                "https://www.instagram.com/p/BQ0eAlwhDrw/",
+                Some(Site::Instagram),
+            ),
+            (
+                "https://instagram.com/reel/Chunk8-jurw/?igsh=abc",
+                Some(Site::Instagram),
+            ),
+            (
+                "https://youtube.com/shorts/BGQWPY4IigY?si=x",
+                Some(Site::YouTube),
+            ),
+            (
+                "https://music.youtube.com/watch?v=lYBUbBu4W08&si=x",
+                Some(Site::YouTubeMusic),
+            ),
             ("https://youtu.be/dQw4w9WgXcQ", Some(Site::YouTube)),
             ("https://www.youtube.com/@channel", None),
             ("https://www.instagram.com/nasa/", None),

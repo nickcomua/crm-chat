@@ -87,7 +87,7 @@ pub struct DeviceState {
     pub sender_keys: BTreeMap<String, Vec<u8>>,
 }
 
-const FILE: &str = "e2ee.json";
+pub const FILE: &str = "e2ee.json";
 
 impl DeviceState {
     /// A new device: fresh identity, Noise and signed pre-keys.
@@ -389,6 +389,7 @@ mod tests {
     fn a_device_survives_a_restart() {
         let dir =
             std::env::temp_dir().join(format!("crm-chat-messenger-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
         let mut state = DeviceState::new("100").unwrap();
         state.device = Some(13);
         assert_eq!(state.generate_pre_keys(3).len(), 3);

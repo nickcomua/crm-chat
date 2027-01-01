@@ -84,6 +84,11 @@
 //     comment", which opens its comments with the post on top; A's comment
 //     is under the post in Telegram; Back returns to the post, which counts
 //     it.
+//   - read without a network (`offline`, desktop only: the app goes through
+//     a proxy of the run's own, which is stopped; web/src/readHere.ts): the
+//     chat's number goes at once; back online B sees it read, in ghost mode
+//     not, and the number stays away; a new message counts as one; a chat
+//     marked unread meanwhile stays so.
 // Screenshots go to CRM_CHAT_SHOTS. Never prints secrets or names.
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -91,7 +96,9 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { holdAndLock, shellFromEnv } from './driver.mjs'
+import { attachFiles, chooseTelegram, holdAndLock, shellFromEnv } from './driver.mjs'
+import { accountSettings, settingsOf, settingsPage } from './settings-pages.mjs'
+import { socksProxy } from './socks.mjs'
 
 const shots = process.env.CRM_CHAT_SHOTS ?? join(tmpdir(), 'crm-chat-features')
 const helper = process.env.CRM_CHAT_QR_APPROVER ?? ''
@@ -250,6 +257,7 @@ try {
     if (Date.now() > shownBy) {
       throw fail('neither the QR nor the chat list showed within 60s')
     }
+    await chooseTelegram(page)
     await delay(200)
   }
   if (await qr.isVisible()) {
@@ -445,6 +453,7 @@ try {
     await menu.getByRole('button', { name: 'Settings', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
     await dialog.waitFor({ timeout: 5_000 })
+    await settingsPage(dialog, 'Privacy')
     const toggle = dialog.getByRole('switch', { name: 'Ghost mode', exact: true })
     const isOn = async () => (await toggle.getAttribute('aria-checked')) === 'true'
     if ((await isOn()) !== on) {
@@ -668,7 +677,7 @@ try {
         return text !== null && text !== 'Translating…'
       })
       check('Translate shows a result under the message', done)
-      note(`translation: ${(await translation.textContent().catch(() => '')) === 'Telegram could not translate this message.' ? 'refused by Telegram' : 'translated'}`)
+      note(`translation: ${(await translation.textContent().catch(() => '')) === 'This message could not be translated.' ? 'refused by Telegram' : 'translated'}`)
     } else {
       await page.press('Escape')
       await page.getByRole('button', { name: 'Close menu' }).first().click().catch(() => undefined)
@@ -861,9 +870,9 @@ try {
     await ff('-f', 'lavfi', '-i', `color=c=0x${(0x402010 + shade).toString(16)}:s=640x480`, '-frames:v', '1', photoFile)
     const docFile = join(work, 'note.txt')
     await writeFile(docFile, `crm-chat ${nonce}\n`)
-    const took = await timed('10 s Ogg Opus file', () => page.getByLabel('Attach').setInputFiles(voiceFile))
-    await timed('640x480 photo', () => page.getByLabel('Attach').setInputFiles(photoFile))
-    await timed('small document', () => page.getByLabel('Attach').setInputFiles(docFile))
+    const took = await timed('10 s Ogg Opus file', () => attachFiles(page, voiceFile))
+    await timed('640x480 photo', () => attachFiles(page, photoFile))
+    await timed('small document', () => attachFiles(page, docFile))
     const shown = await page.getByRole('alert').first().textContent().catch(() => null)
     if (shown) note(`page error: ${shown}`)
     await shot('10-voice.png')
@@ -885,7 +894,7 @@ try {
         ),
       )
       const back = await timed('10 s Ogg Opus file after coming back', () =>
-        page.getByLabel('Attach').setInputFiles(voiceFile),
+        attachFiles(page, voiceFile),
       )
       check('after coming back a 10 s voice file is sent within 5 s', back < 5_000, `${back} ms`)
     }
@@ -1458,6 +1467,194 @@ try {
     await closePlayer()
   }
 
+  if (runs('offline') && (process.env.CRM_CHAT_SHELL ?? 'web') === 'desktop') {
+    const proxy = await socksProxy()
+    let cut = false
+    const goOffline = async () => {
+      cut = true
+      await proxy.cut()
+      return waitFor(async () => (await connection.count()) > 0, 60_000)
+    }
+    const goOnline = async () => {
+      await proxy.mend()
+      cut = false
+      // TDLib waits longer between its tries the longer it is cut off.
+      return waitFor(async () => (await connection.count()) === 0, 120_000)
+    }
+    const receipt = async () =>
+      ((await helperRun('peer-do', 'receipt')).match(/peer-do: receipt (\w+)/) ?? [])[1] ?? '?'
+    // The number the row shows (0 without one), or -1 when it is not there.
+    const badge = () =>
+      peerRow().evaluate(row => {
+        const found = [...row.querySelectorAll('div')].find(el => el.className.includes('min-w-5') && /^\d+\+?$/.test(el.textContent))
+        return found === undefined ? 0 : Number.parseInt(found.textContent, 10)
+      })
+    const badgeIs = (count, timeout) => waitFor(async () => (await badge()) === count, timeout)
+    const marked = async () => (await peerRow().getByRole('img', { name: 'Marked unread' }).count()) > 0
+    // Closed, the chat reads nothing more. A wide window hides its Back.
+    const closeChat = async () => {
+      await page.evaluate(() => document.querySelector('.tg-open-chat header button[aria-label="Back"]')?.click())
+      return waitFor(async () => !(await composer.isVisible()), 5_000)
+    }
+    // Unread for B too, or a later "read" would say nothing.
+    const fromB = async (text, count) => {
+      await helperRun('peer-send', 'text', `b-${text}-${nonce}`)
+      return (await badgeIs(count, 30_000)) && (await receipt()) === 'sent'
+    }
+    // Opens the chat, as a person reads it, and closes it; how soon after
+    // the press its number went, in ms by the page's own clock (the driver
+    // may take seconds to click on a busy machine), or undefined.
+    const readIt = async () => {
+      await peerRow().evaluate(row => {
+        const numbered = () => [...row.querySelectorAll('div')].some(el => el.className.includes('min-w-5') && /^\d+\+?$/.test(el.textContent))
+        globalThis.__numberGone = undefined
+        row.addEventListener(
+          'pointerdown',
+          () => {
+            const clicked = performance.now()
+            globalThis.__numberWas = numbered()
+            const look = () => {
+              if (numbered()) requestAnimationFrame(look)
+              else globalThis.__numberGone = Math.round(performance.now() - clicked)
+            }
+            look()
+          },
+          { capture: true, once: true },
+        )
+      })
+      await peerRow().click()
+      const gone = await badgeIs(0, 5_000)
+      const after = await page.evaluate(() => (globalThis.__numberWas ? globalThis.__numberGone : undefined))
+      await composer.waitFor({ timeout: 10_000 })
+      await delay(2_000)
+      await closeChat()
+      return gone && (await badge()) === 0 ? after : undefined
+    }
+    const rowMenu = async name => {
+      await peerRow().rightClick()
+      await page.getByRole('menu', { name: 'Chat actions' }).waitFor({ timeout: 10_000 })
+      await menuItem(name).click()
+    }
+    try {
+      const menu = await listMenu()
+      await menu.getByRole('button', { name: 'Accounts', exact: true }).click()
+      const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+      await accountSettings(settings, 'Telegram')
+      await settings.getByRole('button', { name: 'Proxy for Telegram', exact: true }).click()
+      const proxies = page.locator('.tg-proxies')
+      const answered = () => waitFor(async () => (await proxies.getAttribute('aria-busy')) === 'false', 30_000)
+      await proxies.waitFor({ timeout: 10_000 })
+      await answered()
+      await proxies.getByRole('button', { name: 'Add a proxy', exact: true }).click()
+      await proxies.getByLabel('Address', { exact: true }).fill('127.0.0.1')
+      await proxies.getByLabel('Port', { exact: true }).fill(String(proxy.port))
+      await proxies.getByLabel('Kind', { exact: true }).selectOption('socks5')
+      await proxies.getByRole('button', { name: 'Save and use', exact: true }).click()
+      await answered()
+      await proxies.getByRole('button', { name: 'Close proxies', exact: true }).click()
+      if ((await settings.count()) > 0) {
+        await settings.getByRole('button', { name: 'Close settings', exact: true }).click()
+      }
+      const through =
+        (await waitFor(async () => proxy.served() > 0 && proxy.open() > 0, 30_000)) &&
+        (await waitFor(async () => (await connection.count()) === 0, 60_000))
+      check('the app goes through the proxy of this run', through, `${proxy.served()} connections`)
+      if (!through) throw fail('without it nothing can be cut')
+      await closeChat()
+
+      // Read without a network, then told.
+      check('offline: a new message counts as one', await fromB('offline', 1))
+      check('offline: the app says it is not connected', await goOffline())
+      const first = await readIt()
+      check('offline: a chat read has no number at once', first !== undefined && first < 1_000, `${first} ms`)
+      const waited = await receipt()
+      check('offline: B is not told yet', waited === 'sent', waited)
+      check('offline: connected again', await goOnline())
+      check('offline: B sees it read then', await waitFor(async () => (await receipt()) === 'read', 60_000))
+      check('offline: it still has no number', (await badge()) === 0)
+      await shot('52-offline-read.png')
+
+      // The same with ghost mode on.
+      check('offline, ghost: ghost mode is on', await setGhost(true))
+      check('offline, ghost: a new message counts as one', await fromB('offline-ghost', 1))
+      check('offline, ghost: the app says it is not connected', await goOffline())
+      const second = await readIt()
+      check('offline, ghost: a chat read has no number at once', second !== undefined && second < 1_000, `${second} ms`)
+      check('offline, ghost: connected again', await goOnline())
+      await delay(20_000)
+      const ghostly = await receipt()
+      check('offline, ghost: 20 s later B still sees it unread', ghostly === 'sent', ghostly)
+      check('offline, ghost: it still has no number', (await badge()) === 0, `${await badge()}`)
+      check('offline, ghost: a message that comes since counts as one', await fromB('offline-new', 1), `${await badge()}`)
+      await shot('53-offline-ghost.png')
+      check('offline: ghost mode is off', await setGhost(false))
+      await readIt()
+      check('offline: read without ghost mode, B sees it', await waitFor(async () => (await receipt()) === 'read', 60_000))
+
+      // Ghost mode turned on while the read mark waits: the page asked for
+      // it already, so only what the switch tells the network can hold it.
+      check('offline, late ghost: a new message counts as one', await fromB('offline-late', 1))
+      check('offline, late ghost: the app says it is not connected', await goOffline())
+      const asked = Date.now()
+      await readIt()
+      check('offline, late ghost: ghost mode is on', await setGhost(true))
+      const switched = Date.now() - asked
+      check('offline, late ghost: connected again', await goOnline())
+      // Telegram's client gives the read mark up after a while (CONNECTING,
+      // crates/telegram); later than that it is the page that holds it.
+      note(`offline, late ghost: switched ${switched} ms and connected ${Date.now() - asked} ms after the read`)
+      await delay(20_000)
+      const late = await receipt()
+      check('offline, late ghost: 20 s later B still sees it unread', late === 'sent', late)
+      check('offline, late ghost: it still has no number', (await badge()) === 0)
+      check('offline, late ghost: ghost mode is off', await setGhost(false))
+      await readIt()
+      check('offline, late ghost: read without it, B sees it', await waitFor(async () => (await receipt()) === 'read', 60_000))
+
+      // Marked unread while the read mark waits.
+      check('offline, unread: a new message counts as one', await fromB('offline-mark', 1))
+      check('offline, unread: the app says it is not connected', await goOffline())
+      await readIt()
+      await rowMenu('Mark as unread')
+      check('offline, unread: the row shows the mark', await waitFor(marked, 5_000))
+      check('offline, unread: connected again', await goOnline())
+      check('offline, unread: B sees it read', await waitFor(async () => (await receipt()) === 'read', 60_000))
+      await delay(15_000)
+      const elsewhere = await helperRun('peer-do', 'a-chat')
+      check('offline, unread: the row keeps the mark', await marked())
+      check('offline, unread: another device of A sees the mark', / marked=true/.test(elsewhere))
+      await shot('54-offline-marked.png')
+      await rowMenu('Mark as read')
+      check('offline, unread: marked read again', await waitFor(async () => !(await marked()), 15_000))
+    } catch (error) {
+      check('offline ran to its end', false, redact(error instanceof Error ? error.message : String(error)))
+      await shot('55-offline-failed.png')
+    } finally {
+      if (cut) await goOnline().catch(() => false)
+      // Without the run's proxy: it ends with this step.
+      const panel = page.locator('.tg-proxies')
+      try {
+        await setGhost(false)
+        const menu = await listMenu()
+        await menu.getByRole('button', { name: 'Accounts', exact: true }).click()
+        await accountSettings(settingsOf(page), 'Telegram')
+        await page.getByRole('button', { name: 'Proxy for Telegram', exact: true }).click()
+        await panel.getByRole('radio', { name: 'No proxy', exact: true }).click()
+        await panel.getByRole('alertdialog').getByRole('button', { name: 'Go without', exact: true }).click()
+        await waitFor(async () => (await panel.getAttribute('aria-busy')) === 'false', 30_000)
+        await panel.getByRole('button', { name: 'Close proxies', exact: true }).click()
+        const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+        if ((await settings.count()) > 0) {
+          await settings.getByRole('button', { name: 'Close settings', exact: true }).click()
+        }
+        await openPeer()
+      } catch (error) {
+        note(`offline: back to no proxy: ${redact(error.message)}`)
+      }
+      await proxy.cut()
+    }
+  }
+
   if (runs('roundghost')) {
     // Round video messages and ghost mode: one watched here in ghost mode
     // stays unwatched for B; outside it B sees it watched (Telegram's
@@ -1604,7 +1801,7 @@ try {
       if (plays && (await seek.count()) === 1) {
         // The controls fade while the video plays untouched: the mouse
         // moving over it shows them, or a tap on a phone.
-        const touch = page.target === 'android'
+        const touch = page.touch
         const controlsShown = () =>
           controls
             .evaluate(el => getComputedStyle(el).pointerEvents !== 'none', undefined, { timeout: 2_000 })
@@ -1895,7 +2092,7 @@ try {
       const keyBefore = await newestKey()
       const box = await videoButton.boundingBox()
       if (box !== null) {
-        const pointer = await page.pointer(page.target === 'android' ? 'touch' : 'mouse')
+        const pointer = await page.pointer(page.touch ? 'touch' : 'mouse')
         try {
           const x = box.x + box.width / 2
           const y = box.y + box.height / 2
@@ -2592,7 +2789,7 @@ try {
     // Joining chats and Telegram's links (web/src/join.ts; crates/telegram's
     // join.rs). B sends links into the chat with A; tapped, they open in the
     // app. A public channel A is not in opens with Join channel in place of
-    // "Replies are off"; joined, it is read-only and listed, and its menu's
+    // "Only admins can write here"; joined, it is read-only and listed, and its menu's
     // Leave channel leaves it again. A post link opens the channel at the
     // post. An invite link to B's own private channel ("crm-chat join test",
     // created once) shows what it leads to; Join channel joins and opens it,
@@ -2601,7 +2798,7 @@ try {
     await toNewest()
     const chatMenuButton = page.getByRole('button', { name: 'Chat menu', exact: true })
     const joinButton = page.getByRole('button', { name: 'Join channel', exact: true })
-    const repliesOff = page.getByText('Replies are off', { exact: true })
+    const repliesOff = page.getByText('Only admins can write here', { exact: true })
     const sameTitle = (title, want) =>
       title.includes(want.replace(/[\p{Extended_Pictographic}\u{FE0F}]/gu, '').replace(/\s+/g, ' ').trim())
     const memberOf = async link =>
@@ -2659,13 +2856,13 @@ try {
       if (wasMember === 'true') {
         note('join: A is in every channel listed, so Join is not reachable here')
         check(
-          'a channel A is in opens read-only: "Replies are off"',
+          'a channel A is in opens read-only: "Only admins can write here"',
           await waitFor(async () => (await repliesOff.count()) > 0, 15_000),
         )
       } else if (opened) {
         const offered = await waitFor(async () => (await joinButton.count()) === 1, 15_000)
         check(
-          'not joined, it has Join channel in place of "Replies are off", and no message field',
+          'not joined, it has Join channel in place of "Only admins can write here", and no message field',
           offered && (await repliesOff.count()) === 0 && (await composer.count()) === 0,
         )
         await shot('51-join-public.png')
@@ -2675,7 +2872,7 @@ try {
             async () => (await joinButton.count()) === 0 && (await repliesOff.count()) > 0,
             30_000,
           )
-          check('Join channel joins: Join goes and the channel is read-only ("Replies are off")', joined)
+          check('Join channel joins: Join goes and the channel is read-only ("Only admins can write here")', joined)
           if (await menuButton.isVisible()) {
             check(
               'the joined channel is in the chat list',
@@ -3131,9 +3328,9 @@ try {
         }
 
         // A double tap on a phone, a double click elsewhere: in, and out.
-        const verb = page.target === 'android' ? 'tap' : 'click'
+        const verb = page.touch ? 'tap' : 'click'
         const doubleTap = async () => {
-          if (page.target === 'android') {
+          if (page.touch) {
             const finger = await page.pointer('touch')
             try {
               await finger.down(cx, cy)
@@ -3161,7 +3358,7 @@ try {
         await shot('27-zoom-double.png')
         check(`another double ${verb} zooms it back out`, await toggled(false), said(await zoomState()))
 
-        if (page.target !== 'android') {
+        if (!page.touch) {
           // Ctrl and the wheel, as a trackpad's pinch comes. The page notes
           // the wheel events it gets, to tell what the automation could not
           // send from what the app did not do.
@@ -3255,36 +3452,13 @@ try {
   }
 
   if (runs('chatactions')) {
-    // The open chat's Call button and its menu's Auto-delete (main.ts,
+    // The open chat's header and its menu's Auto-delete (main.ts,
     // shellView.ts; crates/telegram/src/chats.rs). Delete chat and Log out
     // are left alone: the test accounts are shared.
     await toNewest()
 
-    // Call: a notice that calls are not supported, and nothing else.
-    const dialogs = page.locator('[role=dialog], dialog')
-    const dialogsBefore = await dialogs.count()
-    const keyBefore = await newestKey()
-    const errorsBefore = (await pageErrors()).length
-    await page.getByRole('button', { name: 'Call', exact: true }).click()
-    const callNotice = page
-      .locator('button[role=status]')
-      .filter({ hasText: 'Calls are not supported in this app yet' })
-    check('Call says calls are not supported yet', await waitFor(async () => (await callNotice.count()) > 0, 5_000))
-    await shot('30-call.png')
-    const after = {
-      dialogs: (await dialogs.count()) - dialogsBefore,
-      sameNewest: (await newestKey()) === keyBefore,
-      chatOpen: await composer.isVisible(),
-      // On a phone: no other app (a dialer) took the screen.
-      leftApp: page.target === 'android' ? await page.leftApp(3_000) : false,
-      errors: (await pageErrors()).slice(errorsBefore).map(event => redact(event.text).slice(0, 160)),
-    }
-    check(
-      'Call does nothing else: no dialog, no message, no error, the chat stays open',
-      after.dialogs === 0 && after.sameNewest && after.errors.length === 0 && after.chatOpen && !after.leftApp,
-      JSON.stringify(after),
-    )
-    check('the notice goes by itself', await waitFor(async () => (await callNotice.count()) === 0, 10_000))
+    // No network's client here calls: nothing offers to.
+    check('Nothing offers a call', (await page.getByRole('button', { name: 'Call', exact: true }).count()) === 0)
 
     // Auto-delete: 1 day, as B sees it too (a private chat shares its
     // timer), then Off again; Off is put back even when a step fails.
@@ -3440,7 +3614,7 @@ try {
           return said !== undefined && near(fraction, said.at, 2)
         }
         const start = await time()
-        const pointer = await page.pointer(page.target === 'android' ? 'touch' : 'mouse')
+        const pointer = await page.pointer(page.touch ? 'touch' : 'mouse')
         let middle = false
         let far = false
         let stays = false
@@ -3676,15 +3850,15 @@ try {
       // One A has not joined has Join channel there instead (join.ts).
       const bottom =
         member === 'true'
-          ? (await page.getByText('Replies are off', { exact: true }).count()) > 0
+          ? (await page.getByText('Only admins can write here', { exact: true }).count()) > 0
           : await waitFor(
               async () => (await page.getByRole('button', { name: 'Join channel', exact: true }).count()) === 1,
               15_000,
             )
       check(
         member === 'true'
-          ? 'the channel opens read-only: "Replies are off", no message field'
-          : 'the channel, not joined, opens with Join channel in place of "Replies are off", no message field',
+          ? 'the channel opens read-only: "Only admins can write here", no message field'
+          : 'the channel, not joined, opens with Join channel in place of "Only admins can write here", no message field',
         opened && (await composer.count()) === 0 && bottom,
       )
       await shot('38-forward-channel.png')
@@ -4176,7 +4350,7 @@ try {
       if ((await settings.count()) > 0) return
       const menu = await listMenu()
       await menu.getByRole('button', { name: 'Settings', exact: true }).click()
-      await settings.waitFor({ timeout: 5_000 })
+      await settingsPage(settings, 'Data')
     }
     const closeSettings = async () => {
       if ((await settings.count()) > 0) {

@@ -45,14 +45,18 @@ fn parse_args() -> Args {
             "--dir" => dir = Some(PathBuf::from(args.next().unwrap_or_else(|| usage()))),
             "--json" => json = true,
             "--no-download" => download = false,
-            "--instagram-cookies" => instagram_cookies = Some(PathBuf::from(args.next().unwrap_or_else(|| usage()))),
+            "--instagram-cookies" => {
+                instagram_cookies = Some(PathBuf::from(args.next().unwrap_or_else(|| usage())))
+            }
             "-h" | "--help" => usage(),
             _ if url.is_none() && !arg.starts_with("--") => url = Some(arg),
             _ => usage(),
         }
     }
     let dir = dir.unwrap_or_else(|| {
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default();
         home.join(".local/share/crm-chat-dev/linkmedia")
     });
     Args {
@@ -88,12 +92,18 @@ fn describe(media: &LinkMedia) {
 }
 
 fn print_item(label: &str, item: &Item) {
-    let size = item.size.map(|s| format!(", {s} bytes")).unwrap_or_default();
+    let size = item
+        .size
+        .map(|s| format!(", {s} bytes"))
+        .unwrap_or_default();
     let dims = match (item.width, item.height) {
         (Some(w), Some(h)) => format!(", {w}x{h}"),
         _ => String::new(),
     };
-    let duration = item.duration.map(|d| format!(", {d:.1} s")).unwrap_or_default();
+    let duration = item
+        .duration
+        .map(|d| format!(", {d:.1} s"))
+        .unwrap_or_default();
     let muxed = matches!(item.source, crm_chat_linkmedia::Source::Muxed { .. });
     println!(
         "  {label}:{:>5} {:?} {} ({}{size}{dims}{duration}{})",
@@ -101,7 +111,11 @@ fn print_item(label: &str, item: &Item) {
         item.kind,
         item.file_name,
         item.mime,
-        if muxed { ", video+audio joined on download" } else { "" }
+        if muxed {
+            ", video+audio joined on download"
+        } else {
+            ""
+        }
     );
 }
 
@@ -122,7 +136,7 @@ async fn main() {
             user_agent: None,
         }));
     }
-    let media = match client.resolve(&args.url).await {
+    let mut media = match client.resolve(&args.url).await {
         Ok(media) => media,
         Err(error) => {
             eprintln!("resolve: {error}");
@@ -130,30 +144,49 @@ async fn main() {
         }
     };
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&media).expect("LinkMedia serialises"));
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&media).expect("LinkMedia serialises")
+        );
     } else {
         describe(&media);
     }
     if !args.download {
         return;
     }
-    let all: Vec<&Item> = media.items.iter().chain(media.thumbnail.iter()).collect();
-    for item in all {
+    let items = media.items.len();
+    let cover = media.thumbnail.clone();
+    for (index, item) in media.items.clone().iter().chain(&cover).enumerate() {
         let started = std::time::Instant::now();
         let mut last = 0u64;
-        let result = client
-            .download(item, &args.dir, |progress: Progress| {
-                if progress.done - last >= 512 * 1024 || Some(progress.done) == progress.total {
-                    last = progress.done;
-                    match progress.total {
-                        Some(total) => eprint!("\r  {}: {} / {} bytes   ", item.file_name, progress.done, total),
-                        None => eprint!("\r  {}: {} bytes   ", item.file_name, progress.done),
-                    }
-                    let _ = std::io::stderr().flush();
+        let before = media.items.get(index).map(|item| item.source.clone());
+        let show = |progress: Progress| {
+            if progress.done < last {
+                last = 0;
+            }
+            if progress.done - last >= 512 * 1024 || Some(progress.done) == progress.total {
+                last = progress.done;
+                match progress.total {
+                    Some(total) => eprint!(
+                        "\r  {}: {} / {} bytes   ",
+                        item.file_name, progress.done, total
+                    ),
+                    None => eprint!("\r  {}: {} bytes   ", item.file_name, progress.done),
                 }
-            })
-            .await;
+                let _ = std::io::stderr().flush();
+            }
+        };
+        let result = if index < items {
+            client
+                .download_from(&args.url, &mut media, index, &args.dir, show)
+                .await
+        } else {
+            client.download(item, &args.dir, show).await
+        };
         eprintln!();
+        if media.items.get(index).map(|item| item.source.clone()) != before {
+            println!("the site refused its first address; asked for a new one");
+        }
         match result {
             Ok(done) => println!(
                 "saved {} ({} bytes, {:.1} s)",

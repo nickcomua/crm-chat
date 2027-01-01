@@ -18,6 +18,8 @@ import type { Model } from './main'
 import { Message } from './message'
 import { lineOf } from './messageInfo'
 import { clearDeleted, deletedMessages, fileUrl, lineFrom } from './telegram'
+import { noWho } from './whoSchema'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -249,7 +251,7 @@ export const deletedUpdates = {
               }
             : face,
         ),
-      notice: 'Deleted messages cleared',
+      notice: t('Deleted messages cleared'),
     }),
   FailedClearDeleted: ($: Step, { chatId }: Of<'FailedClearDeleted'>): Step =>
     $.evolve({
@@ -257,7 +259,7 @@ export const deletedUpdates = {
         Option.map(list, current =>
           current.chatId === chatId ? { ...current, clearing: false } : current,
         ),
-      notice: 'Could not clear the deleted messages',
+      notice: t('Could not clear the deleted messages'),
     }),
   // A row goes to the message in the thread, highlighted.
   ClickedDeletedLine: (
@@ -266,7 +268,11 @@ export const deletedUpdates = {
   ): Step =>
     Option.contains($.model.maybeOpenChatId, chatId)
       ? jumpTo(
-          $.evolve({ deletedList: Option.none(), profile: Option.none() }),
+          $.evolve({
+            deletedList: Option.none(),
+            profile: Option.none(),
+            who: noWho,
+          }),
           chatId,
           messageId,
         )

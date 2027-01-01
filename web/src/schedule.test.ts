@@ -7,8 +7,16 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { type ChatLine, LiveEvent, Presence, type StoredFace } from './chatFace'
 import { EmojiField } from './emojiField'
+import { initialExtras } from './extrasSchema'
 import { SwipeGestures } from './gestures'
-import { App, Message, type Model, SendMessage, initialModel } from './main'
+import {
+  App,
+  Message,
+  type Model,
+  SaveDraft,
+  SendMessage,
+  initialModel,
+} from './main'
 import { RecordButton } from './recordButton'
 import {
   DeleteScheduled,
@@ -29,6 +37,7 @@ import {
   sendOptionsArg,
 } from './sendOptions'
 import { lineFrom, showable } from './telegram'
+import { WatchThread } from './threadWatch'
 
 const quiet = Message.CompletedQuietly()
 
@@ -84,6 +93,8 @@ const openAnn = (draft = '', extra: Partial<StoredFace> = {}): Model =>
     maybeOpenChatId: Option.some('a:1'),
     draft,
     presence: { 'a:1': Presence.Offline({ wasOnline: unixAt(NOW) - 600 }) },
+    // No effects to send with, already asked for (effects.ts).
+    extras: { ...initialExtras, offered: { a: [] } },
     faces: [
       face('a:1', {
         history: 'Loaded',
@@ -312,12 +323,17 @@ test('Schedule message picks a time, and the message waits in the scheduled list
 test('Send when online schedules it for when the user is online', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
-    s.given(openAnn('ping'))
+    // The network has it as the draft: that goes at once (closing.feature).
+    s.given(openAnn('ping', { draft: 'ping' }))
       .send(Message.OpenedSendMenu({ x: 300, y: 500 }))
       .send(Message.ClickedSendWhenOnline())
     expect(pendingArgs(s, 'SendMessage')).toMatchObject([
       { text: 'ping', options: { schedule: { _tag: 'WhenOnline' } } },
     ])
+    expect(pendingArgs(s, 'SaveDraft')).toEqual([
+      { accountId: 'a', chatId: 'a:1', text: '' },
+    ])
+    s.resolve(SaveDraft, Message.CompletedSaveDraft())
     s.resolve(
       SendMessage,
       Message.SentMessage({
@@ -474,6 +490,7 @@ test('a right click on Send opens its menu; the header shows Scheduled messages'
     const s = yield* HtmlScene.make(App, {})
     s.given(openAnn('hello', { scheduled: true }))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: 'hello' }))
       .fire(HtmlLocator.role('button', { name: 'Send' }), 'contextmenu', {
         x: 300,
@@ -553,6 +570,7 @@ test('with nothing typed the record button shows, and no Send menu', () => {
     const s = yield* HtmlScene.make(App, {})
     s.given(openAnn(''))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('button', { name: 'Send' }))

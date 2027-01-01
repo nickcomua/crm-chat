@@ -10,15 +10,17 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { type ChatLine, fileKey } from './chatFace'
+import { downloadIcon, playIcon } from './icons'
 import { downloadableLink, linkItems, linkKey, siteName } from './linkMedia'
 import type { Model } from './main'
 import { albumCell, listen } from './mediaView'
 import { Message } from './message'
+import { t } from './words'
 
 // View
 
 const BUTTON =
-  'tg-link-media-button mt-[6px] flex w-full cursor-pointer items-center justify-center gap-[8px] rounded-[8px] border-0 bg-tg-primary/10 px-[10px] py-[7px] text-[14px] font-medium text-tg-primary hover:bg-tg-primary/15 disabled:cursor-default disabled:opacity-70 group-[.bubble-out]/bubble:bg-tg-bubble-meta/15 group-[.bubble-out]/bubble:text-tg-bubble-meta'
+  'tg-link-media-button mt-[6px] flex w-full cursor-pointer items-center justify-center gap-[8px] rounded-tg-thumb border-0 bg-tg-primary/10 px-[10px] py-[7px] text-[14px] font-medium text-tg-primary hover:bg-tg-primary/15 disabled:cursor-default disabled:opacity-70 group-[.bubble-out]/bubble:bg-tg-bubble-meta/15 group-[.bubble-out]/bubble:text-tg-bubble-meta'
 
 /** "Downloading… 42%" from the first file's reported progress. */
 const progressLabel = (model: Model, chatId: string, messageId: string) => {
@@ -28,8 +30,10 @@ const progressLabel = (model: Model, chatId: string, messageId: string) => {
       ? undefined
       : model.transfers[fileKey(model.selectedAccountId, loading)]
   return moving === undefined || moving.total <= 0
-    ? 'Downloading…'
-    : `Downloading… ${Math.round(Math.min(1, moving.done / moving.total) * 100)}%`
+    ? t('Downloading…')
+    : t('Downloading… {percent}%', {
+        percent: Math.round(Math.min(1, moving.done / moving.total) * 100),
+      })
 }
 
 /** The downloaded media, laid out as Telegram lays out media. */
@@ -49,14 +53,14 @@ const keptMedia = (
       ? null
       : h.div
           .class(
-            'tg-album flex w-[min(22.5rem,70vw)] flex-wrap gap-[2px] overflow-hidden rounded-[8px]',
+            'tg-album flex w-[min(22.5rem,70vw)] flex-wrap gap-[2px] overflow-hidden rounded-tg-thumb',
           )
           .attrs({
             role: 'group',
             'aria-label':
               visual.length === 1
-                ? 'Downloaded media'
-                : `Album of ${visual.length}`,
+                ? t('Downloaded media')
+                : t('Album of {count}', { count: visual.length }),
           })
           .children(
             ...visual.map(item =>
@@ -131,7 +135,9 @@ export const linkMediaBlock = (
       .attrs({
         type: 'button',
         'data-site': link.site,
-        'aria-label': `${music ? 'Play' : 'Play or download'} from ${siteName[link.site]}`,
+        'aria-label': music
+          ? t('Play from {site}', { site: siteName[link.site] })
+          : t('Play or download from {site}', { site: siteName[link.site] }),
         ...(loading ? { disabled: '', 'aria-busy': 'true' } : {}),
       })
       .on(
@@ -139,12 +145,12 @@ export const linkMediaBlock = (
         Message.ClickedLinkMedia({ chatId, messageId, url: link.url }),
       )
       .children(
-        h.span.attr('aria-hidden', 'true').children(loading ? '↓' : '▶'),
+        h.span.class('flex').children(loading ? downloadIcon(h) : playIcon(h)),
         loading
           ? progressLabel(model, chatId, messageId)
           : music
-            ? 'Play'
-            : 'Play / Download',
+            ? t('Play')
+            : t('Play / Download'),
       ),
     failed === undefined
       ? null

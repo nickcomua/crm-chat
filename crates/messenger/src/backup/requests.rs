@@ -96,6 +96,7 @@ impl Service<'_> {
         let done = match self.graphql.query_once(operation, variables).await {
             Ok(response) => read(response.status, &response.text(), field, partial),
             Err(Error::Http(_)) => Err((BackupError::Network, "no answer")),
+            Err(Error::LoggedOut(_)) => Err((BackupError::LoggedOut, "asks to log in")),
             Err(_) => Err((BackupError::Answer, "could not be sent")),
         };
         done.map_err(|(error, kind)| {
@@ -106,7 +107,13 @@ impl Service<'_> {
 
     pub async fn find(&self) -> Result<Option<Found>, BackupError> {
         let found = self
-            .call::<Found>("looking for a backup", &FIND, "xfb_backup", &json!({}), false)
+            .call::<Found>(
+                "looking for a backup",
+                &FIND,
+                "xfb_backup",
+                &json!({}),
+                false,
+            )
             .await?;
         Ok(found.filter(|found| !found.id.is_empty()))
     }
@@ -129,8 +136,14 @@ impl Service<'_> {
         input["base64url_encoded_opaque_l1"] = json!(url_base64(message));
         let field = "fbid_based_auth_layer_vesta_begin_login";
         let variables = json!({ "input": input });
-        self.call("the PIN's first message", &VAULT_BEGIN, field, &variables, false)
-            .await
+        self.call(
+            "the PIN's first message",
+            &VAULT_BEGIN,
+            field,
+            &variables,
+            false,
+        )
+        .await
     }
 
     pub async fn vault_finish(
@@ -143,8 +156,14 @@ impl Service<'_> {
         input["base64url_encoded_opaque_l3"] = json!(url_base64(message));
         let field = "fbid_based_auth_layer_vesta_finish_login_v2";
         let variables = json!({ "input": input });
-        self.call("the PIN's second message", &VAULT_FINISH, field, &variables, false)
-            .await
+        self.call(
+            "the PIN's second message",
+            &VAULT_FINISH,
+            field,
+            &variables,
+            false,
+        )
+        .await
     }
 
     /// What the virtual device `id` of `owner`'s backup holds; `None` when
@@ -363,8 +382,7 @@ fn number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i64>, D::
 
 fn bytes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
     let text: Option<String> = Option::deserialize(deserializer)?;
-    from_base64(&text.unwrap_or_default())
-        .ok_or_else(|| serde::de::Error::custom("not base64"))
+    from_base64(&text.unwrap_or_default()).ok_or_else(|| serde::de::Error::custom("not base64"))
 }
 
 /// The entries of a list that can be read; the others are left out.
@@ -839,7 +857,10 @@ mod tests {
     #[test]
     fn nothing_may_be_sent_to_meta() {
         const { assert!(!LIVE, "turning the backup on needs the owner's agreement") };
-        for origin in ["https://www.facebook.com/", "https://127.0.0.1.example.org/"] {
+        for origin in [
+            "https://www.facebook.com/",
+            "https://127.0.0.1.example.org/",
+        ] {
             assert!(!may_send(&url::Url::parse(origin).expect("a URL")));
         }
     }
@@ -850,23 +871,38 @@ mod tests {
             "new_field":{"a":[1]},"virtual_devices":[{"device_type":"HSM","client_generated_id":"1"},
             {"device_type":"HSM","client_generated_id":"2"},{"device_type":"RECOVERY_CODE"}]}}}"#
             .replace('\n', "");
-        let found = read_found(200, &text, false).expect("reads").expect("is there");
+        let found = read_found(200, &text, false)
+            .expect("reads")
+            .expect("is there");
         assert_eq!((found.id.as_str(), found.pin_id()), ("71", Some("2")));
         assert_eq!(found.owner("9"), "9");
         let delegated = r#"{"data":{"xfb_backup":{"id":"71","encryption_management_delegator_id":"8","virtual_devices":null}}}"#;
-        let found = read_found(200, delegated, false).expect("reads").expect("is there");
+        let found = read_found(200, delegated, false)
+            .expect("reads")
+            .expect("is there");
         assert_eq!((found.owner("9"), found.pin_id()), ("8", None));
     }
 
     #[test]
     fn tells_errors_apart() {
-        assert!(matches!(read_found(200, r#"{"data":{"xfb_backup":null}}"#, false), Ok(None)));
+        assert!(matches!(
+            read_found(200, r#"{"data":{"xfb_backup":null}}"#, false),
+            Ok(None)
+        ));
         let beside = r#"{"data":{"xfb_backup":{"id":"1"}},"errors":[{"message":"secret 100099"}]}"#;
         assert!(matches!(read_found(200, beside, true), Ok(Some(_))));
         for (status, text, expected) in [
             (200, beside, BackupError::Refused),
-            (200, r#"{"data":{"xfb_backup":null},"errors":[{}]}"#, BackupError::Refused),
-            (200, r#"{"error":1357001,"errorSummary":"x"}"#, BackupError::LoggedOut),
+            (
+                200,
+                r#"{"data":{"xfb_backup":null},"errors":[{}]}"#,
+                BackupError::Refused,
+            ),
+            (
+                200,
+                r#"{"error":1357001,"errorSummary":"x"}"#,
+                BackupError::LoggedOut,
+            ),
             (200, r#"{"error":1357004}"#, BackupError::Refused),
             (200, r#"{"data":{}}"#, BackupError::Answer),
             (200, r#"{"data":{"xfb_backup":"x"}}"#, BackupError::Answer),
@@ -875,7 +911,11 @@ mod tests {
             (500, "", BackupError::Network),
             (400, "", BackupError::Refused),
         ] {
-            assert_eq!(read_found(status, text, false).err(), Some(expected), "{status} {text}");
+            assert_eq!(
+                read_found(status, text, false).err(),
+                Some(expected),
+                "{status} {text}"
+            );
         }
     }
 
@@ -906,9 +946,16 @@ mod tests {
                 "has_more_before": true, "next_message_timestamp_ms_before": "17" },
         }))
         .expect("reads");
-        let ids: Vec<&str> = page.encrypted_messages.iter().map(|m| m.otid.as_str()).collect();
+        let ids: Vec<&str> = page
+            .encrypted_messages
+            .iter()
+            .map(|m| m.otid.as_str())
+            .collect();
         assert_eq!(ids, ["5", "6"]);
-        assert!(page.encrypted_messages.iter().all(|m| m.protobuf_stanzas.is_none()));
+        assert!(page
+            .encrypted_messages
+            .iter()
+            .all(|m| m.protobuf_stanzas.is_none()));
         assert_eq!(page.minos_decryption_keys.len(), 1);
         let range = page.message_range_info.expect("a range");
         assert_eq!(range.next_message_timestamp_ms_before, Some(17));
@@ -917,7 +964,11 @@ mod tests {
     #[test]
     fn base64_comes_in_both_alphabets() {
         for text in ["-_8=", "-_8", "+/8=", "+/8"] {
-            assert_eq!(from_base64(text).as_deref(), Some(&[0xfb, 0xff][..]), "{text}");
+            assert_eq!(
+                from_base64(text).as_deref(),
+                Some(&[0xfb, 0xff][..]),
+                "{text}"
+            );
         }
         assert_eq!(from_base64("%"), None);
     }

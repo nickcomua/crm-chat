@@ -18,7 +18,7 @@ use crate::kept::kept_path;
 use crate::media::{self, Staged, UPLOADS};
 use crate::outbox;
 use crate::rt::blocking;
-use crm_chat_core::{LinkMedia, Media, MediaKind, Message, SharedKind};
+use crm_chat_core::{ForwardHow, LinkMedia, Media, MediaKind, Message, SharedKind};
 
 /// Telegram's longest caption for an account without Premium.
 const CAPTION_LIMIT: usize = 1024;
@@ -95,8 +95,9 @@ pub async fn save(
         directory(account_dir),
         record_path(account_dir, chat_id, message_id),
     );
+    let account = account_dir.to_owned();
     blocking(move || -> std::io::Result<()> {
-        std::fs::create_dir_all(dir)?;
+        crm_chat_network::whole::make_inside(&account, &dir)?;
         std::fs::write(record, json)
     })
     .await
@@ -202,6 +203,7 @@ pub(crate) async fn send_copies(
     message_id: i64,
     link: &LinkMedia,
     to: i64,
+    how: &ForwardHow,
     client_id: i32,
 ) -> Result<Vec<Message>, String> {
     let text = match functions::get_message(from, message_id, client_id).await {
@@ -213,8 +215,11 @@ pub(crate) async fn send_copies(
     };
     let mut sent = Vec::new();
     let mut caption = text.trim().to_owned();
+    if how.hide_caption {
+        caption.clear();
+    }
     if caption.encode_utf16().count() > CAPTION_LIMIT {
-        sent.extend(crate::actions::forward(from, vec![message_id], to, client_id).await?);
+        sent.extend(crate::actions::forward(from, vec![message_id], to, how, client_id).await?);
         caption.clear();
     }
     let (visual, other): (Vec<&Media>, Vec<&Media>) = link
@@ -291,8 +296,9 @@ async fn stage_copy(
         dir.clone(),
         dir.join(&file),
     );
+    let account = account_dir.to_owned();
     blocking(move || -> std::io::Result<()> {
-        std::fs::create_dir_all(&made)?;
+        crm_chat_network::whole::make_inside(&account, &made)?;
         // A second name for the kept file where the disk allows, else a
         // copy: the kept file stays either way.
         let placed = std::fs::hard_link(&source, &target)
@@ -313,6 +319,7 @@ async fn stage_copy(
         height: item.height,
         duration: item.duration,
         self_destruct: None,
+        spoiler: false,
         waveform: String::new(),
         thumbnail: None,
         dir,
@@ -332,7 +339,10 @@ async fn stage_copy(
 /// Sends staged copies as one message, or as an album when several, and
 /// notes them in the outbox.
 async fn send_staged(to: i64, staged: Vec<Staged>, client_id: i32) -> Result<Vec<Message>, String> {
-    let mut contents = staged.iter().map(media::content).collect::<Vec<_>>();
+    let mut contents = Vec::with_capacity(staged.len());
+    for one in &staged {
+        contents.push(media::content(one, client_id).await);
+    }
     let sent = if contents.len() == 1 {
         functions::send_message(to, None, None, None, contents.remove(0), client_id)
             .await

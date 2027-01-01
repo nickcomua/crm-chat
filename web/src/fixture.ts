@@ -27,7 +27,7 @@ export type ChatFace = {
   readonly time: string
   readonly preview: string
   readonly unread: number
-  readonly receipt: 'none' | 'sent' | 'read'
+  readonly receipt: 'none' | 'sent' | 'delivered' | 'read'
   readonly lines: ReadonlyArray<ChatLine>
 }
 
@@ -164,7 +164,13 @@ export const fixtureFaces = (): ReadonlyArray<StoredFace> =>
     if (face === undefined) {
       return []
     }
-    return [{ id: chat.id, ...face }]
+    return [
+      {
+        id: chat.id,
+        ...face,
+        ...(chat.kind === 'Channel' ? { closed: 'AdminsOnly' as const } : {}),
+      },
+    ]
   })
 
 export const markFor = (title: string): string =>
@@ -172,10 +178,10 @@ export const markFor = (title: string): string =>
 
 export const tintFor = (kind: ChatKind): string => {
   if (kind === 'Group') {
-    return 'bg-[#3e9e6a]'
+    return 'bg-tg-tint-group'
   }
   if (kind === 'Channel') {
-    return 'bg-[#c47a2c]'
+    return 'bg-tg-tint-channel'
   }
-  return 'bg-[#5288c1]'
+  return 'bg-tg-tint-person'
 }

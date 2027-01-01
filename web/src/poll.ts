@@ -8,6 +8,14 @@
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
+import { Media, Sender } from './chatFace'
+import { Network } from './networks'
+import { t, tCount } from './words'
+
+// `chatFace.ts` imports this module while it still makes these.
+const media = Schema.suspend((): typeof Media => Media)
+const sender = Schema.suspend((): typeof Sender => Sender)
+
 /** A run of formatting in a question or option (chatFace's `Entity`). */
 const PollEntity = Schema.Struct({
   offset: Schema.Number,
@@ -28,6 +36,9 @@ export const PollOption = Schema.Struct({
   chosen: Schema.Boolean,
   // A vote for it is on its way.
   pending: Schema.optional(Schema.Boolean),
+  media: Schema.optional(media),
+  // Who added it after the poll was made.
+  by: Schema.optional(sender),
 })
 export type PollOption = typeof PollOption.Type
 
@@ -55,20 +66,35 @@ export const Poll = Schema.Struct({
   // Why the account cannot vote.
   restricted: Schema.optional(Schema.String),
   closeDate: Schema.optional(Schema.Number),
+  // More about it, and its picture or video.
+  about: Schema.optional(Schema.String),
+  media: Schema.optional(media),
+  // This account may add an option.
+  canAdd: Schema.optional(Schema.Boolean),
 })
 export type Poll = typeof Poll.Type
 
 /** The new-poll dialog, as Telegram's "New poll" asks. */
 export const PollDraft = Schema.Struct({
   chatId: Schema.String,
+  // The chat's network: what it allows is in `POLL_RULES`.
+  network: Network,
   question: Schema.String,
   options: Schema.Array(Schema.String),
   anonymous: Schema.Boolean,
   multiple: Schema.Boolean,
   quiz: Schema.Boolean,
+  // Seconds until it closes by itself; 0 for no end.
+  duration: Schema.Number,
   // A quiz's right option: its place in `options`, -1 for none yet.
   correct: Schema.Number,
   explanation: Schema.String,
+  // Others may add options of their own.
+  open: Schema.Boolean,
+  about: Schema.String,
+  // A picture for the poll, and one for each of `options`.
+  photo: Schema.optional(Schema.instanceOf(File)),
+  photos: Schema.Array(Schema.NullOr(Schema.instanceOf(File))),
   busy: Schema.Boolean,
   error: Schema.String,
 })
@@ -83,6 +109,14 @@ export const PollState = Schema.Struct({
   stopping: Schema.Option(
     Schema.Struct({ chatId: Schema.String, messageId: Schema.String }),
   ),
+  // An option of the account's own, being written.
+  adding: Schema.Option(
+    Schema.Struct({
+      chatId: Schema.String,
+      messageId: Schema.String,
+      text: Schema.String,
+    }),
+  ),
 })
 export type PollState = typeof PollState.Type
 
@@ -90,10 +124,16 @@ export const initialPolls: PollState = {
   ticked: {},
   draft: Option.none(),
   stopping: Option.none(),
+  adding: Option.none(),
 }
 
 /** The poll settings the dialog toggles. */
-export const PollSetting = Schema.Literals(['anonymous', 'multiple', 'quiz'])
+export const PollSetting = Schema.Literals([
+  'anonymous',
+  'multiple',
+  'quiz',
+  'open',
+])
 export type PollSetting = typeof PollSetting.Type
 
 const Target = { chatId: Schema.String, messageId: Schema.String }
@@ -117,18 +157,104 @@ export const pollMessages = {
   UpdatedPollOption: { index: Schema.Number, value: Schema.String },
   ClickedRemovePollOption: { index: Schema.Number },
   ToggledPollSetting: { setting: PollSetting },
+  ChosePollDuration: { seconds: Schema.Number },
   ChoseQuizAnswer: { index: Schema.Number },
   UpdatedQuizExplanation: { value: Schema.String },
+  UpdatedPollAbout: { value: Schema.String },
+  // A picture for the poll (-1) or an option; no file takes it away.
+  ChosePollPhoto: {
+    index: Schema.Number,
+    files: Schema.Array(Schema.instanceOf(File)),
+  },
+  // A picture of a poll in the thread, for the viewer.
+  ClickedPollPicture: { ...Target, index: Schema.Number },
+  // An option of one's own in somebody's poll.
+  ClickedAddOption: Target,
+  UpdatedNewOption: { value: Schema.String },
+  SubmittedNewOption: {},
+  ClosedNewOption: {},
   SubmittedPoll: {},
   ClosedPollDialog: {},
   FailedPoll: { error: Schema.String },
 } as const
 
-/** Options a new poll may have, as Telegram's apps offer them. */
-export const OPTIONS_MAX = 10
-export const QUESTION_MAX = 255
-export const OPTION_MAX = 100
+const HOUR = 3600
+const DAY = 24 * HOUR
+
+/** What a network's own apps let a new poll have. */
+type PollRules = {
+  /** The most options, and the longest question and option. */
+  readonly options: number
+  readonly question: number
+  readonly option: number
+  /** The settings that can be changed; the others are off. */
+  readonly settings: ReadonlyArray<PollSetting>
+  /** How long it may run, in seconds (0: no end); the first is the default. */
+  readonly durations: ReadonlyArray<number>
+  /** The chats that take one. */
+  readonly kinds: ReadonlyArray<string>
+  /** Its author can close it. */
+  readonly closes: boolean
+  /** A quiz carries a word on its answer. */
+  readonly explains: boolean
+}
+
+const telegramRules: PollRules = {
+  options: 10,
+  question: 255,
+  option: 100,
+  settings: ['anonymous', 'multiple', 'open', 'quiz'],
+  durations: [0, HOUR, DAY, 3 * DAY, 7 * DAY],
+  // Telegram refuses polls in other private chats.
+  kinds: ['Group', 'Saved'],
+  closes: true,
+  explains: true,
+}
+
+/**
+ * Each network's polls (crates/<network>'s `polls.rs` checks the same). A
+ * network without the 'polls' feature (networks.ts) is not asked.
+ */
+const POLL_RULES: Partial<Record<Network, PollRules>> = {
+  telegram: telegramRules,
+  // Everyone sees who voted, and a poll stays open.
+  whatsapp: {
+    options: 12,
+    question: 255,
+    option: 100,
+    settings: ['multiple', 'quiz'],
+    durations: [0],
+    kinds: ['Dialog', 'Group', 'Saved'],
+    closes: false,
+    explains: false,
+  },
+  // Everyone sees who voted, and every poll ends.
+  discord: {
+    options: 10,
+    question: 300,
+    option: 55,
+    settings: ['multiple'],
+    durations: [DAY, HOUR, 4 * HOUR, 8 * HOUR, 3 * DAY, 7 * DAY, 14 * DAY],
+    kinds: ['Dialog', 'Group'],
+    closes: true,
+    explains: false,
+  },
+}
+
+export const pollRules = (network: Network): PollRules =>
+  POLL_RULES[network] ?? telegramRules
+
 export const EXPLANATION_MAX = 200
+
+/** "No end", "4 hours", "1 day". */
+export const durationLabel = (seconds: number): string => {
+  if (seconds <= 0) {
+    return t('No end')
+  }
+  return seconds % DAY === 0
+    ? tCount(seconds / DAY, '{count} day', '{count} days')
+    : tCount(seconds / HOUR, '{count} hour', '{count} hours')
+}
 
 /** Names a message's poll in `PollState`. */
 export const pollKey = (chatId: string, messageId: string): string =>
@@ -150,22 +276,23 @@ export const showsResults = (poll: Poll): boolean =>
 /** The line under the question, as Telegram's apps write it. */
 export const pollKind = (poll: Poll): string =>
   poll.closed
-    ? 'Final results'
+    ? t('Final results')
     : poll.quiz
       ? poll.anonymous
-        ? 'Anonymous quiz'
-        : 'Quiz'
+        ? t('Anonymous quiz')
+        : t('Quiz')
       : poll.anonymous
-        ? 'Anonymous poll'
-        : 'Public poll'
+        ? t('Anonymous poll')
+        : t('Public poll')
 
 /** "3 votes", "1 answer", "No votes": everyone who voted. */
 export const votersLabel = (poll: Poll): string => {
-  const [one, many] = poll.quiz ? ['answer', 'answers'] : ['vote', 'votes']
   if (poll.total <= 0) {
-    return `No ${many}`
+    return poll.quiz ? t('No answers') : t('No votes')
   }
-  return `${poll.total.toLocaleString('en')} ${poll.total === 1 ? one : many}`
+  return poll.quiz
+    ? tCount(poll.total, '{count} answer', '{count} answers')
+    : tCount(poll.total, '{count} vote', '{count} votes')
 }
 
 /**
@@ -231,31 +358,40 @@ export const toggleTick = (
     : [...ticked, optionId]
 
 /** An empty dialog for a chat. */
-export const newDraft = (chatId: string): PollDraft => ({
+export const newDraft = (
+  chatId: string,
+  network: Network = 'telegram',
+): PollDraft => ({
   chatId,
+  network,
   question: '',
   options: ['', ''],
-  anonymous: true,
+  anonymous: pollRules(network).settings.includes('anonymous'),
   multiple: false,
   quiz: false,
+  duration: pollRules(network).durations[0] ?? 0,
   correct: -1,
   explanation: '',
+  open: false,
+  about: '',
+  photos: [],
   busy: false,
   error: '',
 })
 
 /**
  * An option typed in: the list keeps one empty option at its end to type
- * the next into, as Telegram's dialog does, up to ten options.
+ * the next into, as Telegram's dialog does, up to the most it may have.
  */
 export const typedOption = (
   options: ReadonlyArray<string>,
   index: number,
   value: string,
+  most: number,
 ): Array<string> => {
   const next = options.map((option, at) => (at === index ? value : option))
   const last = next.at(-1)
-  return last !== undefined && last.trim() !== '' && next.length < OPTIONS_MAX
+  return last !== undefined && last.trim() !== '' && next.length < most
     ? [...next, '']
     : next
 }
@@ -264,7 +400,7 @@ export const typedOption = (
 export const removedOption = (
   draft: PollDraft,
   index: number,
-): Pick<PollDraft, 'options' | 'correct'> => {
+): Pick<PollDraft, 'options' | 'correct' | 'photos'> => {
   const options = draft.options.filter((_, at) => at !== index)
   const correct =
     draft.correct === index
@@ -274,6 +410,7 @@ export const removedOption = (
         : draft.correct
   return {
     options: options.length < 2 ? [...options, ''] : options,
+    photos: draft.photos.filter((_, at) => at !== index),
     correct,
   }
 }
@@ -285,7 +422,12 @@ export const toggledSetting = (
 ): PollDraft => {
   switch (setting) {
     case 'anonymous':
-      return { ...draft, anonymous: !draft.anonymous }
+      // Who added an option shows, so an open poll is not anonymous.
+      return { ...draft, anonymous: !draft.anonymous, open: false }
+    case 'open':
+      return draft.quiz
+        ? draft
+        : { ...draft, open: !draft.open, anonymous: false }
     case 'multiple':
       return draft.quiz ? draft : { ...draft, multiple: !draft.multiple }
     case 'quiz':
@@ -293,49 +435,72 @@ export const toggledSetting = (
         ...draft,
         quiz: !draft.quiz,
         multiple: false,
+        open: false,
         correct: draft.quiz ? -1 : draft.correct,
       }
   }
 }
 
-/** What is wrong with the dialog, as Telegram would refuse it; '' when nothing. */
+/** What is wrong with the dialog, as its network would refuse it; '' when nothing. */
 export const draftProblem = (draft: PollDraft): string => {
+  const rules = pollRules(draft.network)
   const question = draft.question.trim()
   if (question === '') {
-    return 'Enter a question'
+    return t('Enter a question')
   }
-  if (question.length > QUESTION_MAX) {
-    return `The question is longer than ${QUESTION_MAX} characters`
+  if (question.length > rules.question) {
+    return t('The question is longer than {count} characters', {
+      count: rules.question,
+    })
   }
   const options = draft.options.map(option => option.trim())
   const filled = options.filter(option => option !== '')
   if (filled.length < 2) {
-    return 'Add at least two options'
+    return t('Add at least two options')
   }
-  if (filled.some(option => option.length > OPTION_MAX)) {
-    return `An option is longer than ${OPTION_MAX} characters`
+  if (filled.some(option => option.length > rules.option)) {
+    return t('An option is longer than {count} characters', {
+      count: rules.option,
+    })
   }
   if (new Set(filled).size !== filled.length) {
-    return 'Two options are the same'
+    return t('Two options are the same')
   }
   if (draft.quiz && (options[draft.correct] ?? '') === '') {
-    return 'Choose the correct answer'
+    return t('Choose the correct answer')
   }
   if (draft.quiz && draft.explanation.trim().length > EXPLANATION_MAX) {
-    return `The explanation is longer than ${EXPLANATION_MAX} characters`
+    return t('The explanation is longer than {count} characters', {
+      count: EXPLANATION_MAX,
+    })
   }
   return ''
 }
 
-/** The poll as crates/telegram's `NewPoll` takes it. */
+/** The poll as crates/core's `NewPoll` takes it. */
 export const newPollOf = (draft: PollDraft) => ({
   question: draft.question.trim(),
   options: draft.options.map(option => option.trim()),
   anonymous: draft.anonymous,
   multiple: draft.multiple && !draft.quiz,
   quiz: draft.quiz,
+  duration: draft.duration,
+  ...(draft.open && !draft.quiz ? { open: true } : {}),
+  ...(draft.about.trim() === '' ? {} : { about: draft.about.trim() }),
+  ...(draft.photo === undefined ? {} : { photo: draft.photo }),
+  ...(draft.photos.some(photo => photo !== null)
+    ? { optionPhotos: draft.options.map((_, at) => draft.photos[at] ?? null) }
+    : {}),
   ...(draft.quiz ? { correct: draft.correct } : {}),
   ...(draft.quiz && draft.explanation.trim() !== ''
     ? { explanation: draft.explanation.trim() }
     : {}),
 })
+
+/** A poll's pictures: its own, then its options', in their order. */
+export const pollMedia = (poll: Poll): ReadonlyArray<Media> => [
+  ...(poll.media === undefined ? [] : [poll.media]),
+  ...poll.options.flatMap(option =>
+    option.media === undefined ? [] : [option.media],
+  ),
+]

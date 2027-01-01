@@ -50,8 +50,15 @@ impl Chat {
             .conversations
             .into_iter()
             .find(|c| c.kind == 1 && c.peer(im.my_id()) == Some(peer))
-            .ok_or_else(|| Error::NotFound("a direct chat with that account in the inbox".into()))?;
-        Ok(Chat { im, conversation, peer, dir: dir.to_owned() })
+            .ok_or_else(|| {
+                Error::NotFound("a direct chat with that account in the inbox".into())
+            })?;
+        Ok(Chat {
+            im,
+            conversation,
+            peer,
+            dir: dir.to_owned(),
+        })
     }
 
     pub fn save(&self) -> Result<(), Error> {
@@ -67,7 +74,12 @@ impl Chat {
     }
 
     pub fn print(&self, m: &Message) {
-        print!("#{:06} {} type {}", tag(m.index), self.who(m.sender), m.kind);
+        print!(
+            "#{:06} {} type {}",
+            tag(m.index),
+            self.who(m.sender),
+            m.kind
+        );
         match (&m.text, &m.photo) {
             (Some(text), _) => print!(" {text:?}"),
             (None, Some(p)) => print!(
@@ -75,7 +87,11 @@ impl Chat {
                 p.width.unwrap_or_default(),
                 p.height.unwrap_or_default(),
                 p.urls.len(),
-                if p.decrypt_key.is_empty() { "plain" } else { "encrypted" }
+                if p.decrypt_key.is_empty() {
+                    "plain"
+                } else {
+                    "encrypted"
+                }
             ),
             // Other types' JSON can hold ids and signed URLs: print its keys.
             _ => print!(" keys {:?}", keys(&m.content)),
@@ -84,7 +100,10 @@ impl Chat {
             print!(" [reply]");
         }
         for (name, users) in &m.reactions {
-            print!(" [{name}: {:?}]", users.iter().map(|u| self.who(*u)).collect::<Vec<_>>());
+            print!(
+                " [{name}: {:?}]",
+                users.iter().map(|u| self.who(*u)).collect::<Vec<_>>()
+            );
         }
         if m.status != 0 {
             print!(" (status {})", m.status);
@@ -116,7 +135,11 @@ pub async fn history(dir: &Path, peer_dir: &Path, limit: usize) -> Result<(), Er
     let mut shown = 0;
     while shown < limit {
         let page = chat.im.history(&chat.conversation, anchor, 20).await?;
-        println!("page: {} messages, more: {}", page.messages.len(), page.has_more);
+        println!(
+            "page: {} messages, more: {}",
+            page.messages.len(),
+            page.has_more
+        );
         for message in page.messages.iter().take(limit - shown) {
             chat.print(message);
         }
@@ -172,18 +195,34 @@ pub async fn listen(dir: &Path, peer_dir: &Path, seconds: u64) -> Result<(), Err
                 print!("message ");
                 chat.print(&m);
             }
-            Some(Event::Reactions { conversation_id, reactions, client_id, .. }) if here(&conversation_id) => {
+            Some(Event::Reactions {
+                conversation_id,
+                reactions,
+                client_id,
+                ..
+            }) if here(&conversation_id) => {
                 let names: Vec<_> = reactions
                     .iter()
-                    .map(|(name, users)| (name, users.iter().map(|u| chat.who(*u)).collect::<Vec<_>>()))
+                    .map(|(name, users)| {
+                        (name, users.iter().map(|u| chat.who(*u)).collect::<Vec<_>>())
+                    })
                     .collect();
-                println!("reactions now {names:?} (names its message: {})", !client_id.is_empty());
+                println!(
+                    "reactions now {names:?} (names its message: {})",
+                    !client_id.is_empty()
+                );
             }
-            Some(Event::Read { conversation_id, user_id, index }) if here(&conversation_id) => {
+            Some(Event::Read {
+                conversation_id,
+                user_id,
+                index,
+            }) if here(&conversation_id) => {
                 println!("{} read up to #{:06}", chat.who(user_id), tag(index));
             }
             Some(Event::Typing { conversation_id }) if here(&conversation_id) => println!("typing"),
-            Some(Event::Other { cmd, message_type }) => println!("other push: cmd {cmd}, type {message_type:?}"),
+            Some(Event::Other { cmd, message_type }) => {
+                println!("other push: cmd {cmd}, type {message_type:?}")
+            }
             Some(_) => println!("event in another chat"),
         }
     }
@@ -200,15 +239,27 @@ pub async fn send(dir: &Path, peer_dir: &Path, text: &str) -> Result<(), Error> 
 pub async fn reply(dir: &Path, peer_dir: &Path, index: i64, text: &str) -> Result<(), Error> {
     let chat = Chat::open(dir, peer_dir).await?;
     let quoted = chat.find(index).await?;
-    let sent = chat.im.send_text(&chat.conversation, text, Some(&quoted)).await?;
-    println!("replied to #{index:06} (server id given: {})", sent.server_id != 0);
+    let sent = chat
+        .im
+        .send_text(&chat.conversation, text, Some(&quoted))
+        .await?;
+    println!(
+        "replied to #{index:06} (server id given: {})",
+        sent.server_id != 0
+    );
     chat.save()
 }
 
 pub async fn react(dir: &Path, peer_dir: &Path, index: i64, name: &str) -> Result<(), Error> {
     let chat = Chat::open(dir, peer_dir).await?;
     let message = chat.find(index).await?;
-    chat.im.react(&chat.conversation, &message, (name != "none").then_some(name)).await?;
+    chat.im
+        .react(
+            &chat.conversation,
+            &message,
+            (name != "none").then_some(name),
+        )
+        .await?;
     tokio::time::sleep(Duration::from_secs(2)).await;
     chat.print(&chat.find(index).await?);
     chat.save()
@@ -220,7 +271,12 @@ pub async fn read(dir: &Path, peer_dir: &Path, mark: bool) -> Result<(), Error> 
     let chat = Chat::open(dir, peer_dir).await?;
     if mark {
         let page = chat.im.history(&chat.conversation, 0, 20).await?;
-        let newest = page.messages.iter().map(|m| m.index).max().unwrap_or_default();
+        let newest = page
+            .messages
+            .iter()
+            .map(|m| m.index)
+            .max()
+            .unwrap_or_default();
         chat.im.mark_read(&chat.conversation, newest).await?;
         println!("marked read up to #{:06}", tag(newest));
     }
@@ -234,12 +290,20 @@ pub async fn read(dir: &Path, peer_dir: &Path, mark: bool) -> Result<(), Error> 
 pub async fn photo(dir: &Path, peer_dir: &Path, index: i64) -> Result<(), Error> {
     let chat = Chat::open(dir, peer_dir).await?;
     let message = chat.find(index).await?;
-    let photo = message.photo.as_ref().ok_or_else(|| Error::NotFound(format!("a photo in message #{index:06}")))?;
+    let photo = message
+        .photo
+        .as_ref()
+        .ok_or_else(|| Error::NotFound(format!("a photo in message #{index:06}")))?;
     for (name, thumbnail) in [("photo", false), ("thumbnail", true)] {
         let bytes = chat.im.download(photo, thumbnail).await?;
         let path = dir.join(format!("{name}-{index:06}"));
         std::fs::write(&path, &bytes)?;
-        println!("{name}: {} bytes, starts {:02x?}: {}", bytes.len(), &bytes[..bytes.len().min(12)], path.display());
+        println!(
+            "{name}: {} bytes, starts {:02x?}: {}",
+            bytes.len(),
+            &bytes[..bytes.len().min(12)],
+            path.display()
+        );
     }
     chat.save()
 }

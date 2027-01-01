@@ -1,0 +1,263 @@
+/*
+ * Terminal: a conversation as a log. One width of letter, no bubbles: lines
+ * from the left edge, one's own behind a prompt. By day a line printer's
+ * green on paper, by night phosphor.
+ */
+[data-style='terminal'] {
+  --tg-font: 'Style JetBrains Mono', ui-monospace, monospace;
+  --font-mono: var(--tg-font);
+  --tg-tracking: -0.02em;
+  --tg-action-case: lowercase;
+  --tg-action-tracking: 0;
+  --tg-icon-stroke: 1.6;
+
+  --tg-round-avatar: 0;
+  --tg-round-ring: 0;
+  --tg-round-badge: 0;
+  --tg-round-tick: 0;
+  --tg-round-check: 0;
+  --tg-round-switch: 0;
+  --tg-round-icon: 0;
+  --tg-round-pill: 0;
+  --tg-round-button: 0;
+  --tg-round-button-lg: 0;
+  --tg-round-field: 0;
+  --tg-round-field-lg: 0;
+  --tg-round-search: 0;
+  --tg-round-row: 0;
+  --tg-round-item: 0;
+  --tg-round-bar: 0;
+  --tg-round-menu: 0;
+  --tg-round-panel: 0;
+  --tg-round-card: 0;
+  --tg-round-well: 0;
+  --tg-round-login: 0;
+  --tg-round-bubble: 0;
+  --tg-round-tail: 0;
+  --tg-round-service: 0;
+  --tg-round-media: 0;
+  --tg-round-thumb: 0;
+  --tg-round-inset: 0;
+  --tg-round-code: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+  --radius-xl: 0;
+  --radius-2xl: 0;
+
+  --tg-edge: none;
+  --tg-edge-list: none;
+  --tg-edge-menu: 0 0 0 1px var(--tg-primary);
+  --tg-edge-panel: 0 0 0 1px var(--tg-primary);
+  --tg-edge-login: 0 0 0 1px var(--tg-primary);
+
+  --tg-round-header: 0;
+  --tg-round-list: 0;
+  --tg-shell-pad: 0px;
+  --tg-bar-gap: 0px;
+  --tg-bar-side: 0px;
+  --tg-bar-width: none;
+
+  --tg-row-x: 0.625rem;
+  --tg-row-y: 0.3125rem;
+  --tg-row-gap: 0.625rem;
+  --tg-row-avatar: 2.25rem;
+  --tg-badge-out: 0.25rem;
+  --tg-bubble-y: 0.0625rem;
+  --tg-bubble-start: 1.5em;
+  --tg-bubble-end: 0.25rem;
+  --tg-ring-width: 2px;
+  --tg-ring-gap: 2px;
+  --tg-line-gap: 0px;
+  --tg-run-gap: 0.625rem;
+
+  --tg-motion-menu: none;
+}
+
+.theme-day[data-style='terminal'] {
+  --tg-text: #17231a;
+  --tg-muted: #55665a;
+  --tg-faint: #5a6b5f;
+  --tg-primary: #17652f;
+  --tg-primary-text: #ffffff;
+  --tg-card: #f7f8f1;
+  --tg-panel: #eef2e6;
+  --tg-border: #b9c7b5;
+  --tg-hover: #e0e8d8;
+  --tg-selected: var(--tg-primary);
+  --tg-selected-text: var(--tg-primary-text);
+  --tg-selected-meta: var(--tg-primary-text);
+  --tg-selected-badge: var(--tg-primary-text);
+  --tg-selected-badge-text: var(--tg-primary);
+  --tg-menu: #f7f8f1;
+  --tg-bubble-in: #f7f8f1;
+  --tg-bubble-out: #f7f8f1;
+  --tg-bubble-text: #17231a;
+  --tg-bubble-meta: #55665a;
+  --tg-bubble-out-text: var(--tg-primary);
+  --tg-bubble-out-meta: #55665a;
+  --tg-own-tint: #ffffff;
+  --tg-link: #17599a;
+  --tg-link-out: #17599a;
+  --tg-link-bg: #eef2e6;
+  --tg-badge-muted: #5d6c61;
+  --tg-pill: #f7f8f1;
+  --tg-pill-text: #55665a;
+  --tg-state: #3d5044;
+  --tg-ground: #f7f8f1;
+  --tg-ring-seen: #7a8b7d;
+}
+
+.theme-night[data-style='terminal'] {
+  --tg-text: #c3efcd;
+  --tg-muted: #82b091;
+  --tg-faint: #7ba589;
+  --tg-primary: #63f08f;
+  --tg-primary-text: #04140a;
+  --tg-card: #0a130d;
+  --tg-panel: #0a130d;
+  --tg-border: #23412e;
+  --tg-hover: #13251a;
+  --tg-selected: var(--tg-primary);
+  --tg-selected-text: var(--tg-primary-text);
+  --tg-selected-meta: var(--tg-primary-text);
+  --tg-selected-badge: var(--tg-primary-text);
+  --tg-selected-badge-text: var(--tg-primary);
+  --tg-menu: #0c1810;
+  --tg-bubble-in: #060d08;
+  --tg-bubble-out: #060d08;
+  --tg-bubble-text: #c3efcd;
+  --tg-bubble-meta: #82b091;
+  --tg-bubble-out-text: var(--tg-primary);
+  --tg-bubble-out-meta: #82b091;
+  --tg-own-tint: #000000;
+  --tg-link: #7fd4ff;
+  --tg-link-out: #7fd4ff;
+  --tg-link-bg: #13251a;
+  --tg-badge-muted: #4c7259;
+  --tg-pill: #060d08;
+  --tg-pill-text: #82b091;
+  --tg-state: #1c3525;
+  --tg-ground: #060d08;
+  --tg-ring-seen: #5f8a6e;
+}
+
+@scope ([data-style='terminal']) to ([data-style]) {
+  .tg-list {
+    border-right: 1px solid var(--tg-border);
+  }
+
+  .tg-list .tg-scroll {
+    padding-inline: 0;
+  }
+
+  .tg-header {
+    border-bottom: 1px solid var(--tg-border);
+    height: 3rem;
+  }
+
+  .tg-header .tg-avatar,
+  .tg-header .tg-story-ring {
+    display: none;
+  }
+
+  .tg-header .absolute.left-12 {
+    left: 0;
+    max-width: 100%;
+  }
+
+  .tg-row-title {
+    font-size: 14.5px;
+    font-weight: 700;
+  }
+
+  .chat-row-meta:not(.text-xs) {
+    font-size: 13px;
+  }
+
+  .tg-avatar {
+    background-color: transparent;
+    color: inherit;
+    font-size: 1rem;
+    font-weight: 700;
+    box-shadow: inset 0 0 0 1px currentColor;
+  }
+
+  .tg-tab {
+    padding: 0.125rem 0.375rem;
+    text-transform: lowercase;
+  }
+
+  .tg-tab .rounded-tg-badge {
+    background-color: transparent;
+    color: inherit;
+  }
+
+  /* A log: everyone from the left, the whole width, the time at its end. */
+  .tg-message {
+    justify-content: flex-start;
+    align-items: flex-start;
+  }
+
+  .tg-shape:not(.tg-bubble-visual) {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .tg-shape:not(.tg-bubble-visual)::before {
+    content: '';
+    position: absolute;
+    inset-block: 0;
+    left: 0.5rem;
+    border-left: 1px solid var(--tg-border);
+  }
+
+  .bubble-out:not(.tg-bubble-visual)::before {
+    content: '>';
+    top: var(--tg-bubble-y);
+    border-left: 0;
+    color: var(--tg-primary);
+    font-weight: 700;
+  }
+
+  .tg-bubble-visual {
+    margin-left: 1.5rem;
+    border: 1px solid var(--tg-border);
+  }
+
+  /* On a line of its own the time does not reach into the next message. */
+  .tg-shape .bubble-time {
+    margin-bottom: 0;
+  }
+
+  .tg-sender::before {
+    content: '@';
+  }
+
+  .tg-composer {
+    border: 1px solid var(--tg-border);
+  }
+
+  .tg-composer:focus-within {
+    border-color: var(--tg-primary);
+  }
+
+  .tg-day {
+    margin-block: 0.75rem;
+  }
+
+  .tg-day::before {
+    content: '--- ';
+  }
+
+  .tg-day::after {
+    content: ' ---';
+  }
+
+  .rounded-tg-pill:is(button) {
+    box-shadow: inset 0 0 0 1px var(--tg-border);
+  }
+
+  .tg-switch-knob {
+    box-shadow: none;
+  }
+}

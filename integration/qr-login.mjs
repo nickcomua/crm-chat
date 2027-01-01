@@ -19,7 +19,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { shellFromEnv } from './driver.mjs'
+import { chooseTelegram, shellFromEnv } from './driver.mjs'
 
 const shots = process.env.CRM_CHAT_SHOTS ?? join(tmpdir(), 'crm-chat-login-shots')
 const approver = process.env.CRM_CHAT_QR_APPROVER ?? ''
@@ -114,7 +114,7 @@ const visiblePreview = async page => {
   if (await visible(page.locator('img[alt="Telegram login QR code"]'))) {
     return ''
   }
-  if ((await page.locator('[aria-label="Telegram chats"]').count()) === 0) {
+  if ((await page.locator('[aria-label="Chats"]').count()) === 0) {
     return ''
   }
   const previews = await page.locator('.chat-row .chat-row-meta.truncate').allTextContents()
@@ -245,6 +245,7 @@ try {
       await shot('01-credentials.png')
       throw fail('the page asked for an API ID and hash')
     }
+    await chooseTelegram(page)
     if ((await qrButton.count()) > 0 && (await qrButton.first().isEnabled({ timeout: 200 }).catch(() => false))) {
       await qrButton.first().click({ timeout: 1_000 }).catch(() => undefined)
     }

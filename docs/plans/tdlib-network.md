@@ -82,6 +82,31 @@ ran under `strace` in a user and network namespace with no network and the
   5222) and to the proxy given as `127.0.0.1`. The simple config failed at
   once with the error above.
 
+With a proxy chosen (`crates/telegram/src/proxy.rs`), a new account's client
+was started six times the same way: under `strace`, in a namespace with only
+its loopback, with a SOCKS5 proxy at `127.0.0.1:1080` that nobody answers at
+(the ignored test `a_new_account_reaches_for_its_proxy_only`). Every
+connection was to the proxy, none to a data center.
+
+A signed-in test account was traced on 2026-12-23
+(`crates/telegram/src/proxy_trace.rs`, ignored, run by hand). It read chats
+and loaded small photos again, since files have connections of their own. The
+proxies ran on the same machine, one of each kind.
+
+| What was done | To the proxy | Past it |
+| --- | --- | --- |
+| No network, a proxy that does not answer: SOCKS5, HTTP, MTProto | 9, 9, 12 | 0 |
+| SOCKS5 from the start; HTTP and MTProto chosen while signed in | 6, 9, 4 | 0 |
+| The proxy ends while signed in, about a minute and a half each: SOCKS5, HTTP, MTProto | 64, 66, 164 | 0 |
+| The proxy is back: SOCKS5, HTTP, MTProto | 6, 6, 5 | 0 |
+| No proxy chosen | 0 | 5 |
+| SOCKS5 chosen while connected directly | 8 | 0; the old direct ones closed within 0.02 s |
+| Closed and opened again behind SOCKS5 | 4 | 0 |
+
+No name was looked up and no datagram sent. With the proxies removed the
+account connected directly again. Not traced: Android, uploads and MTProto
+proxies with a fake-TLS secret.
+
 The `tdlib-pin` check fails if the native, wasm and Android sources differ or
 the patch is missing from them.
 
@@ -90,4 +115,5 @@ the patch is missing from them.
 If every built-in and saved data center address is blocked, TDLib can no longer
 learn new addresses from outside Telegram, and it keeps retrying the addresses
 it has. Proxies given by host name stop working; give their IP address. Both
-are accepted.
+are accepted. The app can look a proxy's name up when the person agrees to
+it: their DNS server then learns the name, and TDLib still gets the address.

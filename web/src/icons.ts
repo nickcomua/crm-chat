@@ -69,11 +69,11 @@ export const userPlusIcon = <Message>(h: Html.H<Message>) =>
     'M15 19.5V18a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1.5M8.5 10.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM19 8v6M22 11h-6',
   )
 
-// A door with an arrow out: Log out.
-export const logOutIcon = <Message>(h: Html.H<Message>) =>
+// Two people: the accounts.
+export const usersIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(
     h,
-    'M9.5 20H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h3.5M16 16.5 20.5 12 16 7.5M20.5 12H9.5',
+    'M16 19.5V18a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1.5M9 10.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM22 19.5V18a4 4 0 0 0-3-3.9M15.5 3.6a3.5 3.5 0 0 1 0 6.8',
   )
 
 export const refreshIcon = <Message>(h: Html.H<Message>) =>
@@ -106,6 +106,20 @@ export const attachIcon = <Message>(h: Html.H<Message>) =>
     'M15.5 7.2 9.2 13.5a2.6 2.6 0 0 1-3.7-3.7l6.4-6.4a4 4 0 0 1 5.7 5.7l-6.6 6.6a5.4 5.4 0 0 1-7.6-7.6L10 1.5',
   )
 
+/** The attach menu's Photo or video: a picture with a hill and a sun. */
+export const photoIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4.5 17l4.5-5 4 4.5 2.5-2.5 4 4M15.5 8.7h.01',
+  )
+
+/** The attach menu's File: a sheet with a folded corner. */
+export const fileIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M13.5 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9zM13.5 3.5V9H19',
+  )
+
 export const voiceIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(
     h,
@@ -120,6 +134,54 @@ export const videoMessageIcon = <Message>(h: Html.H<Message>) =>
   )
 
 /** The other camera: Telegram's flip while a round video records. */
+/** The attach menu's Camera. */
+export const cameraIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M4 8.5A2 2 0 0 1 6 6.5h2l1.5-2h5l1.5 2h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM15.2 13a3.2 3.2 0 1 1-6.4 0 3.2 3.2 0 0 1 6.4 0z',
+  )
+
+export const videoIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M3.5 8a2 2 0 0 1 2-2H14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5.5a2 2 0 0 1-2-2zM16 10.5l4.5-2.5v8L16 13.5z',
+  )
+
+/** Music: a pair of joined notes. */
+export const musicIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M9 17.5V5.5l10-2v12M9 17.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM19 15.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z',
+  )
+
+export const plusIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M12 5.5v13M5.5 12h13', 'size-4')
+
+export const linkIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1',
+  )
+
+export const shuffleIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M4 7h2.5c1.5 0 2.8.7 3.7 2l3.6 6c.9 1.3 2.2 2 3.7 2H20M4 17h2.5c1.5 0 2.8-.7 3.7-2M13.8 9c.9-1.3 2.2-2 3.7-2H20M17.5 4.5 20 7l-2.5 2.5M17.5 14.5 20 17l-2.5 2.5',
+  )
+
+export const repeatIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M4.5 12V10a3 3 0 0 1 3-3h12M17 4.5 19.5 7 17 9.5M19.5 12v2a3 3 0 0 1-3 3h-12M7 19.5 4.5 17 7 14.5',
+  )
+
+/** What plays next, and playlists: lines and a note. */
+export const queueIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M4 6.5h16M4 11.5h9M4 16.5h6M20 10.5v7M20 17.5a2 2 0 1 1-4 0 2 2 0 0 1 4 0z',
+  )
+
 export const switchCameraIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(
     h,
@@ -148,6 +210,16 @@ export const sendIcon = <Message>(h: Html.H<Message>) =>
         'M3.2 11.2 20.4 3.6c.8-.4 1.6.5 1.2 1.3l-3.2 14.2c-.3 1.1-1.6 1.5-2.5.8l-4.4-3.2-2.4 2.3c-.5.5-1.4.2-1.5-.5l-.4-3.4 8.6-7.8-10.6 6.6-3.6-1.2c-1-.4-1-1.8.1-2.1z',
       ),
     )
+
+/** A channel: a megaphone. */
+export const channelIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M4 10v4h3l8 4.5v-13L7 10H4zM18 9.5a3.5 3.5 0 0 1 0 5M8 14l1.5 5',
+  )
+
+export const folderIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M3.5 6.5h6l2 2.5h9v10h-17z')
 
 export const moreIcon = <Message>(h: Html.H<Message>) =>
   h.svg
@@ -181,6 +253,13 @@ export const bellOffIcon = <Message>(h: Html.H<Message>) =>
     'M8.6 4.6A6 6 0 0 1 18 9.5c0 3 .6 4.9 1.3 6M17 17H3.5S6 15.5 6 9.5c0-.8.1-1.5.4-2.2M10.2 20a2 2 0 0 0 3.6 0M3 3l18 18',
   )
 
+/** A report: a warning in an octagon. */
+export const spamIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M8.3 3.5h7.4l5.2 5.2v7.4l-5.2 5.2H8.3l-5.2-5.2V8.7zM12 8v5M12 16.2v.1',
+  )
+
 export const trashIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(
     h,
@@ -201,6 +280,9 @@ export const replyIcon = <Message>(h: Html.H<Message>) =>
     h,
     'M10 8.5V5L3.5 11l6.5 6v-3.6c5 0 8.2 1.4 10.5 4.6-.9-4.8-3.8-9-10.5-9.5z',
   )
+
+export const quoteIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M4 5v14M8.5 7H20M8.5 12H20M8.5 17h7')
 
 export const forwardIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(
@@ -229,8 +311,18 @@ export const translateIcon = <Message>(h: Html.H<Message>) =>
     'M4 5.5h9M8.5 4v1.5c0 4-2 7-5 8.5M6 9c1 2.4 3 4.2 5.5 5M13 20l3.8-9 3.7 9M14.3 17h5',
   )
 
+/** A voice message as text: an arrow into a letter. */
+export const speechIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M3 12h7M7.5 9l3 3-3 3M12.5 18.5l4.2-13 4.3 13M14 14.5h5.5')
+
 export const pinIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(h, 'M9 4h6l-1 5 3.5 3.5H6.5L10 9 9 4zM12 12.5V20')
+
+export const starIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M12 4l2.5 5.1 5.6.8-4.1 4 1 5.6-5-2.7-5 2.7 1-5.6-4.1-4 5.6-.8z',
+  )
 
 export const unpinIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(h, 'M9 4h6l-1 5 3.5 3.5H6.5L10 9 9 4zM12 12.5V20M3 3l18 18')
@@ -238,8 +330,32 @@ export const unpinIcon = <Message>(h: Html.H<Message>) =>
 export const unreadIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(h, 'M4 6.5h16v11H4zM4 7l8 6 8-6')
 
+export const readIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M3 12.5l4 4 8.5-9M11 15.5l1 1 8.5-9')
+
+export const dayIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M5 6h14v14H5zM5 10h14M9 3.5V7M15 3.5V7M9 14h2v2H9z')
+
+export const filterIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M4 7h16M7 12h10M10 17h4')
+
 export const closeIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(h, 'M6 6l12 12M18 6 6 18')
+
+/** How many saw a post. */
+export const eyeIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z',
+  )
+
+export const previousIcon = <Message>(
+  h: Html.H<Message>,
+  className = 'size-9',
+) => strokeIcon(h, 'M15 5l-7 7 7 7', className)
+
+export const nextIcon = <Message>(h: Html.H<Message>, className = 'size-9') =>
+  strokeIcon(h, 'M9 5l7 7-7 7', className)
 
 /** A message's place in its chat: a speech bubble with an arrow in it. */
 export const showInChatIcon = <Message>(h: Html.H<Message>) =>
@@ -254,6 +370,12 @@ export const firstIcon = <Message>(h: Html.H<Message>) =>
 
 export const downIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(h, 'M6 9l6 6 6-6')
+
+export const heartIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M12 20C5.5 15.4 3.5 12 3.5 9A4.4 4.4 0 0 1 12 7.4 4.4 4.4 0 0 1 20.5 9c0 3-2 6.4-8.5 11z',
+  )
 
 export const ghostIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(
@@ -367,6 +489,65 @@ const networkGlyphs: Readonly<Record<Network, Glyph>> = {
       },
     ],
   },
+  // A round speech bubble with a padlock in it.
+  signal: {
+    viewBox: '0 0 24 24',
+    parts: [
+      {
+        d: 'M12 3.2a8.8 8.8 0 0 0-7.6 13.2L3.3 20.7l4.4-1.1A8.8 8.8 0 1 0 12 3.2z',
+        ring: true,
+      },
+      { d: 'M9.9 11V9.6a2.1 2.1 0 0 1 4.2 0V11', ring: true },
+      {
+        d: 'M8.9 10.8h6.2a.7.7 0 0 1 .7.7v3.7a.7.7 0 0 1-.7.7H8.9a.7.7 0 0 1-.7-.7v-3.7a.7.7 0 0 1 .7-.7z',
+      },
+    ],
+  },
+  // A phone's text: a square speech bubble with three lines.
+  googlemessages: {
+    viewBox: '0 0 24 24',
+    parts: [
+      {
+        d: 'M5.5 3h13A2.5 2.5 0 0 1 21 5.5v9a2.5 2.5 0 0 1-2.5 2.5H8l-5 4.5v-16A2.5 2.5 0 0 1 5.5 3zM7 6.2v1.6h10V6.2zM7 9.2v1.6h10V9.2zM7 12.2v1.6h6V12.2z',
+      },
+    ],
+  },
+  // Two people talking: a bubble in front of another.
+  googlechat: {
+    viewBox: '0 0 24 24',
+    parts: [
+      {
+        d: 'M4.5 3h10A2 2 0 0 1 16.5 5v1H9a3.5 3.5 0 0 0-3.5 3.5V13L2.5 15.5V5a2 2 0 0 1 2-2z',
+      },
+      {
+        d: 'M9 7.5h10.5a2 2 0 0 1 2 2V21l-3.5-3H9a2 2 0 0 1-2-2V9.5a2 2 0 0 1 2-2z',
+      },
+    ],
+  },
+  // A channel's sign.
+  slack: {
+    viewBox: '0 0 24 24',
+    parts: [
+      {
+        d: 'M9.8 3.8 7.4 20.2M16.6 3.8l-2.4 16.4M4.2 9h16.4M3.4 15h16.4',
+        ring: true,
+      },
+    ],
+  },
+  // A briefcase.
+  linkedin: {
+    viewBox: '0 0 24 24',
+    parts: [
+      {
+        d: 'M9 6V4.5A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5V6h4a2 2 0 0 1 2 2v3.5l-7 2V12h-4v1.5l-7-2V8a2 2 0 0 1 2-2zm1.8 0h2.4V4.8h-2.4zM3 13.4l7 2V17h4v-1.6l7-2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+      },
+    ],
+  },
+  // Two crossed strokes.
+  x: {
+    viewBox: '0 0 24 24',
+    parts: [{ d: 'M5 4.5 19 19.5M19 4.5 5 19.5', ring: true }],
+  },
   // A music note.
   tiktok: {
     viewBox: '0 0 24 24',
@@ -410,3 +591,110 @@ export const networkIcon = <Message>(
       ),
     )
 }
+
+export const pencilIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M4 20l1-4.5L16 4.5l3.5 3.5L8.5 19 4 20zM13.5 7l3.5 3.5')
+
+/** A quarter turn clockwise. */
+export const turnIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9M19.5 4v5h-5')
+
+export const mirrorIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M12 3v18M9 7v10H3.5zM15 7v10h5.5z')
+
+export const undoIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M8.5 5L4 9.5 8.5 14M4 9.5h10a5.5 5.5 0 0 1 0 11h-3')
+
+/** A loudspeaker: people talk here. */
+export const speakerIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11',
+    'size-4',
+  )
+
+/** A person. */
+export const userIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M12 11.5a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20.5c.6-4 3.6-6 7.5-6s6.9 2 7.5 6',
+  )
+
+/** What is kept from others. */
+export const shieldIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M12 3l7.5 2.8v5.4c0 4.6-3 8-7.5 9.8-4.5-1.8-7.5-5.2-7.5-9.8V5.8z',
+  )
+
+/** A drop of paint, half of it full. */
+export const paintIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M12 3.5c3.6 4 6 7 6 10.2a6 6 0 0 1-12 0C6 10.5 8.4 7.5 12 3.5zM9 14a3 3 0 0 0 3 3',
+  )
+
+export const chatIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M4 5h16v11H9l-5 4V5zM8 9.2h8M8 12.3h5')
+
+/** What is kept on this device. */
+export const storeIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M4.5 6.5c0-1.7 3.4-3 7.5-3s7.5 1.3 7.5 3-3.4 3-7.5 3-7.5-1.3-7.5-3zM4.5 6.5v11c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-11M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3',
+  )
+
+export const keyboardIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M3.5 6.5h17v11h-17zM7 10h.01M10.3 10h.01M13.7 10h.01M17 10h.01M8 14h8',
+  )
+
+/** A QR code: its three corners, and some of its dots. */
+export const qrIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2.5v2.5H14zM20 14v2.5M17.5 20H20M14 20h.01',
+  )
+
+export const globeIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM3.5 12h17M12 3.5c5 5 5 12 0 17M12 3.5c-5 5-5 12 0 17',
+  )
+
+export const devicesIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M3.5 5h13v9.5h-13zM8 18.5h5M10 14.5v4M16.5 9.5h4v10h-4z')
+
+export const keyIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M8 19.5a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM10.8 12.7l8.7-8.7M16 7.5l2.5 2.5M13 10.5l1.5 1.5',
+  )
+
+export const passwordIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M3.5 7.5h17v9h-17zM7.5 12h.01M12 12h.01M16.5 12h.01')
+
+export const blockedIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM6 6l12 12')
+
+export const logOutIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M13.5 4.5h-8v15h8M10 12h10.5M16.5 8l4 4-4 4')
+
+/** Where one is named: an @. */
+export const mentionIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M15.8 12a3.8 3.8 0 1 1-7.6 0 3.8 3.8 0 0 1 7.6 0zM15.8 8.2v5a2.6 2.6 0 0 0 5.2 0V12a9 9 0 1 0-3.6 7.2',
+  )
+
+/** One person: a profile. */
+export const personIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4.5 20a7.5 7.5 0 0 1 15 0')
+
+/** Stories: a picture with a ring round it. */
+export const storyIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M12 16.2a4.2 4.2 0 1 0 0-8.4 4.2 4.2 0 0 0 0 8.4M12 3a9 9 0 0 1 8.6 6.4M20.9 13.2a9 9 0 0 1-6.2 7.4M11 21A9 9 0 0 1 9 3.5',
+  )

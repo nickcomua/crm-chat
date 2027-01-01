@@ -3,13 +3,16 @@ use std::fmt;
 /// What can go wrong talking to TikTok.
 #[derive(Debug)]
 pub enum Error {
-    Http(reqwest::Error),
+    Http(crm_chat_chrome_net::wreq::Error),
     WebSocket(String),
     Io(std::io::Error),
     /// TikTok answered something this client does not understand.
     Protocol(String),
     /// TikTok refused: its code and message.
-    Refused { code: i64, message: String },
+    Refused {
+        code: i64,
+        message: String,
+    },
     /// The session is gone (logged out, expired, or revoked by TikTok).
     LoggedOut,
     /// No account is stored in the session directory.

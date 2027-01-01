@@ -19,6 +19,12 @@
 //! Stream URLs are bound to the requesting IP and expire in about six
 //! hours; they are fetched in byte ranges because one long request is
 //! throttled and cut off.
+//!
+//! Some visitors (the visitor data YouTube hands out) get URLs of which
+//! only the first megabyte is served, and 403 for everything after it. It
+//! goes by the visitor, not by the URL: every URL that visitor is given is
+//! the same. A refused download is asked for again as a new visitor
+//! ([`YouTube::forget_visitor`]).
 
 use std::sync::Mutex;
 
@@ -28,7 +34,9 @@ use url::Url;
 use crate::de;
 use crate::error::{extract, Error, Result};
 use crate::http::Http;
-use crate::model::{extension, image_mime, Author, HttpSource, Item, ItemKind, Kind, LinkMedia, Site, Source};
+use crate::model::{
+    extension, image_mime, Author, HttpSource, Item, ItemKind, Kind, LinkMedia, Site, Source,
+};
 use crate::Extractor;
 
 /// Range size for stream downloads (yt-dlp's `http_chunk_size` for YouTube).
@@ -66,7 +74,8 @@ pub(crate) const IOS_PRODUCER: Profile = Profile {
     name: "IOS_PRODUCER",
     id: 92,
     version: "0.147.945",
-    user_agent: "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+    user_agent:
+        "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
     device_make: Some("Apple"),
     device_model: Some("iPhone16,2"),
     os_name: Some("iPhone"),
@@ -111,7 +120,9 @@ impl YouTubeLink {
 }
 
 fn is_video_id(s: &str) -> bool {
-    s.len() == 11 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    s.len() == 11
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 pub(crate) fn parse_link(url: &Url) -> Option<YouTubeLink> {
@@ -124,17 +135,26 @@ pub(crate) fn parse_link(url: &Url) -> Option<YouTubeLink> {
             .filter(|v| is_video_id(v))
     };
     let (id, music, shorts) = match host.as_str() {
-        "youtu.be" => (segments.first().map(|s| s.to_string()).filter(|s| is_video_id(s))?, false, false),
+        "youtu.be" => (
+            segments
+                .first()
+                .map(|s| s.to_string())
+                .filter(|s| is_video_id(s))?,
+            false,
+            false,
+        ),
         "music.youtube.com" => match segments.as_slice() {
             ["watch"] => (query_id()?, true, false),
             _ => return None,
         },
-        "youtube.com" | "www.youtube.com" | "m.youtube.com" | "www.youtube-nocookie.com" => match segments.as_slice() {
-            ["watch"] => (query_id()?, false, false),
-            ["shorts", id] if is_video_id(id) => (id.to_string(), false, true),
-            ["embed" | "v" | "live", id] if is_video_id(id) => (id.to_string(), false, false),
-            _ => return None,
-        },
+        "youtube.com" | "www.youtube.com" | "m.youtube.com" | "www.youtube-nocookie.com" => {
+            match segments.as_slice() {
+                ["watch"] => (query_id()?, false, false),
+                ["shorts", id] if is_video_id(id) => (id.to_string(), false, true),
+                ["embed" | "v" | "live", id] if is_video_id(id) => (id.to_string(), false, false),
+                _ => return None,
+            }
+        }
         _ => return None,
     };
     Some(YouTubeLink { id, music, shorts })
@@ -296,7 +316,9 @@ impl Format {
     }
 
     fn usable(&self) -> bool {
-        self.url.as_deref().is_some_and(|u| u.starts_with("https://"))
+        self.url
+            .as_deref()
+            .is_some_and(|u| u.starts_with("https://"))
     }
 
     fn default_audio(&self) -> bool {
@@ -304,7 +326,8 @@ impl Format {
     }
 
     fn source(&self, profile: &Profile) -> HttpSource {
-        let mut source = HttpSource::new(self.url.clone().unwrap_or_default()).header("User-Agent", profile.user_agent);
+        let mut source = HttpSource::new(self.url.clone().unwrap_or_default())
+            .header("User-Agent", profile.user_agent);
         source.size = self.content_length;
         source.chunk_size = Some(CHUNK);
         source
@@ -377,13 +400,17 @@ pub(crate) fn media_from_player(
     music: Option<VideoDetails>,
 ) -> Result<LinkMedia> {
     let site = link.site();
-    let streaming = player.streaming_data.ok_or_else(|| extract(site, "no streamingData"))?;
+    let streaming = player
+        .streaming_data
+        .ok_or_else(|| extract(site, "no streamingData"))?;
     let formats: Vec<Format> = streaming
         .adaptive_formats
         .into_iter()
         .chain(streaming.formats)
         .collect();
-    let details = player.video_details.ok_or_else(|| extract(site, "no videoDetails"))?;
+    let details = player
+        .video_details
+        .ok_or_else(|| extract(site, "no videoDetails"))?;
     let is_song = music
         .as_ref()
         .and_then(|m| m.music_video_type.as_deref())
@@ -392,7 +419,8 @@ pub(crate) fn media_from_player(
     let stem = format!("{}-{}", site.slug(), link.id);
 
     let (item, kind) = if audio_only {
-        let audio = pick_audio(&formats, false).ok_or_else(|| extract(site, "no audio stream with a URL"))?;
+        let audio = pick_audio(&formats, false)
+            .ok_or_else(|| extract(site, "no audio stream with a URL"))?;
         let mime = audio.mime().to_owned();
         let item = Item {
             kind: ItemKind::Audio,
@@ -406,8 +434,10 @@ pub(crate) fn media_from_player(
         };
         (item, Kind::Audio)
     } else {
-        let video = pick_video(&formats).ok_or_else(|| extract(site, "no H.264 or AV1 MP4 video stream with a URL"))?;
-        let audio = pick_audio(&formats, true).ok_or_else(|| extract(site, "no AAC audio stream with a URL"))?;
+        let video = pick_video(&formats)
+            .ok_or_else(|| extract(site, "no H.264 or AV1 MP4 video stream with a URL"))?;
+        let audio = pick_audio(&formats, true)
+            .ok_or_else(|| extract(site, "no AAC audio stream with a URL"))?;
         let item = Item {
             kind: ItemKind::Video,
             file_name: format!("{stem}.mp4"),
@@ -416,7 +446,10 @@ pub(crate) fn media_from_player(
                 video: video.source(profile),
                 audio: audio.source(profile),
             },
-            size: video.content_length.zip(audio.content_length).map(|(v, a)| v + a),
+            size: video
+                .content_length
+                .zip(audio.content_length)
+                .map(|(v, a)| v + a),
             width: video.width,
             height: video.height,
             duration: video.approx_duration_ms.map(|ms| ms as f64 / 1000.0),
@@ -433,8 +466,16 @@ pub(crate) fn media_from_player(
     let (title, author_name, thumbnail) = match music.filter(|_| audio_only) {
         Some(music) => {
             let thumbnail = largest_thumbnail(&music).map(album_art);
-            let title = if music.title.is_empty() { details.title.clone() } else { music.title };
-            let author = if music.author.is_empty() { details.author.clone() } else { music.author };
+            let title = if music.title.is_empty() {
+                details.title.clone()
+            } else {
+                music.title
+            };
+            let author = if music.author.is_empty() {
+                details.author.clone()
+            } else {
+                music.author
+            };
             (title, author, thumbnail)
         }
         None => (
@@ -492,8 +533,19 @@ impl YouTube {
         self.visitor.lock().ok()?.clone()
     }
 
+    /// The next request is a new visitor's.
+    pub(crate) fn forget_visitor(&self) {
+        if let Ok(mut slot) = self.visitor.lock() {
+            *slot = None;
+        }
+    }
+
     fn remember_visitor(&self, player: &PlayerResponse) {
-        let Some(visitor) = player.response_context.as_ref().and_then(|c| c.visitor_data.clone()) else {
+        let Some(visitor) = player
+            .response_context
+            .as_ref()
+            .and_then(|c| c.visitor_data.clone())
+        else {
             return;
         };
         if let Ok(mut slot) = self.visitor.lock() {
@@ -501,7 +553,13 @@ impl YouTube {
         }
     }
 
-    async fn call_player(&self, http: &Http, profile: &Profile, id: &str, visitor: Option<&str>) -> Result<PlayerResponse> {
+    async fn call_player(
+        &self,
+        http: &Http,
+        profile: &Profile,
+        id: &str,
+        visitor: Option<&str>,
+    ) -> Result<PlayerResponse> {
         let streams = profile.name != WEB_REMIX.name;
         let request = PlayerRequest {
             context: RequestContext {
@@ -539,7 +597,10 @@ impl YouTube {
         if let Some(visitor) = visitor {
             headers.push(("X-Goog-Visitor-Id", visitor));
         }
-        let url = format!("https://{}/youtubei/v1/player?prettyPrint=false", profile.host);
+        let url = format!(
+            "https://{}/youtubei/v1/player?prettyPrint=false",
+            profile.host
+        );
         http.post_json(&url, &headers, &request).await
     }
 
@@ -552,7 +613,10 @@ impl YouTube {
             let mut visitor = self.visitor();
             for _attempt in 0..2 {
                 let sent_visitor = visitor.is_some();
-                let player = match self.call_player(http, &profile, &link.id, visitor.as_deref()).await {
+                let player = match self
+                    .call_player(http, &profile, &link.id, visitor.as_deref())
+                    .await
+                {
                     Ok(player) => player,
                     Err(error) => {
                         reasons.push(format!("{}: {error}", profile.name));
@@ -563,21 +627,31 @@ impl YouTube {
                 let status = player.playability_status.as_ref();
                 let state = status.map(|s| s.status.as_str()).unwrap_or("");
                 let reason = status.and_then(|s| s.reason.clone()).unwrap_or_default();
-                let has_streams = player
-                    .streaming_data
-                    .as_ref()
-                    .is_some_and(|s| s.adaptive_formats.iter().chain(&s.formats).any(Format::usable));
+                let has_streams = player.streaming_data.as_ref().is_some_and(|s| {
+                    s.adaptive_formats
+                        .iter()
+                        .chain(&s.formats)
+                        .any(Format::usable)
+                });
                 if state == "OK" && has_streams {
                     return Ok((player, profile));
                 }
                 if state == "ERROR" {
                     return Err(Error::Unavailable {
                         site,
-                        reason: if reason.is_empty() { "video unavailable".to_owned() } else { reason },
+                        reason: if reason.is_empty() {
+                            "video unavailable".to_owned()
+                        } else {
+                            reason
+                        },
                     });
                 }
                 bot_check |= reason.contains("not a bot");
-                reasons.push(format!("{}: {state} {reason}", profile.name).trim().to_owned());
+                reasons.push(
+                    format!("{}: {state} {reason}", profile.name)
+                        .trim()
+                        .to_owned(),
+                );
                 // Repeat once with the visitor data the refusal carried.
                 match self.visitor() {
                     Some(new) if !sent_visitor && state == "LOGIN_REQUIRED" => visitor = Some(new),
@@ -596,7 +670,9 @@ impl YouTube {
     /// The song's details from YouTube Music's web client (no streams).
     async fn music_details(&self, http: &Http, id: &str) -> Result<VideoDetails> {
         let visitor = self.visitor();
-        let player = self.call_player(http, &WEB_REMIX, id, visitor.as_deref()).await?;
+        let player = self
+            .call_player(http, &WEB_REMIX, id, visitor.as_deref())
+            .await?;
         self.remember_visitor(&player);
         player
             .video_details
@@ -638,6 +714,24 @@ mod tests {
     }
 
     #[test]
+    fn a_forgotten_visitor_gives_way_to_the_next() {
+        let answer = |visitor: &str| -> PlayerResponse {
+            serde_json::from_str(&format!(
+                r#"{{"responseContext":{{"visitorData":"{visitor}"}}}}"#
+            ))
+            .unwrap()
+        };
+        let youtube = YouTube::default();
+        youtube.remember_visitor(&answer("a"));
+        youtube.remember_visitor(&answer("b"));
+        assert_eq!(youtube.visitor().as_deref(), Some("a"));
+        youtube.forget_visitor();
+        assert_eq!(youtube.visitor(), None);
+        youtube.remember_visitor(&answer("b"));
+        assert_eq!(youtube.visitor().as_deref(), Some("b"));
+    }
+
+    #[test]
     fn parses_links() {
         let l = |id: &str, music, shorts| {
             Some(YouTubeLink {
@@ -646,62 +740,113 @@ mod tests {
                 shorts,
             })
         };
-        assert_eq!(link("https://youtube.com/shorts/BGQWPY4IigY?si=abc"), l("BGQWPY4IigY", false, true));
-        assert_eq!(link("https://m.youtube.com/shorts/BGQWPY4IigY"), l("BGQWPY4IigY", false, true));
-        assert_eq!(link("https://music.youtube.com/watch?v=lYBUbBu4W08&si=x"), l("lYBUbBu4W08", true, false));
-        assert_eq!(link("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1"), l("dQw4w9WgXcQ", false, false));
-        assert_eq!(link("https://youtu.be/dQw4w9WgXcQ?t=3"), l("dQw4w9WgXcQ", false, false));
-        assert_eq!(link("https://www.youtube.com/embed/dQw4w9WgXcQ"), l("dQw4w9WgXcQ", false, false));
-        assert_eq!(link("https://music.youtube.com/playlist?list=OLAK5uy_x"), None);
+        assert_eq!(
+            link("https://youtube.com/shorts/BGQWPY4IigY?si=abc"),
+            l("BGQWPY4IigY", false, true)
+        );
+        assert_eq!(
+            link("https://m.youtube.com/shorts/BGQWPY4IigY"),
+            l("BGQWPY4IigY", false, true)
+        );
+        assert_eq!(
+            link("https://music.youtube.com/watch?v=lYBUbBu4W08&si=x"),
+            l("lYBUbBu4W08", true, false)
+        );
+        assert_eq!(
+            link("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1"),
+            l("dQw4w9WgXcQ", false, false)
+        );
+        assert_eq!(
+            link("https://youtu.be/dQw4w9WgXcQ?t=3"),
+            l("dQw4w9WgXcQ", false, false)
+        );
+        assert_eq!(
+            link("https://www.youtube.com/embed/dQw4w9WgXcQ"),
+            l("dQw4w9WgXcQ", false, false)
+        );
+        assert_eq!(
+            link("https://music.youtube.com/playlist?list=OLAK5uy_x"),
+            None
+        );
         assert_eq!(link("https://www.youtube.com/watch?v=short"), None);
         assert_eq!(link("https://www.youtube.com/@channel/shorts"), None);
     }
 
     #[test]
     fn short_from_fixture_is_muxed_h264_and_aac() {
-        let player: PlayerResponse = serde_json::from_str(&fixture("youtube-short-player.json")).unwrap();
-        let media = media_from_player(&link("https://youtube.com/shorts/BGQWPY4IigY").unwrap(), player, &VISIONOS, None).unwrap();
+        let player: PlayerResponse =
+            serde_json::from_str(&fixture("youtube-short-player.json")).unwrap();
+        let media = media_from_player(
+            &link("https://youtube.com/shorts/BGQWPY4IigY").unwrap(),
+            player,
+            &VISIONOS,
+            None,
+        )
+        .unwrap();
         assert_eq!(media.site, Site::YouTube);
         assert_eq!(media.kind, Kind::Video);
         assert_eq!(media.url, "https://www.youtube.com/shorts/BGQWPY4IigY");
         assert_eq!(media.title.as_deref(), Some("Example short title"));
-        assert_eq!(media.author.as_ref().map(|a| a.name.as_str()), Some("Example Channel"));
+        assert_eq!(
+            media.author.as_ref().map(|a| a.name.as_str()),
+            Some("Example Channel")
+        );
         let item = &media.items[0];
         assert_eq!(item.file_name, "youtube-BGQWPY4IigY.mp4");
         assert_eq!((item.width, item.height), (Some(608), Some(1080)));
-        let Source::Muxed { video, audio } = &item.source else { panic!("a Short is muxed") };
+        let Source::Muxed { video, audio } = &item.source else {
+            panic!("a Short is muxed")
+        };
         assert!(video.url.contains("itag=137"), "{}", video.url);
         assert!(audio.url.contains("itag=140"), "{}", audio.url);
-        assert!(!audio.url.contains("drc"), "the original audio, not the DRC copy");
+        assert!(
+            !audio.url.contains("drc"),
+            "the original audio, not the DRC copy"
+        );
         assert_eq!(video.chunk_size, Some(CHUNK));
-        assert_eq!(video.headers, [("User-Agent".to_owned(), VISIONOS.user_agent.to_owned())]);
+        assert_eq!(
+            video.headers,
+            [("User-Agent".to_owned(), VISIONOS.user_agent.to_owned())]
+        );
         assert_eq!(item.size, Some(1_781_095 + 233_717));
         assert_eq!(media.expires_at, Some(1_797_370_000));
     }
 
     #[test]
     fn song_from_fixture_is_aac_with_music_metadata() {
-        let player: PlayerResponse = serde_json::from_str(&fixture("youtube-song-player.json")).unwrap();
-        let music: PlayerResponse = serde_json::from_str(&fixture("youtube-music-details.json")).unwrap();
+        let player: PlayerResponse =
+            serde_json::from_str(&fixture("youtube-song-player.json")).unwrap();
+        let music: PlayerResponse =
+            serde_json::from_str(&fixture("youtube-music-details.json")).unwrap();
         let link = link("https://music.youtube.com/watch?v=lYBUbBu4W08").unwrap();
         let media = media_from_player(&link, player, &VISIONOS, music.video_details).unwrap();
         assert_eq!(media.site, Site::YouTubeMusic);
         assert_eq!(media.kind, Kind::Audio);
         assert_eq!(media.title.as_deref(), Some("Example Song"));
-        assert_eq!(media.author.as_ref().map(|a| a.name.as_str()), Some("Example Artist"));
+        assert_eq!(
+            media.author.as_ref().map(|a| a.name.as_str()),
+            Some("Example Artist")
+        );
         let item = &media.items[0];
         assert_eq!(item.file_name, "youtube-music-lYBUbBu4W08.m4a");
         assert_eq!(item.mime, "audio/mp4");
         assert_eq!(item.size, Some(3_459_077));
         let cover = media.thumbnail.unwrap();
-        assert!(cover.source == Source::Http(HttpSource::new("https://lh3.googleusercontent.com/example-art=w1200-h1200-l90-rj")));
+        assert!(
+            cover.source
+                == Source::Http(HttpSource::new(
+                    "https://lh3.googleusercontent.com/example-art=w1200-h1200-l90-rj"
+                ))
+        );
         assert_eq!(cover.width, Some(1200));
     }
 
     #[test]
     fn plain_watch_link_of_a_song_is_audio() {
-        let player: PlayerResponse = serde_json::from_str(&fixture("youtube-song-player.json")).unwrap();
-        let music: PlayerResponse = serde_json::from_str(&fixture("youtube-music-details.json")).unwrap();
+        let player: PlayerResponse =
+            serde_json::from_str(&fixture("youtube-song-player.json")).unwrap();
+        let music: PlayerResponse =
+            serde_json::from_str(&fixture("youtube-music-details.json")).unwrap();
         let link = link("https://www.youtube.com/watch?v=lYBUbBu4W08").unwrap();
         let media = media_from_player(&link, player, &VISIONOS, music.video_details).unwrap();
         assert_eq!(media.site, Site::YouTube);
@@ -711,10 +856,14 @@ mod tests {
 
     #[test]
     fn song_without_music_metadata_strips_topic() {
-        let player: PlayerResponse = serde_json::from_str(&fixture("youtube-song-player.json")).unwrap();
+        let player: PlayerResponse =
+            serde_json::from_str(&fixture("youtube-song-player.json")).unwrap();
         let link = link("https://music.youtube.com/watch?v=lYBUbBu4W08").unwrap();
         let media = media_from_player(&link, player, &VISIONOS, None).unwrap();
-        assert_eq!(media.author.as_ref().map(|a| a.name.as_str()), Some("Example Artist"));
+        assert_eq!(
+            media.author.as_ref().map(|a| a.name.as_str()),
+            Some("Example Artist")
+        );
     }
 
     #[test]
@@ -744,9 +893,14 @@ mod tests {
             racy_check_ok: true,
         };
         let json = serde_json::to_string(&request).unwrap();
-        assert!(json.contains(r#""clientName":"VISIONOS","clientVersion":"1.02""#), "{json}");
+        assert!(
+            json.contains(r#""clientName":"VISIONOS","clientVersion":"1.02""#),
+            "{json}"
+        );
         assert!(json.contains(r#""visitorData":"Cgt""#));
-        assert!(json.contains(r#""playbackContext":{"contentPlaybackContext":{"html5Preference":"HTML5_PREF_WANTS"}}"#));
+        assert!(json.contains(
+            r#""playbackContext":{"contentPlaybackContext":{"html5Preference":"HTML5_PREF_WANTS"}}"#
+        ));
         assert!(json.contains(r#""contentCheckOk":true,"racyCheckOk":true"#));
     }
 }

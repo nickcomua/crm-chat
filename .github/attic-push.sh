@@ -22,7 +22,11 @@ new=$RUNNER_TEMP/new-store-paths
 # to the SDK does not bring it along. Every other new path is in the list,
 # and the rest of a closure was already in a cache before the job.
 google='^/nix/store/[a-z0-9]{32}-(androidsdk|android-sdk-|androidenv-|android-ndk-|build-tools_|platform-[0-9.]+_|platform-tools_|commandlinetools-|sdk-tools-linux-|cmake-[0-9.]+-linux\.zip)'
+# Personal builds (flake.nix, `desktop-personal` and `android.personal`) hold
+# AGPL-3.0 code and are given to nobody. CI builds none; should one be here,
+# it stays here.
+personal='^/nix/store/[a-z0-9]{32}-crm-chat-.*personal'
 nix path-info --all | sort | comm -13 <(sort "$before") - | grep -v '\.drv$' |
-  grep -vE "$google" > "$new" || true
+  grep -vE "$google" | grep -vE "$personal" > "$new" || true
 echo "$(wc -l < "$new" | tr -d ' ') new store paths"
 "$attic" push alta:nickcomua --no-closure --stdin < "$new"

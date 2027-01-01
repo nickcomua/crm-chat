@@ -1,9 +1,70 @@
+// The network contract's commands and the networks that may be registered
+// with the dispatcher (src/dispatch.rs).
+include!("src/contract.rs");
+
+/// Writes the app's permissions and returns the pattern they are found by:
+/// `allow-<command>` for each command `listed` below, and one
+/// `<network>-contract` with every contract command of a network that may be
+/// registered. The dispatcher answers those once a network is on the trait,
+/// and `dispatch::allow` grants the permission to the window then. In a
+/// test build (`mock-network`), the test-only commands too.
+///
+/// Written here, not by `AppManifest::commands`: that makes two permissions
+/// for each command of each network, and `generate_context!` puts them all in
+/// one function. With thousands of them the compiler took over 20 GB and more
+/// than ten minutes for it.
+fn permissions(listed: &[&str]) -> &'static str {
+    use std::fmt::Write;
+    #[cfg(feature = "mock-network")]
+    let listed = [
+        listed,
+        &[
+            "test_shown_notices",
+            "test_shown_reminders",
+            "test_read_notice",
+            "test_unread_notices",
+            "test_desktop_notices",
+            "test_advance_clock",
+        ],
+    ]
+    .concat();
+    let mut toml = String::new();
+    for command in listed {
+        let name = command.replace('_', "-");
+        let _ = writeln!(
+            toml,
+            "[[permission]]\nidentifier = \"allow-{name}\"\ncommands.allow = [\"{command}\"]\n"
+        );
+    }
+    for network in NETWORKS {
+        let all: Vec<String> = COMMANDS
+            .iter()
+            .map(|command| format!("{network}_{command}"))
+            .collect();
+        let _ = writeln!(
+            toml,
+            "[[permission]]\nidentifier = \"{network}-contract\"\ncommands.allow = {all:?}\n"
+        );
+    }
+    let out = std::env::var("OUT_DIR").expect("cargo sets OUT_DIR");
+    let folder = std::path::Path::new(&out).join("app-permissions");
+    std::fs::create_dir_all(&folder).expect("the permissions' folder");
+    std::fs::write(folder.join("commands.toml"), toml).expect("the app's permissions");
+    folder.join("*.toml").display().to_string().leak()
+}
+
 fn main() {
+    println!("cargo:rerun-if-changed=src/contract.rs");
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
-        tauri_build::AppManifest::new().commands(&[
+        tauri_build::AppManifest::new().permissions_path_pattern(permissions(&[
             "telegram_begin_login",
             "telegram_submit_code",
+            "telegram_submit_email",
             "telegram_submit_password",
+            "telegram_clone_wanted",
+            "telegram_clone_login",
+            "telegram_clone_password",
+            "telegram_clone_cancel",
             "telegram_poll",
             "telegram_load_account",
             "telegram_messages",
@@ -11,12 +72,25 @@ fn main() {
             "telegram_vote",
             "telegram_stop_poll",
             "telegram_send_poll",
+            "telegram_send_location",
+            "telegram_start_live_location",
+            "telegram_move_live_location",
+            "telegram_stop_live_location",
+            "telegram_live_shares",
+            "telegram_send_contact",
+            "telegram_contacts",
+            "telegram_contact_chat",
             "telegram_scheduled_messages",
             "telegram_reschedule",
             "telegram_set_draft",
             "telegram_updates",
             "telegram_file_path",
             "telegram_save_file",
+            "save_text",
+            "media_server",
+            "file_head",
+            "open_file",
+            "media_stream",
             "telegram_file",
             "telegram_send_media",
             "telegram_upload_part",
@@ -24,6 +98,24 @@ fn main() {
             "telegram_keep",
             "link_media_sites",
             "telegram_link_media",
+            "song_link_details",
+            "song_link_audio",
+            "export_chat",
+            "export_progress",
+            "stop_export",
+            "song_folder",
+            "song_folder_file",
+            "speech_state",
+            "speech_news",
+            "speech_choose",
+            "speech_download",
+            "speech_stop_download",
+            "speech_delete",
+            "speech_transcribe",
+            "speech_cancel",
+            "speech_kept",
+            "speech_keep",
+            "speech_forget",
             "telegram_open_secret",
             "telegram_saved_messages",
             "telegram_presence",
@@ -42,6 +134,20 @@ fn main() {
             "telegram_join_by_invite",
             "telegram_set_online",
             "open_link",
+            "later",
+            "later_change",
+            "take_notified_chat",
+            "desktop_settings",
+            "set_desktop_settings",
+            "desktop_notify",
+            "desktop_close_notice",
+            "desktop_waiting",
+            "desktop_window",
+            "opened_files",
+            "read_opened_file",
+            "desktop_lock_state",
+            "desktop_language",
+            "crash_report",
             "telegram_open_content",
             "telegram_shared_media",
             "telegram_shared_counts",
@@ -77,6 +183,7 @@ fn main() {
             "telegram_sticker_packs",
             "telegram_sticker_pack",
             "telegram_recent_stickers",
+            "telegram_search_stickers",
             "telegram_set_sticker_pack_installed",
             "telegram_send_sticker",
             "telegram_mark_read",
@@ -84,24 +191,8 @@ fn main() {
             "telegram_logout",
             "telegram_restore",
             "networks",
-            "whatsapp_restore",
-            "whatsapp_begin_login",
-            "whatsapp_poll",
-            "whatsapp_logout",
-            "whatsapp_load_account",
-            "whatsapp_chat_previews",
-            "whatsapp_messages",
-            "whatsapp_updates",
-            "whatsapp_send_message",
-            "whatsapp_mark_read",
-            "whatsapp_set_draft",
-            "whatsapp_file",
-            "whatsapp_file_path",
-            "whatsapp_upload_part",
-            "whatsapp_upload_abort",
-            "whatsapp_send_media",
-            "whatsapp_react",
-            "whatsapp_saved_messages",
+            "across",
+            "network_capabilities",
             "messenger_restore",
             "messenger_begin_login",
             "messenger_poll",
@@ -163,6 +254,8 @@ fn main() {
             "instagram_send_message",
             "instagram_mark_read",
             "instagram_network_changed",
+            "instagram_try_again",
+            "instagram_more_chats",
             "instagram_set_draft",
             "instagram_file",
             "instagram_file_path",
@@ -192,7 +285,7 @@ fn main() {
             "tiktok_delete_messages",
             "tiktok_message_actions",
             "tiktok_react",
-        ]),
+        ])),
     ))
     .expect("failed to run tauri-build");
 }

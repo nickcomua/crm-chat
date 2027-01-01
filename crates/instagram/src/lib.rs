@@ -27,12 +27,29 @@ pub mod api;
 pub mod live;
 pub mod meta;
 pub mod model;
+pub mod network;
 pub mod page;
+pub mod people;
 pub mod session;
 
+mod chats;
 mod client;
+#[cfg(test)]
+mod client_saving;
 mod convert;
+mod groups;
+mod notes;
+mod presence;
+mod push;
+pub mod resume;
 mod store;
+mod stream;
+mod themes;
+mod thrift;
+mod typing;
+
+#[cfg(test)]
+mod fake;
 
 pub use client::{Client, Upload, UploadKind, Viewer};
 pub use meta::cookies::{Cookie, CookieJar};
@@ -54,6 +71,9 @@ pub enum Error {
     LoggedOut(String),
     #[error("http: {0}")]
     Http(String),
+    /// Instagram answered with another HTTP status than a success.
+    #[error("http: {what} answered {status}")]
+    Status { what: String, status: u16 },
     /// A response did not have the expected shape.
     #[error("protocol: {0}")]
     Protocol(String),
@@ -67,12 +87,36 @@ pub enum Error {
 }
 
 impl Error {
+    /// Instagram itself said this, rather than nobody or this device.
+    pub(crate) fn answered(&self) -> bool {
+        match self {
+            Self::LoggedOut(_) | Self::Protocol(_) | Self::Status { .. } | Self::Checkpoint(_) => {
+                true
+            }
+            Self::Session(_) | Self::Http(_) | Self::Io(_) => false,
+        }
+    }
+
+    /// Why the account is not connected, for the person: no ids, and
+    /// nothing of Instagram's answer.
+    pub(crate) fn for_person(&self) -> &'static str {
+        match self {
+            Self::Session(_) | Self::LoggedOut(_) => "Instagram did not accept the login.",
+            Self::Http(_) => "Instagram could not be reached.",
+            Self::Status { .. } => "Instagram answered with an error.",
+            Self::Protocol(_) => "Instagram answered in a way this app does not understand.",
+            Self::Io(_) => "This device could not keep the Instagram account.",
+            Self::Checkpoint(_) => "Instagram asks for something on its own page.",
+        }
+    }
+
     /// What kind of error it is, for the app's log: its text may carry ids.
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Session(_) => "session",
             Self::LoggedOut(_) => "logged out",
             Self::Http(_) => "http",
+            Self::Status { .. } => "http status",
             Self::Protocol(_) => "protocol",
             Self::Io(_) => "io",
             Self::Checkpoint(_) => "checkpoint",

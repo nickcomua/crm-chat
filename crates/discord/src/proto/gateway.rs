@@ -26,6 +26,8 @@ pub mod opcode {
     pub const HEARTBEAT_ACK: u8 = 11;
     pub const GUILD_SUBSCRIPTION_LEGACY: u8 = 14;
     pub const GUILD_SUBSCRIPTIONS_BULK: u8 = 37;
+    /// The heartbeat the web client sends, with its QoS state.
+    pub const QOS_HEARTBEAT: u8 = 40;
 }
 
 /// Gateway `capabilities` bitflags sent in user-account `IDENTIFY`.
@@ -86,10 +88,57 @@ pub struct HelloPayload {
 pub struct IdentifyPayload {
     pub token: String,
     pub capabilities: u64,
-    pub properties: ClientProperties,
+    pub properties: IdentifyProperties,
     pub presence: IdentifyPresence,
     pub compress: bool,
     pub client_state: ClientState,
+}
+
+/// IDENTIFY's `properties`: the client's properties and what the web
+/// client adds for the Gateway alone (`handleIdentify` in its `web` chunk).
+#[derive(Debug, Clone, Serialize)]
+pub struct IdentifyProperties {
+    #[serde(flatten)]
+    pub client: ClientProperties,
+    pub is_fast_connect: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installation_id: Option<String>,
+}
+
+/// `op: 40` (`QOS_HEARTBEAT`): the heartbeat of the web client, which says
+/// whether the app is in use.
+#[derive(Debug, Clone, Serialize)]
+pub struct QosHeartbeatPayload {
+    pub seq: Option<u64>,
+    pub qos: Qos,
+}
+
+/// The QoS state the web client reports (`ver: 32`; `reasons` empty while
+/// the window is not in the foreground and no call is on).
+#[derive(Debug, Clone, Serialize)]
+pub struct Qos {
+    pub active: bool,
+    pub ver: u32,
+    pub reasons: Vec<String>,
+}
+
+impl Qos {
+    /// An app in the background, as ours is unless the person looks.
+    pub fn background() -> Self {
+        Self {
+            active: false,
+            ver: 32,
+            reasons: Vec::new(),
+        }
+    }
+}
+
+/// `AUTH_SESSION_CHANGE`: the token now belongs to another of the
+/// account's logins.
+#[derive(Debug, Clone, Deserialize)]
+pub struct AuthSessionChangeEvent {
+    #[serde(default)]
+    pub auth_session_id_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -98,6 +147,16 @@ pub struct IdentifyPresence {
     pub since: u64,
     pub activities: Vec<serde_json::Value>,
     pub afk: bool,
+}
+
+impl IdentifyPresence {
+    /// On the Gateway without showing online, as Discord's "Invisible".
+    pub fn invisible() -> Self {
+        Self {
+            status: "invisible".to_owned(),
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for IdentifyPresence {
@@ -111,30 +170,12 @@ impl Default for IdentifyPresence {
     }
 }
 
-/// Client caching state sent with `CLIENT_STATE_V2`.
-#[derive(Debug, Clone, Serialize)]
+/// Client caching state sent with `CLIENT_STATE_V2`. The client keeps no
+/// cache between connections, and the web client without one sends just
+/// this: `{"guild_versions":{}}`.
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct ClientState {
     pub guild_versions: BTreeMap<String, u64>,
-    pub highest_last_message_id: String,
-    pub read_state_version: i64,
-    pub user_guild_settings_version: i64,
-    pub user_settings_version: i64,
-    pub private_channels_version: String,
-    pub api_code_version: u32,
-}
-
-impl Default for ClientState {
-    fn default() -> Self {
-        Self {
-            guild_versions: BTreeMap::new(),
-            highest_last_message_id: "0".to_owned(),
-            read_state_version: 0,
-            user_guild_settings_version: -1,
-            user_settings_version: -1,
-            private_channels_version: "0".to_owned(),
-            api_code_version: 0,
-        }
-    }
 }
 
 /// `op: 6` (`RESUME`) payload.
@@ -189,15 +230,25 @@ pub struct ReadyPayload {
     /// Present when `AUTH_TOKEN_REFRESH` rotates the account token.
     #[serde(default)]
     pub auth_token: Option<String>,
+    /// Which of the account's logins the token belongs to.
+    #[serde(default)]
+    pub auth_session_id_hash: Option<String>,
     /// Deduplicated user objects when `DEDUPE_USER_OBJECTS` is enabled.
     #[serde(default)]
     pub users: Vec<User>,
     /// DMs (`type: 1`) and group DMs (`type: 3`).
     #[serde(default)]
     pub private_channels: Vec<WirePrivateChannel>,
+    /// Friends, requests and blocks.
+    #[serde(default)]
+    pub relationships: Vec<WireRelationship>,
     /// Servers (mapped to Forums in our domain model).
     #[serde(default)]
     pub guilds: Vec<ReadyGuild>,
+    /// The members Discord sends of each server, in the servers' order: this
+    /// account, with its roles.
+    #[serde(default)]
+    pub merged_members: Vec<Vec<serde_json::Value>>,
     /// Personal read state per channel/topic.
     #[serde(default)]
     pub read_state: Option<ReadStateField>,
@@ -207,6 +258,48 @@ pub struct ReadyPayload {
     /// Base64-encoded `PreloadedUserSettings` protobuf, preserved for optional decoding.
     #[serde(default)]
     pub user_settings_proto: Option<String>,
+    /// What the person has to do before the account goes on
+    /// ([`required_action`]).
+    #[serde(default)]
+    pub required_action: serde_json::Value,
+}
+
+/// A relationship in `READY`, `RELATIONSHIP_ADD` and `RELATIONSHIP_REMOVE`.
+/// Its id is the other person's.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WireRelationship {
+    pub id: String,
+    #[serde(rename = "type", default)]
+    pub kind: u8,
+    /// Who it is, where Discord sends them along; read leniently, as a
+    /// shape not known here must not lose the rest.
+    #[serde(default)]
+    pub user: serde_json::Value,
+}
+
+impl WireRelationship {
+    /// `FRIEND`: accepted by both.
+    pub fn is_friend(&self) -> bool {
+        self.kind == 1
+    }
+}
+
+/// `USER_REQUIRED_ACTION_UPDATE`: null once nothing is required any more.
+#[derive(Debug, Clone, Deserialize)]
+pub struct RequiredActionEvent {
+    #[serde(default)]
+    pub required_action: serde_json::Value,
+}
+
+/// Discord's name of a required action (`REQUIRE_VERIFIED_PHONE`, …). One in
+/// a shape not known here is still required.
+pub fn required_action(value: &serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(name) if name.is_empty() => None,
+        serde_json::Value::String(name) => Some(name.clone()),
+        _ => Some("unknown".to_owned()),
+    }
 }
 
 /// Private DM (`type: 1`) or group DM (`type: 3`) in `READY` or `GET /users/@me/channels`.
@@ -223,6 +316,8 @@ pub struct WirePrivateChannel {
     pub last_message_id: Option<String>,
     #[serde(default)]
     pub owner_id: Option<String>,
+    #[serde(default)]
+    pub is_message_request: bool,
     /// Present when `DEDUPE_USER_OBJECTS` is active in `READY`.
     #[serde(default)]
     pub recipient_ids: Vec<String>,
@@ -246,6 +341,22 @@ pub struct ReadyGuild {
     pub channels: Vec<WireGuildChannel>,
     #[serde(default)]
     pub threads: Vec<WireGuildChannel>,
+    /// The newest message of some of its channels, where Discord sends them
+    /// along. Read one by one, as the next ones are.
+    #[serde(default)]
+    pub last_messages: Vec<serde_json::Value>,
+    /// Read one by one (`stickers::readable`).
+    #[serde(default)]
+    pub stickers: Vec<serde_json::Value>,
+    /// Read one by one, as the next three are (`server`).
+    #[serde(default)]
+    pub emojis: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub roles: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub members: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub owner_id: Option<String>,
     #[serde(default)]
     pub unavailable: bool,
 }
@@ -270,9 +381,14 @@ impl ReadyGuild {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ReadyGuildProperties {
     pub id: String,
+    /// 0 all messages, 1 only mentions.
+    #[serde(default)]
+    pub default_message_notifications: Option<u8>,
     pub name: String,
     #[serde(default)]
     pub icon: Option<String>,
+    #[serde(default)]
+    pub owner_id: Option<String>,
 }
 
 /// Guild channel or thread wire struct (mapped to Forum `Topic` or category).
@@ -293,6 +409,23 @@ pub struct WireGuildChannel {
     pub parent_id: Option<String>,
     #[serde(default, deserialize_with = "de_opt_string_or_int")]
     pub last_message_id: Option<String>,
+    /// Slow mode: seconds between two messages of one person.
+    #[serde(default, deserialize_with = "de_i32_or_default")]
+    pub rate_limit_per_user: i32,
+    /// Who may do more or less there (`server`).
+    #[serde(default)]
+    pub permission_overwrites: Vec<serde_json::Value>,
+}
+
+impl WireGuildChannel {
+    pub fn is_thread(&self) -> bool {
+        matches!(
+            self.kind,
+            ChannelType::PublicThread
+                | ChannelType::PrivateThread
+                | ChannelType::AnnouncementThread
+        )
+    }
 }
 
 /// Versioned (`VERSIONED_READ_STATES`) or flat read state container in `READY`.
@@ -478,6 +611,16 @@ pub struct UserGuildSettingsEntry {
     #[serde(default)]
     pub muted: bool,
     #[serde(default)]
+    pub mute_config: Option<MuteConfig>,
+    /// 0 all, 1 only mentions, 2 nothing, 3 as the server or its owner set.
+    #[serde(default)]
+    pub message_notifications: Option<u8>,
+    /// "Suppress @everyone and @here", and "Suppress All Role @mentions".
+    #[serde(default)]
+    pub suppress_everyone: bool,
+    #[serde(default)]
+    pub suppress_roles: bool,
+    #[serde(default)]
     pub channel_overrides: Vec<ChannelMuteOverride>,
 }
 
@@ -487,6 +630,47 @@ pub struct ChannelMuteOverride {
     pub channel_id: String,
     #[serde(default)]
     pub muted: bool,
+    #[serde(default)]
+    pub mute_config: Option<MuteConfig>,
+    #[serde(default)]
+    pub message_notifications: Option<u8>,
+}
+
+/// Until when something is muted; no end: until it is unmuted.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct MuteConfig {
+    /// As it was written: the site writes "Z", others an offset.
+    #[serde(default)]
+    pub end_time: Option<String>,
+}
+
+impl MuteConfig {
+    /// When it ends, in seconds since 1970.
+    pub fn end(&self) -> Option<i64> {
+        self.end_time.as_deref().and_then(seconds_of)
+    }
+}
+
+/// A time as Discord writes it, in seconds since 1970.
+pub fn seconds_of(time: &str) -> Option<i64> {
+    time::OffsetDateTime::parse(time, &time::format_description::well_known::Rfc3339)
+        .ok()
+        .map(time::OffsetDateTime::unix_timestamp)
+}
+
+/// The embeds that can be read: one odd card loses no message.
+fn de_readable_embeds<'de, D>(
+    deserializer: D,
+) -> Result<Option<Vec<twilight_model::channel::message::Embed>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let all = Option::<Vec<serde_json::Value>>::deserialize(deserializer)?;
+    Ok(all.map(|all| {
+        all.into_iter()
+            .filter_map(|embed| serde_json::from_value(embed).ok())
+            .collect()
+    }))
 }
 
 fn de_string_or_int<'de, D>(deserializer: D) -> Result<String, D::Error>
@@ -571,7 +755,11 @@ pub struct MessageUpdateEvent {
     #[serde(default)]
     pub attachments: Option<Vec<Attachment>>,
     #[serde(default)]
+    pub poll: Option<Box<twilight_model::poll::Poll>>,
+    #[serde(default)]
     pub pinned: Option<bool>,
+    #[serde(default, deserialize_with = "de_readable_embeds")]
+    pub embeds: Option<Vec<twilight_model::channel::message::Embed>>,
 }
 
 /// `MESSAGE_DELETE` dispatch payload.
@@ -732,7 +920,10 @@ mod tests {
         assert_eq!(ready.guilds.len(), 1);
         assert_eq!(ready.guilds[0].display_name(), "Rust Lab");
         assert_eq!(ready.read_state.as_ref().unwrap().entries().len(), 1);
-        assert_eq!(ready.user_guild_settings.as_ref().unwrap().entries().len(), 1);
+        assert_eq!(
+            ready.user_guild_settings.as_ref().unwrap().entries().len(),
+            1
+        );
     }
 
     #[test]
@@ -794,7 +985,9 @@ mod tests {
                 channels: BTreeMap::new(),
             },
         };
-        assert!(serde_json::to_string(&legacy).unwrap().contains(r#""op":14"#));
+        assert!(serde_json::to_string(&legacy)
+            .unwrap()
+            .contains(r#""op":14"#));
 
         // Discord READY sends integer `0` for unset last_message_id in read_state entries.
         let rs: ReadStateField = serde_json::from_str(

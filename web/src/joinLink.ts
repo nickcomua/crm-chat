@@ -9,6 +9,7 @@ import { UiSchema } from 'effect/ui'
 
 import { StoredFace } from './chatFace'
 import { accountCall, decodeFace } from './telegram'
+import { t } from './words'
 
 /** Whether the account is in a chat and may join it. */
 export const Membership = Schema.Struct({
@@ -42,6 +43,8 @@ export type InviteInfo = typeof InviteInfo.Type
 
 /** The invite link's dialog: what it leads to, the chat when the account can see it, and whether it is joining. */
 export const InviteDialog = Schema.Struct({
+  // The account the link was opened with, which is the one that joins.
+  accountId: Schema.String,
   info: InviteInfo,
   face: Schema.optional(StoredFace),
   busy: Schema.Boolean,
@@ -60,6 +63,8 @@ export const LinkTarget = UiSchema.TaggedEnum({
     membership: Membership,
     messageId: Schema.String,
   },
+  // A bot's chat, and the word its link starts it with.
+  Bot: { face: StoredFace, start: Schema.String },
   // Not a link to a chat: it opens outside the app.
   External: {},
   Notice: { reason: Schema.String },
@@ -75,14 +80,48 @@ export const JoinResult = UiSchema.TaggedEnum({
 })
 export type JoinResult = typeof JoinResult.Type
 
+/**
+ * Message requests (networks with them: `requests`): a stranger's chats,
+ * kept apart from the list until accepted, every account's together.
+ * `asked`: the accounts whose requests are asked for, again now and then.
+ */
+export const Requests = Schema.Struct({
+  asked: Schema.Array(Schema.String),
+  faces: Schema.Array(StoredFace),
+  // The list of them shows in place of the chats.
+  open: Schema.Boolean,
+})
+export type Requests = typeof Requests.Type
+
+export const noRequests: Requests = { asked: [], faces: [], open: false }
+
 /** The page's messages for joining and links (spread into `Message`). */
 export const joinMessages = {
+  // The account's message requests, as the client lists them (absent
+  // when it could not say).
+  LoadedRequests: {
+    accountId: Schema.String,
+    faces: Schema.optional(Schema.Array(StoredFace)),
+  },
+  // "Message requests" over the chat list: their list, or back.
+  ClickedRequests: {},
+  // A request's Accept, and how it went.
+  ClickedAcceptRequest: { chatId: Schema.String },
+  AcceptedRequest: {
+    accountId: Schema.String,
+    chatId: Schema.String,
+    result: JoinResult,
+  },
   // What a Telegram link the person tapped opens.
   FoundLinkTarget: {
     accountId: Schema.String,
     url: Schema.String,
     target: LinkTarget,
+    // It was an @username: a person's profile opens, not the chat.
+    handle: Schema.optional(Schema.Boolean),
   },
+  // An @username in a text.
+  ClickedHandle: { url: Schema.String },
   // Whether the account is in a chat opened from search or a forward.
   LoadedMembership: {
     accountId: Schema.String,
@@ -103,16 +142,6 @@ export const joinMessages = {
   ClosedInvite: {},
 }
 
-/**
- * Whether the app opens a link itself: Telegram's (`t.me`, `telegram.me`,
- * `tg:`). The client decides what one leads to, and the page opens any
- * other outside (`External`).
- */
-export const isTelegramLink = (url: string): boolean =>
-  /^\s*(?:tg:|(?:https?:\/\/)?(?:www\.)?(?:t\.me|telegram\.me|telegram\.dog)(?:\/|$))/i.test(
-    url,
-  )
-
 const decodeMembership = Schema.decodeUnknownOption(Membership)
 const decodeInvite = Schema.decodeUnknownOption(InviteInfo)
 
@@ -130,6 +159,7 @@ const TdTarget = Schema.Union([
     membership: Schema.Unknown,
     messageId: Schema.String,
   }),
+  Schema.TaggedStruct('Bot', { chat: Schema.Unknown, start: Schema.String }),
   Schema.TaggedStruct('External', {}),
   Schema.TaggedStruct('Notice', { reason: Schema.String }),
 ])
@@ -142,7 +172,7 @@ const TdJoined = Schema.Union([
 const decodeJoined = Schema.decodeUnknownOption(TdJoined)
 
 const failed = (): Error =>
-  new Error('Telegram could not complete the request.')
+  new Error(t('The network could not complete the request.'))
 
 const required = <A>(value: Option.Option<A>): A =>
   Option.getOrThrowWith(value, failed)
@@ -155,8 +185,8 @@ const faceOf = (value: unknown): StoredFace => {
   return face
 }
 
-/** What a Telegram link opens: an invite, a chat, a post, or a notice. */
-export const openTelegramLink = async (
+/** What a network's own link opens: an invite, a chat, a post, or a notice. */
+export const openNetworkLink = async (
   id: string,
   url: string,
 ): Promise<LinkTarget> => {
@@ -183,6 +213,11 @@ export const openTelegramLink = async (
         membership: required(decodeMembership(target.membership)),
         messageId: target.messageId,
       })
+    case 'Bot':
+      return LinkTarget.Bot({
+        face: faceOf(target.chat),
+        start: target.start,
+      })
     case 'External':
       return LinkTarget.External()
     case 'Notice':
@@ -197,11 +232,19 @@ export const chatMembership = async (
 ): Promise<Membership> =>
   required(decodeMembership(await accountCall(id, 'membership', { chatId })))
 
-const joinedFrom = (value: unknown): JoinResult => {
+export const joinedFrom = (value: unknown): JoinResult => {
   const joined = required(decodeJoined(value))
   return joined._tag === 'Joined'
     ? JoinResult.Joined({ face: faceOf(joined.chat) })
     : JoinResult.Requested()
+}
+
+/** The chats waiting among the account's message requests. */
+export const messageRequests = async (
+  id: string,
+): Promise<Array<StoredFace>> => {
+  const value = await accountCall(id, 'message_requests')
+  return Array.isArray(value) ? value.flatMap(decodeFace) : []
 }
 
 /** Joins a public group or channel. */

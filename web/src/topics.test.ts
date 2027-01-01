@@ -1,11 +1,15 @@
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
 import { UiStruct } from 'effect/ui'
+import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
+import { LoadBots } from './botCalls'
 import { type ChatLine, LiveEvent, type StoredFace } from './chatFace'
+import { ChangeChat, LoadAround, SearchInChat, StoreSettings } from './commands'
 import { EmojiField } from './emojiField'
 import { SwipeGestures } from './gestures'
 import {
@@ -17,12 +21,17 @@ import {
   SendMessage,
   initialModel,
 } from './main'
+import { seenHere } from './noticed'
+import { shownFace } from './readHere'
 import { RecordButton } from './recordButton'
+import { shownAfter } from './rowsOnScreen'
+import { WatchThread } from './threadWatch'
 import type { ForumTopic } from './topicSchema'
 import {
   LoadTopic,
   LoadTopics,
   OpenComments,
+  TdTopic,
   baseChatId,
   inThread,
   isThread,
@@ -31,7 +40,10 @@ import {
   sortTopics,
   threadRoot,
   topicFrom,
+  topicRowKeys,
+  unreadRow,
 } from './topics'
+import { isTopicQuiet } from './topicsHere'
 
 const quiet = Message.CompletedQuietly()
 
@@ -188,6 +200,31 @@ test('topics sort pinned first, then by their newest message', () => {
   expect(row.draft).toBeUndefined()
 })
 
+test('a topic with a new message moves up without moving what is looked at', () => {
+  const topics = sortTopics(
+    Array.from({ length: 40 }, (_, n) =>
+      topic(n, `Topic ${n}`, { last: line(String(n), 'a', { date: 100 - n }) }),
+    ),
+  )
+  const newMessage = (id: number) =>
+    sortTopics(
+      topics.map(one =>
+        one.id === id ? { ...one, last: line('99', 'b', { date: 200 }) } : one,
+      ),
+    )
+  const rows = (all: ReadonlyArray<ForumTopic>) => ({
+    ids: all.map(one => String(one.id)),
+    keys: topicRowKeys(all),
+  })
+  const after = (id: number, scrolled: number) =>
+    shownAfter(rows(topics), rows(newMessage(id)), scrolled)
+  // At its top, the list stays there and shows the topic.
+  expect(after(30, 0)).toEqual(['30', '0', '1', '2', '3'])
+  // Scrolled down, the rows on the screen stay, the topmost one's going too.
+  expect(after(30, 10)).toEqual(['10', '11', '12', '13', '14'])
+  expect(after(10, 10)).toEqual(['9', '11', '12', '13', '14'])
+})
+
 test('a forum opens to its topics; a topic opens its thread, and Back goes up', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
@@ -235,10 +272,8 @@ test('a forum opens to its topics; a topic opens its thread, and Back goes up', 
     expect(pendingArgs(s, 'LoadHistory')).toEqual([
       { accountId: 'a', chatId: 'a:5~t3' },
     ])
-    // Read here, as Telegram counts it.
-    expect(
-      s.model.topics['a:5']?.topics.find(item => item.id === 3)?.unread,
-    ).toBe(0)
+    // Read here, whatever Telegram counts yet.
+    expect(unreadRow(s.model, 'a:5~t3')?.unread).toBe(0)
     s.resolve(
       LoadHistory,
       Message.LoadedHistory({
@@ -288,9 +323,53 @@ test('in ghost mode a topic opens without read receipts', () => {
       Message.LoadedHistory({ id: 'a:5~t3', lines: [line('4194304', 'soon')] }),
     )
     expect(pendingArgs(s, 'MarkRead')).toEqual([])
+    // The network counts it still; here it is read, and its forum with it.
     expect(
       s.model.topics['a:5']?.topics.find(item => item.id === 3)?.unread,
     ).toBe(2)
+    expect(unreadRow(s.model, 'a:5~t3')?.unread).toBe(0)
+    expect(shownFace(s.model, 'a:5').unread).toBe(0)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a forum marked read in ghost mode is read with all its topics', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(
+      UiStruct.evolve(topicsOpen, {
+        settings: settings => ({ ...settings, ghost: true }),
+        faces: faces =>
+          faces.map(one =>
+            one.id === 'a:5' ? { ...one, unread: 7, date: 1_700_000_100 } : one,
+          ),
+      }),
+    ).send(Message.ClickedMarkRead({ chatId: 'a:5', read: true }))
+    s.resolve(StoreSettings, Message.CompletedQuietly())
+    expect(pendingArgs(s, 'MarkRead')).toEqual([])
+    expect(shownFace(s.model, 'a:5').unread).toBe(0)
+    expect(unreadRow(s.model, 'a:5~t3')?.unread).toBe(0)
+    // One that was not loaded then was read too; what is newer is not.
+    const late = (id: number, date: number) =>
+      topic(id, `Late ${id}`, {
+        unread: 3,
+        last: line(String(id), 'words', { thread: `t${id}`, date }),
+      })
+    for (const [id, date, unread] of [
+      [8, 1_700_000_050, 0],
+      [9, 1_700_000_200, 3],
+    ] as const) {
+      s.send(Message.LoadedTopic({ chatId: 'a:5', topic: late(id, date) }))
+      expect(unreadRow(s.model, `a:5~t${id}`)?.unread).toBe(unread)
+    }
+    // The network counting less was read elsewhere: the next one is new.
+    s.send(
+      Message.LoadedTopic({ chatId: 'a:5', topic: { ...plans, unread: 0 } }),
+    )
+    expect(unreadRow(s.model, 'a:5~t3')?.unread).toBe(0)
+    s.send(
+      Message.LoadedTopic({ chatId: 'a:5', topic: { ...plans, unread: 1 } }),
+    )
+    expect(unreadRow(s.model, 'a:5~t3')?.unread).toBe(1)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -410,6 +489,18 @@ test('a live message reaches its open topic and its row in the list', () => {
       Message.LoadedTopic({ chatId: 'a:5', topic: topic(7, 'Fresh') }),
     )
     expect(s.model.topics['a:5']?.topics).toHaveLength(3)
+
+    // Deleted on another device: the open one gives way to the list.
+    s.send(
+      Message.ReceivedLive({
+        accountId: 'a',
+        events: [LiveEvent.TopicGone({ chatId: 'a:5', topicId: 3 })],
+      }),
+    )
+    const left = s.model.topics['a:5']
+    expect(left?.topics.map(item => item.id)).not.toContain(3)
+    expect(left?.topics).toHaveLength(2)
+    expect(Option.getOrUndefined(s.model.maybeOpenChatId)).toBe('a:5~topics')
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -420,6 +511,7 @@ const channelOpen: Model = UiStruct.evolve(signedIn, {
     face('a:5', { forum: true }),
     face('a:6', {
       history: 'Loaded',
+      closed: 'AdminsOnly',
       lines: [
         line('1048576', 'Old news', { comments: 0 }),
         line('2097152', 'Big news', { comments: 2 }),
@@ -530,8 +622,82 @@ test('the topic list shows its topics; a channel post shows its comments bar', (
       .expect(HtmlLocator.role('region', { name: 'Open chat' }))
       .toHaveText(/2 topics/)
       // The forum's row says which topic its newest message is in.
-      .expect(HtmlLocator.role('region', { name: 'Telegram chats' }))
+      .expect(HtmlLocator.role('region', { name: 'Chats' }))
       .toHaveText(/Plans · soon/)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the header of the topic list has the menu of its row, and a search', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(topicsOpen)
+      .expectMount(SwipeGestures({ back: true, reply: false }))
+      .click(HtmlLocator.role('button', { name: 'Chat menu' }))
+      .expect(HtmlLocator.role('menu', { name: 'Chat menu' }))
+      .toHaveText(/Mute/)
+      // What only the list can show is left to it.
+      .expect(HtmlLocator.role('button', { name: 'Choose' }))
+      .toBeAbsent()
+      .click(HtmlLocator.role('button', { name: 'Search' }))
+      .resolve(HtmlCommand.Focus, { found: true })
+      .expect(HtmlLocator.role('menu', { name: 'Chat menu' }))
+      .toBeAbsent()
+      .expect(HtmlLocator.role('searchbox', { name: 'Search messages' }))
+      .toExist()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a forum is searched from its topics, and what is found opens among its messages', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given({ ...topicsOpen, headerTool: 'Search' })
+      .send(Message.UpdatedChatQuery({ value: 'soon' }))
+      .send(Message.ChatSearchPaused({ chatId: 'a:5', query: 'soon' }))
+    expect(pendingArgs(s, 'SearchInChat')).toEqual([
+      { accountId: 'a', chatId: 'a:5', query: 'soon' },
+    ])
+    s.resolve(
+      SearchInChat,
+      Message.FoundInChat({ chatId: 'a:5', query: 'soon', lines: [] }),
+    )
+    // Nothing found: the topics stay.
+    expect(openId(s.model)).toBe('a:5~topics')
+    s.send(
+      Message.FoundInChat({
+        chatId: 'a:5',
+        query: 'soon',
+        lines: [line('4194304', 'soon')],
+      }),
+    )
+    expect(openId(s.model)).toBe('a:5')
+    expect(s.model.headerTool).toBe('Search')
+    expect(s.model.chatSearch).toMatchObject({ query: 'soon', status: 'Done' })
+    expect(pendingArgs(s, 'LoadAround')).toMatchObject([
+      { chatId: 'a:5', messageId: '4194304' },
+    ])
+    s.resolve(HtmlCommand.Focus, { found: true })
+      .resolve(LoadBots, Message.CompletedQuietly())
+      .resolve(
+        LoadAround,
+        Message.LoadedAround({
+          id: 'a:5',
+          messageId: '4194304',
+          lines: [line('4194304', 'soon')],
+          oldestId: '4194304',
+          newest: true,
+        }),
+      )
+      .resolve(MarkRead, Message.CompletedQuietly())
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a forum that is deleted leaves the page with its topics open', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(topicsOpen).send(
+      Message.DeletedChat({ accountId: 'a', chatId: 'a:5' }),
+    )
+    expect(openId(s.model)).toBeUndefined()
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -540,6 +706,7 @@ test('a topic shows its name over the forum, and a post its comments bar', () =>
     const s = yield* HtmlScene.make(App, {})
     s.given(channelOpen)
       .expectMount(SwipeGestures({ back: true, reply: false }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expect(HtmlLocator.role('button', { name: '2 comments' }))
       .toExist()
       .expect(HtmlLocator.role('button', { name: 'Leave a comment' }))
@@ -570,6 +737,7 @@ test('a post counts the comments its opened thread knows of, before Telegram res
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: false }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expect(HtmlLocator.role('button', { name: '1 comment' }))
       .toExist()
       .expect(HtmlLocator.role('button', { name: 'Leave a comment' }))
@@ -604,6 +772,7 @@ test('a post counts the comments its opened thread shows, the post at its top as
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: false }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expect(HtmlLocator.role('button', { name: '2 comments' }))
       .toHaveCount(2)
   }).pipe(Effect.scoped, Effect.runSync)
@@ -625,11 +794,348 @@ test("a topic's header names it under its forum, with Back to the topics", () =>
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '4194304' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('button', { name: 'Chat info' }))
       .toHaveText(/Plans\s*Makers/)
       .expect(HtmlLocator.role('button', { name: 'Back' }))
       .toExist()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a topic opens at its first unread message, told by the last one read', () => {
+  const read = { ...plans, unread: 1, unreadAtLeast: true, readInbox: '20' }
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(
+      UiStruct.evolve(topicsOpen, {
+        topics: {
+          'a:5': { status: 'Loaded', topics: [read], total: 1, more: 'Idle' },
+        },
+      }),
+    ).send(Message.ClickedTopic({ chatId: 'a:5', topicId: 3 }))
+    expect(s.model.unreadMark).toMatchObject(
+      Option.some({ chatId: 'a:5~t3', lastRead: '20' }),
+    )
+    expect(unreadRow(s.model, 'a:5~t3')).toMatchObject({
+      unread: 0,
+      unreadAtLeast: false,
+    })
+    s.resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'a:5~t3',
+        lines: [line('19', 'read'), line('4194304', 'soon')],
+      }),
+    )
+    expect(s.model.unreadMark).toMatchObject(
+      Option.some({ messageId: '4194304' }),
+    )
+    s.resolve(MarkRead, quiet)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the network’s own count of a topic is taken as it says it', () => {
+  const told = (state: {
+    readonly readInbox: string
+    readonly unread?: number
+    readonly unreadAtLeast?: boolean
+  }) =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      s.given(topicsOpen).send(
+        Message.ReceivedLive({
+          accountId: 'a',
+          events: [
+            LiveEvent.Topic({
+              chatId: 'a:5',
+              topicId: 3,
+              state: { pinned: false, mentions: 0, muted: false, ...state },
+            }),
+          ],
+        }),
+      )
+      return s.model.topics['a:5']?.topics.find(item => item.id === 3)
+    }).pipe(Effect.scoped, Effect.runSync)
+  expect(
+    told({ readInbox: '4194303', unread: 100, unreadAtLeast: true }),
+  ).toMatchObject({ unread: 100, unreadAtLeast: true, readInbox: '4194303' })
+  // Without one: none once it is read to its newest message.
+  expect(told({ readInbox: '4194303' })?.unread).toBe(2)
+  expect(told({ readInbox: '4194304' })?.unread).toBe(0)
+})
+
+test('a topic as the network half sends it keeps how far it is read, and that its count may be too low', () => {
+  const sent = {
+    id: 4,
+    name: 'general',
+    color: 0,
+    pinned: false,
+    unread: 100,
+    unreadAtLeast: true,
+    mentions: 0,
+    order: '9000000000000000001',
+    readInbox: '1200000000000000001',
+    readOutbox: '0',
+    muted: false,
+  }
+  const read = Schema.decodeSync(TdTopic)(sent)
+  expect(topicFrom(read)).toMatchObject({
+    unread: 100,
+    unreadAtLeast: true,
+    readInbox: '1200000000000000001',
+  })
+})
+
+/** The forum as the owner saw it: the row counts apart from the topics. */
+const apart = (ghost: boolean, rowUnread: number): Model =>
+  UiStruct.evolve(topicsOpen, {
+    settings: settings => ({ ...settings, ghost, toldReadHere: true }),
+    faces: faces =>
+      faces.map(one =>
+        one.id === 'a:5'
+          ? { ...one, unread: rowUnread, date: 1_700_000_100 }
+          : one,
+      ),
+    topics: {
+      'a:5': {
+        status: 'Loaded',
+        topics: [plans, { ...general, unread: 1, last: line('7', 'hello') }],
+        total: 2,
+        more: 'Idle',
+      },
+    },
+  })
+
+/** The network's next word on the forum's row. */
+const rowSays = (unread: number, date = 1_700_000_100) =>
+  Message.ReceivedLive({
+    accountId: 'a',
+    events: [
+      LiveEvent.Preview({
+        face: face('a:5', { order: '20', forum: true, unread, date }),
+      }),
+    ],
+  })
+
+const shown = (model: Model) => ({
+  row: shownFace(model, 'a:5').unread,
+  plans: unreadRow(model, 'a:5~t3')?.unread,
+  general: unreadRow(model, 'a:5~t1')?.unread,
+})
+
+test.each([false, true])(
+  'a forum’s row says what its topics say (ghost mode: %s)',
+  ghost => {
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      // More than its topics have, as Telegram's own count of a forum does.
+      s.given(apart(ghost, 18)).send(rowSays(18))
+      expect(shown(s.model)).toEqual({ row: 3, plans: 2, general: 1 })
+      s.send(Message.ReadTopic({ chatId: 'a:5', topicId: 3 }))
+      expect(pendingArgs(s, 'MarkRead')).toEqual(
+        ghost
+          ? []
+          : [{ accountId: 'a', chatId: 'a:5~t3', messageIds: ['4194304'] }],
+      )
+      expect(shown(s.model)).toEqual({ row: 1, plans: 0, general: 1 })
+      expect(seenHere(s.model)['a:5~t3']).toBe(1_700_000_100)
+      if (!ghost) {
+        s.resolve(MarkRead, quiet)
+      }
+      // Late news of the row takes nothing back.
+      s.send(rowSays(18))
+      expect(shown(s.model)).toEqual({ row: 1, plans: 0, general: 1 })
+      // What is new counts from there.
+      const next = line('5242880', 'more', {
+        thread: 't3',
+        date: 1_700_000_200,
+      })
+      s.send(
+        Message.ReceivedLive({
+          accountId: 'a',
+          events: [LiveEvent.NewLine({ chatId: 'a:5', line: next })],
+        }),
+      ).send(rowSays(19, 1_700_000_200))
+      expect(shown(s.model)).toEqual({ row: 2, plans: 1, general: 1 })
+    }).pipe(Effect.scoped, Effect.runSync)
+  },
+)
+
+test.each([false, true])(
+  '"Mark as read" on a forum reads its topics (ghost mode: %s)',
+  ghost => {
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      s.given(apart(ghost, 3)).send(
+        Message.ClickedMarkRead({ chatId: 'a:5', read: true }),
+      )
+      expect(shown(s.model)).toEqual({ row: 0, plans: 0, general: 0 })
+      if (!ghost) {
+        s.resolve(ChangeChat, quiet)
+      }
+      s.send(rowSays(3))
+      expect(shown(s.model)).toEqual({ row: 0, plans: 0, general: 0 })
+      // The network has taken it, and one more came.
+      s.send(
+        Message.ReceivedLive({
+          accountId: 'a',
+          events: [
+            LiveEvent.Topic({
+              chatId: 'a:5',
+              topicId: 3,
+              state: {
+                pinned: false,
+                mentions: 0,
+                muted: false,
+                readInbox: '4194304',
+                unread: 0,
+              },
+            }),
+            LiveEvent.NewLine({
+              chatId: 'a:5',
+              line: line('5242880', 'more', {
+                thread: 't3',
+                date: 1_700_000_200,
+              }),
+            }),
+          ],
+        }),
+      ).send(rowSays(2, 1_700_000_200))
+      expect(shown(s.model)).toEqual({ row: 1, plans: 1, general: 0 })
+    }).pipe(Effect.scoped, Effect.runSync)
+  },
+)
+
+test('what another own account wrote in a topic is not unread', () => {
+  const two: Model = UiStruct.evolve(apart(false, 3), {
+    accounts: accounts => [
+      ...accounts.map(one => ({ ...one, user: '1' })),
+      { ...account, id: 'b', title: 'Me 2', user: '9', chats: [] },
+    ],
+  })
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(two).send(rowSays(3))
+    expect(shown(s.model)).toEqual({ row: 1, plans: 0, general: 1 })
+    // Only what somebody else writes after it is.
+    const next = line('5242880', 'more', {
+      thread: 't3',
+      date: 1_700_000_200,
+      sender: { id: 'user:8', name: 'Eve' },
+    })
+    s.send(
+      Message.ReceivedLive({
+        accountId: 'a',
+        events: [LiveEvent.NewLine({ chatId: 'a:5', line: next })],
+      }),
+    ).send(rowSays(4, 1_700_000_200))
+    expect(shown(s.model)).toEqual({ row: 2, plans: 1, general: 1 })
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a topic opened before its list was here is read all the same', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(
+      UiStruct.evolve(apart(true, 3), {
+        topics: {},
+        maybeOpenChatId: Option.some('a:5~t3'),
+      }),
+    ).send(
+      Message.LoadedHistory({
+        id: 'a:5~t3',
+        lines: [line('4194304', 'soon', { date: 1_700_000_100 })],
+      }),
+    )
+    s.send(
+      Message.LoadedTopics({
+        chatId: 'a:5',
+        topics: [plans, { ...general, unread: 1, last: line('7', 'hello') }],
+        total: 2,
+        more: false,
+      }),
+    )
+    expect(shown(s.model)).toEqual({ row: 1, plans: 0, general: 1 })
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a topic is as quiet as its forum, unless it says otherwise', () => {
+  const muted = (forum: boolean): Model =>
+    UiStruct.evolve(topicsOpen, {
+      faces: faces => faces.map(one => ({ ...one, muted: forum })),
+    })
+  const own = { muted: false }
+  const follows = { muted: false, followsMute: true }
+  expect(isTopicQuiet(muted(true), 'a:5', follows)).toBe(true)
+  expect(isTopicQuiet(muted(false), 'a:5', follows)).toBe(false)
+  expect(isTopicQuiet(muted(true), 'a:5', own)).toBe(false)
+  expect(isTopicQuiet(muted(false), 'a:5', { muted: true })).toBe(true)
+})
+
+test('once the network took it, nothing of what was read here is left behind', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(apart(false, 3)).send(
+      Message.ReadTopic({ chatId: 'a:5', topicId: 3 }),
+    )
+    expect(s.model.readHere['a:5~t3']).toBeDefined()
+    s.resolve(
+      MarkRead,
+      Message.CompletedMarkRead({ accountId: 'a', chatId: 'a:5~t3' }),
+    )
+    expect(shown(s.model)).toEqual({ row: 1, plans: 0, general: 1 })
+    expect(s.model.readHere['a:5~t3']).toBeUndefined()
+    s.send(rowSays(1))
+    expect(s.model.readHere).toEqual({})
+    // The next one shows as the network says it, in the same second too.
+    s.send(
+      Message.LoadedTopic({
+        chatId: 'a:5',
+        topic: { ...plans, unread: 1, unreadAtLeast: true },
+      }),
+    )
+    expect(unreadRow(s.model, 'a:5~t3')).toMatchObject({
+      unread: 1,
+      unreadAtLeast: true,
+    })
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a message of the same second as the one read last is unread', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const read = { ...plans, unread: 0 }
+    s.given(
+      UiStruct.evolve(apart(false, 0), {
+        topics: {
+          'a:5': { status: 'Loaded', topics: [read], total: 1, more: 'Idle' },
+        },
+      }),
+    ).send(
+      Message.ReceivedLive({
+        accountId: 'a',
+        events: [
+          LiveEvent.NewLine({
+            chatId: 'a:5',
+            line: line('5242880', 'more', {
+              thread: 't3',
+              date: 1_700_000_100,
+            }),
+          }),
+          LiveEvent.Preview({
+            face: face('a:5', {
+              order: '20',
+              forum: true,
+              unread: 1,
+              date: 1_700_000_100,
+            }),
+          }),
+        ],
+      }),
+    )
+    expect(shown(s.model)).toMatchObject({ row: 1, plans: 1 })
+    expect(s.model.readHere).toEqual({})
   }).pipe(Effect.scoped, Effect.runSync)
 })

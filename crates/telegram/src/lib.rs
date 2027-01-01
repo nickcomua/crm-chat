@@ -1,3 +1,6 @@
+// The tests run natively only (clippy.toml).
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -26,31 +29,67 @@ macro_rules! diag {
 pub(crate) use diag;
 
 mod actions;
+mod article;
 mod backfill;
+mod bio;
+mod bots;
+mod chat_view;
 mod chats;
+mod clone;
 mod details;
+mod devices;
 mod enrich;
+mod extras;
+#[cfg(not(target_os = "emscripten"))]
+pub mod fatal;
+mod forums;
 mod history;
 mod join;
 mod kept;
 mod link_preview;
 pub mod linked;
 mod live;
+mod marks;
 mod media;
+mod mute;
+pub mod network;
 mod origin;
 mod outbox;
+mod own_details;
+mod own_photos;
 mod parts;
+mod password;
+mod people;
+mod places;
 mod polls;
+mod privacy;
 mod profile;
+mod proxy;
+#[cfg(test)]
+mod proxy_trace;
+mod push;
+#[cfg(not(target_os = "emscripten"))]
+pub mod quit;
+mod readers;
+mod refusals;
+mod renewal;
 mod rich;
+mod rights;
+mod rooms;
 mod rt;
 mod schedule;
 mod search;
+mod secrets;
+mod service;
+mod speech;
 mod stickers;
+mod storage;
+mod themes;
 mod threads;
 mod typing;
 
 pub use actions::{MessageActions, Translation};
+pub use crm_chat_core::{FcmToken, Notice, NoticeGroup, PushAddress, WebPushAddress};
 pub use details::{DetailsFile, DetailsForward, DetailsPeer, MessageDetails};
 pub use join::{parse_link, ChatLink, InviteInfo, Joined, LinkTarget, Membership};
 pub use live::{Connection, Folder, LiveEvent, Presence};
@@ -58,6 +97,7 @@ pub use media::UPLOADS;
 pub use media::{
     decode_waveform, encode_waveform, Destruct, Media, MediaKind, Upload, UploadThumbnail,
 };
+pub use network::Telegram;
 pub use origin::{ForwardOrigin, ForwardTarget};
 pub use polls::{NewPoll, Poll, PollOption};
 pub use profile::{ChatProfile, SavedTopic, SharedCount, SharedKind, SharedPage};
@@ -70,8 +110,8 @@ pub use typing::{Activity, ChatActivity};
 // The page model lives in crates/core; these keep `crm_chat_telegram::X`
 // naming every type the shells pass to the page.
 pub use crm_chat_core::{
-    Account, AuthStep, Chat, ChatKind, ChatPreview, Forward, Message, Network, Reaction, Receipt,
-    Reply, Sender, Sending,
+    Account, AuthStep, Chat, ChatKind, ChatPreview, Forward, Later, LaterChange, LaterFile,
+    Message, Network, One, Reach, Reaction, Receipt, Reminder, Reply, Sender, Sending,
 };
 
 /// Browser only: runs a queued task that may suspend on the file system. The
@@ -84,12 +124,22 @@ pub use rt::run_suspendable_task;
 #[cfg(target_os = "emscripten")]
 pub use rt::blocking;
 
+/// Browser only: the future's result, if it comes in time. See `rt.rs`.
+#[cfg(target_os = "emscripten")]
+pub use rt::within;
+
 /// Browser only: wakes the receive loop; called on every WebSocket event.
 #[cfg(target_os = "emscripten")]
 pub use rt::socket_activity;
 
+/// What a reply quotes when the message it answers was deleted for everyone.
+pub(crate) const DELETED_REPLY: &str = "Deleted message";
+/// What a reply quotes when it answers a story.
+pub(crate) const STORY_REPLY: &str = "Story";
 const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 const STEP_TIMEOUT: Duration = Duration::from_secs(60);
+/// What a command gets while a new session takes its account's place.
+const SWITCHING: &str = "The account is moving to its new login. Try again in a moment.";
 const HISTORY_LIMIT: usize = 40;
 /// Older history loads in pages of this many messages, getChatHistory's maximum.
 const OLDER_PAGE: usize = 100;
@@ -117,14 +167,26 @@ enum Phase {
     Opening,
     WaitPhone,
     WaitCode,
-    WaitPassword,
+    WaitEmail,
+    /// With the address as Telegram shows it, most of it hidden.
+    WaitEmailCode(String),
+    /// With the person's own hint, which may be empty.
+    WaitPassword(String),
     WaitQr(String),
     Ready,
     Closed,
     Failed(String),
 }
 
+/// TDLib's types are large: with this, decoding them seldom needs a stack of
+/// its own (third_party/tdlib-rs, payload.rs).
+#[cfg(not(target_os = "emscripten"))]
+const STACK: usize = 8 * 1024 * 1024;
+
 struct Slot {
+    /// Where the proxies are kept. Not the directory's parent: that one is
+    /// resolved, and an account's folder may be a link to another place.
+    root: PathBuf,
     directory: PathBuf,
     api_id: i32,
     api_hash: String,
@@ -141,7 +203,26 @@ struct Slot {
     closed: bool,
 }
 
+/// Taken by one call at a time.
+type Turn = std::sync::Arc<tokio::sync::Mutex<()>>;
+
+/// How long something the other side is told waits for a connection being
+/// made (the app has just started, or an answer from a notification).
+const CONNECTING: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Waits up to `limit` for a connection; answers whether one stands.
+async fn stands(connected: impl Fn() -> bool, limit: std::time::Duration) -> bool {
+    let look = async {
+        while !connected() {
+            rt::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    };
+    connected() || rt::timeout(limit, look).await.is_ok()
+}
+
 struct Shared {
+    /// Where ghost mode is on, for what is told late.
+    ghosts: crm_chat_network::Ghosts,
     slots: Mutex<std::collections::HashMap<i32, Slot>>,
     ids: Mutex<std::collections::HashMap<String, i32>>,
     /// Each logged-in client's own user id, for telling Saved Messages apart.
@@ -150,8 +231,29 @@ struct Shared {
     connection: Mutex<std::collections::HashMap<i32, live::Connection>>,
     /// Each client's Telegram folders, as TDLib last reported them.
     folders: Mutex<std::collections::HashMap<i32, Vec<live::Folder>>>,
+    /// The live locations each client has to move, as TDLib last listed
+    /// them (`places.rs`).
+    live_shares: Mutex<std::collections::HashMap<i32, Vec<places::Share>>>,
+    /// What each account is in its groups and channels (`rights.rs`).
+    standings: Mutex<rights::Standings>,
+    /// The names of the people TDLib told of.
+    people: service::People,
+    /// Badges, headcounts (`rooms.rs`).
+    told: rooms::Told,
     /// Saved Messages topics TDLib sent, per client (`profile.rs`).
     saved_topics: Mutex<std::collections::HashMap<i32, profile::Topics>>,
+    /// Each client's active stories by the chat that posted them, as TDLib
+    /// last sent them (`people.rs`).
+    stories: Mutex<people::ActiveStories>,
+    /// The themes a chat can have (`themes.rs`), per TDLib client.
+    chat_themes: Mutex<std::collections::HashMap<i32, Vec<types::EmojiChatTheme>>>,
+    /// The free tries of Telegram's speech recogniser each client has, as
+    /// TDLib last named them (`speech.rs`).
+    speech_trials:
+        Mutex<std::collections::HashMap<i32, tdlib_rs::types::UpdateSpeechRecognitionTrial>>,
+    /// Who each phone number asked about is, per client (`people.rs`): a
+    /// number is asked of Telegram once.
+    phones: Mutex<people::Phones>,
     /// Texts of messages this client has shown, to keep what an edit or a
     /// delete replaces (see `history.rs`).
     history: Mutex<history::Seen>,
@@ -162,27 +264,83 @@ struct Shared {
     /// when each upload started, by client and id: for the timing log.
     sends: Mutex<std::collections::HashMap<(i32, i64), std::time::Instant>>,
     uploads: Mutex<std::collections::HashMap<(i32, i32), std::time::Instant>>,
+    /// The clients without a network, as they did not take the proxy in use
+    /// (`proxy.rs`).
+    unproxied: Mutex<std::collections::HashSet<i32>>,
     /// Updates waiting for the page, per TDLib client.
     live: Mutex<live::Queues>,
+    /// What is unread of each forum, by its topics (`forums.rs`).
+    forums: forums::Forums,
     /// Bumped whenever `live` gains an update, to wake pollers.
     live_tick: watch::Sender<u64>,
+    /// The effects a message can be sent with, as TDLib last listed them,
+    /// per client (`extras.rs`).
+    effects: Mutex<std::collections::HashMap<i32, Vec<i64>>>,
+    /// Notification groups per TDLib client (`push.rs`), kept only with
+    /// `push`.
+    notifications: Mutex<push::Notifications>,
+    /// The push address Telegram last took for each account in this
+    /// process: it keeps a session's address, so the same one is not sent
+    /// again (Telegram limits `registerDevice`).
+    registered: Mutex<std::collections::HashMap<String, PushAddress>>,
+    /// The reaction each client's double tap gives (`chat_view.rs`).
+    quick: Mutex<std::collections::HashMap<i32, String>>,
+    /// The FCM token Telegram refused for good for each account's session
+    /// in this process (`push::REFUSED`): it is not asked again.
+    refused: Mutex<std::collections::HashMap<String, PushAddress>>,
+    /// Held while a chat is being muted or unmuted (`Client::set_muted`).
+    muting: Mutex<std::collections::HashMap<(i32, i64), Turn>>,
+    /// Accounts logging in again from their own session (`clone.rs`).
+    cloning: Mutex<std::collections::HashSet<String>>,
+    /// Those whose old session is closed and whose new one is not open yet:
+    /// their folder is being replaced.
+    switching: Mutex<std::collections::HashSet<String>>,
+    /// Logins that renewed an account here (`renewal.rs`), by the id each
+    /// had. Held while one does.
+    renewed: tokio::sync::Mutex<std::collections::HashMap<String, String>>,
+    /// The app shows notifications: TDLib keeps them (`Client::enable_push`).
+    push: AtomicBool,
+    /// Counts what happened in any account (`Network::news`).
+    news: crm_chat_network::news::News,
 }
 
 impl Shared {
     fn new() -> Self {
         Self {
+            ghosts: crm_chat_network::Ghosts::default(),
             slots: Mutex::new(std::collections::HashMap::new()),
+            standings: Mutex::default(),
+            people: service::People::default(),
+            told: rooms::Told::default(),
             ids: Mutex::new(std::collections::HashMap::new()),
             me: Mutex::new(std::collections::HashMap::new()),
+            live_shares: Mutex::default(),
+            effects: Mutex::default(),
             connection: Mutex::new(std::collections::HashMap::new()),
             folders: Mutex::new(std::collections::HashMap::new()),
             saved_topics: Mutex::new(std::collections::HashMap::new()),
+            stories: Mutex::default(),
+            chat_themes: Mutex::default(),
+            speech_trials: Mutex::default(),
+            phones: Mutex::default(),
+            quick: Mutex::default(),
             history: Mutex::new(history::Seen::default()),
             backfill: Mutex::new(backfill::Registry::default()),
             sends: Mutex::new(std::collections::HashMap::new()),
             uploads: Mutex::new(std::collections::HashMap::new()),
+            unproxied: Mutex::default(),
             live: Mutex::new(std::collections::HashMap::new()),
+            forums: forums::Forums::default(),
             live_tick: watch::Sender::new(0),
+            notifications: Mutex::new(std::collections::HashMap::new()),
+            registered: Mutex::new(std::collections::HashMap::new()),
+            refused: Mutex::new(std::collections::HashMap::new()),
+            muting: Mutex::default(),
+            cloning: Mutex::new(std::collections::HashSet::new()),
+            switching: Mutex::new(std::collections::HashSet::new()),
+            renewed: tokio::sync::Mutex::new(std::collections::HashMap::new()),
+            push: AtomicBool::new(false),
+            news: crm_chat_network::news::News::default(),
         }
     }
 }
@@ -194,7 +352,34 @@ async fn handle_update(shared: &Shared, client_id: i32, update: Update) {
         Update::AuthorizationState(update) => {
             apply_authorization(shared, client_id, update.authorization_state).await;
         }
-        update => live::record(shared, client_id, update),
+        Update::ChatActiveStories(update) => {
+            people::record(shared, client_id, update.active_stories);
+        }
+        Update::EmojiChatThemes(update) => {
+            shared
+                .chat_themes
+                .lock()
+                .expect("chat themes")
+                .insert(client_id, update.chat_themes);
+        }
+        Update::SpeechRecognitionTrial(trial) => {
+            shared
+                .speech_trials
+                .lock()
+                .expect("speech trials")
+                .insert(client_id, trial);
+        }
+        update => {
+            service::record(shared, &update);
+            rooms::record(shared, client_id, &update);
+            forums::record(shared, client_id, &update);
+            if let Some(chat_id) = rights::record(shared, client_id, &update) {
+                live::rights_changed(shared, client_id, chat_id);
+            }
+            if let Some(update) = push::record(shared, client_id, update) {
+                live::record(shared, client_id, update);
+            }
+        }
     }
 }
 
@@ -238,10 +423,12 @@ pub async fn prove_application_credentials(api_id: i32, api_hash: &str) -> Resul
     let _ = std::fs::remove_dir_all(&root);
     match step {
         Ok(AuthStep::Qr { .. } | AuthStep::Authorized { .. } | AuthStep::Password { .. }) => Ok(()),
-        Ok(AuthStep::Code { .. }) => {
-            Err("Telegram asked for a phone code during a QR check".into())
+        Ok(AuthStep::Code { .. } | AuthStep::Email { .. } | AuthStep::EmailCode { .. }) => {
+            Err("Telegram asked for a code during a QR check".into())
         }
-        Ok(AuthStep::Window { .. }) => Err("Telegram has no login window".into()),
+        Ok(AuthStep::Window { .. } | AuthStep::Emoji { .. } | AuthStep::PairCode { .. }) => {
+            Err("Telegram has no login window".into())
+        }
         Err(error) => Err(error),
     }
 }
@@ -276,8 +463,9 @@ pub fn require_desktop_authorized(account: &Account) -> Result<(), String> {
         .get("account")
         .and_then(Value::as_object)
         .ok_or("Authorized is missing the account".to_owned())?;
-    // id, title, network and chats (crm_chat_core::Account).
-    if encoded.len() != 4 {
+    // id, title, network, chats, user, handle, reach and added
+    // (crm_chat_core::Account).
+    if encoded.len() != 8 {
         return Err("Authorized account does not match the desktop shape".into());
     }
     if encoded.get("network").and_then(Value::as_str) != Some(Network::Telegram.as_str()) {
@@ -353,9 +541,18 @@ fn valid_account_id(id: &str) -> Result<(), String> {
     }
 }
 
+/// A session as all the account's sessions name it.
+fn session_name(session: &types::Session) -> String {
+    format!("{}:{}", session.log_in_date, session.device_model)
+}
+
 /// Keeps Telegram's upper-case error codes. Free-text messages can echo
 /// request contents, so they become `REQUEST_FAILED`.
 fn public_error(error: types::Error) -> String {
+    // A flood wait names itself, so a caller can tell it from a refusal.
+    if let Some(wait) = backfill::retry_after(&error) {
+        return format!("FLOOD_WAIT_{}", wait.as_secs());
+    }
     let message = error.message;
     if !message.is_empty()
         && message.chars().all(|character| {
@@ -392,7 +589,7 @@ fn phase_from_authorization(state: AuthorizationState) -> Phase {
         AuthorizationState::WaitTdlibParameters => Phase::Opening,
         AuthorizationState::WaitPhoneNumber => Phase::WaitPhone,
         AuthorizationState::WaitCode(_) => Phase::WaitCode,
-        AuthorizationState::WaitPassword(_) => Phase::WaitPassword,
+        AuthorizationState::WaitPassword(password) => Phase::WaitPassword(password.password_hint),
         AuthorizationState::WaitOtherDeviceConfirmation(confirmation) => {
             Phase::WaitQr(confirmation.link)
         }
@@ -400,12 +597,17 @@ fn phase_from_authorization(state: AuthorizationState) -> Phase {
         AuthorizationState::Closed
         | AuthorizationState::Closing
         | AuthorizationState::LoggingOut => Phase::Closed,
-        AuthorizationState::WaitRegistration(_)
-        | AuthorizationState::WaitEmailAddress(_)
-        | AuthorizationState::WaitEmailCode(_)
-        | AuthorizationState::WaitPremiumPurchase(_) => {
+        AuthorizationState::WaitEmailAddress(_) => Phase::WaitEmail,
+        AuthorizationState::WaitEmailCode(wait) => {
+            Phase::WaitEmailCode(wait.code_info.email_address_pattern)
+        }
+        AuthorizationState::WaitRegistration(_) => {
             Phase::Failed("Create your Telegram account in an official app first.".into())
         }
+        AuthorizationState::WaitPremiumPurchase(_) => Phase::Failed(
+            "Telegram asks for Telegram Premium to send this number a code. Log in by QR code, or in an official app first."
+                .into(),
+        ),
     }
 }
 
@@ -449,12 +651,14 @@ impl Client {
     }
 
     #[cfg(not(target_os = "emscripten"))]
+    #[allow(clippy::disallowed_methods)]
     fn open_receiver(root: PathBuf) -> Result<Self, String> {
         silence_tdlib_logs()?;
         std::fs::create_dir_all(&root)
             .map_err(|_| "could not create the TDLib directory".to_owned())?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
+            .thread_stack_size(STACK)
             .enable_time()
             .build()
             .map_err(|_| "could not start the Telegram runtime".to_owned())?;
@@ -466,16 +670,26 @@ impl Client {
                 handle_update(&handler, client_id, update).await;
             }
         });
-        std::thread::Builder::new()
+        quit::prepare();
+        let receiver = std::thread::Builder::new()
             .name("tdlib-receive".into())
-            .spawn(move || loop {
-                if let Some(update) = tdlib_rs::receive() {
-                    if tx.blocking_send(update).is_err() {
-                        break;
+            .stack_size(STACK)
+            .spawn(move || {
+                let mut clients = quit::Clients::default();
+                while !quit::quitting() {
+                    if let Some(update) = tdlib_rs::receive() {
+                        clients.see(&update);
+                        if tx.blocking_send(update).is_err() {
+                            break;
+                        }
                     }
+                }
+                if quit::quitting() {
+                    clients.close();
                 }
             })
             .map_err(|_| "could not start TDLib".to_owned())?;
+        quit::keep(receiver);
         Ok(Self {
             root,
             shared,
@@ -547,10 +761,33 @@ impl Client {
         self.step_after_request(id, client_id, seen).await
     }
 
+    /// The code Telegram sent: to the account's e-mail address where the
+    /// login stands there, else to its app or phone.
     pub async fn submit_code(&self, id: &str, code: &str) -> Result<AuthStep, String> {
         let client_id = self.client_id(id)?;
         let seen = self.phase(client_id);
-        functions::check_authentication_code(code.to_owned(), client_id)
+        if matches!(seen, Phase::WaitEmailCode(_)) {
+            let code = types::EmailAddressAuthenticationCode {
+                code: code.trim().to_owned(),
+            };
+            functions::check_authentication_email_code(
+                enums::EmailAddressAuthentication::Code(code),
+                client_id,
+            )
+            .await
+        } else {
+            functions::check_authentication_code(code.to_owned(), client_id).await
+        }
+        .map_err(public_error)?;
+        self.step_after_request(id, client_id, seen).await
+    }
+
+    /// The e-mail address Telegram sends this account's codes to from now
+    /// on; it sends one there at once.
+    pub async fn submit_email(&self, id: &str, address: &str) -> Result<AuthStep, String> {
+        let client_id = self.client_id(id)?;
+        let seen = self.phase(client_id);
+        functions::set_authentication_email_address(address.trim().to_owned(), client_id)
             .await
             .map_err(public_error)?;
         self.step_after_request(id, client_id, seen).await
@@ -577,6 +814,41 @@ impl Client {
         Ok(())
     }
 
+    /// This session, as the account's other sessions see it. Telegram
+    /// gives a session its own id as 0 (the id is the authorization's
+    /// hash, which only the others are told), so it is named by what every
+    /// session sees alike: when it logged in and on which device,
+    /// `<log_in_date>:<device_model>`.
+    pub async fn this_session(&self, id: &str) -> Result<String, String> {
+        let client_id = self.ready_client(id)?;
+        let enums::Sessions::Sessions(sessions) = functions::get_active_sessions(client_id)
+            .await
+            .map_err(public_error)?;
+        sessions
+            .sessions
+            .iter()
+            .find(|session| session.is_current)
+            .map(session_name)
+            .ok_or_else(|| "Telegram lists no current session".to_owned())
+    }
+
+    /// Ends another of the account's sessions (`terminateSession`), named
+    /// as [`this_session`](Self::this_session) names it there.
+    pub async fn end_session(&self, id: &str, session: &str) -> Result<(), String> {
+        let client_id = self.ready_client(id)?;
+        let enums::Sessions::Sessions(sessions) = functions::get_active_sessions(client_id)
+            .await
+            .map_err(public_error)?;
+        let found = sessions
+            .sessions
+            .iter()
+            .find(|other| !other.is_current && session_name(other) == session)
+            .ok_or_else(|| format!("no other session of the account is {session}"))?;
+        functions::terminate_session(found.id, client_id)
+            .await
+            .map_err(public_error)
+    }
+
     pub async fn poll(&self, id: &str) -> Result<AuthStep, String> {
         let client_id = self.client_id(id)?;
         let _ = rt::timeout(Duration::from_secs(2), self.refresh_phase(client_id)).await;
@@ -588,6 +860,7 @@ impl Client {
         if !matches!(self.phase(client_id), Phase::Ready) {
             return Err("account is not logged in".into());
         }
+        self.push_ready(id, client_id).await;
         self.read_account(id, client_id).await
     }
 
@@ -693,11 +966,12 @@ impl Client {
             &account_dir,
             client_id,
             td_chat_id,
-            &page,
+            &mut page,
         )
         .await;
         let mut page = history::merge(&account_dir, td_chat_id, page, newest).await;
         linked::attach(&mut page, &linked::all(&account_dir, td_chat_id).await);
+        push::mark_silent(&self.shared, client_id, td_chat_id, &mut page);
         page
     }
 
@@ -732,20 +1006,48 @@ impl Client {
         if text.is_empty() {
             return Err("message is empty".into());
         }
+        let reply = self.reply_target(id, chat_id, reply_to, options).await?;
+        self.send_text(id, chat_id, text, reply, options).await
+    }
+
+    /// Sends `text` (already trimmed, not empty) as a reply to `reply_to`:
+    /// a message, or a story (`people.rs`).
+    pub(crate) async fn send_text(
+        &self,
+        id: &str,
+        chat_id: &str,
+        text: &str,
+        reply_to: Option<enums::InputMessageReplyTo>,
+        options: &SendOptions,
+    ) -> Result<Message, String> {
+        let client_id = self.ready_client(id)?;
         let td_chat_id = chat_tdlib_id(id, chat_id)?;
         // sendMessage needs the chat in TDLib's memory; getChat loads it.
         functions::get_chat(td_chat_id, client_id)
             .await
             .map_err(public_error)?;
-        let content = enums::InputMessageContent::InputMessageText(types::InputMessageText {
-            text: rich::typed(text, client_id).await,
-            link_preview_options: None,
-            clear_draft: true,
-        });
+        let content = match extras::thrown(text) {
+            Some(emoji) => enums::InputMessageContent::InputMessageDice(types::InputMessageDice {
+                emoji: emoji.to_owned(),
+                clear_draft: true,
+            }),
+            None => {
+                let text = rich::typed(text, client_id).await;
+                let link_preview_options = match &options.link {
+                    Some(choice) => Some(link_preview::options_for(choice, &text, client_id).await),
+                    None => None,
+                };
+                enums::InputMessageContent::InputMessageText(types::InputMessageText {
+                    text,
+                    link_preview_options,
+                    clear_draft: true,
+                })
+            }
+        };
         let enums::Message::Message(sent) = functions::send_message(
             td_chat_id,
             threads::topic_of(chat_id),
-            reply_target(reply_to)?,
+            reply_to,
             schedule::send_options(options),
             content,
             client_id,
@@ -792,7 +1094,12 @@ impl Client {
     /// state.
     pub async fn updates(&self, id: &str, first: bool) -> Result<Vec<LiveEvent>, String> {
         let client_id = self.ready_client(id)?;
-        Ok(live::poll(&self.shared, id, client_id, &self.root.join(id), first).await)
+        let account_dir = self.root.join(id);
+        forums::open(&self.shared, &account_dir, client_id).await;
+        let events = live::poll(&self.shared, id, client_id, &account_dir, first).await;
+        forums::save(&self.shared, &account_dir, client_id).await;
+        self.count_forums(client_id);
+        Ok(events)
     }
 
     /// A file's bytes as base64, downloading it first if needed. Negative
@@ -915,13 +1222,15 @@ impl Client {
         let td_message_id = message_id
             .parse::<i64>()
             .map_err(|_| "bad message id".to_owned())?;
-        functions::open_message_content(td_chat_id, td_message_id, client_id)
-            .await
-            .map_err(public_error)
+        let opened = functions::open_message_content(td_chat_id, td_message_id, client_id);
+        let telling = async { opened.await.map_err(public_error) };
+        let told = self.telling(id, chat_id, client_id, telling);
+        told.await.map(drop)
     }
 
     /// Opens secret media: Telegram starts its self-destruct timer. The copy
     /// is saved first, so this client keeps it after Telegram destroys it.
+    /// Where ghost mode came on meanwhile it is only kept.
     pub async fn open_secret(
         &self,
         id: &str,
@@ -936,9 +1245,12 @@ impl Client {
         let mut kept = kept::keep(&self.root, id, td_chat_id, td_message_id, client_id)
             .await?
             .ok_or("message has no secret media")?;
-        functions::open_message_content(td_chat_id, td_message_id, client_id)
-            .await
-            .map_err(public_error)?;
+        let opened = functions::open_message_content(td_chat_id, td_message_id, client_id);
+        let telling = async { opened.await.map_err(public_error) };
+        let told = self.telling(id, chat_id, client_id, telling);
+        if told.await?.is_none() {
+            return self.keep(id, chat_id, message_id).await;
+        }
         // Report the timer as TDLib now runs it.
         if let Ok(enums::Message::Message(fresh)) =
             functions::get_message(td_chat_id, td_message_id, client_id).await
@@ -981,7 +1293,9 @@ impl Client {
         // Staged in the account's own directory (OPFS in the browser), not a
         // temporary one, and noted in the outbox: after a reload the client
         // sends it again from there (see `outbox.rs`).
-        let reply = reply_target(upload.reply_to.as_deref())?;
+        let reply = self
+            .reply_target(id, chat_id, upload.reply_to.as_deref(), &upload.options)
+            .await?;
         let options = schedule::send_options(&upload.options);
         let started = std::time::Instant::now();
         let kind = upload.kind;
@@ -996,7 +1310,7 @@ impl Client {
             threads::topic_of(chat_id),
             reply,
             options,
-            media::content(&staged),
+            media::content(&staged, client_id).await,
             client_id,
         )
         .await;
@@ -1059,11 +1373,13 @@ impl Client {
         functions::get_chat(td_chat_id, client_id)
             .await
             .map_err(public_error)?;
-        let reply = reply_target(
-            uploads
-                .first()
-                .and_then(|upload| upload.reply_to.as_deref()),
-        )?;
+        let reply = match uploads.first() {
+            Some(first) => {
+                self.reply_target(id, chat_id, first.reply_to.as_deref(), &first.options)
+                    .await?
+            }
+            None => None,
+        };
         let options = uploads
             .first()
             .and_then(|upload| schedule::send_options(&upload.options));
@@ -1081,7 +1397,10 @@ impl Client {
         let sent = match failed {
             Some(error) => Err(error),
             None => {
-                let contents = staged.iter().map(media::content).collect::<Vec<_>>();
+                let mut contents = Vec::with_capacity(staged.len());
+                for one in &staged {
+                    contents.push(media::content(one, client_id).await);
+                }
                 functions::send_message_album(
                     td_chat_id,
                     threads::topic_of(chat_id),
@@ -1186,22 +1505,34 @@ impl Client {
     ) -> Result<(), String> {
         let client_id = self.ready_client(id)?;
         let td_chat_id = chat_tdlib_id(id, chat_id)?;
-        let ids = message_ids
+        let mut ids = message_ids
             .iter()
             .filter_map(|message| message.parse::<i64>().ok())
             .collect::<Vec<_>>();
         if ids.is_empty() {
             return Ok(());
         }
-        functions::view_messages(
-            td_chat_id,
-            ids,
-            threads::source_of(chat_id),
-            true,
-            client_id,
-        )
-        .await
-        .map_err(public_error)
+        let telling = async {
+            ids.extend(threads::answered(chat_id, td_chat_id, &ids, client_id).await);
+            if threads::source_of(chat_id).is_none() {
+                ids.extend(schedule::went_out(td_chat_id, &ids, client_id).await);
+            }
+            let topic = threads::Thread::of(chat_id);
+            let source = threads::source_of(chat_id);
+            let upto = ids.iter().copied().max().unwrap_or(0);
+            let viewed = ids.clone();
+            let viewed = functions::view_messages(td_chat_id, viewed, source, true, client_id);
+            viewed.await.map_err(public_error)?;
+            if let Some(threads::Thread::Topic(topic)) = topic {
+                self.topic_was_read(client_id, td_chat_id, topic, upto)
+                    .await?;
+            } else if topic.is_none() {
+                self.read_in_topics(client_id, td_chat_id, &ids).await?;
+            }
+            Ok(())
+        };
+        let told = self.telling(id, chat_id, client_id, telling);
+        told.await.map(drop)
     }
 
     /// The logged-in user: their Telegram user id and display name.
@@ -1240,8 +1571,13 @@ impl Client {
     /// Closes every open TDLib client and waits until each has closed, so
     /// its database directory can be removed safely. Sessions stay valid.
     pub async fn close(&self) {
-        let clients = self.ids().values().copied().collect::<Vec<_>>();
-        for client_id in clients {
+        let clients = self
+            .ids()
+            .iter()
+            .map(|(id, client_id)| (id.clone(), *client_id))
+            .collect::<Vec<_>>();
+        for (id, client_id) in clients {
+            self.save_history(&id, client_id).await;
             let _ = functions::close(client_id).await;
             let _ = self
                 .wait_until(client_id, OPEN_TIMEOUT, |_, phase| {
@@ -1250,6 +1586,95 @@ impl Client {
                 .await;
         }
         self.ids().clear();
+    }
+
+    /// Writes the account's remembered messages and its pending edits and
+    /// deletes (`history.rs`) before its client closes: they are otherwise
+    /// written at most every few seconds, and what was shown just before a
+    /// close would be forgotten.
+    async fn save_history(&self, id: &str, client_id: i32) {
+        if valid_account_id(id).is_err() {
+            return;
+        }
+        let kept = self
+            .shared
+            .live
+            .lock()
+            .expect("live")
+            .get_mut(&client_id)
+            .map(live::Queue::take_kept)
+            .unwrap_or_default();
+        history::save_now(&self.shared.history, &self.root.join(id), client_id, kept).await;
+    }
+
+    /// Closes one account's TDLib client, as `close` does every one's.
+    pub async fn close_account(&self, id: &str) {
+        let Some(client_id) = self.ids().get(id).copied() else {
+            return;
+        };
+        self.save_history(id, client_id).await;
+        let _ = functions::close(client_id).await;
+        let _ = self
+            .wait_until(client_id, OPEN_TIMEOUT, |_, phase| {
+                matches!(phase, Phase::Closed | Phase::Failed(_))
+            })
+            .await;
+        self.ids().remove(id);
+    }
+
+    /// How the account's connection stands now: TDLib's connection state
+    /// once logged in, `LoggedOut` once Telegram asks for a phone number
+    /// again.
+    pub fn connection(&self, id: &str) -> Result<Connection, String> {
+        let client_id = self.client_id(id)?;
+        Ok(match self.phase(client_id) {
+            Phase::Ready => self
+                .shared
+                .connection
+                .lock()
+                .expect("connection")
+                .get(&client_id)
+                .copied()
+                .unwrap_or(Connection::Connecting),
+            Phase::WaitPhone | Phase::Closed => Connection::LoggedOut,
+            _ => Connection::Connecting,
+        })
+    }
+
+    /// Where ghost mode is on (`Network::ghosts`).
+    pub fn ghosts(&self) -> &crm_chat_network::Ghosts {
+        &self.shared.ghosts
+    }
+
+    /// Tells the other side something in a chat (read, played, opened), or
+    /// nothing once ghost mode comes on there. Only over a connection that
+    /// stands: TDLib keeps what it is given without one, over restarts of
+    /// the app too, tells it whenever it connects again, and takes nothing
+    /// back. Whoever asked hears that it was not told, and asks again.
+    async fn telling<T>(
+        &self,
+        id: &str,
+        chat_id: &str,
+        client_id: i32,
+        telling: impl std::future::Future<Output = Result<T, String>>,
+    ) -> Result<Option<T>, String> {
+        let connected = || self.connected(client_id);
+        let told = self.shared.ghosts.during(id, chat_id, async {
+            if !stands(connected, CONNECTING).await {
+                return Err("Telegram is not connected".to_owned());
+            }
+            telling.await
+        });
+        told.await.transpose()
+    }
+
+    /// Whether what this client sends goes out now.
+    fn connected(&self, client_id: i32) -> bool {
+        let connection = self.shared.connection.lock().expect("connection");
+        matches!(
+            connection.get(&client_id),
+            Some(Connection::Ready | Connection::Updating)
+        )
     }
 
     fn ready_client(&self, id: &str) -> Result<i32, String> {
@@ -1268,6 +1693,8 @@ impl Client {
             return Err("account is not logged in".into());
         }
         let me = self.me_id(client_id).await;
+        let account_dir = self.root.join(id);
+        forums::open(&self.shared, &account_dir, client_id).await;
         // TDLib places chats in a folder once the folder's list is loaded.
         let folders = self
             .shared
@@ -1294,10 +1721,12 @@ impl Client {
                 if let Ok(enums::Chat::Chat(chat)) =
                     functions::get_chat(td_chat_id, client_id).await
                 {
-                    previews.extend(chat_preview(id, chat, me));
+                    let chat = mute::with_default(chat, me, client_id).await;
+                    previews.extend(chat_preview(&self.shared, client_id, id, chat, me));
                 }
             }
         }
+        self.count_forums(client_id);
         Ok(previews)
     }
 
@@ -1324,6 +1753,8 @@ impl Client {
             return Ok(());
         };
         backfill::stop_client(&self.shared, client_id);
+        self.stop_live_shares(id).await;
+        self.forget_registered(id);
         if let Err(error) = functions::log_out(client_id).await {
             let error = public_error(error);
             if error != "REQUEST_FAILED" {
@@ -1369,7 +1800,12 @@ impl Client {
 
     pub async fn restore(&self, api_id: i32, api_hash: &str) -> Result<Vec<Account>, String> {
         let root = self.root.clone();
+        // Not while a switch renames the folders itself.
+        let settled = self.shared.switching.lock().expect("switching").is_empty();
         let mut ids = rt::blocking(move || {
+            if settled {
+                clone::recover(&root);
+            }
             std::fs::read_dir(&root).map(|entries| {
                 entries
                     .filter_map(|entry| entry.ok())
@@ -1382,11 +1818,23 @@ impl Client {
         .await
         .map_err(|_| "could not read the TDLib directory".to_owned())?;
         ids.sort();
+        self.restore_accounts(&ids, api_id, api_hash).await
+    }
+
+    /// Opens these accounts of the root alone (`restore` opens every one),
+    /// and lists those that are logged in.
+    pub async fn restore_accounts(
+        &self,
+        ids: &[String],
+        api_id: i32,
+        api_hash: &str,
+    ) -> Result<Vec<Account>, String> {
         let mut accounts = Vec::new();
         for id in ids {
+            let id = id.as_str();
             // Files a closed or reloaded page was still streaming.
-            parts::clear(&self.root.join(&id)).await;
-            let client_id = self.ensure(&id, api_id, api_hash).await?;
+            parts::clear(&self.root.join(id)).await;
+            let client_id = self.ensure(id, api_id, api_hash).await?;
             let phase = self
                 .wait_until(client_id, OPEN_TIMEOUT, |_, phase| {
                     matches!(phase, Phase::Ready | Phase::WaitPhone | Phase::Failed(_))
@@ -1396,8 +1844,9 @@ impl Client {
             if matches!(phase, Phase::Ready) {
                 // Uploads interrupted by the restart (a page reload) start
                 // over cleanly rather than through TDLib's own resume.
-                outbox::recover(&self.root.join(&id), client_id).await;
-                accounts.push(self.read_account(&id, client_id).await?);
+                outbox::recover(&self.root.join(id), client_id).await;
+                self.push_ready(id, client_id).await;
+                accounts.push(self.read_account(id, client_id).await?);
             }
         }
         Ok(accounts)
@@ -1408,10 +1857,50 @@ impl Client {
         if api_id <= 0 || api_hash.len() != 32 {
             return Err("API_ID_INVALID".into());
         }
+        // A new session is taking the account's folder (`clone.rs`).
+        let deadline = std::time::Instant::now() + STEP_TIMEOUT;
+        while self.switching(id) {
+            if std::time::Instant::now() >= deadline {
+                return Err(SWITCHING.into());
+            }
+            rt::sleep(Duration::from_millis(100)).await;
+        }
         if let Some(client_id) = self.ids().get(id).copied() {
             return Ok(client_id);
         }
-        let directory = self.root.join(id);
+        if self.push_enabled() {
+            let root = self.root.clone();
+            let api_hash = api_hash.to_owned();
+            rt::blocking(move || push::save_application(&root, api_id, &api_hash)).await;
+        }
+        // A push may open the account before `restore` has run, and a folder
+        // a switch left aside must be back before a new one is made.
+        let root = self.root.clone();
+        let folder = root.join(id);
+        rt::blocking(move || {
+            if !folder.exists() {
+                clone::recover(&root);
+            }
+            for folder in [&root, &folder] {
+                let _ = crm_chat_network::whole::clear_leftovers(folder);
+            }
+            // The name earlier versions wrote the proxies under.
+            let _ = std::fs::remove_file(root.join(".proxies.json.part"));
+        })
+        .await;
+        self.open_folder(id, api_id, api_hash).await
+    }
+
+    /// Opens a TDLib client on `key`'s folder of the root: an account's id,
+    /// or a new session that is to replace one (`clone.rs`).
+    async fn open_folder(&self, key: &str, api_id: i32, api_hash: &str) -> Result<i32, String> {
+        if api_id <= 0 || api_hash.len() != 32 {
+            return Err("API_ID_INVALID".into());
+        }
+        if let Some(client_id) = self.ids().get(key).copied() {
+            return Ok(client_id);
+        }
+        let directory = self.root.join(key);
         let directory = rt::blocking(move || {
             std::fs::create_dir_all(&directory)
                 .map_err(|_| "could not create the account directory".to_owned())?;
@@ -1422,7 +1911,7 @@ impl Client {
         .await?;
         // In the browser the file access above yields to other tasks, which
         // may have opened this account meanwhile.
-        if let Some(client_id) = self.ids().get(id).copied() {
+        if let Some(client_id) = self.ids().get(key).copied() {
             return Ok(client_id);
         }
         let client_id = tdlib_rs::create_client();
@@ -1430,6 +1919,7 @@ impl Client {
         self.shared.slots.lock().expect("slots").insert(
             client_id,
             Slot {
+                root: self.root.clone(),
                 directory,
                 api_id,
                 api_hash: api_hash.to_owned(),
@@ -1439,7 +1929,7 @@ impl Client {
                 closed: false,
             },
         );
-        self.ids().insert(id.to_owned(), client_id);
+        self.ids().insert(key.to_owned(), client_id);
         send_parameters(&self.shared, client_id).await;
         Ok(client_id)
     }
@@ -1541,7 +2031,15 @@ impl Client {
     async fn step_from_phase(&self, id: &str, client_id: i32) -> Result<AuthStep, String> {
         match self.phase(client_id) {
             Phase::WaitCode => Ok(AuthStep::Code { id: id.to_owned() }),
-            Phase::WaitPassword => Ok(AuthStep::Password { id: id.to_owned() }),
+            Phase::WaitEmail => Ok(AuthStep::Email { id: id.to_owned() }),
+            Phase::WaitEmailCode(address) => Ok(AuthStep::EmailCode {
+                id: id.to_owned(),
+                address,
+            }),
+            Phase::WaitPassword(hint) => Ok(AuthStep::Password {
+                id: id.to_owned(),
+                hint,
+            }),
             Phase::WaitQr(link) => Ok(AuthStep::Qr {
                 id: id.to_owned(),
                 link,
@@ -1556,14 +2054,22 @@ impl Client {
     async fn authorized(&self, id: &str, client_id: i32) -> Result<AuthStep, String> {
         match rt::timeout(Duration::from_secs(5), self.read_account(id, client_id)).await {
             Ok(Ok(account)) => Ok(AuthStep::Authorized { account }),
-            Ok(Err(_)) | Err(_) => Ok(AuthStep::Authorized {
-                account: Account {
-                    id: id.to_owned(),
-                    title: "Telegram account".to_owned(),
-                    network: Network::Telegram,
-                    chats: Vec::new(),
-                },
-            }),
+            Ok(Err(_)) | Err(_) => {
+                let added = renewal::added(&self.root.join(id)).await;
+                let me = self.shared.me.lock().expect("me");
+                Ok(AuthStep::Authorized {
+                    account: Account {
+                        id: id.to_owned(),
+                        title: "Telegram account".to_owned(),
+                        network: Network::Telegram,
+                        chats: Vec::new(),
+                        user: me.get(&client_id).map(i64::to_string).unwrap_or_default(),
+                        handle: String::new(),
+                        reach: Reach::default(),
+                        added,
+                    },
+                })
+            }
         }
     }
 
@@ -1607,15 +2113,31 @@ impl Client {
                 });
             }
         }
+        let reach = renewal::reach(me.usernames.as_ref(), &me.phone_number);
         Ok(Account {
             id: id.to_owned(),
             title,
             network: Network::Telegram,
             chats: parsed,
+            user: me.id.to_string(),
+            handle: reach.handle(),
+            reach,
+            added: renewal::added(&self.root.join(id)).await,
         })
     }
 
+    fn switching(&self, id: &str) -> bool {
+        self.shared
+            .switching
+            .lock()
+            .expect("switching")
+            .contains(id)
+    }
+
     fn client_id(&self, id: &str) -> Result<i32, String> {
+        if self.switching(id) {
+            return Err(SWITCHING.into());
+        }
         self.ids()
             .get(id)
             .copied()
@@ -1641,7 +2163,7 @@ fn apply_parameter_response(shared: &Shared, client_id: i32, response: Result<()
 }
 
 async fn send_parameters(shared: &Shared, client_id: i32) {
-    let (directory, api_id, api_hash) = {
+    let (root, directory, api_id, api_hash) = {
         let mut slots = shared.slots.lock().expect("slots");
         let Some(slot) = slots.get_mut(&client_id) else {
             return;
@@ -1650,9 +2172,31 @@ async fn send_parameters(shared: &Shared, client_id: i32) {
             return;
         }
         slot.parameters_sent = true;
-        (slot.directory.clone(), slot.api_id, slot.api_hash.clone())
+        (
+            slot.root.clone(),
+            slot.directory.clone(),
+            slot.api_id,
+            slot.api_hash.clone(),
+        )
     };
-    let response = match (directory.to_str(), directory.join("files").to_str()) {
+    // The proxy goes first: TDLib takes requests made before its parameters
+    // while it starts (`proxy.rs`).
+    let through = async {
+        if !cfg!(target_os = "emscripten") {
+            proxy::at_start(shared, &root, client_id).await;
+        }
+    };
+    let ((), response) = tokio::join!(through, start(&directory, api_id, api_hash, client_id));
+    apply_parameter_response(shared, client_id, response);
+}
+
+async fn start(
+    directory: &Path,
+    api_id: i32,
+    api_hash: String,
+    client_id: i32,
+) -> Result<(), String> {
+    match (directory.to_str(), directory.join("files").to_str()) {
         (Some(database), Some(files)) => functions::set_tdlib_parameters(
             false,
             database.to_owned(),
@@ -1673,8 +2217,7 @@ async fn send_parameters(shared: &Shared, client_id: i32) {
         .await
         .map_err(public_error),
         _ => Err("the TDLib directory is not UTF-8".into()),
-    };
-    apply_parameter_response(shared, client_id, response);
+    }
 }
 
 async fn apply_authorization(shared: &Shared, client_id: i32, state: AuthorizationState) {
@@ -1688,25 +2231,6 @@ async fn apply_authorization(shared: &Shared, client_id: i32, state: Authorizati
         slot.closed |= closed;
         publish_authorization(slot, phase);
     }
-}
-
-/// A reply's target for `sendMessage`: a message id in the same chat.
-fn reply_target(reply_to: Option<&str>) -> Result<Option<enums::InputMessageReplyTo>, String> {
-    reply_to
-        .filter(|id| !id.is_empty())
-        .map(|id| {
-            id.parse::<i64>()
-                .map(|message_id| {
-                    enums::InputMessageReplyTo::Message(types::InputMessageReplyToMessage {
-                        message_id,
-                        quote: None,
-                        checklist_task_id: 0,
-                        poll_option_id: String::new(),
-                    })
-                })
-                .map_err(|_| "message id is not a Telegram id".to_owned())
-        })
-        .transpose()
 }
 
 fn chat_tdlib_id(account_id: &str, chat_id: &str) -> Result<i64, String> {
@@ -1753,17 +2277,30 @@ fn list_position(chat: &types::Chat) -> Option<&types::ChatPosition> {
 }
 
 /// `me` is the account's own user id, which tells Saved Messages apart.
-fn chat_preview(account_id: &str, chat: types::Chat, me: i64) -> Option<ChatPreview> {
-    let row = chat_row(account_id, chat, me);
+fn chat_preview(
+    shared: &Shared,
+    client_id: i32,
+    account_id: &str,
+    chat: types::Chat,
+    me: i64,
+) -> Option<ChatPreview> {
+    let row = rights::row(shared, client_id, account_id, chat, me);
     // A chat with nothing to show and no place in a list (one left, or
     // never opened) is not a row.
     (!row.text.is_empty() || !row.draft.is_empty() || row.order != "0").then_some(row)
 }
 
-/// A chat as a list row, whatever it holds.
+/// A chat as a list row, whatever it holds, without what the account may
+/// write in it: [`rights::row`] says that too.
 fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
     let kind = chat_kind(&chat.r#type, me);
-    let title = chat_title(&chat, &kind);
+    // A secret chat stands beside the usual one with the same person, so its
+    // name has the lock Telegram's apps draw.
+    let title = match chat.r#type {
+        enums::ChatType::Secret(_) => format!("🔒 {}", chat_title(&chat, &kind)),
+        _ => chat_title(&chat, &kind),
+    };
+    let one = one_of(&chat.r#type, chat.id);
     let position = list_position(&chat);
     let (pinned, archived, order) = position.map_or((false, false, 0), |position| {
         (
@@ -1796,6 +2333,19 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
         .as_ref()
         .and_then(|last| threads::thread_name(last.topic_id.as_ref()))
         .filter(|_| forum);
+    let label = chat
+        .last_message
+        .as_ref()
+        .is_some_and(|last| is_label(&last.content));
+    // "Ann joined Telegram": her account's news, in a chat nobody began.
+    let service_line = chat
+        .last_message
+        .as_ref()
+        .is_some_and(|last| matches!(last.content, MessageContent::MessageContactRegistered));
+    let shared = chat
+        .last_message
+        .as_ref()
+        .is_some_and(|last| !last.is_outgoing && message_from_td(last.clone()).is_shared());
     let (text, date, receipt) = match chat.last_message {
         Some(last) => {
             let receipt = receipt(last.is_outgoing, last.id, chat.last_read_outbox_message_id);
@@ -1812,8 +2362,12 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
     ChatPreview {
         id: format!("{account_id}:{}", chat.id),
         text,
+        label,
+        by: None,
+        by_id: String::new(),
         date,
         unread: chat.unread_count.max(0),
+        unread_at_least: false,
         receipt,
         draft,
         photo,
@@ -1832,6 +2386,32 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
         forum,
         thread,
         scheduled: chat.has_scheduled_messages,
+        mentions: chat.unread_mention_count.max(0),
+        carriage: None,
+        closed: None,
+        read_inbox: chat.last_read_inbox_message_id.to_string(),
+        reactions: chat.unread_reaction_count.max(0),
+        badge: None,
+        sim: None,
+        encrypted: false,
+        bot: false,
+        mute_for_good: false,
+        service_line,
+        shared,
+        thread_name: None,
+        one,
+    }
+}
+
+/// What a chat is for every member. TDLib's id of a group, small or large,
+/// and of a channel is the same for all; a secret chat is this device's.
+pub(crate) fn one_of(kind: &enums::ChatType, chat_id: i64) -> Option<One> {
+    match kind {
+        enums::ChatType::Private(chat) => One::with(chat.user_id.to_string()),
+        enums::ChatType::Secret(_) => None,
+        enums::ChatType::BasicGroup(_) | enums::ChatType::Supergroup(_) => {
+            One::group(chat_id.to_string())
+        }
     }
 }
 
@@ -1846,6 +2426,14 @@ fn draft_text(draft: types::DraftMessage) -> String {
 
 fn message_from_td(message: types::Message) -> Message {
     let comments = comments_of(&message);
+    let extras = extras::extras_of(&message);
+    // What is drawn as a card, a checklist or a post needs no line.
+    let drawn = extras.as_deref().is_some_and(extras::are_it);
+    let service =
+        service::event_of(&message.content, &sender_ref(&message.sender_id)).filter(|_| !drawn);
+    let unshown = service::unshown(&message.content)
+        .filter(|_| !drawn)
+        .map(str::to_owned);
     let destruct = message
         .self_destruct_type
         .as_ref()
@@ -1874,32 +2462,89 @@ fn message_from_td(message: types::Message) -> Message {
         },
     });
     let reply = match &message.reply_to {
-        Some(enums::MessageReplyTo::Message(reply)) if reply.message_id != 0 => Some(Reply {
-            message_id: reply.message_id.to_string(),
-            chat_id: if reply.chat_id == message.chat_id {
-                String::new()
-            } else {
-                reply.chat_id.to_string()
-            },
-            sender: reply.origin.as_ref().map(origin_name).unwrap_or_default(),
-            // A reply to another chat carries that message's content.
-            text: reply
-                .quote
-                .as_ref()
-                .map(|quote| rich::veiled(&quote.text.text, &rich::entities(&quote.text)))
-                .filter(|text| !text.trim().is_empty())
-                .or_else(|| reply.content.clone().map(rich::preview_text))
-                .unwrap_or_default(),
+        // Of a message in a chat others cannot see (a private one, answered
+        // in a group) Telegram gives no id, only whose it is and its text.
+        Some(enums::MessageReplyTo::Message(reply))
+            if reply.message_id != 0
+                || reply.quote.is_some()
+                || reply.origin.is_some()
+                || reply.content.is_some() =>
+        {
+            let known = reply.message_id != 0;
+            Some(Reply {
+                message_id: if known {
+                    reply.message_id.to_string()
+                } else {
+                    String::new()
+                },
+                chat_id: if !known || reply.chat_id == message.chat_id {
+                    String::new()
+                } else {
+                    reply.chat_id.to_string()
+                },
+                sender: reply
+                    .origin
+                    .as_ref()
+                    .map(|origin| match origin_name(origin) {
+                        // `enrich` finds the name: by the message, or by this.
+                        name if name.is_empty() && !known => origin_source(origin),
+                        name => name,
+                    })
+                    .unwrap_or_default(),
+                sender_id: reply.origin.as_ref().map(origin_source).unwrap_or_default(),
+                // A reply to another chat carries that message's content.
+                text: reply
+                    .quote
+                    .as_ref()
+                    .map(|quote| rich::veiled(&quote.text.text, &rich::entities(&quote.text)))
+                    .filter(|text| !text.trim().is_empty())
+                    .or_else(|| reply.content.clone().map(rich::preview_text))
+                    .unwrap_or_default(),
+                // Telegram itself quotes the whole of a message from elsewhere.
+                label: reply.quote.is_none() && reply.content.as_ref().is_some_and(is_label),
+                quoted: reply
+                    .quote
+                    .as_ref()
+                    .is_some_and(|quote| quote.is_manual && !quote.text.text.trim().is_empty()),
+            })
+        }
+        // The message replied to is gone (deleted for everyone): TDLib keeps
+        // the reply but no id. Telegram's apps still quote it, as deleted.
+        Some(enums::MessageReplyTo::Message(reply))
+            if reply.chat_id == 0 || reply.chat_id == message.chat_id =>
+        {
+            Some(Reply {
+                message_id: String::new(),
+                chat_id: String::new(),
+                sender: String::new(),
+                sender_id: String::new(),
+                text: DELETED_REPLY.to_owned(),
+                label: true,
+                quoted: false,
+            })
+        }
+        // An answer to a story: the story is no message to go to.
+        Some(enums::MessageReplyTo::Story(_)) => Some(Reply {
+            message_id: String::new(),
+            chat_id: String::new(),
+            sender: String::new(),
+            sender_id: String::new(),
+            text: STORY_REPLY.to_owned(),
+            label: true,
+            quoted: false,
         }),
         _ => None,
     };
+    // The chat's auto-delete timer, counted from when the message was sent.
+    let expires = (message.auto_delete_in > 0.0)
+        .then(|| places::now().saturating_add(message.auto_delete_in.ceil() as i32));
     let forward = message.forward_info.as_ref().map(origin::forward_of);
     let reactions = message
         .interaction_info
         .as_ref()
         .map(reactions_of)
         .unwrap_or_default();
-    Message {
+    let mut told = Message {
         id: message.id.to_string(),
         media,
         sending,
@@ -1910,23 +2555,45 @@ fn message_from_td(message: types::Message) -> Message {
         reply,
         forward,
         album: (message.media_album_id != 0).then(|| message.media_album_id.to_string()),
+        silent: false,
         edited: message.edit_date > 0,
         reactions,
         earlier: Vec::new(),
         deleted: false,
+        expired: false,
+        expires,
         pinned: message.is_pinned,
         thread: threads::thread_name(message.topic_id.as_ref()),
         comments,
         poll: polls::poll_of(&message.content),
+        location: places::location_of(&message.content, message.edit_date.max(message.date)),
+        contacts: places::contacts_of(&message.content),
         link_preview: link_preview::link_preview_of(&message.content),
         link_media: None,
+        carriage: None,
+        shared: matches!(message.content, MessageContent::MessageStory(_)),
+        service,
+        unshown,
+        views: message
+            .interaction_info
+            .as_ref()
+            .filter(|_| message.is_channel_post)
+            .map(|info| info.view_count)
+            .filter(|views| *views > 0),
+        author: Some(message.author_signature.clone()).filter(|name| !name.is_empty()),
         scheduled: schedule::scheduled_of(message.scheduling_state.as_ref()),
         entities: rich::content_entities(&message.content),
+        typed: None,
         big_emoji: rich::big_emoji(&message.content),
+        label: is_label(&message.content),
         text: content_text(message.content),
         outgoing: message.is_outgoing,
         date: message.date,
-    }
+        extras,
+    };
+    // Again with the names, once `enrich` knows them.
+    told.tell("");
+    told
 }
 
 /// A channel post's comments: TDLib gives a post its replies' count only
@@ -1940,7 +2607,7 @@ fn comments_of(message: &types::Message) -> Option<i32> {
 }
 
 /// `user:<id>` or `chat:<id>`, as `Sender::id` names an author.
-fn sender_ref(sender: &enums::MessageSender) -> String {
+pub(crate) fn sender_ref(sender: &enums::MessageSender) -> String {
     match sender {
         enums::MessageSender::User(user) => format!("user:{}", user.user_id),
         enums::MessageSender::Chat(chat) => format!("chat:{}", chat.chat_id),
@@ -2030,6 +2697,7 @@ fn content_text(content: MessageContent) -> String {
         }
         MessageContent::MessageContact(_) => "Contact".into(),
         MessageContent::MessageLocation(_) => "Location".into(),
+        MessageContent::MessageLiveLocation(_) => "Live location".into(),
         MessageContent::MessageVenue(venue) => or(venue.venue.title, "Location"),
         MessageContent::MessagePoll(poll) => or(poll.poll.question.text, "Poll"),
         MessageContent::MessageGame(game) => or(game.game.title, "Game"),
@@ -2037,27 +2705,68 @@ fn content_text(content: MessageContent) -> String {
         MessageContent::MessageContactRegistered => "joined Telegram".into(),
         MessageContent::MessageExpiredPhoto => "Photo has expired".into(),
         MessageContent::MessageExpiredVideo => "Video has expired".into(),
+        MessageContent::MessageExpiredVideoNote => "Video message has expired".into(),
+        MessageContent::MessageExpiredVoiceNote => "Voice message has expired".into(),
         MessageContent::MessageCall(call) => match call.discard_reason {
             enums::CallDiscardReason::Missed | enums::CallDiscardReason::Declined => {
                 "Missed call".into()
             }
             _ => "Call".into(),
         },
-        MessageContent::MessageUnsupported => "Unsupported message".into(),
-        // Service messages and newer kinds: no preview text. The chat list
-        // then shows the chat kind, and the web history skips the message.
-        _ => String::new(),
+        // A kind this client cannot show: what it says, else its name. A
+        // service message has no text of its own: `Message::tell` gives it
+        // words, once names are known.
+        content => match extras::label(&content) {
+            label if label.is_empty() => service::said(&content)
+                .or(service::unshown(&content))
+                .unwrap_or_default()
+                .to_owned(),
+            label => label,
+        },
+    }
+}
+
+/// Whether [`content_text`] says what a message is, as nobody wrote anything
+/// in it.
+fn is_label(content: &MessageContent) -> bool {
+    let empty = |text: &str| text.trim().is_empty();
+    match content {
+        MessageContent::MessageText(_) | MessageContent::MessageAnimatedEmoji(_) => false,
+        MessageContent::MessagePhoto(photo) => empty(&photo.caption.text),
+        MessageContent::MessageVideo(video) => empty(&video.caption.text),
+        MessageContent::MessageAnimation(gif) => empty(&gif.caption.text),
+        MessageContent::MessageDocument(document) => empty(&document.caption.text),
+        MessageContent::MessageAudio(audio) => empty(&audio.audio.title),
+        MessageContent::MessageVenue(venue) => empty(&venue.venue.title),
+        MessageContent::MessagePoll(poll) => empty(&poll.poll.question.text),
+        MessageContent::MessageGame(game) => empty(&game.game.title),
+        MessageContent::MessageRichMessage(_) => {
+            matches!(extras::label(content).as_str(), "" | "Post")
+        }
+        _ => true,
     }
 }
 
 #[cfg(test)]
 mod tests {
+    /// Nothing the other side sees is handed to TDLib without a connection.
+    #[tokio::test]
+    async fn what_the_other_side_sees_waits_for_a_connection() {
+        use std::time::Duration;
+        let soon = Duration::from_millis(300);
+        assert!(super::stands(|| true, soon).await);
+        assert!(!super::stands(|| false, soon).await);
+        let looks = std::cell::Cell::new(0);
+        let later = || looks.replace(looks.get() + 1) > 1;
+        assert!(super::stands(later, Duration::from_secs(5)).await);
+    }
+
     use super::{
         apply_authorization, apply_parameter_response, apply_refreshed_phase, chat_kind,
         chat_tdlib_id, content_text, database_root_from, phase_from_authorization, public_error,
         publish, publish_authorization, require_desktop_authorized, send_parameters,
         silence_tdlib_logs, valid_account_id, Account, AuthStep, Chat, ChatKind, Client, Phase,
-        Shared, Slot,
+        Reach, Shared, Slot,
     };
     use super::{receipt, ChatPreview, Receipt};
     use std::path::Path;
@@ -2075,6 +2784,7 @@ mod tests {
         shared.slots.lock().expect("slots").insert(
             client_id,
             Slot {
+                root: Path::new("/tmp").to_path_buf(),
                 directory: Path::new("/tmp/crm-chat-tdlib-test").to_path_buf(),
                 api_id: 1,
                 api_hash: "0123456789abcdef0123456789abcdef".into(),
@@ -2084,6 +2794,42 @@ mod tests {
                 closed: false,
             },
         );
+    }
+
+    /// A downloaded link's video as the player asks for it: of the client
+    /// itself, which must not ask TDLib for a file it does not know.
+    #[test]
+    fn a_links_video_is_given_by_pieces() {
+        const CLIENT: i32 = 1_000_001;
+        let root = std::env::temp_dir().join(format!("crm-chat-link-{}", std::process::id()));
+        let path = super::kept::kept_path(&root.join("acct"), -77);
+        std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+        std::fs::write(&path, b"0123456789").expect("file");
+        let shared = test_shared();
+        insert_slot(&shared, CLIENT, Phase::Ready, true);
+        shared
+            .ids
+            .lock()
+            .expect("ids")
+            .insert("acct".into(), CLIENT);
+        let client = Client {
+            root: root.clone(),
+            shared: std::sync::Arc::new(shared),
+            _runtime: None,
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .expect("runtime");
+        let piece = runtime
+            .block_on(async {
+                let asked = client.file_piece("acct", -77, 2, 4);
+                tokio::time::timeout(Duration::from_secs(10), asked).await
+            })
+            .expect("answered without TDLib")
+            .expect("a piece");
+        assert_eq!((piece.bytes, piece.total), (b"2345".to_vec(), 10));
+        std::fs::remove_dir_all(&root).expect("cleanup");
     }
 
     fn slot_phase(shared: &Shared, client_id: i32) -> Phase {
@@ -2167,6 +2913,43 @@ mod tests {
         ));
     }
 
+    /// A login that wants an e-mail address, or the code sent to one, is
+    /// asked for it: only an account that does not exist yet is sent to an
+    /// official app.
+    #[test]
+    fn a_login_by_email_asks_for_the_address_and_its_code() {
+        let step = |state: AuthorizationState| {
+            let client = client_with_slot(77, phase_from_authorization(state));
+            tokio::runtime::Runtime::new()
+                .expect("runtime")
+                .block_on(client.step_from_phase("a", 77))
+        };
+        let email = AuthorizationState::WaitEmailAddress(
+            types::AuthorizationStateWaitEmailAddress::default(),
+        );
+        assert_eq!(step(email), Ok(AuthStep::Email { id: "a".into() }));
+        let code = AuthorizationState::WaitEmailCode(types::AuthorizationStateWaitEmailCode {
+            allow_apple_id: false,
+            allow_google_id: false,
+            code_info: types::EmailAddressAuthenticationCodeInfo {
+                email_address_pattern: "a***@example.com".into(),
+                length: 6,
+            },
+            email_address_reset_state: None,
+        });
+        assert_eq!(
+            step(code),
+            Ok(AuthStep::EmailCode {
+                id: "a".into(),
+                address: "a***@example.com".into(),
+            })
+        );
+        let premium = AuthorizationState::WaitPremiumPurchase(
+            types::AuthorizationStateWaitPremiumPurchase::default(),
+        );
+        assert!(step(premium).expect_err("Premium").contains("Premium"));
+    }
+
     fn client_with_slot(client_id: i32, phase: Phase) -> Client {
         let shared = test_shared();
         insert_slot(&shared, client_id, phase, true);
@@ -2212,7 +2995,7 @@ mod tests {
             }
             _ = tokio::task::yield_now() => {}
         }
-        advance(&client, 4, Phase::WaitPassword);
+        advance(&client, 4, Phase::WaitPassword(String::new()));
         let step = tokio::time::timeout(Duration::from_millis(500), waiting)
             .await
             .expect("timed out after the phase changed")
@@ -2220,7 +3003,8 @@ mod tests {
         assert_eq!(
             step,
             AuthStep::Password {
-                id: "acct".to_owned()
+                id: "acct".to_owned(),
+                hint: String::new(),
             }
         );
     }
@@ -2231,7 +3015,7 @@ mod tests {
         let seen = client.phase(6);
         let generation = client.generation(6);
         if let Some(slot) = client.shared.slots.lock().expect("slots").get(&6) {
-            apply_refreshed_phase(&slot.phase, Phase::WaitPassword);
+            apply_refreshed_phase(&slot.phase, Phase::WaitPassword(String::new()));
         }
         assert_eq!(client.generation(6), generation);
         let step = tokio::time::timeout(
@@ -2244,7 +3028,8 @@ mod tests {
         assert_eq!(
             step,
             AuthStep::Password {
-                id: "acct".to_owned()
+                id: "acct".to_owned(),
+                hint: String::new(),
             }
         );
     }
@@ -2306,6 +3091,10 @@ mod tests {
                     kind: ChatKind::Channel,
                 },
             ],
+            user: "7".to_owned(),
+            handle: "@ada".to_owned(),
+            reach: Reach::by_username("ada"),
+            added: 1,
         };
         require_desktop_authorized(&account).unwrap();
         let value = serde_json::to_value(AuthStep::Authorized {
@@ -2413,6 +3202,14 @@ mod tests {
         assert_eq!(content_text(expired), "Photo has expired");
         let service = content(r#"{"@type":"messageChatDeletePhoto"}"#);
         assert_eq!(content_text(service), "");
+        // What somebody wrote is never the app's own words, whatever it says.
+        let text = content(
+            r#"{"@type":"messageText","text":{"@type":"formattedText","text":"Photo","entities":[]}}"#,
+        );
+        assert!(!super::is_label(&text));
+        assert!(super::is_label(&content(
+            r#"{"@type":"messageExpiredPhoto"}"#
+        )));
     }
 
     #[test]
@@ -2427,8 +3224,12 @@ mod tests {
         let preview = ChatPreview {
             id: "acct:7".into(),
             text: "see you".into(),
+            label: false,
+            by: None,
+            by_id: String::new(),
             date: 1_700_000_000,
             unread: 2,
+            unread_at_least: false,
             receipt: Receipt::Read,
             draft: "call me".into(),
             photo: None,
@@ -2447,6 +3248,20 @@ mod tests {
             forum: false,
             thread: None,
             scheduled: false,
+            mentions: 1,
+            carriage: None,
+            closed: None,
+            read_inbox: String::new(),
+            reactions: 0,
+            badge: None,
+            sim: None,
+            encrypted: false,
+            bot: false,
+            mute_for_good: false,
+            service_line: false,
+            shared: false,
+            thread_name: None,
+            one: None,
         };
         assert_eq!(
             serde_json::to_value(&preview).unwrap(),
@@ -2454,11 +3269,63 @@ mod tests {
                 "id": "acct:7", "text": "see you", "date": 1_700_000_000,
                 "unread": 2, "receipt": "read", "draft": "call me",
                 "title": "Ann", "kind": "Dialog", "pinned": true,
+                "mentions": 1,
                 "archived": false, "order": "9223372036854775807", "muted": false,
                 "folders": [3], "markedUnread": true, "readOutbox": "42",
                 "autoDelete": 86_400, "canDeleteForAll": true
             })
         );
+    }
+
+    #[test]
+    fn an_answer_to_a_message_of_a_private_chat_shows_whose_and_what() {
+        let answer = |reply: serde_json::Value| {
+            let message: types::Message = serde_json::from_value(serde_json::json!({
+                "@type": "message", "id": 3_145_728, "chat_id": 7,
+                "sender_id": {"@type": "messageSenderUser", "user_id": 42},
+                "is_outgoing": false, "is_pinned": false, "is_from_offline": false,
+                "can_be_saved": true, "has_timestamped_media": false,
+                "is_channel_post": false, "is_paid_star_suggested_post": false,
+                "is_paid_gram_suggested_post": false, "contains_unread_mention": false,
+                "contains_unread_poll_votes": false,
+                "date": 1_700_000_000, "edit_date": 0, "unread_reactions": [],
+                "reply_to": reply,
+                "self_destruct_in": 0.0, "auto_delete_in": 0.0, "via_bot_user_id": 0,
+                "sender_business_bot_user_id": 0, "sender_boost_count": 0,
+                "sender_tag": "", "paid_message_star_count": 0, "author_signature": "",
+                "media_album_id": "0", "effect_id": "0", "summary_language_code": "",
+                "content": {"@type": "messageText",
+                    "text": {"@type": "formattedText", "text": "hi", "entities": []}},
+                "ephemeral_message_id": 0, "chat_instance": "0"
+            }))
+            .expect("TDLib message");
+            super::message_from_td(message).reply.expect("a reply")
+        };
+        let unknown = |manual: bool| {
+            serde_json::json!({"@type": "messageReplyToMessage",
+                "chat_id": 0, "message_id": 0, "checklist_task_id": 0,
+                "poll_option_id": "", "origin_send_date": 1_700_000_000,
+                "origin": {"@type": "messageOriginUser", "sender_user_id": 5},
+                "quote": {"@type": "textQuote", "position": 0, "is_manual": manual,
+                    "rich_texts": [],
+                    "text": {"@type": "formattedText", "text": "asked", "entities": []}}})
+        };
+        let whole = answer(unknown(false));
+        // No message to go to; `enrich` turns the sender into a name.
+        assert_eq!(
+            (whole.message_id.as_str(), whole.chat_id.as_str()),
+            ("", "")
+        );
+        assert_eq!(
+            (whole.sender.as_str(), whole.text.as_str()),
+            ("user:5", "asked")
+        );
+        assert!(!whole.quoted);
+        assert!(answer(unknown(true)).quoted);
+        let gone = answer(serde_json::json!({"@type": "messageReplyToMessage",
+            "chat_id": 7, "message_id": 0, "checklist_task_id": 0,
+            "poll_option_id": "", "origin_send_date": 0}));
+        assert_eq!(gone.text, super::DELETED_REPLY);
     }
 
     #[test]

@@ -6,10 +6,12 @@
 use std::sync::{Arc, OnceLock};
 
 use crm_chat_instagram::page::Accounts;
+use crm_chat_network::LoginMethod;
 use tauri::Manager;
 
 use crate::networks::Handler;
 use crate::on_heap;
+use crate::paste_login::{self, Again};
 
 static ACCOUNTS: OnceLock<Arc<Accounts>> = OnceLock::new();
 
@@ -30,14 +32,23 @@ fn accounts(app: &tauri::AppHandle) -> Result<Arc<Accounts>, String> {
         .app_data_dir()
         .map_err(|_| "could not resolve the desktop data directory".to_owned())?
         .join("instagram");
-    Ok(Arc::clone(
-        ACCOUNTS.get_or_init(|| Arc::new(Accounts::new(root))),
-    ))
+    Ok(accounts_at(root))
+}
+
+/// The accounts under `root` (the app data directory's `instagram`), made
+/// if they are not yet: Android's push handling opens them without a
+/// window (`push.rs`).
+pub(crate) fn accounts_at(root: std::path::PathBuf) -> Arc<Accounts> {
+    Arc::clone(ACCOUNTS.get_or_init(|| Arc::new(Accounts::new(root))))
 }
 
 /// Opens Instagram's login page in a window (`instagram_login.rs`).
-fn begin(app: &tauri::AppHandle, id: &str) -> Result<crm_chat_core::AuthStep, String> {
-    crate::instagram_login::begin(app, id)
+fn begin(
+    app: &tauri::AppHandle,
+    id: &str,
+    again: Option<&str>,
+) -> Result<crm_chat_core::AuthStep, String> {
+    crate::instagram_login::begin(app, &*accounts(app)?, id, again)
 }
 
 async fn poll(app: &tauri::AppHandle, id: &str) -> Result<crm_chat_core::AuthStep, String> {
@@ -55,8 +66,27 @@ pub(crate) async fn instagram_restore(
 pub(crate) async fn instagram_begin_login(
     app: tauri::AppHandle,
     id: String,
+    method: Option<LoginMethod>,
+    again: Option<String>,
 ) -> Result<crm_chat_core::AuthStep, String> {
-    on_heap(async move { begin(&app, &id) }).await
+    on_heap(async move {
+        let Some(LoginMethod::Keys { keys }) = method else {
+            return begin(&app, &id, again.as_deref());
+        };
+        let accounts = accounts(&app)?;
+        let user = match again.as_deref() {
+            Some(again) => accounts.device(again)?.map(|(user, _)| user),
+            None => None,
+        };
+        let again = Again {
+            cookie: "ds_user_id",
+            user,
+        };
+        let page = &crate::instagram_login::LOGIN;
+        let wanted = crm_chat_instagram::network::pasted();
+        paste_login::begin(&app, &*accounts, page, &id, keys, Some((wanted, again))).await
+    })
+    .await
 }
 
 #[tauri::command]
@@ -152,6 +182,20 @@ pub(crate) async fn instagram_network_changed(
     id: String,
 ) -> Result<(), String> {
     on_heap(async move { accounts(&app)?.network_changed(&id).await }).await
+}
+
+#[tauri::command]
+pub(crate) async fn instagram_try_again(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    on_heap(async move { accounts(&app)?.try_again(&id).await }).await
+}
+
+#[tauri::command]
+pub(crate) async fn instagram_more_chats(
+    app: tauri::AppHandle,
+    id: String,
+    all: bool,
+) -> Result<(), String> {
+    on_heap(async move { accounts(&app)?.more_chats(&id, all).await }).await
 }
 
 #[tauri::command]
@@ -274,6 +318,8 @@ pub(crate) fn commands() -> Handler {
         instagram_send_message,
         instagram_mark_read,
         instagram_network_changed,
+        instagram_try_again,
+        instagram_more_chats,
         instagram_set_draft,
         instagram_file,
         instagram_file_path,

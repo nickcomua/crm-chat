@@ -1,7 +1,12 @@
 import * as Effect from 'effect/Effect'
+import * as Queue from 'effect/Queue'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Mount } from 'effect/ui'
+
+/** Whether a sticker is a Lottie animation: Telegram's TGS, or Discord's. */
+export const isLottie = (mime: string): boolean =>
+  mime === 'application/x-tgsticker' || mime === 'application/json'
 
 /** A Lottie animation's data, parsed once per sticker file. */
 const parsed = new Map<string, Promise<unknown>>()
@@ -39,20 +44,22 @@ const embedded = (asset: unknown): boolean => {
 }
 
 /**
- * A Telegram animated sticker (TGS) is a gzipped Lottie JSON file. This
- * reads one from its object URL. Each use gets its own copy: Lottie may
+ * A Telegram animated sticker (TGS) is a gzipped Lottie JSON file,
+ * Discord's is the JSON itself. This reads one from its object URL. Each use gets its own copy: Lottie may
  * change the data it plays.
  */
 const animationData = (src: string): Promise<unknown> => {
   let data = parsed.get(src)
   if (data === undefined) {
     data = fetch(src)
-      .then(response => {
-        if (response.body === null) {
-          throw new Error('empty sticker')
-        }
+      .then(async response => {
+        const file = await response.blob()
+        const start = new Uint8Array(await file.slice(0, 2).arrayBuffer())
+        const zipped = start[0] === 0x1f && start[1] === 0x8b
         return new Response(
-          response.body.pipeThrough(new DecompressionStream('gzip')),
+          zipped
+            ? file.stream().pipeThrough(new DecompressionStream('gzip'))
+            : file,
         ).json()
       })
       .then(selfContained)
@@ -72,10 +79,11 @@ const animationData = (src: string): Promise<unknown> => {
  */
 export const PlayLottie = Mount.makeStream(
   'PlayLottie',
-  { args: { src: Schema.String } },
-  (node: HTMLElement, { src }) =>
-    Stream.callback<never>(
-      Effect.fnUntraced(function* () {
+  // `once`: it stops on its last picture, and says so.
+  { args: { src: Schema.String, once: Schema.optional(Schema.Boolean) } },
+  (node: HTMLElement, { src, once }) =>
+    Stream.callback<'ended'>(
+      Effect.fnUntraced(function* (queue) {
         let stopped = false
         let animation:
           | {
@@ -96,12 +104,15 @@ export const PlayLottie = Mount.makeStream(
           const item = lottie.loadAnimation({
             container: node,
             renderer: 'svg',
-            loop: true,
+            loop: once !== true,
             autoplay: true,
             animationData: data,
             rendererSettings: { className: 'tg-lottie' },
           })
           animation = item
+          item.addEventListener('complete', () => {
+            Queue.offerUnsafe(queue, 'ended')
+          })
           node.dataset['lottie'] = 'playing'
           observer = new IntersectionObserver(entries => {
             for (const entry of entries) {
@@ -117,7 +128,8 @@ export const PlayLottie = Mount.makeStream(
         yield* Effect.acquireRelease(
           Effect.sync(() => {
             start().catch(() => {
-              // The still picture stays.
+              // The still picture stays; nothing is waited for.
+              Queue.offerUnsafe(queue, 'ended')
             })
           }),
           () =>

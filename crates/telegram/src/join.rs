@@ -15,7 +15,8 @@ use tdlib_rs::{functions, types};
 pub use crm_chat_core::{InviteInfo, Joined, LinkTarget, Membership};
 
 use super::chats::is_member;
-use super::{chat_row, chat_tdlib_id, public_error, ChatKind, ChatPreview, Client};
+use super::{chat_tdlib_id, public_error, ChatKind, ChatPreview, Client};
+use crate::rights::row;
 
 /// Telegram's words for an invite link that leads nowhere.
 pub const BROKEN_INVITE: &str = "This invite link is broken or has expired.";
@@ -25,7 +26,7 @@ const DECLINED: &str = "Your request to join was declined.";
 const GUARD_BOT: &str = "A bot must approve new members here. Join from Telegram's app.";
 
 /// The hosts of Telegram's links.
-const HOSTS: [&str; 3] = ["t.me", "telegram.me", "telegram.dog"];
+pub(crate) const HOSTS: [&str; 3] = ["t.me", "telegram.me", "telegram.dog"];
 
 /// First path parts of `t.me` links that are not a chat's username.
 const RESERVED: [&str; 20] = [
@@ -58,6 +59,8 @@ pub enum ChatLink {
     Invite(String),
     /// A public chat, by its username.
     Public(String),
+    /// A bot, by its username, and the word its link starts it with.
+    Bot(String, String),
     /// A message, as a `t.me` link TDLib resolves: a public post
     /// (`t.me/name/123`, in a forum topic `t.me/name/5/123`) or a private
     /// one (`t.me/c/1234/56`).
@@ -106,6 +109,21 @@ fn query_value<'a>(query: &'a str, key: &str) -> Option<&'a str> {
     })
 }
 
+/// A public chat, or a bot when the link has a word to start it with
+/// (Telegram allows up to 64 letters, digits, `_` and `-`).
+fn public(name: String, query: &str) -> ChatLink {
+    let start = query_value(query, "start").filter(|start| {
+        start.len() <= 64
+            && start.chars().all(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '_' | '-')
+            })
+    });
+    match start {
+        Some(start) => ChatLink::Bot(name, start.to_owned()),
+        None => ChatLink::Public(name),
+    }
+}
+
 /// A `tg:` link (after `tg://` or `tg:`).
 fn tg_link(rest: &str) -> Option<ChatLink> {
     let (action, query) = rest.split_once('?').unwrap_or((rest, ""));
@@ -117,7 +135,7 @@ fn tg_link(rest: &str) -> Option<ChatLink> {
             Some(
                 match query_value(query, "post").filter(|post| digits(post)) {
                     Some(post) => ChatLink::Post(format!("https://t.me/{name}/{post}")),
-                    None => ChatLink::Public(name),
+                    None => public(name, query),
                 },
             )
         }
@@ -157,7 +175,7 @@ pub fn parse_link(url: &str) -> Option<ChatLink> {
         }
         // A channel's web preview.
         [first, name] if *first == "s" => username(name).map(ChatLink::Public),
-        [name] => username(name).map(ChatLink::Public),
+        [name] => username(name).map(|name| public(name, query)),
         [name, post, rest @ ..] if digits(post) && rest.iter().all(|part| digits(part)) => {
             let name = username(name)?;
             let tail = if query.is_empty() {
@@ -244,6 +262,17 @@ pub fn join_error(message: &str) -> String {
     }
 }
 
+/// Why a username opened nothing. Only Telegram's own "nobody has it" says
+/// so: a wait or a lost connection is not a wrong name.
+fn name_error(name: &str, message: &str) -> String {
+    match message {
+        "USERNAME_NOT_OCCUPIED" | "USERNAME_INVALID" | "Username is invalid" | "Chat not found" => {
+            format!("Username @{name} not found.")
+        }
+        _ => join_error(message),
+    }
+}
+
 /// An invite's preview for the page.
 fn invite_info(link: String, info: types::ChatInviteLinkInfo, member: bool) -> InviteInfo {
     let (photo, mini) = info.photo.map_or((None, None), |photo| {
@@ -306,9 +335,36 @@ impl Client {
                             Some(chat) => membership_of(chat, client_id).await.member,
                             None => false,
                         };
+                        let mut invite = invite_info(link, info, member);
+                        // A chat A can see already (a public one) may come
+                        // without its count: the supergroup has it.
+                        if invite.members == 0 {
+                            if let Some(enums::ChatType::Supergroup(supergroup)) =
+                                chat.as_ref().map(|chat| &chat.r#type)
+                            {
+                                if let Ok(enums::Supergroup::Supergroup(found)) =
+                                    functions::get_supergroup(supergroup.supergroup_id, client_id)
+                                        .await
+                                {
+                                    invite.members = found.member_count.max(0);
+                                }
+                                // 0 there is "not known": the full info asks.
+                                if invite.members == 0 {
+                                    if let Ok(enums::SupergroupFullInfo::SupergroupFullInfo(full)) =
+                                        functions::get_supergroup_full_info(
+                                            supergroup.supergroup_id,
+                                            client_id,
+                                        )
+                                        .await
+                                    {
+                                        invite.members = full.member_count.max(0);
+                                    }
+                                }
+                            }
+                        }
                         LinkTarget::Invite {
-                            invite: invite_info(link, info, member),
-                            chat: chat.map(|chat| chat_row(id, chat, me)),
+                            invite,
+                            chat: chat.map(|chat| row(&self.shared, client_id, id, chat, me)),
                         }
                     }
                     Err(error) => LinkTarget::Notice {
@@ -320,10 +376,27 @@ impl Client {
                 match functions::search_public_chat(name.clone(), client_id).await {
                     Ok(enums::Chat::Chat(chat)) => LinkTarget::Chat {
                         membership: membership_of(&chat, client_id).await,
-                        chat: chat_row(id, chat, me),
+                        chat: row(&self.shared, client_id, id, chat, me),
                     },
-                    Err(_) => LinkTarget::Notice {
-                        reason: format!("Username @{name} not found."),
+                    Err(error) => LinkTarget::Notice {
+                        reason: name_error(&name, &error.message),
+                    },
+                }
+            }
+            ChatLink::Bot(name, start) => {
+                match functions::search_public_chat(name.clone(), client_id).await {
+                    Ok(enums::Chat::Chat(chat)) => {
+                        let bot = crate::bots::bot_of(&chat, client_id).await.is_some();
+                        let membership = membership_of(&chat, client_id).await;
+                        let chat = row(&self.shared, client_id, id, chat, me);
+                        if bot {
+                            LinkTarget::Bot { chat, start }
+                        } else {
+                            LinkTarget::Chat { chat, membership }
+                        }
+                    }
+                    Err(error) => LinkTarget::Notice {
+                        reason: name_error(&name, &error.message),
                     },
                 }
             }
@@ -332,7 +405,7 @@ impl Client {
                     match functions::get_chat(info.chat_id, client_id).await {
                         Ok(enums::Chat::Chat(chat)) => {
                             let membership = membership_of(&chat, client_id).await;
-                            let chat = chat_row(id, chat, me);
+                            let chat = row(&self.shared, client_id, id, chat, me);
                             match info.message {
                                 Some(message) => LinkTarget::Message {
                                     chat,
@@ -400,7 +473,7 @@ impl Client {
             .await
             .map_err(public_error)?;
         Ok(Joined::Joined {
-            chat: Box::new(chat_row(id, chat, me)),
+            chat: Box::new(row(&self.shared, client_id, id, chat, me)),
         })
     }
 
@@ -440,6 +513,28 @@ impl Client {
         Ok(link.invite_link)
     }
 
+    /// Makes a channel or supergroup the account owns public under `name`
+    /// (`setSupergroupUsername`); answers its link.
+    pub async fn set_public_name(
+        &self,
+        id: &str,
+        chat_id: &str,
+        name: &str,
+    ) -> Result<String, String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        let enums::Chat::Chat(chat) = functions::get_chat(td_chat_id, client_id)
+            .await
+            .map_err(public_error)?;
+        let ChatType::Supergroup(supergroup) = &chat.r#type else {
+            return Err("only a channel or a supergroup can be public".to_owned());
+        };
+        functions::set_supergroup_username(supergroup.supergroup_id, name.to_owned(), client_id)
+            .await
+            .map_err(|error| format!("{} ({})", public_error(error.clone()), error.message))?;
+        Ok(format!("https://t.me/{name}"))
+    }
+
     /// Creates a private channel (or supergroup) owned by the account.
     pub async fn create_chat(
         &self,
@@ -462,7 +557,7 @@ impl Client {
         )
         .await
         .map_err(public_error)?;
-        Ok(chat_row(id, chat, me))
+        Ok(row(&self.shared, client_id, id, chat, me))
     }
 }
 
@@ -472,8 +567,8 @@ mod tests {
     use tdlib_rs::types;
 
     use super::{
-        invite_info, join_error, parse_link, supergroup_membership, ChatLink, LinkTarget,
-        Membership, BROKEN_INVITE,
+        invite_info, join_error, name_error, parse_link, supergroup_membership, ChatLink,
+        LinkTarget, Membership, BROKEN_INVITE,
     };
     use crate::ChatKind;
 
@@ -515,7 +610,7 @@ mod tests {
         assert_eq!(parse_link("https://t.me/telegram"), public("telegram"));
         assert_eq!(parse_link("t.me/durov/"), public("durov"));
         assert_eq!(
-            parse_link("https://t.me/TelegramTips?start=x"),
+            parse_link("https://t.me/TelegramTips?start=not%20a%20word"),
             public("TelegramTips")
         );
         assert_eq!(parse_link("https://t.me/s/telegram"), public("telegram"));
@@ -527,6 +622,17 @@ mod tests {
             parse_link("https://telegram.me/some_bot#top"),
             public("some_bot")
         );
+    }
+
+    #[test]
+    fn a_link_that_starts_a_bot_keeps_its_word() {
+        let bot = Some(ChatLink::Bot("some_bot".into(), "ref_1-a".into()));
+        for url in [
+            "https://t.me/some_bot?start=ref_1-a",
+            "tg://resolve?domain=some_bot&start=ref_1-a",
+        ] {
+            assert_eq!(parse_link(url), bot, "{url}");
+        }
     }
 
     #[test]
@@ -637,6 +743,18 @@ mod tests {
         );
         assert_eq!(join_error("CHAT_WRITE_FORBIDDEN"), "CHAT_WRITE_FORBIDDEN");
         assert_eq!(join_error("something odd"), "REQUEST_FAILED");
+    }
+
+    #[test]
+    fn a_wait_is_not_a_wrong_username() {
+        let none = "Username @someone not found.";
+        assert_eq!(name_error("someone", "USERNAME_NOT_OCCUPIED"), none);
+        assert_eq!(name_error("someone", "USERNAME_INVALID"), none);
+        assert_eq!(
+            name_error("someone", "Too Many Requests: retry after 30"),
+            "Too many attempts. Try again later."
+        );
+        assert_eq!(name_error("someone", "Request aborted"), "REQUEST_FAILED");
     }
 
     #[test]

@@ -5,7 +5,7 @@
 use tdlib_rs::enums::{self, ChatMemberStatus, ChatType};
 use tdlib_rs::functions;
 
-use super::{chat_tdlib_id, public_error, Client};
+use super::{chat_tdlib_id, public_error, Chat, ChatKind, Client};
 
 /// What Telegram's "Delete chat" does to a chat of each type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,9 +89,24 @@ impl Client {
                 }
                 delete_history(td_chat_id, false, client_id).await
             }
-            Removal::Leave => functions::leave_chat(td_chat_id, client_id)
-                .await
-                .map_err(public_error),
+            Removal::Leave => {
+                // Its owner deleting it for everyone takes it down; leaving
+                // would leave it without an owner.
+                if let (true, enums::ChatType::Supergroup(supergroup)) = (revoke, &chat.r#type) {
+                    if let Ok(enums::Supergroup::Supergroup(found)) =
+                        functions::get_supergroup(supergroup.supergroup_id, client_id).await
+                    {
+                        if matches!(found.status, enums::ChatMemberStatus::Creator(_)) {
+                            return functions::delete_chat(td_chat_id, client_id)
+                                .await
+                                .map_err(public_error);
+                        }
+                    }
+                }
+                functions::leave_chat(td_chat_id, client_id)
+                    .await
+                    .map_err(public_error)
+            }
         }
     }
 
@@ -107,6 +122,108 @@ impl Client {
         let client_id = self.ready_client(id)?;
         let td_chat_id = chat_tdlib_id(id, chat_id)?;
         functions::set_chat_message_auto_delete_time(td_chat_id, seconds.max(0), client_id)
+            .await
+            .map_err(public_error)
+    }
+
+    /// The timer the account's new chats start with; 0 when it is off.
+    pub async fn new_chat_timer(&self, id: &str) -> Result<i32, String> {
+        let client_id = self.ready_client(id)?;
+        let enums::MessageAutoDeleteTime::MessageAutoDeleteTime(default) =
+            functions::get_default_message_auto_delete_time(client_id)
+                .await
+                .map_err(public_error)?;
+        Ok(default.time)
+    }
+
+    /// Changes that timer; Telegram has it in whole days.
+    pub async fn set_new_chat_timer(&self, id: &str, seconds: i32) -> Result<i32, String> {
+        let client_id = self.ready_client(id)?;
+        let time = seconds.max(0);
+        let default = tdlib_rs::types::MessageAutoDeleteTime { time };
+        functions::set_default_message_auto_delete_time(default, client_id)
+            .await
+            .map_err(public_error)?;
+        Ok(time)
+    }
+
+    /// The account's own user id, as another account names it in
+    /// [`create_group`](Self::create_group).
+    pub async fn own_user_id(&self, id: &str) -> Result<String, String> {
+        Ok(self.me(id).await?.0.to_string())
+    }
+
+    /// A new group of the account and `members` (user ids, `user:` or
+    /// bare), as Telegram's "New Group" makes it: a basic group. Those
+    /// Telegram would not add (their privacy) make it fail, and the group
+    /// is left again.
+    pub async fn create_group(
+        &self,
+        id: &str,
+        title: &str,
+        members: &[String],
+    ) -> Result<Chat, String> {
+        let client_id = self.ready_client(id)?;
+        let mut user_ids = Vec::with_capacity(members.len());
+        for member in members {
+            let user = crate::places::user_id(member)
+                .or_else(|| member.parse().ok())
+                .ok_or_else(|| format!("{member} is not a Telegram user id"))?;
+            // TDLib adds only users it knows.
+            functions::get_user(user, client_id)
+                .await
+                .map_err(public_error)?;
+            user_ids.push(user);
+        }
+        // As Telegram's apps do; a group without one is better than none.
+        let timer = self.new_chat_timer(id).await.unwrap_or(0);
+        let enums::CreatedBasicGroupChat::CreatedBasicGroupChat(made) =
+            functions::create_new_basic_group_chat(user_ids, title.to_owned(), timer, client_id)
+                .await
+                .map_err(public_error)?;
+        let chat_id = format!("{id}:{}", made.chat_id);
+        if !made.failed_to_add_members.failed_to_add_members.is_empty() {
+            let _ = self.delete_chat(id, &chat_id, true).await;
+            return Err("Telegram would not add everyone to the group (their privacy)".into());
+        }
+        let enums::Chat::Chat(chat) = functions::get_chat(made.chat_id, client_id)
+            .await
+            .map_err(public_error)?;
+        Ok(Chat {
+            id: chat_id,
+            title: chat.title,
+            kind: ChatKind::Group,
+        })
+    }
+
+    /// Leaves a group, which goes from the list.
+    pub async fn leave_group(&self, id: &str, chat_id: &str) -> Result<(), String> {
+        self.delete_chat(id, chat_id, false).await
+    }
+
+    /// Takes a group the account made down for everyone
+    /// (`deleteChat`, where `can_be_deleted_for_all_users`).
+    pub async fn delete_group(&self, id: &str, chat_id: &str) -> Result<(), String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        let enums::Chat::Chat(mut chat) = functions::get_chat(td_chat_id, client_id)
+            .await
+            .map_err(public_error)?;
+        if let (false, enums::ChatType::Supergroup(kind)) =
+            (chat.can_be_deleted_for_all_users, &chat.r#type)
+        {
+            // TDLib knows it of a channel or big group only once it has read
+            // all about it, and says no until then.
+            let _ = functions::get_supergroup_full_info(kind.supergroup_id, client_id).await;
+            let enums::Chat::Chat(now) = functions::get_chat(td_chat_id, client_id)
+                .await
+                .map_err(public_error)?;
+            chat = now;
+        }
+        if !chat.can_be_deleted_for_all_users {
+            return Err("Only the group's owner can delete it for everyone".into());
+        }
+        functions::delete_chat(td_chat_id, client_id)
             .await
             .map_err(public_error)
     }

@@ -9,7 +9,8 @@ desktop and Android apps" ([ADR 0003](../adr/0003-several-networks-one-chat-list
 No server of ours sits between a shell and a network, and none holds an
 account's login.
 
-Two exceptions, both started by the person:
+Three exceptions, the first two started by the person and the third set up
+by them:
 
 - **A link they tap** opens in their own browser, mail or phone app
   (`open_link` in `desktop/src/lib.rs`, `openUrl` in `MainActivity.kt`, a new
@@ -21,6 +22,21 @@ Two exceptions, both started by the person:
   Shorts or YouTube Music link only when the person presses play or download
   on it. A link arriving in a chat contacts no one. The web shell has no
   link media: it shows Telegram's link preview, and a tap opens the link.
+- **Push notifications** (Android). Telegram, WhatsApp, Messenger and
+  Instagram send an account's pushes to the Web Push address of the
+  UnifiedPush distributor the person installed (Sunup uses Mozilla's push
+  service), encrypted to keys only the app holds. Each network is given
+  the address as its web client gives it a browser's: one request per
+  account, when the address is new. The app itself contacts no one new:
+  the distributor app holds the connection, and a push makes the app
+  connect the account as opening it would (`docs/plans/android.md`,
+  "Notifications").
+- **Push notifications** (the website, only once "Notifications" is
+  turned on in Settings). The browser subscribes to its own push service
+  (Mozilla's in Firefox, Google's in Chrome) and holds that connection;
+  the page only hands Telegram the subscription (`registerDevice`, once
+  per account and address). The service worker that shows a push contacts
+  no one (`docs/plans/web-push.md`).
 
 ## What each shell contacts
 
@@ -46,6 +62,15 @@ Two exceptions, both started by the person:
   (DNS over HTTPS, the config fetched through Google and Firebase when
   Telegram is blocked) are TDLib's code, not ours. They are dealt with in
   TDLib's build (`docs/plans/tdlib.md`).
+
+- **Maps, in every shell.** `https://tiles.openfreemap.org` (OpenFreeMap:
+  OpenStreetMap data, no key, no account), for the style, tiles, glyphs and
+  sprites MapLibre draws (`web/src/map.ts`). It is asked only after a tap:
+  Location in the attach menu, or a location's card. The host then learns
+  the device's address and which area is looked at, not the account, the
+  chat or the message. A card in the thread is drawn by the page and asks
+  no one, and MapLibre itself is not loaded before a map opens. "Open in
+  maps app" gives the point to the app the person picks.
 
 ## Hosts by network
 
@@ -122,6 +147,11 @@ network with no entry contacts nothing.
     (`DEFAULT_GATEWAY_URL` in `crates/discord/src/gateway.rs`).
   - `wss://remote-auth-gateway.discord.gg` for QR Remote Auth v2 login
     (`REMOTE_AUTH_GATEWAY_URL` in `crates/discord/src/remote_auth.rs`).
+  - The other login: Discord's own page (`https://discord.com/login`) in a
+    window of its own (`desktop/src/trait_login.rs`), opened when the
+    person picks email or phone. The window may go to `discord.com` and
+    the captcha pages Discord's login uses (`hcaptcha.com`,
+    `challenges.cloudflare.com`) and their subdomains only.
   - `https://cdn.discordapp.com` and `https://media.discordapp.net` for
     avatars, icons, stickers, and attachment downloads
     (`crates/discord/src/model.rs`, `crates/discord/src/rest.rs`).
@@ -172,6 +202,15 @@ network with no entry contacts nothing.
     iOS Producer apps), and for a song's title and artist
     `https://music.youtube.com/youtubei/v1/player`. The streams come from
     the `*.googlevideo.com` addresses the answer names, in byte ranges.
+  - **The music library's links** (`song.rs`, `docs/plans/music-library.md`):
+    when the person adds a link, its title, artist and cover, from the
+    link's own site only, without cookies:
+    `https://www.youtube.com/oembed`, `https://open.spotify.com/oembed` and
+    `/embed/…`, `https://soundcloud.com/oembed`,
+    `https://itunes.apple.com/lookup` for Apple Music,
+    `https://api.deezer.com/track/…`, and the page itself for other Deezer
+    links, Tidal and Bandcamp. The cover comes from the HTTPS address the
+    answer names. No other host is asked, and the website asks none.
   - **Spotify** is not downloaded (KAM-140): its links show Telegram's
     card only, which is Telegram's file.
 
@@ -212,14 +251,16 @@ network with no entry contacts nothing.
   - `img-src` and `media-src`: the page itself, `data:`, `blob:` and the apps'
     big-file protocol (`tdfile:`, `http://tdfile.localhost` on Android). The
     page's policy must name `tdfile:` too, or it blocks the apps' videos over
-    64 MB.
+    64 MB. `media-src` also has `http://127.0.0.1:*`, where the Linux app
+    serves those videos to its own page (`desktop/src/media_server.rs`): the
+    port is the system's choice at each start.
   - `font-src 'self'`, `style-src 'self' 'unsafe-inline'`, `frame-src 'none'`,
     `object-src 'none'`, `form-action 'none'`, `base-uri 'none'`. A TGS
     sticker is Lottie JSON, and Lottie loads any image, font or "footage" URL
     the file names. These directives keep a crafted sticker from reaching
     another host.
-  - The apps' policy also sets `worker-src 'none'` (they run no worker) and
-    drops `'wasm-unsafe-eval'` (they run no wasm).
+  - The apps' policy also sets `worker-src 'self'` (MapLibre's worker, a
+    file of the app's own; no `blob:`) and drops `'wasm-unsafe-eval'` (they run no wasm).
 - **A worker gets its own policy.** A same-origin worker gets its policy from
   its own response headers, not from the page's `<meta>` (CSP 3; checked in
   Chromium). GitHub Pages sends no such header. So the page's policy does
@@ -272,7 +313,11 @@ network with no entry contacts nothing.
   profile of its own, and `LoginPlugin.kt` keeps its navigations to the same
   hosts (Facebook's for Messenger;
   `instagram.com` and `fbsbx.com` for Instagram; TikTok's for TikTok); what those pages load
-  themselves is not held back.
+  themselves is not held back: a frame in
+  them (a captcha's is often another site's) loads any `https:` page, on
+  Android and Linux (`desktop/src/login_browser.rs`), and keeps its own
+  cookies there as in a browser's ordinary window. The window's cookies go
+  with it.
 
 `integration/` fetches what its tests need (BWS secrets, browsers). The app
 does not depend on it.

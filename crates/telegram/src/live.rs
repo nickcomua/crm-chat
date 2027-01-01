@@ -40,8 +40,24 @@ pub(crate) fn folder_of(info: &tdlib_rs::types::ChatFolderInfo) -> Folder {
     }
 }
 
+/// A user's presence now. TDLib sends no update when an online status
+/// runs out (`expires`, as when the user's app closed without going
+/// offline): past it, the user shows offline since then, as Telegram's
+/// apps show it.
 pub fn presence(status: &enums::UserStatus) -> Presence {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as i32);
+    presence_at(status, now)
+}
+
+fn presence_at(status: &enums::UserStatus, now: i32) -> Presence {
     match status {
+        enums::UserStatus::Online(online) if online.expires > 0 && online.expires <= now => {
+            Presence::Offline {
+                was_online: online.expires,
+            }
+        }
         enums::UserStatus::Online(_) => Presence::Online,
         enums::UserStatus::Offline(offline) => Presence::Offline {
             was_online: offline.was_online,
@@ -49,7 +65,7 @@ pub fn presence(status: &enums::UserStatus) -> Presence {
         enums::UserStatus::Recently(_) => Presence::Recently,
         enums::UserStatus::LastWeek(_) => Presence::LastWeek,
         enums::UserStatus::LastMonth(_) => Presence::LastMonth,
-        enums::UserStatus::Empty => Presence::Hidden,
+        enums::UserStatus::Empty => Presence::LongAgo,
     }
 }
 
@@ -59,6 +75,9 @@ pub struct Queue {
     events: VecDeque<LiveEvent>,
     /// Chats whose row changed; read fresh from TDLib when polled.
     dirty: HashSet<i64>,
+    /// Messages whose extras (`extras.rs`) may have changed, by chat and
+    /// id; read whole from TDLib when polled.
+    extras: HashSet<(i64, i64)>,
     /// The latest progress of each file moving; TDLib reports many steps
     /// for a big file, the page needs only the newest.
     progress: HashMap<i32, LiveEvent>,
@@ -70,6 +89,11 @@ pub struct Queue {
 }
 
 impl Queue {
+    /// Edits and deletes not yet kept, taken from the queue.
+    pub(crate) fn take_kept(&mut self) -> Vec<Change> {
+        std::mem::take(&mut self.kept)
+    }
+
     fn push(&mut self, event: LiveEvent) {
         if self.events.len() >= QUEUE_LIMIT {
             self.events.pop_front();
@@ -80,6 +104,7 @@ impl Queue {
     fn is_empty(&self) -> bool {
         self.events.is_empty()
             && self.dirty.is_empty()
+            && self.extras.is_empty()
             && self.progress.is_empty()
             && self.kept.is_empty()
             && self.latest.is_empty()
@@ -87,6 +112,72 @@ impl Queue {
 }
 
 pub type Queues = HashMap<i32, Queue>;
+
+/// Queues the row of a chat whose rights changed, and that the page asks for
+/// them again (`rights.rs`).
+pub(crate) fn rights_changed(shared: &Shared, client_id: i32, chat_id: i64) {
+    let Some(account) = account_for(shared, client_id) else {
+        return;
+    };
+    {
+        let mut queues = shared.live.lock().expect("live");
+        let queue = queues.entry(client_id).or_default();
+        queue.push(crate::rights::event(&account, chat_id));
+        queue.dirty.insert(chat_id);
+    }
+    shared
+        .live_tick
+        .send_modify(|tick| *tick = tick.wrapping_add(1));
+}
+
+/// Queues the row of a chat that is not as TDLib last told.
+pub(crate) fn row_changed(shared: &Shared, client_id: i32, chat_id: i64) {
+    topics_changed(shared, client_id, chat_id, Vec::new());
+}
+
+/// Queues the states of topics that were counted (`forums.rs`), and the row
+/// of their forum.
+pub(crate) fn topics_changed(
+    shared: &Shared,
+    client_id: i32,
+    chat_id: i64,
+    states: Vec<(i32, crm_chat_core::TopicState)>,
+) {
+    let Some(account) = account_for(shared, client_id) else {
+        return;
+    };
+    {
+        let mut queues = shared.live.lock().expect("live");
+        let queue = queues.entry(client_id).or_default();
+        for (topic_id, state) in states {
+            queue.push(LiveEvent::Topic {
+                chat_id: format!("{account}:{chat_id}"),
+                topic_id,
+                info: None,
+                state: Some(state),
+            });
+        }
+        queue.dirty.insert(chat_id);
+    }
+    shared
+        .live_tick
+        .send_modify(|tick| *tick = tick.wrapping_add(1));
+}
+
+/// Queues that who has stories changed: once, however many did meanwhile.
+pub(crate) fn stories_changed(shared: &Shared, client_id: i32) {
+    {
+        let mut queues = shared.live.lock().expect("live");
+        let queue = queues.entry(client_id).or_default();
+        queue
+            .events
+            .retain(|event| !matches!(event, LiveEvent::Stories));
+        queue.push(LiveEvent::Stories);
+    }
+    shared
+        .live_tick
+        .send_modify(|tick| *tick = tick.wrapping_add(1));
+}
 
 /// Queues how far a history download is (`HistoryProgress`, `Backfill`).
 /// Only the newest of each reaches the page, however many came meanwhile.
@@ -126,7 +217,7 @@ pub(crate) fn file_progress(shared: &Shared, client_id: i32, event: LiveEvent) {
         .send_modify(|tick| *tick = tick.wrapping_add(1));
 }
 
-fn account_for(shared: &Shared, client_id: i32) -> Option<String> {
+pub(crate) fn account_for(shared: &Shared, client_id: i32) -> Option<String> {
     shared
         .ids
         .lock()
@@ -143,7 +234,9 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
     };
     let chat = |chat_id: i64| format!("{account}:{chat_id}");
     let mut dirty = None;
+    let mut extras = None;
     let mut kept = Vec::new();
+    let mut also = None;
     let event = match update {
         Update::ConnectionState(update) => {
             let state = connection_of(&update.state);
@@ -243,14 +336,49 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
                 );
             }
             dirty = Some(chat_id);
+            let message = message_from_td(update.message);
+            shared
+                .history
+                .lock()
+                .expect("history")
+                .remember(client_id, chat_id, &message);
             Some(LiveEvent::Sent {
                 chat_id: chat(chat_id),
                 old_id: update.old_message_id.to_string(),
-                message: message_from_td(update.message),
+                message,
             })
+        }
+        Update::ActiveLiveLocationMessages(update) => {
+            shared
+                .live_shares
+                .lock()
+                .expect("live shares")
+                .insert(client_id, crate::places::shares_of(&update.messages));
+            None
+        }
+        // A live location moved or was stopped: not an edit of its text.
+        Update::MessageContent(update)
+            if matches!(
+                update.new_content,
+                enums::MessageContent::MessageLiveLocation(_)
+            ) =>
+        {
+            crate::places::moved(&update.new_content).map(|location| LiveEvent::Location {
+                chat_id: chat(update.chat_id),
+                message_id: update.message_id.to_string(),
+                location,
+            })
+        }
+        // A call that ended: its line stays as it was told.
+        Update::MessageContent(update)
+            if crate::service::event_of(&update.new_content, "").is_some() =>
+        {
+            dirty = Some(update.chat_id);
+            None
         }
         Update::MessageContent(update) => {
             dirty = Some(update.chat_id);
+            extras = Some((update.chat_id, update.message_id));
             let media = media_from_content(&update.new_content);
             let entities = crate::rich::content_entities(&update.new_content);
             let poll = crate::polls::poll_of(&update.new_content);
@@ -275,24 +403,65 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
                 link_preview,
             })
         }
-        Update::MessageEdited(update) => Some(LiveEvent::WasEdited {
+        Update::MessageEdited(update) => {
+            extras = Some((update.chat_id, update.message_id));
+            // A bot that only changed its buttons did not edit: TDLib then
+            // gives no date.
+            (update.edit_date != 0).then(|| LiveEvent::WasEdited {
+                chat_id: chat(update.chat_id),
+                message_id: update.message_id.to_string(),
+            })
+        }
+        Update::ChatReplyMarkup(update) => Some(LiveEvent::Keyboard {
             chat_id: chat(update.chat_id),
-            message_id: update.message_id.to_string(),
+            keyboard: update
+                .reply_markup_message
+                .as_ref()
+                .and_then(crate::extras::keyboard_of),
         }),
-        Update::MessageInteractionInfo(update) => Some(LiveEvent::Reactions {
+        Update::AvailableMessageEffects(update) => {
+            let mut effects = update.reaction_effect_ids;
+            effects.extend(update.sticker_effect_ids);
+            shared
+                .effects
+                .lock()
+                .expect("effects")
+                .insert(client_id, effects);
+            None
+        }
+        Update::ChatOnlineMemberCount(update) => Some(LiveEvent::Headcount {
             chat_id: chat(update.chat_id),
-            message_id: update.message_id.to_string(),
-            reactions: update
-                .interaction_info
-                .as_ref()
-                .map(reactions_of)
-                .unwrap_or_default(),
-            comments: update
-                .interaction_info
-                .as_ref()
-                .and_then(|info| info.reply_info.as_ref())
-                .map(|replies| replies.reply_count.max(0)),
+            online: update.online_member_count,
+            members: None,
         }),
+        Update::UserFullInfo(update) => {
+            let note = update.user_full_info.note.as_ref();
+            let text = note.map_or("", |note| note.text.as_str());
+            shared
+                .told
+                .note_told(client_id, update.user_id, text)
+                .then(|| LiveEvent::PersonNote {
+                    user: crate::places::user_ref(update.user_id),
+                    text: text.to_owned(),
+                })
+        }
+        Update::MessageInteractionInfo(update) => {
+            also = crate::rooms::views(&account, &update);
+            Some(LiveEvent::Reactions {
+                chat_id: chat(update.chat_id),
+                message_id: update.message_id.to_string(),
+                reactions: update
+                    .interaction_info
+                    .as_ref()
+                    .map(reactions_of)
+                    .unwrap_or_default(),
+                comments: update
+                    .interaction_info
+                    .as_ref()
+                    .and_then(|info| info.reply_info.as_ref())
+                    .map(|replies| replies.reply_count.max(0)),
+            })
+        }
         Update::ForumTopicInfo(update) => Some(LiveEvent::Topic {
             chat_id: chat(update.info.chat_id),
             topic_id: update.info.forum_topic_id,
@@ -303,7 +472,12 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
             chat_id: chat(update.chat_id),
             topic_id: update.forum_topic_id,
             info: None,
-            state: Some(crate::threads::topic_state_of(&update)),
+            state: Some(crm_chat_core::TopicState {
+                unread: shared
+                    .forums
+                    .topic(client_id, update.chat_id, update.forum_topic_id),
+                ..crate::threads::topic_state_of(&update)
+            }),
         }),
         // A forum seen as topics or as messages (here or in another app).
         Update::ChatViewAsTopics(update) => {
@@ -317,18 +491,25 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
                 update.chat_id,
                 &update.message_ids,
             );
-            let kept_ids = changes
-                .iter()
-                .filter_map(|change| match change {
-                    Change::Deleted { message, .. } => Some(message.id.clone()),
-                    Change::Edited { .. } => None,
-                })
-                .collect();
+            let taken = |all: bool| {
+                changes
+                    .iter()
+                    .filter_map(|change| match change {
+                        Change::Deleted { message, .. } if all || message.expired => {
+                            Some(message.id.clone())
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let (kept_ids, expired) = (taken(true), taken(false));
+            crate::schedule::look_again(client_id, update.chat_id, &update.message_ids);
             kept.extend(changes);
             Some(LiveEvent::Deleted {
                 chat_id: chat(update.chat_id),
                 message_ids: update.message_ids.iter().map(i64::to_string).collect(),
                 kept: kept_ids,
+                expired,
             })
         }
         Update::DeleteMessages(update) => {
@@ -346,6 +527,7 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
                 chat_id: chat(update.chat_id),
                 message_ids: scheduled,
                 kept: Vec::new(),
+                expired: Vec::new(),
             })
         }
         Update::ChatPosition(update) => {
@@ -391,6 +573,31 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
             None
         }
         Update::ChatReadInbox(update) => {
+            dirty = Some(update.chat_id);
+            None
+        }
+        // A mention came or was read, here or on another device.
+        Update::ChatUnreadMentionCount(update) => {
+            dirty = Some(update.chat_id);
+            None
+        }
+        // A reaction to a message of this account's came or was seen.
+        Update::ChatUnreadReactionCount(update) => {
+            dirty = Some(update.chat_id);
+            None
+        }
+        Update::MessageUnreadReactions(update) => {
+            dirty = Some(update.chat_id);
+            None
+        }
+        Update::DefaultReactionType(update) => {
+            if let enums::ReactionType::Emoji(emoji) = update.reaction_type {
+                let mut quick = shared.quick.lock().expect("quick");
+                quick.insert(client_id, emoji.emoji);
+            }
+            None
+        }
+        Update::MessageMentionRead(update) => {
             dirty = Some(update.chat_id);
             None
         }
@@ -448,6 +655,17 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
             }
             return;
         }
+        // The account's own user: its name or number may be another now.
+        Update::User(update)
+            if shared.me.lock().expect("me").get(&client_id) == Some(&update.user.id) =>
+        {
+            Some(LiveEvent::Reach {
+                reach: crate::renewal::reach(
+                    update.user.usernames.as_ref(),
+                    &update.user.phone_number,
+                ),
+            })
+        }
         // A private chat's id is the user's id.
         Update::UserStatus(update) => Some(LiveEvent::Status {
             chat_id: chat(update.user_id),
@@ -457,19 +675,31 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
         Update::ChatAction(update) => crate::typing::event_of(&account, update),
         _ => None,
     };
-    if event.is_none() && dirty.is_none() {
+    if event.is_none() && dirty.is_none() && extras.is_none() {
         return;
     }
+    let news = dirty.is_some()
+        || [&event, &also]
+            .into_iter()
+            .flatten()
+            .any(crm_chat_network::news::is_news);
     {
         let mut queues = shared.live.lock().expect("live");
         let queue = queues.entry(client_id).or_default();
         if let Some(event) = event {
             queue.push(event);
         }
+        if let Some(event) = also {
+            queue.push(event);
+        }
         queue.kept.extend(kept);
+        queue.extras.extend(extras);
         if let Some(chat_id) = dirty {
             queue.dirty.insert(chat_id);
         }
+    }
+    if news {
+        shared.news.raise();
     }
     shared
         .live_tick
@@ -491,6 +721,8 @@ async fn settle_uploads(
                 if let Ok(old) = old_id.parse::<i64>() {
                     if let Some(entry) = crate::outbox::find(account_dir, old).await {
                         crate::outbox::forget(entry.staged.dir).await;
+                    } else {
+                        crate::outbox::forget_pictures(account_dir, old).await;
                     }
                 }
                 settled.push(event);
@@ -515,6 +747,7 @@ async fn settle_uploads(
                                 chat_id: chat_id.clone(),
                                 message_ids: vec![old_id.clone(), message.id.clone()],
                                 kept: Vec::new(),
+                                expired: Vec::new(),
                             });
                             continue;
                         }
@@ -527,6 +760,7 @@ async fn settle_uploads(
                                 chat_id: chat_id.clone(),
                                 message_ids: vec![old_id.clone(), message.id.clone()],
                                 kept: Vec::new(),
+                                expired: Vec::new(),
                             });
                             settled.push(LiveEvent::Message {
                                 chat_id: chat_id.clone(),
@@ -583,6 +817,15 @@ fn progress(file: &tdlib_rs::types::File) -> Option<LiveEvent> {
     )
 }
 
+/// What others edited and deleted since it was last saved.
+pub fn take_kept(shared: &Shared, client_id: i32) -> Vec<crate::history::Change> {
+    let mut queues = shared.live.lock().expect("live");
+    queues
+        .get_mut(&client_id)
+        .map(Queue::take_kept)
+        .unwrap_or_default()
+}
+
 /// Waits up to `POLL_WAIT` for updates, then returns everything queued.
 pub async fn poll(
     shared: &Shared,
@@ -627,7 +870,7 @@ pub async fn poll(
             rt::sleep(Duration::from_millis(150)).await;
         }
     }
-    let (events, dirty, kept) = {
+    let (events, dirty, extras, kept) = {
         let mut queues = shared.live.lock().expect("live");
         let queue = queues.entry(client_id).or_default();
         let mut events = queue.events.drain(..).collect::<Vec<_>>();
@@ -636,6 +879,7 @@ pub async fn poll(
         (
             events,
             std::mem::take(&mut queue.dirty),
+            std::mem::take(&mut queue.extras),
             std::mem::take(&mut queue.kept),
         )
     };
@@ -661,6 +905,21 @@ pub async fn poll(
             .await;
         }
     }
+    for event in &mut events {
+        if let LiveEvent::Edited {
+            poll: Some(poll), ..
+        } = event
+        {
+            crate::enrich::name_poll(poll, &mut names, client_id).await;
+        }
+    }
+    for (chat_id, message_id) in extras {
+        events.push(LiveEvent::Extras {
+            chat_id: format!("{account}:{chat_id}"),
+            message_id: message_id.to_string(),
+            extras: crate::extras::now(chat_id, message_id, client_id).await,
+        });
+    }
     crate::typing::name_senders(&mut events, client_id).await;
     let me = shared
         .me
@@ -671,7 +930,8 @@ pub async fn poll(
         .unwrap_or(0);
     for chat_id in dirty {
         if let Ok(enums::Chat::Chat(chat)) = functions::get_chat(chat_id, client_id).await {
-            if let Some(preview) = chat_preview(account, chat, me) {
+            let chat = crate::mute::with_default(chat, me, client_id).await;
+            if let Some(preview) = chat_preview(shared, client_id, account, chat, me) {
                 events.push(LiveEvent::Preview { preview });
             }
         }
@@ -681,12 +941,26 @@ pub async fn poll(
 
 /// Whether a TDLib message id is a scheduled message's (TDLib's
 /// `MessageId::SCHEDULED_MASK`).
-fn is_scheduled_id(id: i64) -> bool {
+pub(crate) fn is_scheduled_id(id: i64) -> bool {
     id & 4 != 0
 }
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn an_online_status_runs_out() {
+        use tdlib_rs::{enums, types};
+        let online = enums::UserStatus::Online(types::UserStatusOnline { expires: 100 });
+        assert_eq!(
+            super::presence_at(&online, 99),
+            crm_chat_core::Presence::Online
+        );
+        assert_eq!(
+            super::presence_at(&online, 100),
+            crm_chat_core::Presence::Offline { was_online: 100 }
+        );
+    }
 
     #[test]
     fn scheduled_ids_are_told_apart() {
@@ -703,6 +977,7 @@ mod tests {
             chat_id: "acct:7".into(),
             message_ids: vec!["5".into()],
             kept: Vec::new(),
+            expired: Vec::new(),
         };
         assert_eq!(
             serde_json::to_value(&event).unwrap(),
@@ -757,6 +1032,7 @@ mod tests {
                 chat_id: "a:1".into(),
                 message_ids: vec![index.to_string()],
                 kept: Vec::new(),
+                expired: Vec::new(),
             });
         }
         assert_eq!(queue.events.len(), QUEUE_LIMIT);

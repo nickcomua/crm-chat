@@ -19,8 +19,8 @@ use wacore_libsignal::protocol::{
     ProtocolAddress, PublicKey, SignalMessage, SignedPreKeyId, UsePQRatchet,
 };
 
-use super::history::History;
-use super::payload::{self, Content, Outgoing, UploadedMedia};
+use super::history::{History, Recent};
+use super::payload::{self, line_of, Content, Outgoing, UploadedMedia};
 use super::proto::wa_wa5;
 use super::socket::{node_summary, Socket, SocketEvent};
 use super::stanza::{Jid, Stanza};
@@ -314,6 +314,38 @@ impl E2ee {
         Ok(answer)
     }
 
+    /// Where this device's encrypted-chat pushes go: Web Push (`platform`
+    /// `web`), as WhatsApp Web registers (`urn:xmpp:whatsapp:push`, keys in
+    /// standard base64 with padding). Encrypted chats are notified this
+    /// way only; the page's `/push/register/service_worker/` is for the
+    /// rest (`crate::push`).
+    pub async fn register_push(
+        &self,
+        address: &crm_chat_core::WebPushAddress,
+    ) -> Result<(), Error> {
+        use base64::Engine as _;
+        let standard = |key: &str| {
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(
+                    key.trim_end_matches('=')
+                        .replace('+', "-")
+                        .replace('/', "_"),
+                )
+                .ok()
+                .filter(|bytes| !bytes.is_empty())
+                .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes))
+                .ok_or_else(|| Error::Protocol("the push address's keys are not base64url".into()))
+        };
+        let config = Stanza::new("config")
+            .attr("platform", "web")
+            .attr("endpoint", address.endpoint.as_str())
+            .attr("auth", standard(&address.auth)?)
+            .attr("p256dh", standard(&address.p256dh)?);
+        self.iq("urn:xmpp:whatsapp:push", "set", vec![config])
+            .await?;
+        Ok(())
+    }
+
     /// Uploads one-time pre-keys when the server holds too few.
     async fn stock_pre_keys(&self) -> Result<(), Error> {
         let answer = self
@@ -517,24 +549,27 @@ impl E2ee {
             );
         }
         let id = crate::ls::epoch_id().to_string();
-        let message_type = match &outgoing {
-            Outgoing::Text(_) => "text",
-            Outgoing::Reaction { .. } => "reaction",
-            Outgoing::Media(_) => "media",
-        };
+        let StanzaKind {
+            message_type,
+            edit,
+            hide,
+        } = stanza_kind(&outgoing);
         let mut content = Vec::new();
-        if matches!(outgoing, Outgoing::Reaction { .. }) {
+        if hide {
             content.push(Stanza::new("meta").attr("decrypt-fail", "hide"));
         }
         content.push(
             Stanza::new("franking").children([Stanza::new("franking_tag").bytes(tag.to_vec())]),
         );
         content.push(Stanza::new("participants").children(participants));
-        let stanza = Stanza::new("message")
+        let mut stanza = Stanza::new("message")
             .attr("id", id.as_str())
             .attr("to", Jid::device(peer, 0))
-            .attr("type", message_type)
-            .children(content);
+            .attr("type", message_type);
+        if let Some(edit) = edit {
+            stanza = stanza.attr("edit", edit);
+        }
+        let stanza = stanza.children(content);
         let (tx, rx) = oneshot::channel();
         self.inner
             .pending
@@ -562,6 +597,8 @@ impl E2ee {
             timestamp_ms,
             text: match &outgoing {
                 Outgoing::Text(text) => (*text).to_owned(),
+                Outgoing::Media(media) => media.caption.clone(),
+                Outgoing::Edit { text, .. } => (*text).to_owned(),
                 _ => String::new(),
             },
             media: match &outgoing {
@@ -574,25 +611,53 @@ impl E2ee {
             deleted: false,
             service: false,
             unreadable: false,
+            shared: false,
+            location: None,
+            contacts: Vec::new(),
         };
-        if let Outgoing::Reaction { target, emoji, .. } = outgoing {
-            self.inner.history.lock().expect("history lock").react(
-                &message.chat_id,
-                target,
-                &message.sender_id,
-                emoji,
-            );
-        } else {
-            self.remember(&message);
+        match outgoing {
+            Outgoing::Reaction { target, emoji, .. } => {
+                self.inner.history.lock().expect("history lock").react(
+                    &message.chat_id,
+                    target,
+                    &message.sender_id,
+                    emoji,
+                );
+            }
+            Outgoing::Edit { target, text, .. } => {
+                self.inner.history.lock().expect("history lock").change(
+                    &message.chat_id,
+                    target,
+                    |message| {
+                        message.text = text.to_owned();
+                        message.edited = true;
+                    },
+                );
+            }
+            Outgoing::Revoke { target, .. } => {
+                self.inner.history.lock().expect("history lock").change(
+                    &message.chat_id,
+                    target,
+                    |message| message.deleted = true,
+                );
+            }
+            Outgoing::Text(_) | Outgoing::Media(_) => self.remember(&message),
         }
         Ok(message)
     }
 
-    /// Marks the dialog with `peer` read up to `message_id` (sent by `peer`).
+    /// Marks these messages of the dialog with `peer` (sent by `peer`)
+    /// read: the dialog's read mark here moves to the newest of them, and
+    /// `peer` gets a read receipt.
     pub fn mark_read(&self, peer: &str, message_ids: &[String]) {
         let Some((first, rest)) = message_ids.split_first() else {
             return;
         };
+        self.inner
+            .history
+            .lock()
+            .expect("history lock")
+            .read_up_to(&ChatId::encrypted_dialog(peer), message_ids);
         let to = self
             .inner
             .senders
@@ -601,10 +666,16 @@ impl E2ee {
             .get(first)
             .cloned()
             .unwrap_or_else(|| Jid::device(peer, 0));
+        // When it was read, as Messenger's own clients say it: the other
+        // side reads up to then.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
         let mut receipt = Stanza::new("receipt")
             .attr("id", first.as_str())
             .attr("to", to)
-            .attr("type", "read");
+            .attr("type", "read")
+            .attr("t", now.to_string());
         if !rest.is_empty() {
             receipt = receipt.children([Stanza::new("list").children(
                 rest.iter()
@@ -612,6 +683,23 @@ impl E2ee {
             )]);
         }
         self.inner.socket.send(receipt);
+    }
+
+    /// Tells the server that this device is in use, or not.
+    pub fn set_available(&self, available: bool) {
+        self.inner.socket.send(Stanza::new("presence").attr(
+            "type",
+            if available {
+                "available"
+            } else {
+                "unavailable"
+            },
+        ));
+    }
+
+    /// Tells `peer` that this account types in their dialog, or stopped.
+    pub fn typing(&self, peer: &str, typing: bool) {
+        self.inner.socket.send(typing_stanza(peer, typing));
     }
 
     fn remember(&self, message: &Message) {
@@ -622,9 +710,19 @@ impl E2ee {
             .insert(message.clone());
     }
 
-    /// The encrypted chats this device has seen, as (chat, newest message).
-    pub fn recent(&self) -> Vec<(ChatId, Message)> {
+    /// The encrypted chats this device has seen, with their newest message
+    /// and unread count.
+    pub fn recent(&self) -> Vec<Recent> {
         self.inner.history.lock().expect("history lock").recent()
+    }
+
+    /// Forgets what this device keeps of a chat the person deleted.
+    pub fn forget(&self, chat: &ChatId) {
+        self.inner
+            .history
+            .lock()
+            .expect("history lock")
+            .forget(chat);
     }
 
     /// The messages this device keeps, for the backup to add older ones.
@@ -813,6 +911,9 @@ impl E2ee {
                 deleted: false,
                 service: false,
                 unreadable: false,
+                shared: false,
+                location: None,
+                contacts: Vec::new(),
             }),
             Content::Media { media, caption } => self.new_message(Message {
                 id,
@@ -828,6 +929,45 @@ impl E2ee {
                 deleted: false,
                 service: false,
                 unreadable: false,
+                shared: false,
+                location: None,
+                contacts: Vec::new(),
+            }),
+            Content::Location(location) => self.new_message(Message {
+                id,
+                chat_id,
+                sender_id,
+                outgoing: from_me,
+                timestamp_ms,
+                text: location.line(),
+                media: Vec::new(),
+                reply_to,
+                reactions: Vec::new(),
+                edited: false,
+                deleted: false,
+                service: false,
+                unreadable: false,
+                shared: false,
+                location: Some(*location),
+                contacts: Vec::new(),
+            }),
+            Content::Contacts(contacts) => self.new_message(Message {
+                id,
+                chat_id,
+                sender_id,
+                outgoing: from_me,
+                timestamp_ms,
+                text: line_of(&contacts),
+                media: Vec::new(),
+                reply_to,
+                reactions: Vec::new(),
+                edited: false,
+                deleted: false,
+                service: false,
+                unreadable: false,
+                shared: false,
+                location: None,
+                contacts,
             }),
             Content::Reaction { target, emoji } => {
                 self.inner.history.lock().expect("history lock").react(
@@ -883,22 +1023,155 @@ impl E2ee {
         let Some(from) = attr(node, "from").and_then(|f| Jid::parse(&f)) else {
             return;
         };
+        if from.user == self.inner.me {
+            // Another of the person's devices read the chat.
+            let Some(read) = read_elsewhere(node) else {
+                return;
+            };
+            let moved = {
+                let mut history = self.inner.history.lock().expect("history lock");
+                let chat = read
+                    .peer
+                    .map(|peer| ChatId::encrypted_dialog(&peer))
+                    .or_else(|| read.ids.iter().find_map(|id| history.chat_of(id)));
+                chat.filter(|chat| history.read_up_to(chat, &read.ids))
+            };
+            if let Some(chat_id) = moved {
+                self.emit(Event::Read {
+                    chat_id,
+                    reader_id: from.user,
+                    up_to_ms: read.at_ms,
+                });
+            }
+            return;
+        }
         if attr(node, "type").as_deref() == Some("read") {
+            let chat_id = ChatId::encrypted_dialog(&from.user);
+            let stamped = attr(node, "t")
+                .and_then(|t| t.parse::<i64>().ok())
+                .map_or(0, |t| t * 1000);
+            // A receipt without its time: read up to the newest message it
+            // names.
+            let up_to_ms = if stamped > 0 {
+                stamped
+            } else {
+                let history = self.inner.history.lock().expect("history lock");
+                receipt_ids(node)
+                    .iter()
+                    .filter_map(|id| history.get(&chat_id, id))
+                    .map(|message| message.timestamp_ms)
+                    .max()
+                    .unwrap_or(0)
+            };
             self.emit(Event::Read {
-                chat_id: ChatId::encrypted_dialog(&from.user),
+                chat_id,
                 reader_id: from.user,
-                up_to_ms: attr(node, "t")
-                    .and_then(|t| t.parse::<i64>().ok())
-                    .map_or(0, |t| t * 1000),
+                up_to_ms,
             });
         }
     }
+}
+
+/// What says to `peer` that this account types, or stopped.
+fn typing_stanza(peer: &str, typing: bool) -> Stanza {
+    Stanza::new("chatstate")
+        .attr("to", Jid::user(peer))
+        .children([Stanza::new(if typing { "composing" } else { "paused" })])
+}
+
+/// Who a `chatstate` is from, and whether they type.
+fn types(node: &Node) -> Option<(String, bool)> {
+    // An encrypted group names the group, and who types as `participant`:
+    // this client has none.
+    if attr(node, "participant").is_some() {
+        return None;
+    }
+    let from = attr(node, "from").and_then(|from| Jid::parse(&from))?;
+    let typing = child(node, "composing").is_some();
+    (!from.user.is_empty()).then_some((from.user, typing))
+}
+
+/// A read receipt from another of the person's own devices: the messages it
+/// read, and the dialog when the receipt names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ReadElsewhere {
+    /// The other person (`recipient`), when given.
+    peer: Option<String>,
+    ids: Vec<String>,
+    /// When it was read (ms).
+    at_ms: i64,
+}
+
+/// What a receipt from the person's own device says was read there. The
+/// WhatsApp protocol, which the encrypted chats speak, sends a device's own
+/// account a `read-self` receipt (`recipient` the other person, the read
+/// ids in `id` and a `list` of `item`s) when it reads; a plain `read` from
+/// the account's own device is taken alike. Others are not reads.
+fn read_elsewhere(node: &Node) -> Option<ReadElsewhere> {
+    let kind = attr(node, "type")?;
+    if kind != "read-self" && kind != "read" {
+        return None;
+    }
+    let ids = receipt_ids(node);
+    if ids.is_empty() {
+        return None;
+    }
+    Some(ReadElsewhere {
+        peer: attr(node, "recipient")
+            .and_then(|jid| Jid::parse(&jid))
+            .map(|jid| jid.user)
+            .filter(|user| !user.is_empty()),
+        ids,
+        at_ms: attr(node, "t")
+            .and_then(|t| t.parse::<i64>().ok())
+            .map_or(0, |t| t * 1000),
+    })
+}
+
+/// The messages a receipt names: `id`, then each `item` of its `list`.
+fn receipt_ids(node: &Node) -> Vec<String> {
+    let listed = child(node, "list")
+        .map(children)
+        .unwrap_or_default()
+        .iter()
+        .filter(|item| item.tag == "item")
+        .filter_map(|item| attr(item, "id"))
+        .collect::<Vec<_>>();
+    attr(node, "id").into_iter().chain(listed).collect()
 }
 
 /// A seeded RNG that may live across an await (the thread RNG may not).
 fn send_rng() -> rand::rngs::StdRng {
     use rand::SeedableRng;
     rand::rngs::StdRng::from_seed(rand::random())
+}
+
+/// How the `<message>` stanza around an outgoing message says what it is.
+#[derive(Debug, PartialEq, Eq)]
+struct StanzaKind {
+    message_type: &'static str,
+    /// The `edit` attribute: `1` an edit, `7` the sender's unsend (the
+    /// values WhatsApp's protocol gives them, which the encrypted chats
+    /// share).
+    edit: Option<&'static str>,
+    /// `<meta decrypt-fail="hide">`: a device that cannot read it shows
+    /// nothing rather than an unreadable message.
+    hide: bool,
+}
+
+fn stanza_kind(outgoing: &Outgoing<'_>) -> StanzaKind {
+    let (message_type, edit, hide) = match outgoing {
+        Outgoing::Text(_) => ("text", None, false),
+        Outgoing::Media(_) => ("media", None, false),
+        Outgoing::Reaction { .. } => ("reaction", None, true),
+        Outgoing::Edit { .. } => ("text", Some("1"), true),
+        Outgoing::Revoke { .. } => ("text", Some("7"), true),
+    };
+    StanzaKind {
+        message_type,
+        edit,
+        hide,
+    }
 }
 
 fn media_type_attr(media: &UploadedMedia) -> &'static str {
@@ -1031,6 +1304,17 @@ async fn pump(client: E2ee, mut events: mpsc::UnboundedReceiver<SocketEvent>) {
             }
             "message" => client.on_message(node).await,
             "receipt" => client.on_receipt(&node),
+            "chatstate" => {
+                if let Some((from, typing)) =
+                    types(&node).filter(|(from, _)| *from != client.inner.me)
+                {
+                    client.emit(Event::Typing {
+                        chat_id: ChatId::encrypted_dialog(&from),
+                        sender_id: from,
+                        typing,
+                    });
+                }
+            }
             "notification" => {
                 client.ack(&node);
                 if attr(&node, "type").as_deref() == Some("encrypt")
@@ -1064,7 +1348,11 @@ fn refused(reason: &str) -> Error {
     let text = format!("the encrypted-chat login failed (reason {reason})");
     match reason {
         "401" | "403" | "406" => Error::LoggedOut(text),
-        _ => Error::Http(text),
+        // The server busy, or a token it no longer takes.
+        _ => Error::Status {
+            what: "the encrypted-chat login",
+            status: reason.parse().unwrap_or_default(),
+        },
     }
 }
 
@@ -1078,13 +1366,119 @@ mod tests {
     use super::*;
 
     #[test]
+    fn edits_and_unsends_are_marked_as_such_and_hidden_where_unreadable() {
+        let (target, chat_jid) = ("1", "2@msgr");
+        let kind = |outgoing| stanza_kind(&outgoing);
+        assert_eq!(
+            kind(Outgoing::Text("hi")),
+            StanzaKind {
+                message_type: "text",
+                edit: None,
+                hide: false
+            }
+        );
+        assert_eq!(
+            kind(Outgoing::Edit {
+                target,
+                chat_jid,
+                text: "hello"
+            }),
+            StanzaKind {
+                message_type: "text",
+                edit: Some("1"),
+                hide: true
+            }
+        );
+        assert_eq!(
+            kind(Outgoing::Revoke { target, chat_jid }),
+            StanzaKind {
+                message_type: "text",
+                edit: Some("7"),
+                hide: true
+            }
+        );
+        assert_eq!(
+            kind(Outgoing::Reaction {
+                target,
+                target_from_me: false,
+                chat_jid,
+                emoji: None
+            })
+            .message_type,
+            "reaction"
+        );
+    }
+
+    #[test]
     fn only_a_logged_out_device_is_logged_out() {
         for reason in ["401", "403", "406"] {
             assert!(matches!(refused(reason), Error::LoggedOut(_)));
         }
         // The server busy, or an expired token: another try may do.
         for reason in ["413", "500", "503", ""] {
-            assert!(matches!(refused(reason), Error::Http(_)));
+            assert!(matches!(refused(reason), Error::Status { .. }));
         }
+    }
+
+    fn decoded(stanza: &Stanza) -> Node {
+        let bytes = stanza.encode();
+        wacore_binary::marshal::unmarshal_ref(&bytes[1..])
+            .expect("decodes")
+            .to_owned()
+    }
+
+    #[test]
+    fn typing_names_its_person_both_ways() {
+        let told = decoded(&typing_stanza("61500000000002", true));
+        assert_eq!(attr(&told, "to").as_deref(), Some("61500000000002@msgr"));
+        assert!(child(&told, "composing").is_some());
+        let stopped = decoded(&typing_stanza("61500000000002", false));
+        assert!(child(&stopped, "paused").is_some());
+
+        let heard = |state: &'static str| {
+            decoded(
+                &Stanza::new("chatstate")
+                    .attr("from", Jid::device("61500000000002", 1))
+                    .children([Stanza::new(state)]),
+            )
+        };
+        let bob = || "61500000000002".to_owned();
+        assert_eq!(types(&heard("composing")), Some((bob(), true)));
+        assert_eq!(types(&heard("paused")), Some((bob(), false)));
+        assert_eq!(types(&told), None, "without a sender it is nobody's");
+    }
+
+    #[test]
+    fn a_read_on_another_device_names_the_chat_and_messages() {
+        let receipt = Stanza::new("receipt")
+            .attr("from", Jid::device("100000000000001", 2))
+            .attr("recipient", Jid::user("61500000000002"))
+            .attr("type", "read-self")
+            .attr("id", "m1")
+            .attr("t", "1700000000")
+            .children([Stanza::new("list").children([
+                Stanza::new("item").attr("id", "m2"),
+                Stanza::new("item").attr("id", "m3"),
+            ])]);
+        assert_eq!(
+            read_elsewhere(&decoded(&receipt)),
+            Some(ReadElsewhere {
+                peer: Some("61500000000002".to_owned()),
+                ids: vec!["m1".to_owned(), "m2".to_owned(), "m3".to_owned()],
+                at_ms: 1_700_000_000_000,
+            })
+        );
+        // Without the other person, the messages say which chat it is.
+        let bare = Stanza::new("receipt")
+            .attr("from", Jid::device("100000000000001", 2))
+            .attr("type", "read")
+            .attr("id", "m1");
+        let read = read_elsewhere(&decoded(&bare)).expect("a read");
+        assert_eq!((read.peer, read.ids), (None, vec!["m1".to_owned()]));
+        // A delivery receipt from another device is no read.
+        let delivered = Stanza::new("receipt")
+            .attr("from", Jid::device("100000000000001", 2))
+            .attr("id", "m1");
+        assert_eq!(read_elsewhere(&decoded(&delivered)), None);
     }
 }

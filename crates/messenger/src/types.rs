@@ -91,6 +91,32 @@ pub struct Chat {
     pub muted: bool,
     /// The other person of a dialog.
     pub peer_id: Option<String>,
+    /// The last message is this account's own (its tick shows in the
+    /// row).
+    #[serde(default)]
+    pub last_outgoing: bool,
+    /// Who else wrote it ("" when unknown).
+    #[serde(default)]
+    pub last_by: String,
+    /// Their id.
+    #[serde(default)]
+    pub last_by_id: String,
+    /// In the archive rather than the inbox.
+    #[serde(default)]
+    pub archived: bool,
+    /// Marked unread by hand ("Mark as unread").
+    #[serde(default)]
+    pub marked_unread: bool,
+    /// The newest message is Messenger's own line ("You are now friends").
+    #[serde(default)]
+    pub service_line: bool,
+    /// It is somebody else's, without a word of their own: a post, a story,
+    /// a link, a message sent on.
+    #[serde(default)]
+    pub shared: bool,
+    /// `snippet` is this app's own word for what the message is.
+    #[serde(default)]
+    pub label: bool,
 }
 
 /// What a message's file is.
@@ -165,10 +191,19 @@ pub struct Message {
     pub deleted: bool,
     /// A service line ("You are now friends").
     pub service: bool,
+    /// It only passes something on: a post, a reel, a story, a link, another
+    /// chat's message. Without a word of the sender's own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
     /// Restored from the backup, but not readable by this version: `text`
     /// says so. Without a `sender_id`, it is not known whose it is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unreadable: bool,
+    /// A shared place; a live one as its last known point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<crm_chat_core::Location>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contacts: Vec<crm_chat_core::Contact>,
 }
 
 /// A page of a chat's history, newest first.
@@ -215,6 +250,12 @@ pub enum Event {
         chat_id: ChatId,
         reader_id: String,
         up_to_ms: i64,
+    },
+    /// Someone types in the chat, or stopped.
+    Typing {
+        chat_id: ChatId,
+        sender_id: String,
+        typing: bool,
     },
     /// A chat appeared or its row changed.
     Chat {

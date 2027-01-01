@@ -137,11 +137,11 @@ impl VirtualDevice {
             .collect();
         let mut epochs = Epochs::from([(info.epoch_id.clone(), base.clone())]);
         // An epoch already known would be a loop.
-        let keep = |epochs: &mut Epochs, id: &str, epoch: &Epoch| {
-            match epochs.insert(id.to_owned(), epoch.clone()) {
-                None => Ok(()),
-                Some(_) => Err(Broken),
-            }
+        let keep = |epochs: &mut Epochs, id: &str, epoch: &Epoch| match epochs
+            .insert(id.to_owned(), epoch.clone())
+        {
+            None => Ok(()),
+            Some(_) => Err(Broken),
         };
 
         if info.epoch_id != info.last_epoch_id {
@@ -179,11 +179,7 @@ impl VirtualDevice {
 /// Adds the epochs a page of messages came with. Each edge must start at an
 /// epoch known here and lead one place on, with the fingerprints it names;
 /// one that does not fails them all.
-pub fn extend(
-    epochs: &mut Epochs,
-    set: &EpochSet,
-    storage_key: &PrivateKey,
-) -> Result<(), Broken> {
+pub fn extend(epochs: &mut Epochs, set: &EpochSet, storage_key: &PrivateKey) -> Result<(), Broken> {
     let mut extended = epochs.clone();
     for edge in &set.epoch_edges {
         let epoch = follow(&extended, edge, storage_key)?;
@@ -285,12 +281,22 @@ pub mod made_up {
             let aad = format!("epoch__{}", self.epochs[at].1.number);
             let psk = &self.chaining(at - 1)[32..];
             let sender = &self.auth_keys[at];
-            seal_hpke(storage_key, sender, psk, aad.as_bytes(), &self.entropies[at])
+            seal_hpke(
+                storage_key,
+                sender,
+                psk,
+                aad.as_bytes(),
+                &self.entropies[at],
+            )
         }
 
         fn under(&self, at: usize, value: &[u8]) -> Vec<u8> {
             let key = self.epochs[at].1.key("epoch_data_storage");
-            seal(key.as_slice(), base64(value).as_bytes(), b"epoch_data_metadata")
+            seal(
+                key.as_slice(),
+                base64(value).as_bytes(),
+                b"epoch_data_metadata",
+            )
         }
 
         /// The epochs `range` as the server lists them to a virtual device.
@@ -414,23 +420,37 @@ mod tests {
         };
         assert!(opens(&|_| {}));
         // A loop, forwards and backwards.
-        assert!(!opens(&|i| i.sync_epochs[2].next_epoch_id = i.epoch_id.clone()));
-        assert!(!opens(&|i| i.sync_epochs[0].prev_epoch_id = i.epoch_id.clone()));
+        assert!(!opens(
+            &|i| i.sync_epochs[2].next_epoch_id = i.epoch_id.clone()
+        ));
+        assert!(!opens(
+            &|i| i.sync_epochs[0].prev_epoch_id = i.epoch_id.clone()
+        ));
         // Missing or altered pieces.
         assert!(!opens(&|i| i.last_epoch_id = "1".to_owned()));
         assert!(!opens(&|i| i.last_epoch_id.clear()));
         assert!(!opens(&|i| i.sync_epochs[1].epoch_data_v2 = None));
         assert!(!opens(&|i| i.sync_epochs[2].encrypted_epoch_key[40] ^= 1));
         assert!(!opens(&|i| i.sync_epochs[2].epoch_anon_id = "10".to_owned()));
-        assert!(!opens(&|i| i.encrypted_secret_values.encrypted_epoch_root_key[30] ^= 1));
+        assert!(!opens(&|i| i
+            .encrypted_secret_values
+            .encrypted_epoch_root_key[30] ^= 1));
     }
 
     #[test]
     fn the_older_secrets_name_opens_too() {
-        let sealed = seal(&[4; 32], base64(b"value").as_bytes(), b"secret_values_metadata");
+        let sealed = seal(
+            &[4; 32],
+            base64(b"value").as_bytes(),
+            b"secret_values_metadata",
+        );
         let opened = device().open("epoch_root_key", &sealed).expect("opens");
         assert_eq!(opened.as_slice(), b"value");
-        let other = seal(&[4; 32], base64(b"value").as_bytes(), b"virtual_device:other");
+        let other = seal(
+            &[4; 32],
+            base64(b"value").as_bytes(),
+            b"virtual_device:other",
+        );
         assert!(device().open("epoch_root_key", &other).is_err());
     }
 
@@ -446,8 +466,12 @@ mod tests {
         };
         let known = || Epochs::from([chain.epochs[1].clone()]);
         let mut epochs = known();
-        extend(&mut epochs, &edges(&[(1, 2), (2, 3), (1, 0)]), &storage.private_key)
-            .expect("extends");
+        extend(
+            &mut epochs,
+            &edges(&[(1, 2), (2, 3), (1, 0)]),
+            &storage.private_key,
+        )
+        .expect("extends");
         assert!(epochs == all);
 
         let refused = |set: EpochSet| {

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::e2ee::history::History;
+use crate::e2ee::history::{History, Recent};
 use crate::types::{Chat, ChatId, ChatKind, HistoryCursor, HistoryPage, Message, Transport};
 use crate::Error;
 
@@ -33,7 +33,7 @@ impl Overview {
     }
 
     /// `user_id`'s overview in `dir`; an empty one when there is none.
-    fn load(dir: &Path, user_id: &str) -> Self {
+    pub fn load(dir: &Path, user_id: &str) -> Self {
         std::fs::read(dir.join(FILE))
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
@@ -59,6 +59,11 @@ impl Kept {
             history: History::open(dir)?,
             dir: dir.to_owned(),
         })
+    }
+
+    /// The encrypted chats' messages.
+    pub fn encrypted(&self) -> &History {
+        &self.history
     }
 
     pub fn chats(&self) -> Vec<Chat> {
@@ -112,20 +117,34 @@ pub(crate) fn readable(chat: &ChatId) -> Result<(), Error> {
     ))
 }
 
+/// Somebody else's message without a word of their own.
+fn passes_on(message: &Message) -> bool {
+    !message.outgoing && (message.shared || crm_chat_core::only_links(&message.text))
+}
+
 /// The chat list: the chats the server told of, and the encrypted dialogs
-/// with their newest message on this device (the server has none), newest
-/// first.
+/// with their newest message and unread count on this device (the server
+/// has neither), newest first.
 pub(crate) fn chat_list(
     mut chats: Vec<Chat>,
-    encrypted: Vec<(ChatId, Message)>,
+    encrypted: Vec<Recent>,
     name_of: impl Fn(&str) -> Option<String>,
 ) -> Vec<Chat> {
-    for (chat_id, last) in encrypted {
+    for Recent {
+        chat: chat_id,
+        last,
+        unread,
+    } in encrypted
+    {
         if let Some(chat) = chats.iter_mut().find(|chat| chat.id == chat_id) {
             chat.last_activity_ms = chat.last_activity_ms.max(last.timestamp_ms);
+            chat.last_outgoing = last.outgoing;
+            chat.shared = passes_on(&last);
             chat.snippet = last.text;
-            // The page counts what came here.
-            chat.unread = 0;
+            chat.label = false;
+            chat.service_line = last.service;
+            // Counted here: the server does not know what was read.
+            chat.unread = unread;
             continue;
         }
         let peer = chat_id.encrypted_user().unwrap_or_default().to_owned();
@@ -136,9 +155,17 @@ pub(crate) fn chat_list(
             picture_url: None,
             last_activity_ms: last.timestamp_ms,
             snippet: last.text.clone(),
-            unread: 0,
+            unread,
             muted: false,
             peer_id: Some(peer),
+            last_outgoing: last.outgoing,
+            last_by: String::new(),
+            last_by_id: String::new(),
+            archived: false,
+            marked_unread: false,
+            service_line: last.service,
+            shared: passes_on(&last),
+            label: false,
         });
     }
     chats.sort_by_key(|c| std::cmp::Reverse(c.last_activity_ms));

@@ -13,18 +13,27 @@
 //!   instead (formats: see `CookieJar::import`).
 //! - `whoami`: shows the saved login.
 //! - `chats`: connects and prints the chat list.
-//! - `history CHAT [--before TS:ID]`: a page of a chat's history.
+//! - `history CHAT [--before TS:ID] [--wait SECS]`: a page of a chat's history;
+//!   `--wait` first lets what came while away arrive. Sends no receipts.
 //! - `backup status|code|pin|finish`: the encrypted backup of old messages:
 //!   whether there is one and how many PIN attempts are left; or opens it
 //!   with the recovery code or the PIN, read from stdin, which **adds a
 //!   device to the account's backup**; or finishes a restore that was cut
 //!   off. Refuses, without connecting, while `backup::LIVE` is `false`.
 //!   `history` shows older messages after it.
+//! - `raw NAME VARIABLES OUT`: a read-only facebook.com query (see
+//!   `people::READ_ONLY`), every line of its answer, to the file `OUT`.
+//! - `people search TEXT|card USER|asking`: what facebook.com says of
+//!   people (ids and states only); `people add|cancel|confirm|delete USER`
+//!   presses that friend button.
 //! - `run --peer ID`: connects and prints events; reads commands from
 //!   stdin, one per line, for the encrypted dialog with `ID` only:
 //!   `send TEXT`, `reply MSG TEXT`, `react MSG EMOJI`, `unreact MSG`,
 //!   `photo PATH`, `file PATH`, `voice PATH`, `video PATH`,
-//!   `download MSG DIR`, `read MSG`, `history`, `chats`, `quit`.
+//!   `download MSG DIR`, `read MSG`, `history`, `chats`, `mute`, `unmute`,
+//!   `archive`, `unarchive`, `unread`, `markread`, `typing`, `stoptyping`,
+//!   `edit MSG TEXT`, `unsend MSG`, `requests`,
+//!   `deletechat` (for this account only), `quit`.
 //!   Delivery receipts go to `ID` only.
 
 #[path = "cli/browser.rs"]
@@ -89,6 +98,8 @@ async fn main() {
         Some("login") => login(&args).await,
         Some("whoami") => whoami(&args).await,
         Some("chats") => chats(&args).await,
+        Some("raw") => raw(&args).await,
+        Some("people") => people(&args).await,
         Some("history") => history(&args).await,
         Some("backup") => backup(&args).await,
         Some("run") => run(&args).await,
@@ -104,11 +115,14 @@ async fn login(args: &Args) -> Result<(), String> {
     let session = if let Some(file) = option(&args.command, "--cookies") {
         let text = std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?;
         let cookies = CookieJar::import(&text, ".facebook.com").map_err(|e| e.to_string())?;
-        let mut identity = BrowserIdentity::default();
-        if let Some(agent) = option(&args.command, "--user-agent") {
-            identity.user_agent = agent;
-            identity.client_hints.clear();
-        }
+        // Cookies replayed as another browser than the one they came from
+        // are what Facebook's checks look for (the second session of A
+        // was logged out so): the browser's User-Agent is required, and
+        // its hints are made as that Chrome makes them.
+        let agent = option(&args.command, "--user-agent").ok_or(
+            "--cookies needs --user-agent: the User-Agent of the browser the cookies came from",
+        )?;
+        let identity = BrowserIdentity::from_user_agent(&agent);
         Session::from_cookies(cookies, identity).map_err(|e| e.to_string())?
     } else {
         let chromium = option(&args.command, "--browser").unwrap_or_else(|| "chromium".to_owned());
@@ -178,6 +192,77 @@ fn print_chats(client: &Client) {
     }
 }
 
+/// `raw NAME VARIABLES OUT`: one of `crate::people`'s read-only queries,
+/// its answer written to OUT (not shown: it names people).
+async fn raw(args: &Args) -> Result<(), String> {
+    let (Some(name), Some(variables), Some(out)) = (
+        args.command.get(1),
+        args.command.get(2),
+        args.command.get(3),
+    ) else {
+        return Err("usage: raw NAME VARIABLES OUT".into());
+    };
+    let variables: serde_json::Value =
+        serde_json::from_str(variables).map_err(|e| e.to_string())?;
+    let (client, _events) = open(args, ReceiptPolicy::None).await?;
+    let data = client.read_raw(name, &variables).await;
+    client.close().map_err(|e| e.to_string())?;
+    let data = data.map_err(|e| e.to_string())?;
+    std::fs::write(out, serde_json::to_vec_pretty(&data).unwrap_or_default())
+        .map_err(|e| e.to_string())?;
+    println!("{name}: wrote {out}");
+    Ok(())
+}
+
+/// `people search TEXT|card USER|asking|add USER|cancel USER|confirm USER|delete USER`.
+/// Prints ids and states, never names.
+async fn people(args: &Args) -> Result<(), String> {
+    use crm_chat_messenger::people::{FbPerson, Relate};
+    let verb = args.command.get(1).map(String::as_str);
+    let what = args.command.get(2).cloned().unwrap_or_default();
+    let show = |person: &FbPerson| {
+        println!(
+            "{} {:?} picture:{} link:{}",
+            person.id,
+            person.friendship,
+            person.picture.is_some(),
+            !person.url.is_empty()
+        );
+    };
+    let (client, _events) = open(args, ReceiptPolicy::None).await?;
+    let done = match verb {
+        Some("search") => client.find_people(&what).await.map(|found| {
+            println!("{} found", found.len());
+            found.iter().for_each(show);
+        }),
+        Some("card") => client.person(&what).await.map(|person| show(&person)),
+        Some("asking") => client.people_asking().await.map(|found| {
+            println!("{} requests", found.len());
+            found.iter().for_each(show);
+        }),
+        Some(button @ ("add" | "cancel" | "confirm" | "delete")) => {
+            let how = match button {
+                "add" => Relate::Add,
+                "cancel" => Relate::Cancel,
+                "confirm" => Relate::Confirm,
+                _ => Relate::Delete,
+            };
+            client
+                .relate(&what, how)
+                .await
+                .map(|()| println!("{button}: done"))
+        }
+        _ => {
+            client.close().map_err(|e| e.to_string())?;
+            return Err(
+                "usage: people search TEXT|card USER|asking|add|cancel|confirm|delete USER".into(),
+            );
+        }
+    };
+    client.close().map_err(|e| e.to_string())?;
+    done.map_err(|e| e.to_string())
+}
+
 async fn chats(args: &Args) -> Result<(), String> {
     let (client, _events) = open(args, ReceiptPolicy::None).await?;
     print_chats(&client);
@@ -196,7 +281,7 @@ fn print_message(message: &Message) {
         })
         .collect();
     println!(
-        "  {} {} from {}{}: {:?}{}{}{}",
+        "  {} {} from {}{}: {:?}{}{}{}{}",
         message.timestamp_ms,
         message.id,
         message.sender_id,
@@ -216,6 +301,11 @@ fn print_message(message: &Message) {
             String::new()
         } else {
             format!(" reactions={:?}", message.reactions)
+        },
+        match (message.deleted, message.edited) {
+            (true, _) => " [unsent]",
+            (false, true) => " [edited]",
+            _ => "",
         }
     );
 }
@@ -235,6 +325,10 @@ async fn history(args: &Args) -> Result<(), String> {
         })
     });
     let (client, _events) = open(args, ReceiptPolicy::None).await?;
+    // --wait: lets the messages that came while away arrive first.
+    if let Some(wait) = option(&args.command, "--wait").and_then(|s| s.parse().ok()) {
+        tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+    }
     let page = client
         .history(&chat, before.as_ref(), 20)
         .await
@@ -275,8 +369,13 @@ async fn backup(args: &Args) -> Result<(), String> {
     let (client, _events) = open(args, ReceiptPolicy::None).await?;
     let done = match method {
         None => client.backup_check().await.map(|status| {
-            let attempts = status.attempts.map_or("unknown".to_owned(), |n| n.to_string());
-            println!("backup found; PIN: {}; attempts left: {attempts}", status.pin);
+            let attempts = status
+                .attempts
+                .map_or("unknown".to_owned(), |n| n.to_string());
+            println!(
+                "backup found; PIN: {}; attempts left: {attempts}",
+                status.pin
+            );
             if let Some(refusal) = status.pin_refusal() {
                 println!("{refusal}");
             }
@@ -333,8 +432,13 @@ fn image_size(bytes: &[u8]) -> (u32, u32) {
 }
 
 async fn run(args: &Args) -> Result<(), String> {
-    let peer = option(&args.command, "--peer").ok_or("run --peer FACEBOOK_ID")?;
-    let chat = ChatId::encrypted_dialog(&peer);
+    // --chat: a chat that is not end-to-end encrypted, as `chats` lists it.
+    let key = option(&args.command, "--chat").and_then(|id| ChatId(id).thread_key());
+    let peer = match key {
+        Some(_) => String::new(),
+        None => option(&args.command, "--peer").ok_or("run --peer FACEBOOK_ID or --chat m:KEY")?,
+    };
+    let chat = key.map_or_else(|| ChatId::encrypted_dialog(&peer), ChatId::mailbox);
     let (client, mut events) =
         open(args, ReceiptPolicy::Only(HashSet::from([peer.clone()]))).await?;
     println!("ready: commands go to {chat} only");
@@ -432,8 +536,10 @@ async fn command(
                         width,
                         height,
                         seconds: if kind == MediaKind::Voice { 3 } else { 0 },
+                        caption: "",
                     },
                     None,
+                    std::sync::Arc::new(|_, _| {}),
                 )
                 .await
                 .map_err(err)?;
@@ -444,7 +550,10 @@ async fn command(
             let (id, dir) = rest.split_once(' ').ok_or("download MSG DIR")?;
             let message = seen.get(id).ok_or("no such message in this dialog")?;
             for (i, media) in message.media.iter().enumerate() {
-                let bytes = client.download(media).await.map_err(err)?;
+                let bytes = client
+                    .download(media, &(std::sync::Arc::new(|_, _| {}) as _))
+                    .await
+                    .map_err(err)?;
                 let name = if media.name.is_empty() {
                     format!("{id}-{i}")
                 } else {
@@ -463,6 +572,24 @@ async fn command(
             }
         }
         "chats" => print_chats(client),
+        "mute" | "unmute" => client.set_muted(chat, verb == "mute").await.map_err(err)?,
+        "archive" | "unarchive" => client
+            .set_archived(chat, verb == "archive")
+            .await
+            .map_err(err)?,
+        "unread" | "markread" => client
+            .set_read(chat, verb == "markread")
+            .await
+            .map_err(err)?,
+        "typing" | "stoptyping" => client.typing(chat, verb == "typing").map_err(err)?,
+        "edit" => {
+            let (target, text) = rest.split_once(' ').ok_or("edit MSG TEXT")?;
+            let m = client.edit(chat, target, text).await.map_err(err)?;
+            print_message(&m);
+        }
+        "unsend" => client.unsend(chat, &[rest.to_owned()]).await.map_err(err)?,
+        "deletechat" => client.delete_chat(chat).await.map_err(err)?,
+        "requests" => println!("{} requests", client.requests().len()),
         _ => return Err(format!("unknown command {verb}")),
     }
     Ok(())

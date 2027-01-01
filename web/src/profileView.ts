@@ -11,33 +11,65 @@ import * as Option from 'effect/Option'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { profileAside, statusFact } from './asideView'
 import {
   type ChatLine,
   type Entity,
-  Presence,
   type SharedTab,
   durationLabel,
-  presenceLabel,
+  faceFor,
 } from './chatFace'
+import { chatKeyButton } from './chatKey'
+import { networkTitle } from './contactBook'
+import { profileAccounts } from './contactConnect'
+import { exportButton } from './export'
 import type { Chat } from './generated/core'
+import { ghostSection } from './ghostView'
 import { closeIcon, showInChatIcon } from './icons'
+import { chatThemeRow } from './look'
 import { type Model, loadedFile } from './main'
-import { avatar, file, listen, stillOf } from './mediaView'
+import {
+  fileOrPlayer,
+  gridPicture,
+  listen,
+  ownAvatar,
+  stillOf,
+} from './mediaView'
+import { membersTab } from './membersView'
 import { Message } from './message'
+import { accountOfChat, canInChat, ofAccount } from './networks'
 import { previewText } from './overlays'
-import { emojiText, veiled } from './richText'
+import { chatPhotosOn } from './ownPhotos'
+import { profilePerson, profileRelation } from './peopleView'
+import { personStatus } from './presence'
+import { bioOf, bioRow } from './profileBio'
+import { PROFILE_PAGE, profileFrame } from './profileFrame'
+import { factRow, headButton, profileGroup } from './profileParts'
+import { emojiText, richText, veiled } from './richText'
+import { headcount } from './rooms'
+import { nameBadge, personFacts, profileRooms } from './roomsView'
+import { SHAPE, TYPE } from './settingsParts'
+import { shortcutButton } from './shareIn'
 import { SIDE_SCROLL } from './sideScroll'
+import { postsGrid } from './storiesView'
+import { profileStories } from './storyPlaces'
+import { withLinks } from './textLinks'
+import { baseChatId } from './topics'
+import { PRESS_WHOLE } from './whoButton'
+import { english, t } from './words'
 
 /** Each tab's name, as Telegram's profile says it. */
 const TAB_LABELS: Readonly<Record<SharedTab, string>> = {
-  chats: 'Chats',
-  messages: 'Messages',
-  media: 'Media',
-  files: 'Files',
-  links: 'Links',
-  music: 'Music',
-  voice: 'Voice',
+  members: english('Members'),
+  chats: english('Chats'),
+  messages: english('Messages'),
+  media: english('Media'),
+  files: english('Files'),
+  links: english('Links'),
+  music: english('Music'),
+  voice: english('Voice'),
   gifs: 'GIFs',
+  posts: english('Posts'),
 }
 
 const SHARED_TABS: ReadonlyArray<SharedTab> = [
@@ -51,18 +83,21 @@ const SHARED_TABS: ReadonlyArray<SharedTab> = [
 
 /** What a tab says when it has nothing. */
 const EMPTY: Readonly<Record<SharedTab, string>> = {
-  chats: 'No saved messages from other chats',
-  messages: 'No messages saved from here',
-  media: 'No photos or videos here yet',
-  files: 'No files here yet',
-  links: 'No links here yet',
-  music: 'No music here yet',
-  voice: 'No voice messages here yet',
-  gifs: 'No GIFs here yet',
+  members: english('No members'),
+  chats: english('No saved messages from other chats'),
+  messages: english('No messages saved from here'),
+  media: english('No photos or videos here yet'),
+  files: english('No files here yet'),
+  links: english('No links here yet'),
+  music: english('No music here yet'),
+  voice: english('No voice messages here yet'),
+  gifs: english('No GIFs here yet'),
+  posts: english('No posts yet'),
 }
 
-/** The tabs a chat's profile has: Chats in Saved Messages, then the
- *  shared media tabs Telegram counts something in (and the one open). */
+/** The tabs a chat's profile has: Chats in Saved Messages, a group's
+ *  Members, then the shared media tabs the network counts something in (and the one open), where it
+ *  lists them at all. */
 export const profileTabs = (
   model: Model,
   chat: Chat,
@@ -70,14 +105,26 @@ export const profileTabs = (
   const profile = Option.getOrUndefined(model.profile)
   const shared = SHARED_TABS.filter(
     tab =>
-      tab === profile?.tab ||
-      profile?.counts[tab] === undefined ||
-      (profile.counts[tab] ?? 0) > 0,
+      canInChat(model, chat.id, 'profile') &&
+      (tab === profile?.tab ||
+        profile?.counts[tab] === undefined ||
+        (profile.counts[tab] ?? 0) > 0),
   )
+  // A person's posts, where the network shows them (stories.ts).
+  const posts: ReadonlyArray<SharedTab> =
+    chat.kind === 'Dialog' && canInChat(model, chat.id, 'posts')
+      ? ['posts']
+      : []
+  const members: ReadonlyArray<SharedTab> =
+    chat.kind === 'Group' && canInChat(model, chat.id, 'groupMembers')
+      ? ['members']
+      : []
   return chat.kind !== 'Saved'
-    ? shared
+    ? [...members, ...shared, ...posts]
     : profile?.topic === undefined
-      ? ['chats', ...shared]
+      ? canInChat(model, chat.id, 'savedTopics')
+        ? ['chats', ...shared]
+        : shared
       : ['messages', ...shared]
 }
 
@@ -106,14 +153,19 @@ const ROW =
   'flex w-full cursor-pointer items-center gap-3 border-0 bg-transparent px-4 py-2 text-left text-tg-text hover:bg-tg-hover'
 
 /** A cell of the Media or GIFs grid: the still, a video's length on it. */
-const gridCell = (model: Model, line: ChatLine, h: Html.H<Message>) => {
+export const gridCell = (
+  model: Model,
+  line: ChatLine,
+  h: Html.H<Message>,
+  message: Message,
+  key = line.id,
+) => {
   const media = line.media
   if (media === undefined || line.id === undefined) {
     return null
   }
-  const { image } = stillOf(model, media)
   return h.button
-    .key(line.id)
+    .key(key ?? line.id)
     .class(
       'tg-shared-cell relative aspect-square cursor-pointer overflow-hidden border-0 bg-tg-hover p-0',
     )
@@ -121,25 +173,20 @@ const gridCell = (model: Model, line: ChatLine, h: Html.H<Message>) => {
       type: 'button',
       'aria-label':
         media.kind === 'photo'
-          ? 'Photo'
+          ? t('Photo')
           : media.kind === 'animation'
-            ? 'GIF'
-            : `Video ${durationLabel(media.duration)}`,
+            ? t('GIF')
+            : t('Video {duration}', {
+                duration: durationLabel(media.duration),
+              }),
     })
-    .on('click', Message.ClickedProfileMedia({ messageId: line.id }))
+    .on('click', message)
     .children(
-      image === undefined
-        ? null
-        : h.img.class('size-full object-cover').attrs({
-            src: image,
-            alt: '',
-            draggable: 'false',
-            loading: 'lazy',
-          }),
+      gridPicture(model, media, h),
       media.kind === 'video'
         ? h.span
             .class(
-              'absolute right-1 bottom-1 rounded-full bg-black/50 px-1.5 text-[11px] text-white',
+              'absolute right-1 bottom-1 rounded-tg-pill bg-black/50 px-1.5 text-[11px] text-white',
             )
             .children(durationLabel(media.duration))
         : null,
@@ -162,17 +209,20 @@ const topicRow = (
   return h.button
     .key(topic.id)
     .class(`tg-saved-topic ${ROW}`)
-    .attrs({ type: 'button', 'aria-label': `Saved from ${topic.title}` })
+    .attrs({
+      type: 'button',
+      'aria-label': t('Saved from {topic}', { topic: topic.title }),
+    })
     .on('click', Message.ClickedSavedTopic({ topic: topic.id }))
     .children(
       photo === undefined
         ? h.span
             .class(
-              'flex size-11 shrink-0 items-center justify-center rounded-full bg-tg-primary text-[1.1rem] font-semibold text-white',
+              'flex size-11 shrink-0 items-center justify-center rounded-tg-avatar bg-tg-primary text-[1.1rem] font-semibold text-tg-primary-text',
             )
             .children(...emojiText([...topic.title][0] ?? '?', h))
         : h.img
-            .class('size-11 shrink-0 rounded-full object-cover')
+            .class('size-11 shrink-0 rounded-tg-avatar object-cover')
             .attrs({ src: photo, alt: '' }),
       h.span
         .class('flex min-w-0 flex-1 flex-col')
@@ -187,33 +237,139 @@ const topicRow = (
     )
 }
 
+/** A row of the Links tab, or of any with files or sounds. */
+export const sharedRow = (
+  model: Model,
+  chatId: string,
+  tab: SharedTab,
+  line: ChatLine,
+  h: Html.H<Message>,
+) => {
+  const media = line.media
+  if (tab === 'links') {
+    const link = linkOf(line)
+    return link === undefined
+      ? null
+      : withShowInChat(
+          line.id ?? link.url,
+          chatId,
+          line.id,
+          h.button
+            .class(`tg-shared-link ${ROW} min-w-0 flex-1 items-start`)
+            .attrs({
+              type: 'button',
+              'aria-label': t('Link {link}', { link: link.label }),
+            })
+            .on('click', Message.ClickedLink({ url: link.url }))
+            .children(
+              h.span
+                .class(
+                  'flex size-11 shrink-0 items-center justify-center rounded-tg-thumb bg-tg-primary text-[1.1rem] font-semibold text-tg-primary-text uppercase',
+                )
+                .children(
+                  link.label.replace(/^[a-z]+:\/\/(www\.)?/i, '').slice(0, 1) ||
+                    '#',
+                ),
+              h.span
+                .class('flex min-w-0 flex-1 flex-col')
+                .children(
+                  h.span
+                    .class('truncate text-[15px] text-tg-primary')
+                    .children(link.label),
+                  h.span
+                    .class('line-clamp-2 text-[13.5px] text-tg-muted')
+                    .children(
+                      ...emojiText(veiled(line.text, line.entities), h),
+                    ),
+                ),
+            ),
+          h,
+        )
+  }
+  if (media === undefined || line.id === undefined) {
+    return null
+  }
+  if (media.kind === 'videoNote') {
+    const { image } = stillOf(model, media)
+    return withShowInChat(
+      line.id,
+      chatId,
+      line.id,
+      h.button
+        .class(`tg-shared-round ${ROW} min-w-0 flex-1`)
+        .attrs({ type: 'button', 'aria-label': t('Video message') })
+        .on('click', Message.ClickedProfileMedia({ messageId: line.id }))
+        .children(
+          image === undefined
+            ? h.span.class('size-11 shrink-0 rounded-tg-avatar bg-tg-hover')
+            : h.img
+                .class('size-11 shrink-0 rounded-tg-avatar object-cover')
+                .attrs({ src: image, alt: '' }),
+          h.span.class('text-[15px]').children(
+            t('Video message · {duration}', {
+              duration: durationLabel(media.duration),
+            }),
+          ),
+        ),
+      h,
+    )
+  }
+  return withShowInChat(
+    line.id,
+    chatId,
+    line.id,
+    h.div
+      .class('tg-shared-row min-w-0 flex-1 py-1.5 pl-3')
+      .children(
+        media.kind === 'document'
+          ? fileOrPlayer(model, chatId, line, media, h, true)
+          : listen(model, chatId, line, media, h),
+      ),
+    h,
+  )
+}
+
 /** What the open tab lists. */
 const tabContent = (model: Model, h: Html.H<Message>) => {
   const profile = Option.getOrUndefined(model.profile)
   if (profile === undefined) {
     return null
   }
+  if (profile.tab === 'members') {
+    return membersTab(model, profile.chatId, h)
+  }
+  if (profile.tab === 'posts') {
+    return postsGrid(
+      model,
+      accountOfChat(model.accounts, profile.chatId)?.id ?? '',
+      h,
+    )
+  }
   if (profile.tab === 'chats') {
     return profile.topics.length === 0
       ? h.p
           .class('m-0 px-4 py-8 text-center text-[14px] text-tg-muted')
-          .children(profile.status === 'Loading' ? 'Loading…' : EMPTY.chats)
+          .children(
+            profile.status === 'Loading' ? t('Loading…') : t(EMPTY.chats),
+          )
       : h.div
           .class('flex flex-col py-1')
-          .attrs({ role: 'list', 'aria-label': 'Saved from' })
+          .attrs({ role: 'list', 'aria-label': t('Saved from') })
           .children(...profile.topics.map(topic => topicRow(model, topic, h)))
   }
   if (profile.tab === 'messages') {
     return h.div
       .class('flex flex-col py-1')
-      .attrs({ role: 'list', 'aria-label': 'Saved messages' })
+      .attrs({ role: 'list', 'aria-label': t('Saved messages') })
       .children(
         ...(profile.items.length === 0
           ? [
               h.p
                 .class('m-0 px-4 py-8 text-center text-[14px] text-tg-muted')
                 .children(
-                  profile.status === 'Loading' ? 'Loading…' : EMPTY.messages,
+                  profile.status === 'Loading'
+                    ? t('Loading…')
+                    : t(EMPTY.messages),
                 ),
             ]
           : profile.items.map(line =>
@@ -251,112 +407,33 @@ const tabContent = (model: Model, h: Html.H<Message>) => {
     profile.tab === 'media' || profile.tab === 'gifs'
       ? h.div
           .class('grid grid-cols-3 gap-[2px]')
-          .children(...items.map(line => gridCell(model, line, h)))
-      : h.div.class('flex flex-col').children(
-          ...items.map(line => {
-            const media = line.media
-            if (profile.tab === 'links') {
-              const link = linkOf(line)
-              return link === undefined
-                ? null
-                : withShowInChat(
-                    line.id ?? link.url,
-                    profile.chatId,
-                    line.id,
-                    h.button
-                      .class(`tg-shared-link ${ROW} min-w-0 flex-1 items-start`)
-                      .attrs({
-                        type: 'button',
-                        'aria-label': `Link ${link.label}`,
-                      })
-                      .on('click', Message.ClickedLink({ url: link.url }))
-                      .children(
-                        h.span
-                          .class(
-                            'flex size-11 shrink-0 items-center justify-center rounded-lg bg-tg-primary text-[1.1rem] font-semibold text-white uppercase',
-                          )
-                          .children(
-                            link.label
-                              .replace(/^[a-z]+:\/\/(www\.)?/i, '')
-                              .slice(0, 1) || '#',
-                          ),
-                        h.span
-                          .class('flex min-w-0 flex-1 flex-col')
-                          .children(
-                            h.span
-                              .class('truncate text-[15px] text-tg-primary')
-                              .children(link.label),
-                            h.span
-                              .class('line-clamp-2 text-[13.5px] text-tg-muted')
-                              .children(
-                                ...emojiText(
-                                  veiled(line.text, line.entities),
-                                  h,
-                                ),
-                              ),
-                          ),
-                      ),
-                    h,
-                  )
-            }
-            if (media === undefined || line.id === undefined) {
-              return null
-            }
-            if (media.kind === 'videoNote') {
-              const { image } = stillOf(model, media)
-              return withShowInChat(
-                line.id,
-                profile.chatId,
-                line.id,
-                h.button
-                  .class(`tg-shared-round ${ROW} min-w-0 flex-1`)
-                  .attrs({ type: 'button', 'aria-label': 'Video message' })
-                  .on(
-                    'click',
-                    Message.ClickedProfileMedia({ messageId: line.id }),
-                  )
-                  .children(
-                    image === undefined
-                      ? h.span.class(
-                          'size-11 shrink-0 rounded-full bg-tg-hover',
-                        )
-                      : h.img
-                          .class('size-11 shrink-0 rounded-full object-cover')
-                          .attrs({ src: image, alt: '' }),
-                    h.span
-                      .class('text-[15px]')
-                      .children(
-                        `Video message · ${durationLabel(media.duration)}`,
-                      ),
-                  ),
+          .children(
+            ...items.map(line =>
+              gridCell(
+                model,
+                line,
                 h,
-              )
-            }
-            return withShowInChat(
-              line.id,
-              profile.chatId,
-              line.id,
-              h.div
-                .class('tg-shared-row min-w-0 flex-1 py-1.5 pl-3')
-                .children(
-                  media.kind === 'document'
-                    ? file(model, media, false, h)
-                    : listen(model, profile.chatId, line, media, h),
-                ),
-              h,
-            )
-          }),
-        )
+                Message.ClickedProfileMedia({ messageId: line.id ?? '' }),
+              ),
+            ),
+          )
+      : h.div
+          .class('flex flex-col')
+          .children(
+            ...items.map(line =>
+              sharedRow(model, profile.chatId, profile.tab, line, h),
+            ),
+          )
   return h.div.children(
     items.length === 0
       ? h.p
           .class('m-0 px-4 py-8 text-center text-[14px] text-tg-muted')
           .children(
             profile.status === 'Loading'
-              ? 'Loading…'
+              ? t('Loading…')
               : profile.status === 'Failed'
-                ? 'Could not load these'
-                : EMPTY[profile.tab],
+                ? t('Could not load these')
+                : t(EMPTY[profile.tab]),
           )
       : list,
     profile.next !== undefined && items.length > 0
@@ -385,12 +462,12 @@ const withShowInChat = (
         ? null
         : h.button
             .class(
-              'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover hover:text-tg-primary',
+              'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover hover:text-tg-primary',
             )
             .attrs({
               type: 'button',
-              'aria-label': 'Show in chat',
-              title: 'Show in chat',
+              'aria-label': t('Show in chat'),
+              title: t('Show in chat'),
             })
             .on('click', Message.ClickedFoundMessage({ chatId, messageId }))
             .children(showInChatIcon(h)),
@@ -400,18 +477,27 @@ const withShowInChat = (
 const moreButton = (loading: boolean, h: Html.H<Message>) =>
   h.button
     .class(
-      'mx-auto my-3 block cursor-pointer rounded-full border-0 bg-tg-hover px-4 py-1.5 text-[14px] text-tg-primary',
+      'mx-auto my-3 block cursor-pointer rounded-tg-pill border-0 bg-tg-hover px-4 py-1.5 text-[14px] text-tg-primary',
     )
     .attrs({ type: 'button' })
     .on('click', Message.ClickedMoreShared())
-    .children(loading ? 'Loading…' : 'Show more')
+    .children(loading ? t('Loading…') : t('Show more'))
+
+/**
+ * A profile's phone number as it is read out: Telegram gives the digits
+ * alone, WhatsApp and the others with their "+". A short one has none (a
+ * bank's five digits, by SMS).
+ */
+export const phoneLabel = (phone: string): string =>
+  /^\d{7,}$/.test(phone) ? `+${phone}` : phone
 
 /** The profile panel, while one is open for the open chat. */
-export const profilePanel = (model: Model, h: Html.H<Message>) => {
-  const profile = Option.getOrUndefined(model.profile)
+export const profilePanel = (page: Model, h: Html.H<Message>) => {
+  const profile = Option.getOrUndefined(page.profile)
   if (profile === undefined) {
     return null
   }
+  const model = ofAccount(page, profile.chatId)
   const chat = model.accounts
     .flatMap(account => account.chats)
     .find(known => known.id === profile.chatId)
@@ -421,131 +507,218 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
   const info = profile.info
   const subtitle =
     chat.kind === 'Dialog'
-      ? presenceLabel(model.presence[chat.id] ?? Presence.Recently())
+      ? personStatus(model, chat.id)
       : chat.kind === 'Saved'
         ? ''
-        : info !== undefined && info.members > 0
-          ? `${info.members} ${chat.kind === 'Channel' ? 'subscribers' : 'members'}`
-          : ''
+        : headcount(model, chat.id)
+  // The person's card has one too, where a private chat's profile has none.
+  const bio = bioOf(
+    info,
+    chat.kind === 'Dialog' ? model.people.ofChat[chat.id] : undefined,
+  )
   const topic = profile.topics.find(known => known.id === profile.topic)
   const tabs = profileTabs(model, chat)
   const infoRow = (label: string, value: string) =>
     value === ''
       ? null
-      : h.div
-          .class('px-4 py-1.5')
-          .children(
-            h.div
-              .class('text-[15px] break-words whitespace-pre-wrap text-tg-text')
-              .children(...emojiText(value, h)),
-            h.div.class('text-[13px] text-tg-muted').children(label),
-          )
-  return h.aside
-    .class(
-      'tg-profile fixed inset-0 z-40 flex flex-col overflow-hidden bg-tg-card lg:static lg:z-auto lg:w-[22.5rem] lg:shrink-0 lg:border-l lg:border-tg-border',
-    )
-    .attrs({
-      role: 'complementary',
-      'aria-label': 'Profile',
-      'data-no-swipe': '',
-    })
-    .children(
+      : factRow(
+          label,
+          richText(value, withLinks(value, undefined), () => undefined, h),
+          h,
+        )
+  const rooms = profileRooms(model, chat, h)
+  const relation = chat.kind === 'Dialog' ? profileRelation(model, chat.id) : ''
+  const { panel, bar } = profileFrame(model, h)
+  return panel.key(`chat ${chat.id}`).children(
+    bar,
+    // Its parts are keyed: the info and a topic come in once loaded, and
+    // unkeyed the tabs would take the info's node as it comes, under a
+    // press on a tab.
+    h.div.class(PROFILE_PAGE).children(
       h.div
-        .class('flex shrink-0 items-center gap-2 px-2 py-2')
+        .key('head')
+        .class('flex flex-col items-center gap-1 px-4 pt-2 text-center')
         .children(
-          h.button
-            .class(
-              'flex size-10 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-            )
-            .attrs({ type: 'button', 'aria-label': 'Close profile' })
-            .on('click', Message.ClosedProfile())
-            .children(closeIcon(h)),
-          h.span.class('text-[17px] font-semibold').children('Profile'),
-        ),
-      h.div.class('min-h-0 flex-1 overflow-y-auto').children(
-        h.div
-          .class('flex flex-col items-center gap-1 px-4 pt-2 pb-3 text-center')
-          .children(
-            avatar(model, chat, 'size-[6.5rem] text-[2.25rem]', h),
-            h.div
-              .class('mt-2 text-[20px] font-semibold')
-              .children(...emojiText(chat.title, h)),
-            subtitle === ''
-              ? null
-              : h.div.class('text-[14px] text-tg-muted').children(subtitle),
-          ),
-        info === undefined
-          ? null
-          : h.div
-              .class('tg-profile-info pb-2')
-              .children(
-                infoRow('Bio', info.bio),
-                infoRow(
-                  'Username',
-                  info.username === '' ? '' : `@${info.username}`,
-                ),
-                infoRow('Phone', info.phone === '' ? '' : `+${info.phone}`),
-              ),
-        topic === undefined
-          ? null
-          : h.div
-              .class(
-                'flex items-center gap-2 border-t border-tg-border px-4 py-2',
-              )
-              .children(
-                h.span
-                  .class('min-w-0 flex-1 truncate text-[14px] text-tg-text')
-                  .children('Saved from ', ...emojiText(topic.title, h)),
-                h.button
-                  .class(
-                    'flex size-8 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-                  )
-                  .attrs({
-                    type: 'button',
-                    'aria-label': 'Show all saved messages',
-                  })
-                  .on('click', Message.ClickedSavedTopic({}))
-                  .children(closeIcon(h)),
-              ),
-        // The tabs stay at the top while their list scrolls.
-        h.div
-          .class(
-            `sticky top-0 z-1 flex gap-1 overflow-x-auto border-y border-tg-border bg-tg-card px-2 ${SIDE_SCROLL}`,
-          )
-          .attrs({ role: 'tablist', 'aria-label': 'Shared media' })
-          .children(
-            ...tabs.map(tab => {
-              const count = profile.counts[tab]
-              return h.button
-                .key(tab)
+          // Its photos, large, where the network has them.
+          canInChat(model, chat.id, 'profilePhotos') && chat.kind !== 'Saved'
+            ? h.button
                 .class(
-                  `shrink-0 cursor-pointer border-0 border-b-2 bg-transparent px-2.5 py-2.5 text-[14px] font-medium ${
-                    tab === profile.tab
-                      ? 'border-tg-primary text-tg-primary'
-                      : 'border-transparent text-tg-muted'
-                  }`,
+                  `tg-profile-photo cursor-pointer rounded-tg-avatar border-0 bg-transparent p-0 ${PRESS_WHOLE}`,
                 )
                 .attrs({
                   type: 'button',
-                  role: 'tab',
-                  'aria-selected': tab === profile.tab ? 'true' : 'false',
-                  'aria-label': TAB_LABELS[tab],
+                  'aria-label': t('Profile photos'),
                 })
-                .on('click', Message.ClickedProfileTab({ tab }))
+                .on('click', Message.ClickedProfilePhotos())
                 .children(
-                  TAB_LABELS[tab],
-                  count === undefined || tab === 'chats'
-                    ? null
-                    : h.span
-                        .class('ml-1 text-[12px] opacity-70')
-                        .children(String(count)),
+                  ownAvatar(model, chat, 'size-[6.5rem] text-[2.25rem]', h),
                 )
-            }),
+            : ownAvatar(model, chat, 'size-[6.5rem] text-[2.25rem]', h),
+          h.div
+            .class('tg-profile-name mt-2 text-[20px] font-semibold')
+            .children(
+              // As the network has them: the contact's name shows elsewhere.
+              ...emojiText(networkTitle(model, chat), h),
+              nameBadge(info?.badge ?? faceFor(model.faces, chat.id).badge, h),
+            ),
+          subtitle === '' ? null : h.div.class(TYPE.hint).children(subtitle),
+          relation === '' ? null : h.div.class(TYPE.hint).children(relation),
+          // The same person elsewhere, and their contact page.
+          chat.kind === 'Dialog'
+            ? profileAccounts(
+                model,
+                {
+                  account: accountOfChat(model.accounts, chat.id)?.id ?? '',
+                  chat: chat.id,
+                },
+                h,
+              )
+            : null,
+          // A group's or channel's photo, where the network changes it
+          // (ownPhotos.ts); the network says when the account may not.
+          chatPhotosOn(model, chat)
+            ? h.button
+                .class(`mt-3 ${headButton}`)
+                .attrs({ type: 'button', 'aria-label': t('Change photo') })
+                .on('click', Message.ClickedChatOwnPhotos())
+                .children(t('Change photo'))
+            : null,
+          // A profile opened from a name elsewhere: to its chat.
+          Option.exists(
+            model.maybeOpenChatId,
+            open => baseChatId(open) === chat.id,
+          )
+            ? null
+            : h.button
+                .key('write')
+                .class(`tg-profile-write mt-3 ${headButton}`)
+                .attrs({ type: 'button' })
+                .on('click', Message.ClickedChat({ id: chat.id }))
+                .children(
+                  chat.kind === 'Dialog' ? t('Message##write') : t('Open chat'),
+                ),
+          chat.kind === 'Dialog' ? profilePerson(model, chat.id, h) : null,
+        ),
+      profileStories(model, h),
+      profileGroup(
+        { key: 'info', class: 'tg-profile-info' },
+        [
+          bioRow(bio, profile.wholeBio === true, chat.kind === 'Dialog', h),
+          infoRow(
+            t('Username'),
+            (info?.username ?? '') === '' ? '' : `@${info?.username}`,
           ),
-        h.div
-          .class('tg-profile-tab pb-4')
-          .attrs({ role: 'tabpanel', 'aria-label': TAB_LABELS[profile.tab] })
-          .children(tabContent(model, h)),
+          infoRow(t('Phone'), phoneLabel(info?.phone ?? '')),
+          ...personFacts(model, chat.id).map(([label, value]) =>
+            infoRow(label, value),
+          ),
+          // What they say about now.
+          statusFact(model, chat, h),
+        ],
+        h,
       ),
-    )
+      // What the account may look at and change here (roomsView.ts), a
+      // note on a person, a group's events (asideView.ts).
+      profileGroup(
+        { key: 'rooms', class: 'tg-profile-rooms' },
+        [...rooms.rows, ...profileAside(model, chat, h)],
+        h,
+      ),
+      ghostSection(model, chat, h),
+      profileGroup(
+        { key: 'chat' },
+        [
+          chat.kind === 'Dialog' ? chatThemeRow(model, chat.id, h) : null,
+          chat.kind === 'Dialog' ? chatKeyButton(model, chat.id, h) : null,
+          exportButton(model, chat.id, h),
+          shortcutButton(model, chat.id, h),
+        ],
+        h,
+      ),
+      profileGroup(
+        { key: 'losses', class: 'tg-profile-rooms' },
+        rooms.losses,
+        h,
+      ),
+      topic === undefined
+        ? null
+        : h.div
+            .key('topic')
+            .class(
+              'mx-3 flex items-center gap-2 rounded-tg-card bg-tg-panel px-4 py-1',
+            )
+            .children(
+              h.span
+                .class('min-w-0 flex-1 truncate text-[14px] text-tg-text')
+                .children(
+                  ...emojiText(
+                    t('Saved from {topic}', { topic: topic.title }),
+                    h,
+                  ),
+                ),
+              h.button
+                .class(SHAPE.round)
+                .attrs({
+                  type: 'button',
+                  'aria-label': t('Show all saved messages'),
+                })
+                .on('click', Message.ClickedSavedTopic({}))
+                .children(closeIcon(h)),
+            ),
+      // The tabs stay at the top while their list scrolls.
+      ...(tabs.length === 0
+        ? []
+        : [
+            h.div
+              .key('tabs')
+              .class(
+                `sticky top-0 z-1 flex gap-1 overflow-x-auto border-b border-tg-border bg-tg-panel px-2 ${SIDE_SCROLL}`,
+              )
+              .attrs({ role: 'tablist', 'aria-label': t('Shared media') })
+              .children(
+                ...tabs.map(tab => {
+                  const members = profile.info?.members ?? 0
+                  const count =
+                    tab === 'members'
+                      ? members > 0
+                        ? members
+                        : undefined
+                      : profile.counts[tab]
+                  return h.button
+                    .key(tab)
+                    .class(
+                      `shrink-0 cursor-pointer border-0 border-b-2 bg-transparent px-2.5 py-2.5 text-[14px] font-medium ${
+                        tab === profile.tab
+                          ? 'border-tg-primary text-tg-primary'
+                          : 'border-transparent text-tg-muted'
+                      }`,
+                    )
+                    .attrs({
+                      type: 'button',
+                      role: 'tab',
+                      'aria-selected': tab === profile.tab ? 'true' : 'false',
+                      'aria-label': t(TAB_LABELS[tab]),
+                    })
+                    .on('click', Message.ClickedProfileTab({ tab }))
+                    .children(
+                      t(TAB_LABELS[tab]),
+                      count === undefined || tab === 'chats'
+                        ? null
+                        : h.span
+                            .class('ml-1 text-[12px] opacity-70')
+                            .children(String(count)),
+                    )
+                }),
+              ),
+            h.div
+              .key('panel')
+              .class('tg-profile-tab -mt-4 grow bg-tg-panel pb-4')
+              .attrs({
+                role: 'tabpanel',
+                'aria-label': t(TAB_LABELS[profile.tab]),
+              })
+              .children(tabContent(model, h)),
+          ]),
+    ),
+  )
 }

@@ -30,6 +30,7 @@ import {
   memberSearchSubscriptions,
   pickerMembers,
 } from './senderSearch'
+import { WatchThread } from './threadWatch'
 
 const quiet = Message.CompletedQuietly()
 
@@ -262,6 +263,7 @@ test('a group message\'s menu has "Messages from" and Details, a dialog\'s has n
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('menuitem', { name: 'Messages from Bob' }))
@@ -343,6 +345,7 @@ test('a dialog has no "Messages from"', () => {
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('menuitem', { name: 'Details' }))
@@ -426,6 +429,7 @@ test("the chat's menu opens Deleted messages, with Clear asking first", () => {
     const s = yield* HtmlScene.make(App, {})
     s.given(team)
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .click(HtmlLocator.role('button', { name: 'Chat menu' }))
@@ -470,7 +474,12 @@ test('details read as AyuGram writes them', () => {
   expect(chatSearchKey(' hi ', undefined)).toBe('hi')
   expect(chatSearchKey('hi', bob)).toBe('user:9\u0000hi')
 
-  const rows = detailRows(line('1048576', 'Question?'), details, 'a:-1002')
+  const rows = detailRows(
+    line('1048576', 'Question?'),
+    details,
+    'a:-1002',
+    'telegram',
+  )
   const value = (label: string) => rows.find(row => row.label === label)
   expect(value('Message ID')).toEqual({
     label: 'Message ID',
@@ -489,6 +498,7 @@ test('details read as AyuGram writes them', () => {
     line('3145728', 'Gone now', { sender: bob, deleted: true }),
     undefined,
     'a:-1002',
+    'telegram',
   )
   expect(kept.map(row => row.label)).toEqual([
     'Sent',
@@ -499,4 +509,43 @@ test('details read as AyuGram writes them', () => {
     'Chat ID',
   ])
   expect(kept.find(row => row.label === 'Message ID')?.value).toBe('3')
+
+  // Another network's message has an id of its own, and is deleted there.
+  const other = detailRows(
+    line('3EB01B97', 'Gone now', { sender: bob, deleted: true }),
+    undefined,
+    'a:-1002',
+    'whatsapp',
+  )
+  expect(other.find(row => row.label === 'Message ID')?.copy).toBe('3EB01B97')
+  expect(other.find(row => row.label === 'Deleted')?.value).toBe(
+    'in WhatsApp · kept here',
+  )
+})
+
+test('a translation that is the text itself says there was nothing to translate', () => {
+  const shown = (translation: string) =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(
+        UiStruct.evolve(team, {
+          translations: { 'a:2/1048576': translation },
+        }),
+      )
+        .expectMount(SwipeGestures({ back: true, reply: true }))
+        .expectMount(WatchThread({ first: '1048576' }))
+        .expectMount(EmojiField({ text: '' }))
+        .expectMount(RecordButton({}))
+      return s.expect(HtmlLocator.role('note', { name: 'Translation' }))
+    })
+  Effect.gen(function* () {
+    ;(yield* shown('Question?')).toHaveText(
+      'There is nothing to translate here.',
+    )
+    ;(yield* shown('Une question ?')).toHaveText('Une question ?')
+    // Whichever the network is: Telegram is not named.
+    ;(yield* shown('failed')).toHaveText(
+      'This message could not be translated.',
+    )
+  }).pipe(Effect.scoped, Effect.runSync)
 })

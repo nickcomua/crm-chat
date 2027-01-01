@@ -5,11 +5,12 @@
  * needs `mediaView.ts`, which loads main.ts.
  */
 import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { Command, type Component } from 'effect/ui'
 
 import type { ChatLine } from './chatFace'
-import { type LinkAnswer, linkKey, unaskedLinks } from './linkMedia'
+import { type LinkAnswer, linkItems, linkKey, unaskedLinks } from './linkMedia'
 import type { Model } from './main'
 import { Message } from './message'
 import {
@@ -26,6 +27,10 @@ type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
 export type LinkMediaSteps = {
   // Puts a line in place of the one with its id, and starts its files.
   readonly replaceLine: (step: Step, chatId: string, line: ChatLine) => Step
+  // Opens the viewer on a message's video, which plays.
+  readonly view: (step: Step, chatId: string, messageId: string) => Step
+  // Starts a message's track in the player.
+  readonly play: (step: Step, chatId: string, line: ChatLine) => Step
 }
 
 // Commands
@@ -121,6 +126,35 @@ const withoutKey = <A>(
 ): Record<string, A> =>
   Object.fromEntries(Object.entries(record).filter(([known]) => known !== key))
 
+/**
+ * What was pressed plays as soon as it is here: a press of Play is one
+ * press. Not when the person has gone on to something else meanwhile:
+ * another chat, or something open in the viewer. Photos (and a post that
+ * begins with one) show in the bubble.
+ */
+const playsNow = (
+  $: Step,
+  steps: LinkMediaSteps,
+  chatId: string,
+  line: ChatLine,
+): Step => {
+  const { model } = $
+  const first = linkItems(line)[0]
+  if (
+    !Option.contains(model.maybeOpenChatId, chatId) ||
+    Option.isSome(model.viewer) ||
+    first?.id === undefined ||
+    first.media === undefined
+  ) {
+    return $
+  }
+  return first.media.kind === 'video'
+    ? steps.view($, chatId, first.id)
+    : first.media.kind === 'audio'
+      ? steps.play($, chatId, first)
+      : $
+}
+
 /** The link media messages' handlers, spread into `main.ts`'s update. */
 export const linkMediaUpdates = (steps: LinkMediaSteps) => ({
   RecognisedLinks: ($: Step, { urls, sites }: Of<'RecognisedLinks'>): Step =>
@@ -151,6 +185,7 @@ export const linkMediaUpdates = (steps: LinkMediaSteps) => ({
         // The shell reports progress under this id; a spinner until then.
         loading: { ...state.loading, [key]: progressId },
         failed: withoutKey(state.failed, key),
+        plays: key,
       }),
     }).run(
       DownloadLinkMedia.make({
@@ -162,17 +197,22 @@ export const linkMediaUpdates = (steps: LinkMediaSteps) => ({
       }),
     )
   },
-  LoadedLinkMedia: ($: Step, { chatId, line }: Of<'LoadedLinkMedia'>): Step =>
-    steps.replaceLine(
+  LoadedLinkMedia: ($: Step, { chatId, line }: Of<'LoadedLinkMedia'>): Step => {
+    const key = linkKey(chatId, line.id ?? '')
+    const wanted = $.model.linkMedia.plays === key
+    const shown = steps.replaceLine(
       $.evolve({
         linkMedia: state => ({
           ...state,
-          loading: withoutKey(state.loading, linkKey(chatId, line.id ?? '')),
+          loading: withoutKey(state.loading, key),
+          plays: wanted ? '' : state.plays,
         }),
       }),
       chatId,
       line,
-    ),
+    )
+    return wanted ? playsNow(shown, steps, chatId, line) : shown
+  },
   FailedLinkMedia: (
     $: Step,
     { chatId, messageId, error }: Of<'FailedLinkMedia'>,

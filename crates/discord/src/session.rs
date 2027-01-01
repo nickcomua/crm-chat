@@ -1,15 +1,20 @@
 //! Account session persistence in a caller-supplied directory (never inside the repo).
 
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::properties::FALLBACK_CLIENT_BUILD_NUMBER;
+use crate::files;
+use crate::properties::{HeartbeatSession, WebIdentity, FALLBACK_CLIENT_BUILD_NUMBER};
 
-const SESSION_FILE: &str = "session.json";
+pub(crate) const SESSION_FILE: &str = "session.json";
+/// There while the account stays hidden ([`SessionStore::hidden`]).
+const HIDDEN_FILE: &str = "hidden";
 /// Refresh cached `client_build_number` after 24 hours.
 pub const BUILD_NUMBER_TTL_SECS: u64 = 24 * 60 * 60;
 
@@ -51,6 +56,20 @@ pub struct Session {
     /// Last Gateway resume URL provided in `READY`.
     #[serde(default)]
     pub resume_gateway_url: Option<String>,
+    /// The browser this account's client is (User-Agent, client hints),
+    /// the same on every request and after every restart.
+    #[serde(default)]
+    pub identity: WebIdentity,
+    /// `X-Installation-ID`, from `/experiments`' `installation`.
+    #[serde(default)]
+    pub installation_id: Option<String>,
+    /// The `client_heartbeat_session_id` in use.
+    #[serde(default)]
+    pub heartbeat_session: Option<HeartbeatSession>,
+    /// READY's and `AUTH_SESSION_CHANGE`'s `auth_session_id_hash`: which of
+    /// the account's logins this token belongs to.
+    #[serde(default)]
+    pub auth_session_id_hash: Option<String>,
 }
 
 fn default_build_number() -> u64 {
@@ -90,6 +109,10 @@ impl Session {
             ack_token: None,
             gateway_session_id: None,
             resume_gateway_url: None,
+            identity: WebIdentity::default(),
+            installation_id: None,
+            heartbeat_session: None,
+            auth_session_id_hash: None,
         }
     }
 
@@ -98,6 +121,27 @@ impl Session {
         let now = now_unix_secs();
         self.build_number_fetched_at == 0
             || now.saturating_sub(self.build_number_fetched_at) >= BUILD_NUMBER_TTL_SECS
+    }
+
+    /// The `client_heartbeat_session_id` to send now, renewed as the web
+    /// client renews it (30 minutes after its last use).
+    pub fn use_heartbeat_session(&mut self) -> String {
+        let session = HeartbeatSession::at(self.heartbeat_session.as_ref(), now_unix_ms());
+        let id = session.uuid.clone();
+        self.heartbeat_session = Some(session);
+        id
+    }
+
+    /// The properties this account's client sends now (`X-Super-Properties`
+    /// and IDENTIFY's `properties`).
+    pub fn client_properties(&mut self) -> crate::properties::ClientProperties {
+        let heartbeat = self.use_heartbeat_session();
+        crate::properties::ClientProperties::new(
+            &self.identity,
+            self.client_build_number,
+            &self.locale,
+            Some(&heartbeat),
+        )
     }
 
     /// Records cookies parsed from HTTP `Set-Cookie` response headers.
@@ -128,6 +172,13 @@ impl Session {
     }
 }
 
+/// Whether the accounts stay hidden, by their directory, where the file does
+/// not say it (yet): ghost mode holds also where the disk is full.
+fn not_kept() -> MutexGuard<'static, BTreeMap<PathBuf, bool>> {
+    static NOT_KEPT: Mutex<BTreeMap<PathBuf, bool>> = Mutex::new(BTreeMap::new());
+    NOT_KEPT.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Manages session persistence on disk inside a caller-chosen directory.
 #[derive(Debug, Clone)]
 pub struct SessionStore {
@@ -147,14 +198,67 @@ impl SessionStore {
         self.dir.join(SESSION_FILE)
     }
 
+    /// Whether the account stays hidden: it is then on the Gateway as
+    /// invisible. Kept beside the session, for the next start.
+    pub fn hidden(&self) -> bool {
+        let not_kept = not_kept().get(&self.dir).copied();
+        not_kept.unwrap_or_else(|| self.dir.join(HIDDEN_FILE).exists())
+    }
+
+    /// Whether the account stays hidden from now on, in the running app:
+    /// [`keep_hidden`](Self::keep_hidden) keeps it. Answers whether that
+    /// changed.
+    pub fn hide(&self, hidden: bool) -> bool {
+        let mut not_kept = not_kept();
+        let kept = self.dir.join(HIDDEN_FILE).exists();
+        let before = not_kept.insert(self.dir.clone(), hidden);
+        before.unwrap_or(kept) != hidden
+    }
+
+    /// Keeps it for the next start. Where that fails it holds until the app
+    /// is closed, and the next call tries again.
+    pub async fn keep_hidden(&self) -> Result<()> {
+        static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        // Two at once could end in either order.
+        let _one = ONE.lock().await;
+        let path = self.dir.join(HIDDEN_FILE);
+        loop {
+            let Some(hidden) = not_kept().get(&self.dir).copied() else {
+                return Ok(());
+            };
+            if path.exists() != hidden {
+                let kept = if hidden {
+                    tokio::fs::write(&path, b"").await
+                } else {
+                    tokio::fs::remove_file(&path).await
+                };
+                kept.map_err(|err| Error::Storage(format!("write {}: {err}", path.display())))?;
+            }
+            // Changed again meanwhile: that is to be kept.
+            let mut not_kept = not_kept();
+            if not_kept.get(&self.dir) == Some(&hidden) {
+                not_kept.remove(&self.dir);
+                return Ok(());
+            }
+        }
+    }
+
+    /// The account is removed: one that comes back starts anew.
+    pub(crate) fn forget_hidden(&self) {
+        not_kept().remove(&self.dir);
+    }
+
     /// Loads an existing session from disk. Returns `Ok(None)` if not logged in yet.
     pub async fn load(&self) -> Result<Option<Session>> {
         let path = self.session_path();
         match tokio::fs::read(&path).await {
             Ok(bytes) => {
-                let session: Session = serde_json::from_slice(&bytes).map_err(|err| {
+                let mut session: Session = serde_json::from_slice(&bytes).map_err(|err| {
                     Error::Storage(format!("parse session {}: {err}", path.display()))
                 })?;
+                // A presented Chrome updates as Chrome does; the change is
+                // saved with the session's next save.
+                session.identity.follow_chrome();
                 Ok(Some(session))
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -166,6 +270,7 @@ impl SessionStore {
     }
 
     /// Atomically saves the session to disk with restricted file permissions (`0600` on Unix).
+    /// A new login: its folder is made when it is not there.
     pub async fn save(&self, session: &Session) -> Result<()> {
         tokio::fs::create_dir_all(&self.dir)
             .await
@@ -174,37 +279,25 @@ impl SessionStore {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = tokio::fs::set_permissions(&self.dir, std::fs::Permissions::from_mode(0o700))
-                .await;
+            let _ =
+                tokio::fs::set_permissions(&self.dir, std::fs::Permissions::from_mode(0o700)).await;
         }
 
-        let bytes = serde_json::to_vec_pretty(session)
-            .map_err(|err| Error::Storage(format!("encode session: {err}")))?;
-        let tmp = self.dir.join(format!("{SESSION_FILE}.tmp"));
-        tokio::fs::write(&tmp, &bytes)
+        self.save_newest(async { Some(session.clone()) }).await
+    }
+
+    /// Saves the session of an account that is here, as it is once the savers
+    /// before are done: an older one never takes the place of a renewed
+    /// token. An account removed meanwhile does not come back by it.
+    pub async fn save_newest(&self, session: impl Future<Output = Option<Session>>) -> Result<()> {
+        let path = self.session_path();
+        let bytes = async {
+            let session = session.await?;
+            Some(serde_json::to_vec_pretty(&session).expect("a session serializes"))
+        };
+        files::write_whole(&path, bytes)
             .await
-            .map_err(|err| Error::Storage(format!("write {}: {err}", tmp.display())))?;
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            tokio::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))
-                .await
-                .map_err(|err| {
-                    Error::Storage(format!("chmod 0600 {}: {err}", tmp.display()))
-                })?;
-        }
-
-        let target = self.session_path();
-        tokio::fs::rename(&tmp, &target).await.map_err(|err| {
-            Error::Storage(format!(
-                "rename {} -> {}: {err}",
-                tmp.display(),
-                target.display()
-            ))
-        })?;
-
-        Ok(())
+            .map_err(|err| Error::Storage(format!("save {}: {err}", path.display())))
     }
 
     /// Removes the stored session file, if present.
@@ -213,12 +306,16 @@ impl SessionStore {
         match tokio::fs::remove_file(&path).await {
             Ok(()) => Ok(()),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(err) => Err(Error::Storage(format!(
-                "remove {}: {err}",
-                path.display()
-            ))),
+            Err(err) => Err(Error::Storage(format!("remove {}: {err}", path.display()))),
         }
     }
+}
+
+pub fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 pub fn now_unix_secs() -> u64 {
@@ -264,5 +361,74 @@ mod tests {
         store.clear().await.unwrap();
         assert!(store.load().await.unwrap().is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn hidden_holds_where_it_cannot_be_kept() {
+        let dir =
+            std::env::temp_dir().join(format!("crm-chat-discord-hidden-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // No folder: nothing can be written there.
+        let store = SessionStore::new(&dir);
+        assert!(!store.hidden());
+        assert!(store.hide(true));
+        assert!(store.keep_hidden().await.is_err());
+        assert!(SessionStore::new(&dir).hidden(), "for the whole app");
+        assert!(!store.hide(true), "as before");
+
+        // Kept once that works.
+        std::fs::create_dir_all(&dir).unwrap();
+        store.keep_hidden().await.unwrap();
+        assert!(dir.join(HIDDEN_FILE).exists() && not_kept().get(&dir).is_none());
+        assert!(store.hidden());
+
+        // Shown again, though the file cannot be removed: it is a folder.
+        std::fs::remove_file(dir.join(HIDDEN_FILE)).unwrap();
+        std::fs::create_dir(dir.join(HIDDEN_FILE)).unwrap();
+        assert!(store.hide(false));
+        assert!(store.keep_hidden().await.is_err());
+        assert!(!store.hidden());
+        std::fs::remove_dir(dir.join(HIDDEN_FILE)).unwrap();
+        store.keep_hidden().await.unwrap();
+        assert!(!store.hidden());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Marking chats read and the Gateway renewing the token save at once.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_renewed_token_outlives_saves_from_another_side() {
+        let dir = std::env::temp_dir().join(format!(
+            "crm-chat-discord-session-sides-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = SessionStore::new(&dir);
+        let session = Session::new("t0".into(), "1".into(), "ann".into(), None, None, 1);
+        store.save(&session).await.unwrap();
+        let rest = crate::rest::RestClient::with_session(session).unwrap();
+        for round in 1..=20 {
+            let token = format!("t{round}");
+            let savers: Vec<_> = (0..8)
+                .map(|at| {
+                    let (rest, store, token) = (rest.clone(), store.clone(), token.clone());
+                    tokio::spawn(async move {
+                        if at == 4 {
+                            rest.update_session(|session| session.token = token).await;
+                        }
+                        rest.keep_session(&store).await
+                    })
+                })
+                .collect();
+            for saver in savers {
+                saver.await.unwrap().expect("saved");
+            }
+            let kept = store.load().await.unwrap().expect("a session");
+            assert_eq!(kept.token, token);
+        }
+
+        // The account is removed: a late save does not bring its login back.
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(rest.keep_session(&store).await.is_err());
+        assert!(!dir.exists());
     }
 }

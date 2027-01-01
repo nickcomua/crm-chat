@@ -5,19 +5,15 @@
 use crate::error::{Error, Result};
 use crate::im::{md5_hex, Im, Message};
 use crate::proto as pb;
-use crate::web::{query_string, tls_config};
+use crate::web::query_string;
 use futures_util::{SinkExt, StreamExt};
 use prost::Message as _;
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::time::Duration;
-use tokio::net::TcpStream;
 use tokio::time::{Instant, Interval, MissedTickBehavior};
-use tokio_rustls::client::TlsStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
-use tokio_tungstenite::WebSocketStream;
 
 /// What the page's IM SDK is configured with (public, in its JavaScript).
 const APP_ID: &str = "1459";
@@ -48,9 +44,18 @@ pub enum Event {
     /// A message arrived, sent by anyone, this account's other clients too.
     Message(Box<Message>),
     /// A message's reactions changed; `reactions` is the whole new set.
-    Reactions { conversation_id: String, client_id: String, server_id: i64, reactions: BTreeMap<String, Vec<i64>> },
+    Reactions {
+        conversation_id: String,
+        client_id: String,
+        server_id: i64,
+        reactions: BTreeMap<String, Vec<i64>>,
+    },
     /// `user_id` has read the chat up to `index`.
-    Read { conversation_id: String, user_id: i64, index: i64 },
+    Read {
+        conversation_id: String,
+        user_id: i64,
+        index: i64,
+    },
     /// Someone is typing.
     Typing { conversation_id: String },
     /// A push this client has no use for: its command and message type.
@@ -58,7 +63,7 @@ pub enum Event {
 }
 
 pub struct Push {
-    ws: WebSocketStream<TlsStream<TcpStream>>,
+    ws: tokio_tungstenite::WebSocketStream<crm_chat_chrome_net::wreq::Upgraded>,
     heartbeat: Interval,
     heard: Instant,
 }
@@ -76,13 +81,10 @@ impl Push {
         let browser = web.browser();
         let url = format!("{}?{}", im.domains().im_frontier, url_query(im));
         // The URL carries the session's tokens: errors name the host only.
-        let parsed = url::Url::parse(&url).map_err(|e| Error::WebSocket(format!("bad address: {e}")))?;
+        let parsed =
+            url::Url::parse(&url).map_err(|e| Error::WebSocket(format!("bad address: {e}")))?;
         let host = parsed.host_str().unwrap_or_default().to_owned();
         let fail = |e: &dyn std::fmt::Display| Error::WebSocket(format!("{host}: {e}"));
-        let tcp = TcpStream::connect((host.as_str(), parsed.port().unwrap_or(443))).await.map_err(|e| fail(&e))?;
-        let name = rustls::pki_types::ServerName::try_from(host.clone()).map_err(|e| fail(&e))?;
-        let tls =
-            tokio_rustls::TlsConnector::from(Arc::new(tls_config())).connect(name, tcp).await.map_err(|e| fail(&e))?;
         let mut request = url.as_str().into_client_request().map_err(|e| fail(&e))?;
         let headers = request.headers_mut();
         let mut put = |name: &'static str, value: &str| {
@@ -92,15 +94,37 @@ impl Push {
         };
         put("origin", "https://www.tiktok.com");
         put("user-agent", &browser.user_agent);
-        put("accept-language", if browser.accept_language.is_empty() { "en-US,en;q=0.9" } else { &browser.accept_language });
+        put(
+            "accept-language",
+            if browser.accept_language.is_empty() {
+                "en-US,en;q=0.9"
+            } else {
+                &browser.accept_language
+            },
+        );
         put("cache-control", "no-cache");
         put("pragma", "no-cache");
         put("sec-websocket-protocol", "binary, base64, pbbp2");
         put("cookie", &web.jar().header(&host));
-        let (ws, _) = tokio_tungstenite::client_async(request, tls).await.map_err(|e| fail(&e))?;
+        // TLS as the browser's Chrome (`crm-chat-chrome-net`), offering only
+        // http/1.1, as Chrome does for a WebSocket.
+        let client = crm_chat_chrome_net::websocket_client(&browser.user_agent);
+        let upgraded = crm_chat_chrome_net::websocket_request(&client, request)
+            .await
+            .map_err(|e| fail(&e))?;
+        let ws = tokio_tungstenite::WebSocketStream::from_raw_socket(
+            upgraded.stream,
+            tokio_tungstenite::tungstenite::protocol::Role::Client,
+            None,
+        )
+        .await;
         let mut heartbeat = tokio::time::interval(HEARTBEAT);
         heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        Ok(Push { ws, heartbeat, heard: Instant::now() })
+        Ok(Push {
+            ws,
+            heartbeat,
+            heard: Instant::now(),
+        })
     }
 
     /// The next event; `None` once TikTok closed the socket. An error means
@@ -172,7 +196,9 @@ fn decode(bytes: &[u8]) -> Result<Option<Event>> {
         return Ok(None);
     };
     let payload = match frame.payload_encoding.as_deref() {
-        Some("__lz4") => lz4_block(&payload).ok_or_else(|| Error::Protocol("push: bad LZ4 block".into()))?,
+        Some("__lz4") => {
+            lz4_block(&payload).ok_or_else(|| Error::Protocol("push: bad LZ4 block".into()))?
+        }
         _ => payload,
     };
     Ok(Some(event(pb::Response::decode(payload.as_slice())?)))
@@ -184,7 +210,10 @@ fn event(response: pb::Response) -> Event {
     match cmd {
         NEW_MESSAGE => {
             let Some(raw) = body.has_new_message_notify.and_then(|n| n.message) else {
-                return Event::Other { cmd, message_type: None };
+                return Event::Other {
+                    cmd,
+                    message_type: None,
+                };
             };
             let message = Message::from_body(&raw);
             match message.kind {
@@ -194,7 +223,10 @@ fn event(response: pb::Response) -> Event {
                     server_id: message.server_id,
                     reactions: message.reactions,
                 },
-                kind if kind >= TYPE_COMMANDS => Event::Other { cmd, message_type: Some(kind) },
+                kind if kind >= TYPE_COMMANDS => Event::Other {
+                    cmd,
+                    message_type: Some(kind),
+                },
                 _ => Event::Message(Box::new(message)),
             }
         }
@@ -204,12 +236,21 @@ fn event(response: pb::Response) -> Event {
                 user_id: read.user_id.unwrap_or_default(),
                 index: read.read_index.unwrap_or_default(),
             },
-            None => Event::Other { cmd, message_type: None },
+            None => Event::Other {
+                cmd,
+                message_type: None,
+            },
         },
         INPUT_STATUS => Event::Typing {
-            conversation_id: body.input_status_notify.and_then(|n| n.conversation_id).unwrap_or_default(),
+            conversation_id: body
+                .input_status_notify
+                .and_then(|n| n.conversation_id)
+                .unwrap_or_default(),
         },
-        _ => Event::Other { cmd, message_type: None },
+        _ => Event::Other {
+            cmd,
+            message_type: None,
+        },
     }
 }
 
@@ -276,14 +317,22 @@ mod tests {
     }
 
     fn response(cmd: i32, body: pb::ResponseBody) -> Vec<u8> {
-        pb::Response { cmd: Some(cmd), body: Some(body), ..Default::default() }.encode_to_vec()
+        pb::Response {
+            cmd: Some(cmd),
+            body: Some(body),
+            ..Default::default()
+        }
+        .encode_to_vec()
     }
 
     fn new_message(message: pb::MessageBody) -> Vec<u8> {
         response(
             NEW_MESSAGE,
             pb::ResponseBody {
-                has_new_message_notify: Some(pb::NewMessageNotify { message: Some(message), ..Default::default() }),
+                has_new_message_notify: Some(pb::NewMessageNotify {
+                    message: Some(message),
+                    ..Default::default()
+                }),
                 ..Default::default()
             },
         )
@@ -291,9 +340,15 @@ mod tests {
 
     #[test]
     fn unpacks_lz4_blocks() {
-        assert_eq!(lz4_block(&[0x50, b'h', b'e', b'l', b'l', b'o']).unwrap(), b"hello");
+        assert_eq!(
+            lz4_block(&[0x50, b'h', b'e', b'l', b'l', b'o']).unwrap(),
+            b"hello"
+        );
         // "ab", then 8 bytes copied from 2 back (overlapping), then "!".
-        assert_eq!(lz4_block(&[0x24, b'a', b'b', 2, 0, 0x10, b'!']).unwrap(), b"ababababab!");
+        assert_eq!(
+            lz4_block(&[0x24, b'a', b'b', 2, 0, 0x10, b'!']).unwrap(),
+            b"ababababab!"
+        );
         // 15 + 5 literals need a length byte.
         let mut long = vec![0xf0, 5];
         long.extend([b'x'; 20]);
@@ -302,7 +357,13 @@ mod tests {
 
     #[test]
     fn refuses_broken_lz4_blocks() {
-        for bad in [&[0x50, b'h'][..], &[0x14, b'a', 2, 0], &[0x14, b'a', 0, 0], &[0xf0], &[0x10, b'a', 1]] {
+        for bad in [
+            &[0x50, b'h'][..],
+            &[0x14, b'a', 2, 0],
+            &[0x14, b'a', 0, 0],
+            &[0xf0],
+            &[0x10, b'a', 1],
+        ] {
             assert_eq!(lz4_block(bad), None, "{bad:?}");
         }
     }
@@ -316,7 +377,8 @@ mod tests {
             content: Some(r#"{"aweType":0,"text":"hey"}"#.into()),
             ..Default::default()
         };
-        let Some(Event::Message(m)) = decode(&frame(new_message(message), None, SERVICE)).unwrap() else {
+        let Some(Event::Message(m)) = decode(&frame(new_message(message), None, SERVICE)).unwrap()
+        else {
             panic!("not a message");
         };
         assert_eq!((m.text.as_deref(), m.sender), (Some("hey"), 2));
@@ -330,10 +392,17 @@ mod tests {
             read_index: Some(9),
             ..Default::default()
         };
-        let body = pb::ResponseBody { mark_conversation_read_notify: Some(notify), ..Default::default() };
+        let body = pb::ResponseBody {
+            mark_conversation_read_notify: Some(notify),
+            ..Default::default()
+        };
         assert_eq!(
             decode(&frame(response(MARK_READ, body), None, SERVICE)).unwrap(),
-            Some(Event::Read { conversation_id: "0:1:1:2".into(), user_id: 2, index: 9 })
+            Some(Event::Read {
+                conversation_id: "0:1:1:2".into(),
+                user_id: 2,
+                index: 9
+            })
         );
     }
 

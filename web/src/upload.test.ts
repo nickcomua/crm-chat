@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
-import { PIECE_BYTES, streamFile } from './upload'
+// Imported once, here: a cold import inside a test could take longer than
+// the test's 5 s when every file loads at once (the Nix check).
+import { sendAlbum } from './telegram'
+import { PIECE_BYTES, inOrder, streamFile, withinAfter } from './upload'
 
 const { wasmInvoke } = vi.hoisted(() => ({ wasmInvoke: vi.fn() }))
 
@@ -105,6 +108,25 @@ describe('streaming a file to the client', () => {
     expect(client.parts.size).toBe(0)
   })
 
+  test('the Linux app gets the pieces as their bytes', async () => {
+    const client = fakeClient()
+    const got: Array<string> = []
+    const file = new File(['0123456789'], 'digits.txt')
+    const part = await streamFile(
+      client.invoke,
+      'acct',
+      file,
+      4,
+      (bytes, offset, named) => {
+        got.push(`${named}@${offset}:${new TextDecoder().decode(bytes)}`)
+        return Promise.resolve('part-9')
+      },
+    )
+    expect(part).toBe('part-9')
+    expect(got).toEqual(['undefined@0:0123', 'part-9@4:4567', 'part-9@8:89'])
+    expect(client.calls).toEqual([])
+  })
+
   test('files stream one after another, never side by side', async () => {
     const client = fakeClient()
     const first = new File(['aaaaaaaa'], 'a.txt')
@@ -130,7 +152,6 @@ describe('sending streamed files', () => {
         atob(String(call.args['data'])) === 'broken',
     )
     wasmInvoke.mockImplementation(client.invoke)
-    const { sendAlbum } = await import('./telegram')
     const files = [
       new File(['fine'], 'one.txt', { type: 'text/plain' }),
       new File(['broken'], 'two.txt', { type: 'text/plain' }),
@@ -151,7 +172,6 @@ describe('sending streamed files', () => {
   test('an album names each file by its part', async () => {
     const client = fakeClient()
     wasmInvoke.mockImplementation(client.invoke)
-    const { sendAlbum } = await import('./telegram')
     const files = [
       new File(['one'], 'one.txt', { type: 'text/plain' }),
       new File(['two'], 'two.txt', { type: 'text/plain' }),
@@ -166,5 +186,84 @@ describe('sending streamed files', () => {
     ])
     expect(client.parts.get('part-1')).toBe('one')
     expect(client.parts.get('part-2')).toBe('two')
+  })
+})
+
+describe('files picked together', () => {
+  test('go out in the order they were picked, whichever is ready first', async () => {
+    const sent: Array<string> = []
+    const ready: Array<() => void> = []
+    const file = (name: string) =>
+      inOrder(
+        'order',
+        new Promise<string>(resolve => {
+          ready.push(() => resolve(name))
+        }),
+        prepared => {
+          sent.push(prepared)
+          return Promise.resolve(prepared)
+        },
+      )
+    const all = [file('a'), file('b'), file('c')]
+    ready[2]?.()
+    ready[1]?.()
+    await Promise.resolve()
+    expect(sent).toEqual([])
+    ready[0]?.()
+    await Promise.all(all)
+    expect(sent).toEqual(['a', 'b', 'c'])
+  })
+
+  test('one that fails holds up none after it', async () => {
+    const first = inOrder(
+      'failing',
+      Promise.reject<string>(new Error('unreadable')),
+      name => Promise.resolve(name),
+    )
+    const second = inOrder('failing', Promise.resolve('b'), name =>
+      Promise.resolve(name),
+    )
+    await expect(first).rejects.toThrow('unreadable')
+    await expect(second).resolves.toBe('b')
+  })
+})
+
+describe('withinAfter', () => {
+  const later = <A>(ms: number, value: A) =>
+    new Promise<A>(resolve => setTimeout(resolve, ms, value))
+
+  test('counts the seconds from the end of the upload', async () => {
+    vi.useFakeTimers()
+    try {
+      // The upload takes 8 s, the still 10: within 5 s of the upload's end.
+      const still = withinAfter(
+        later(8_000, 'part'),
+        5_000,
+        later(10_000, 'still'),
+        '',
+      )
+      // One that never comes holds the message back only that long.
+      const none = withinAfter(
+        later(8_000, 'part'),
+        5_000,
+        new Promise<string>(() => undefined),
+        '',
+      )
+      await vi.advanceTimersByTimeAsync(10_000)
+      await expect(still).resolves.toBe('still')
+      await vi.advanceTimersByTimeAsync(3_000)
+      await expect(none).resolves.toBe('')
+      // A failed upload is the send's to report.
+      const failed = withinAfter(
+        Promise.reject(new Error('no')),
+        1_000,
+        new Promise<string>(() => undefined),
+        'x',
+      )
+      await vi.advanceTimersByTimeAsync(1_000)
+      await expect(failed).resolves.toBe('x')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

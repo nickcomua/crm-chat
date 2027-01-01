@@ -4,8 +4,10 @@ import { UiSchema } from 'effect/ui'
 import QRCode from 'qrcode'
 
 import { type ActivityKind, ChatActivity } from './activity'
+import { Carriage, Closed } from './carriageSchema'
 import {
   BackfillStatus,
+  Badge,
   BigEmoji,
   type ChatLine,
   Connection,
@@ -24,6 +26,7 @@ import {
   Reply,
   SavedTopic,
   Sender,
+  ServiceEvent,
   type SharedTab,
   StoredFace,
   TopicInfo,
@@ -31,14 +34,35 @@ import {
   clockTime,
 } from './chatFace'
 import { diag, since } from './diag'
+import { ChatKeyboard, Extras, extrasAreIt } from './extrasSchema'
 import type { Chat } from './generated/core'
 import { type LinkAnswer, LinkSite } from './linkMedia'
+import type { LoginMethod } from './login'
+import { NO_SIZE, STILL_SIDE, type Still, factsOf } from './mediaFacts'
 import { MessageDetails } from './messageInfo'
-import { Network } from './networks'
+import { Network, ReportedFeatures } from './networks'
+import { isOne } from './one'
+import { Contact, Location } from './places'
+import { HEAD_BYTES } from './playable'
 import { Poll } from './poll'
+import { Reach, noReach } from './reachSchema'
+import { howFields } from './sendHow'
 import { Schedule, type SendOptions, sendOptionsArg } from './sendOptions'
+import { SimCard } from './simsSchema'
+import { musicType, readTags, smallCover } from './songTags'
 import { wasmInvoke } from './telegramWasm'
-import { dropPart, readBase64, streamFile } from './upload'
+import {
+  PIECE_BYTES,
+  type SendPiece,
+  dropPart,
+  inOrder,
+  readBase64,
+  streamFile,
+  withinAfter,
+} from './upload'
+import { onWebKitGtk } from './webKitGtk'
+import { type GetPiece, fileOfStream, webStreamUrl } from './webStream'
+import { t, told } from './words'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
@@ -48,7 +72,7 @@ type Invoke = (
   args?: Record<string, unknown>,
 ) => Promise<unknown>
 
-const tauriInvoke = (): Invoke | undefined => {
+export const tauriInvoke = (): Invoke | undefined => {
   const internals: unknown = Reflect.get(globalThis, '__TAURI_INTERNALS__')
   if (!isRecord(internals)) {
     return undefined
@@ -100,6 +124,29 @@ const accountInvoke =
     invoke(commandFor(id, name), args)
 
 /**
+ * A piece of a picked file for an account's client as its bytes
+ * (desktop/src/dispatch.rs, `piece`), in the Linux app; none elsewhere.
+ */
+const rawPiece = (id: string): SendPiece | undefined => {
+  const internals: unknown = Reflect.get(globalThis, '__TAURI_INTERNALS__')
+  const call: unknown = isRecord(internals)
+    ? Reflect.get(internals, 'invoke')
+    : undefined
+  return typeof call !== 'function' || !onWebKitGtk()
+    ? undefined
+    : (bytes, offset, part) =>
+        Promise.resolve(
+          call(commandFor(id, 'upload_part'), bytes, {
+            headers: {
+              'piece-account': id,
+              'piece-offset': String(offset),
+              ...(part === undefined ? {} : { 'piece-part': part }),
+            },
+          }),
+        )
+}
+
+/**
  * The networks this shell has a client for. The browser has Telegram only;
  * the desktop and Android apps say which (desktop/src/networks.rs), and say
  * Telegram until then.
@@ -115,8 +162,29 @@ export const shellNetworks = async (): Promise<ReadonlyArray<Network>> => {
   return Option.getOrElse(listed, () => ['telegram' as const])
 }
 
+const decodeReported = Schema.decodeUnknownOption(ReportedFeatures)
+
+/**
+ * What the shell's networks on the Rust trait have
+ * (desktop/src/dispatch.rs, `network_capabilities`). The page prefers it to
+ * its own table (`can`, networks.ts). None in the browser, or for a row the
+ * page cannot read (a network it does not know, such as a test build's mock).
+ */
+export const shellFeatures = async (): Promise<
+  ReadonlyArray<ReportedFeatures>
+> => {
+  const tauri = tauriInvoke()
+  if (tauri === undefined) {
+    return []
+  }
+  const value: unknown = await tauri('network_capabilities').catch(() => [])
+  return Array.isArray(value)
+    ? value.flatMap(row => Option.toArray(decodeReported(row)))
+    : []
+}
+
 const failed = (): Error =>
-  new Error('Telegram could not complete the request.')
+  new Error(t('Telegram could not complete the request.'))
 
 const stringField = (value: Record<string, unknown>, key: string): string => {
   const field = value[key]
@@ -127,6 +195,8 @@ const stringField = (value: Record<string, unknown>, key: string): string => {
 }
 
 const decodeNetwork = Schema.decodeUnknownOption(Network)
+
+const decodeReach = Schema.decodeUnknownOption(Reach)
 
 const decodeAccount = (value: unknown): Account => {
   if (
@@ -162,7 +232,18 @@ const decodeAccount = (value: unknown): Account => {
     }
     return [{ id: chat['id'], title: chat['title'], kind }]
   })
-  return { id: value['id'], title: value['title'], network, chats }
+  const text = (key: string): string =>
+    typeof value[key] === 'string' ? value[key] : ''
+  return {
+    id: value['id'],
+    title: value['title'],
+    network,
+    chats,
+    user: text('user'),
+    handle: text('handle'),
+    reach: Option.getOrElse(decodeReach(value['reach']), () => noReach),
+    added: typeof value['added'] === 'number' ? value['added'] : 0,
+  }
 }
 
 const decodeAuth = async (value: unknown): Promise<AuthResult> => {
@@ -171,6 +252,16 @@ const decodeAuth = async (value: unknown): Promise<AuthResult> => {
   }
   if (value['_tag'] === 'Code') {
     return { _tag: 'Code', id: stringField(value, 'id') }
+  }
+  if (value['_tag'] === 'Email') {
+    return { _tag: 'Email', id: stringField(value, 'id') }
+  }
+  if (value['_tag'] === 'EmailCode') {
+    return {
+      _tag: 'EmailCode',
+      id: stringField(value, 'id'),
+      address: stringField(value, 'address'),
+    }
   }
   if (value['_tag'] === 'Password') {
     return { _tag: 'Password', id: stringField(value, 'id') }
@@ -184,6 +275,20 @@ const decodeAuth = async (value: unknown): Promise<AuthResult> => {
   }
   if (value['_tag'] === 'Window') {
     return { _tag: 'Window', id: stringField(value, 'id') }
+  }
+  if (value['_tag'] === 'Emoji') {
+    return {
+      _tag: 'Emoji',
+      id: stringField(value, 'id'),
+      emoji: stringField(value, 'emoji'),
+    }
+  }
+  if (value['_tag'] === 'PairCode') {
+    return {
+      _tag: 'PairCode',
+      id: stringField(value, 'id'),
+      code: stringField(value, 'code'),
+    }
   }
   if (value['_tag'] === 'Authorized') {
     const account = decodeAccount(value['account'])
@@ -205,28 +310,41 @@ export const desktopFailure = (error: unknown): string => {
         : isRecord(error) && typeof error['message'] === 'string'
           ? error['message']
           : ''
-  if (message.includes('PHONE_CODE_INVALID')) {
-    return 'The code is incorrect. Try again.'
+  if (message.includes('EMAIL_NOT_ALLOWED')) {
+    return t('Telegram does not take this e-mail address. Enter another one.')
+  }
+  if (message.includes('EMAIL_INVALID')) {
+    return t('The e-mail address is incorrect. Try again.')
+  }
+  if (message.includes('EMAIL_VERIFY_EXPIRED')) {
+    return t('The code expired. Cancel and start again.')
+  }
+  // A code from an app, a phone or an e-mail (PHONE_CODE_INVALID,
+  // CODE_INVALID).
+  if (message.includes('CODE_INVALID')) {
+    return t('The code is incorrect. Try again.')
   }
   if (message.includes('PHONE_CODE_EXPIRED')) {
-    return 'The code expired. Cancel and start again.'
+    return t('The code expired. Cancel and start again.')
   }
   if (message.includes('PASSWORD_HASH_INVALID')) {
-    return 'The password is incorrect. Try again.'
+    return t('The password is incorrect. Try again.')
   }
   if (message.includes('FLOOD_WAIT')) {
-    return 'Telegram requires a wait before trying again.'
+    return t('Telegram requires a wait before trying again.')
   }
   if (message.includes('API_ID_INVALID')) {
-    return 'Check your Telegram API ID and hash.'
+    return t('Check your Telegram API ID and hash.')
   }
   if (message.includes('PHONE_NUMBER_INVALID')) {
-    return 'Enter your phone number with its country code.'
+    return t('Enter your phone number with its country code.')
   }
   if (message !== '') {
-    return message
+    return told(message)
   }
-  return 'Telegram could not complete the request. Retry or cancel and start again.'
+  return t(
+    'Telegram could not complete the request. Retry or cancel and start again.',
+  )
 }
 
 /**
@@ -237,6 +355,8 @@ export const desktopFailure = (error: unknown): string => {
 export const TdMessage = Schema.Struct({
   id: Schema.String,
   text: Schema.String,
+  label: Schema.optional(Schema.Boolean),
+  typed: Schema.optional(Schema.String),
   entities: Schema.optional(Schema.Array(Entity)),
   bigEmoji: Schema.optional(BigEmoji),
   outgoing: Schema.Boolean,
@@ -256,19 +376,29 @@ export const TdMessage = Schema.Struct({
   reactions: Schema.optional(Schema.Array(Reaction)),
   earlier: Schema.optional(Schema.Array(Schema.String)),
   deleted: Schema.optional(Schema.Boolean),
+  expired: Schema.optional(Schema.Boolean),
   pinned: Schema.optional(Schema.Boolean),
   thread: Schema.optional(Schema.String),
   comments: Schema.optional(Schema.Number),
   poll: Schema.optional(Poll),
+  location: Schema.optional(Location),
+  contacts: Schema.optional(Schema.Array(Contact)),
   scheduled: Schema.optional(Schedule),
   linkPreview: Schema.optional(LinkPreview),
   linkMedia: Schema.optional(LinkMedia),
+  carriage: Schema.optional(Carriage),
+  extras: Schema.optional(Extras),
+  service: Schema.optional(ServiceEvent),
+  unshown: Schema.optional(Schema.String),
+  shared: Schema.optional(Schema.Boolean),
+  views: Schema.optional(Schema.Number),
+  author: Schema.optional(Schema.String),
 })
 export type TdMessage = typeof TdMessage.Type
 
 const decodeMessage = Schema.decodeUnknownOption(TdMessage)
 
-const messageOrFail = (value: unknown): TdMessage =>
+export const messageOrFail = (value: unknown): TdMessage =>
   Option.getOrThrowWith(decodeMessage(value), failed)
 
 /**
@@ -279,6 +409,10 @@ export const lineFrom = (message: TdMessage): ChatLine => ({
   id: message.id,
   date: message.date,
   text: message.media === undefined ? message.text : message.media.caption,
+  ...(message.label === true && message.media === undefined
+    ? { label: true }
+    : {}),
+  ...(message.typed === undefined ? {} : { typed: message.typed }),
   ...(message.entities === undefined || message.entities.length === 0
     ? {}
     : { entities: message.entities }),
@@ -305,27 +439,42 @@ export const lineFrom = (message: TdMessage): ChatLine => ({
     ? {}
     : { earlier: message.earlier }),
   ...(message.deleted === true ? { deleted: true } : {}),
+  ...(message.expired === true ? { expired: true } : {}),
   ...(message.pinned === true ? { pinned: true } : {}),
   ...(message.thread === undefined ? {} : { thread: message.thread }),
   ...(message.comments === undefined ? {} : { comments: message.comments }),
   ...(message.poll === undefined ? {} : { poll: message.poll }),
+  ...(message.location === undefined ? {} : { location: message.location }),
+  ...(message.contacts === undefined || message.contacts.length === 0
+    ? {}
+    : { contacts: message.contacts }),
   ...(message.scheduled === undefined ? {} : { scheduled: message.scheduled }),
   ...(message.linkPreview === undefined
     ? {}
     : { linkPreview: message.linkPreview }),
   ...(message.linkMedia === undefined ? {} : { linkMedia: message.linkMedia }),
+  ...(message.carriage === undefined ? {} : { carriage: message.carriage }),
+  ...(message.extras === undefined ? {} : { extras: message.extras }),
+  ...(message.service === undefined ? {} : { service: message.service }),
+  ...(message.unshown === undefined ? {} : { unshown: message.unshown }),
+  ...(message.shared === true ? { shared: true } : {}),
+  ...(message.views === undefined ? {} : { views: message.views }),
+  ...(message.author === undefined ? {} : { author: message.author }),
 })
 
 /**
- * Whether a line has anything to show in the thread: text, media, a poll
- * or a link's card (Instagram shares a reel without text). A scheduled message shows only in the chat's scheduled list.
+ * Whether a line has anything to show in the thread: text, media, a poll,
+ * a place, contacts or a link's card (Instagram shares a reel without text). A scheduled message shows only in the chat's scheduled list.
  */
 export const showable = (line: ChatLine): boolean =>
   line.scheduled === undefined &&
   (line.text !== '' ||
     line.media !== undefined ||
     line.poll !== undefined ||
-    line.linkPreview !== undefined)
+    line.location !== undefined ||
+    line.contacts !== undefined ||
+    line.linkPreview !== undefined ||
+    extrasAreIt(line.extras))
 
 export const loadMessages = async (
   id: string,
@@ -381,7 +530,7 @@ export const stopPoll = async (
   await accountCall(id, 'stop_poll', { chatId, messageId })
 }
 
-/** Sends a poll or a quiz (crates/telegram's `NewPoll`). */
+/** Sends a poll or a quiz (crates/core's `NewPoll`). */
 export const sendPoll = async (
   id: string,
   chatId: string,
@@ -391,11 +540,33 @@ export const sendPoll = async (
     readonly anonymous: boolean
     readonly multiple: boolean
     readonly quiz: boolean
+    readonly duration: number
     readonly correct?: number | undefined
     readonly explanation?: string | undefined
+    // Others may add options; more about it; a picture for it, and one for
+    // each option.
+    readonly open?: boolean | undefined
+    readonly about?: string | undefined
+    readonly photo?: File | undefined
+    readonly optionPhotos?: ReadonlyArray<File | null> | undefined
   },
-): Promise<TdMessage> =>
-  messageOrFail(await accountCall(id, 'send_poll', { chatId, poll }))
+): Promise<TdMessage> => {
+  const { photo, optionPhotos = [], ...words } = poll
+  const picture = (file: File | null) =>
+    file === null ? Promise.resolve(null) : pictureUpload(id, file)
+  return messageOrFail(
+    await accountCall(id, 'send_poll', {
+      chatId,
+      poll: {
+        ...words,
+        ...(photo === undefined ? {} : { photo: await picture(photo) }),
+        ...(optionPhotos.some(file => file !== null)
+          ? { optionPhotos: await Promise.all(optionPhotos.map(picture)) }
+          : {}),
+      },
+    }),
+  )
+}
 
 /** A chat's scheduled messages, in the order they go out (schedule.rs). */
 export const scheduledMessages = async (
@@ -420,7 +591,7 @@ export const reschedule = async (
   })
 }
 
-const messagesFrom = (value: unknown): Array<TdMessage> =>
+export const messagesFrom = (value: unknown): Array<TdMessage> =>
   Array.isArray(value)
     ? value.flatMap(item => Option.toArray(decodeMessage(item)))
     : []
@@ -434,21 +605,6 @@ export const editMessage = async (
 ): Promise<TdMessage> =>
   messageOrFail(
     await accountCall(id, 'edit_message', { chatId, messageId, text }),
-  )
-
-/** Forwards messages to another chat of the account. */
-export const forwardMessages = async (
-  id: string,
-  fromChatId: string,
-  messageIds: ReadonlyArray<string>,
-  toChatId: string,
-): Promise<Array<TdMessage>> =>
-  messagesFrom(
-    await accountCall(id, 'forward_messages', {
-      fromChatId,
-      messageIds,
-      toChatId,
-    }),
   )
 
 /** Adds or removes this account's reaction on a message. */
@@ -467,12 +623,18 @@ export const MessageActions = Schema.Struct({
   canEdit: Schema.Boolean,
   canDeleteForAll: Schema.Boolean,
   canDeleteForSelf: Schema.Boolean,
-  canForward: Schema.Boolean,
   canReply: Schema.Boolean,
-  canSave: Schema.Boolean,
   canTranslate: Schema.Boolean,
   canPin: Schema.Boolean,
+  // The chat's other messages that go when this one is deleted: on the
+  // network they are one, which only goes whole.
+  goesWith: Schema.optional(Schema.Array(Schema.String)),
+  // Its picture or file can become another; who read it can be asked.
+  canReplace: Schema.optional(Schema.Boolean),
+  canSeeReaders: Schema.optional(Schema.Boolean),
   reactions: Schema.Array(Schema.String),
+  // The list is all this message takes, also where any emoji goes elsewhere.
+  onlyListedReactions: Schema.optional(Schema.Boolean),
 })
 export type MessageActions = typeof MessageActions.Type
 
@@ -660,10 +822,11 @@ export const customEmoji = async (
 
 /**
  * Opens a link outside the page: the Android app's browser, the desktop's
- * (`open_link`), or a new tab. Only web, mail and phone links.
+ * (`open_link`), or a new tab. Only web, mail and phone links, and a point
+ * for the phone's maps app (`geo:`).
  */
 export const openLink = async (url: string): Promise<void> => {
-  if (!/^(https?:|mailto:|tel:)/i.test(url)) {
+  if (!/^(https?:|mailto:|tel:|geo:)/i.test(url)) {
     return
   }
   const bridge: unknown = Reflect.get(globalThis, 'CrmAndroid')
@@ -689,6 +852,22 @@ export const openLink = async (url: string): Promise<void> => {
  */
 export const networkChanged = async (id: string): Promise<void> => {
   await accountCall(id, 'network_changed')
+}
+
+/**
+ * The person wants the account connected now, or did what the network asked
+ * on its own site (`Connection` 'ActionRequired').
+ */
+export const tryAgain = async (id: string): Promise<void> => {
+  await accountCall(id, 'try_again')
+}
+
+/**
+ * The person reached the end of the account's chat list, or searches it
+ * (`all`): the network reads its older chats now (`listsSlowly`).
+ */
+export const moreChats = async (id: string, all: boolean): Promise<void> => {
+  await accountCall(id, 'more_chats', { all })
 }
 
 export const setPinned = async (
@@ -738,6 +917,15 @@ export const setAutoDelete = async (
   await accountCall(id, 'set_auto_delete', { chatId, seconds })
 }
 
+/** Reads messages, or with none the whole chat, for this account alone. */
+export const readPrivately = async (
+  id: string,
+  chatId: string,
+  messageIds: ReadonlyArray<string>,
+): Promise<void> => {
+  await accountCall(id, 'read_privately', { chatId, messageIds })
+}
+
 /** Marks a chat read, or unread as Telegram's "Mark as unread" does. */
 export const setChatRead = async (
   id: string,
@@ -777,8 +965,12 @@ export const searchMessages = async (
   id: string,
   query: string,
 ): Promise<Array<FoundMessage>> => {
-  const value = await accountCall(id, 'search_messages', { query })
-  return Array.isArray(value)
+  return foundMessages(await accountCall(id, 'search_messages', { query }))
+}
+
+/** Messages of several chats, as the client answers them. */
+export const foundMessages = (value: unknown): Array<FoundMessage> =>
+  Array.isArray(value)
     ? value.flatMap(item =>
         isRecord(item) && typeof item['chatId'] === 'string'
           ? Option.toArray(decodeMessage(item['message'])).map(message => ({
@@ -788,7 +980,6 @@ export const searchMessages = async (
           : [],
       )
     : []
-}
 
 /** Messages in one chat that contain the text, newest first. */
 export const searchChatMessages = async (
@@ -918,6 +1109,8 @@ export const StickerItem = Schema.Struct({
   fileId: Schema.Number,
   thumbFileId: Schema.optional(Schema.Number),
   emoji: Schema.String,
+  // What its network calls it, to search by.
+  name: Schema.optional(Schema.String),
   mime: Schema.String,
   width: Schema.Number,
   height: Schema.Number,
@@ -981,118 +1174,21 @@ export const setStickerPackInstalled = async (
   await accountCall(id, 'set_sticker_pack_installed', { setId, installed })
 }
 
-/** Sends a sticker, as a reply when `replyTo` is a message id. */
-export const sendSticker = async (
-  id: string,
-  chatId: string,
-  sticker: StickerItem,
-  replyTo?: string,
-): Promise<TdMessage> =>
-  messageOrFail(
-    await accountCall(
-      id,
-      'send_sticker',
-      replyTo === undefined
-        ? { chatId, sticker }
-        : { chatId, sticker, replyTo },
-    ),
-  )
-
-/** Width, height and duration the browser can read from a chosen file. */
-const measure = async (
-  file: File,
-): Promise<{ width: number; height: number; duration: number }> => {
-  const none = { width: 0, height: 0, duration: 0 }
-  const url = URL.createObjectURL(file)
-  try {
-    if (file.type.startsWith('image/')) {
-      const image = new Image()
-      image.src = url
-      await image.decode()
-      return { ...none, width: image.naturalWidth, height: image.naturalHeight }
-    }
-    if (file.type.startsWith('video/') || file.type.startsWith('audio/')) {
-      const element = document.createElement(
-        file.type.startsWith('video/') ? 'video' : 'audio',
-      )
-      element.preload = 'metadata'
-      await new Promise<void>((resolve, reject) => {
-        element.onloadedmetadata = () => resolve()
-        element.onerror = () => reject(failed())
-        element.src = url
-      })
-      const video = element instanceof HTMLVideoElement ? element : undefined
-      return {
-        width: video?.videoWidth ?? 0,
-        height: video?.videoHeight ?? 0,
-        duration: Number.isFinite(element.duration)
-          ? Math.round(element.duration)
-          : 0,
-      }
-    }
-    return none
-  } catch {
-    return none
-  } finally {
-    URL.revokeObjectURL(url)
-  }
-}
-
-// Thumbnails Telegram clients send with a video: JPEG, at most 320 px.
-const THUMBNAIL_SIDE = 320
-
-/**
- * A still frame of a video as a JPEG thumbnail, which Telegram clients send
- * along: without one the video shows as an empty box. undefined when the
- * browser cannot decode the video.
- */
 /** A still the page already made (a round video's), as an upload's. */
 const stillOf = async (still: Blob, side: number) => {
-  const shown = Math.min(side, THUMBNAIL_SIDE)
+  const shown = Math.min(side, STILL_SIDE)
   return { data: await readBase64(still), width: shown, height: shown }
 }
 
-const videoThumbnail = async (
-  file: File,
-): Promise<{ data: string; width: number; height: number } | undefined> => {
-  const url = URL.createObjectURL(file)
-  try {
-    const video = document.createElement('video')
-    video.muted = true
-    video.preload = 'auto'
-    video.playsInline = true
-    await new Promise<void>((resolve, reject) => {
-      video.onloadeddata = () => resolve()
-      video.onerror = () => reject(failed())
-      video.src = url
-    })
-    // A moment in, past a possibly black first frame.
-    await new Promise<void>(resolve => {
-      video.onseeked = () => resolve()
-      video.currentTime = Math.min(0.5, (video.duration || 0) / 2)
-    })
-    const scale = Math.min(
-      1,
-      THUMBNAIL_SIDE / Math.max(video.videoWidth, video.videoHeight, 1),
-    )
-    const width = Math.max(1, Math.round(video.videoWidth * scale))
-    const height = Math.max(1, Math.round(video.videoHeight * scale))
-    const canvas = document.createElement('canvas')
-    canvas.width = width
-    canvas.height = height
-    canvas.getContext('2d')?.drawImage(video, 0, 0, width, height)
-    const blob = await new Promise<Blob | null>(resolve =>
-      canvas.toBlob(resolve, 'image/jpeg', 0.82),
-    )
-    return blob === null
-      ? undefined
-      : { data: await readBase64(blob), width, height }
-  } catch {
-    return undefined
-  } finally {
-    URL.revokeObjectURL(url)
-  }
-}
+/** A video's still as an upload carries it. */
+const uploadStill = async (still: Still | undefined) =>
+  still === undefined
+    ? undefined
+    : {
+        data: await readBase64(still.blob),
+        width: still.width,
+        height: still.height,
+      }
 
 /**
  * How a picked file is sent, by its type, as Telegram does: images as
@@ -1109,10 +1205,7 @@ export const kindForFile = (file: File): MediaKind => {
   if (file.type.startsWith('image/') && file.type !== 'image/svg+xml') {
     return 'photo'
   }
-  if (file.type.startsWith('audio/')) {
-    return 'audio'
-  }
-  return 'document'
+  return musicType(file) === '' ? 'document' : 'audio'
 }
 
 // Telegram clients send 100 samples for a voice note's waveform.
@@ -1158,13 +1251,31 @@ const voiceWaveform = async (file: File): Promise<string> => {
   }
 }
 
-/** `work`'s result, or `fallback` once `ms` pass: a slow media element
- *  never holds a message back. */
-const within = <A>(ms: number, work: Promise<A>, fallback: A): Promise<A> =>
-  Promise.race([
-    work,
-    new Promise<A>(resolve => setTimeout(() => resolve(fallback), ms)),
-  ])
+/** What a music file's tags say, as an upload carries it: Telegram shows
+ *  the title and artist, with the cover. */
+const songOf = async (file: File) => {
+  const { title, artist, cover, tagged } = await readTags(file, file.name)
+  const small =
+    cover === undefined ? undefined : await smallCover(cover, STILL_SIDE)
+  return {
+    // Without tags the file's own name shows, as Telegram's apps show it.
+    ...(tagged ? { title, performer: artist } : {}),
+    ...(small === undefined
+      ? {}
+      : {
+          thumbnail: {
+            data: await readBase64(small.blob),
+            width: small.width,
+            height: small.height,
+          },
+        }),
+  }
+}
+
+// A video's still and length. In the Linux app a big file fails to open every
+// few times (mediaOpening.ts), each time after seconds on a slow machine, and
+// without them the video goes out as an empty box of 0:00.
+const STILL_WAIT_MS = onWebKitGtk() ? 40_000 : 10_000
 
 /** What the page already knows about a file: a recording's length and
  *  waveform (0–31 samples); a round video's side and still. */
@@ -1173,6 +1284,12 @@ export type Known = {
   readonly waveform?: ReadonlyArray<number> | undefined
   readonly side?: number | undefined
   readonly still?: Blob | undefined
+  /** Covered until a tap; seconds it lasts once opened (sendHow.ts). */
+  readonly covered?: boolean | undefined
+  readonly timer?: number | undefined
+  /** Files picked together: they go out in this order, one after another. */
+  readonly batch?: string | undefined
+  readonly options?: SendOptions | undefined
 }
 
 /**
@@ -1182,12 +1299,17 @@ export type Known = {
 const upload = async (
   id: string,
   kind: MediaKind,
-  file: File,
+  picked: File,
   caption: string,
   replyTo: string | undefined,
   known: Known = {},
 ) => {
-  const none = { width: 0, height: 0, duration: 0 }
+  // A music file may come without its media type.
+  const file =
+    kind === 'audio' && picked.type !== musicType(picked)
+      ? new File([picked], picked.name, { type: musicType(picked) })
+      : picked
+  const facts = factsOf(picked)
   const start = performance.now()
   // How long each step took, for the timing log.
   const steps: Array<string> = []
@@ -1197,10 +1319,29 @@ const upload = async (
       return result
     })
   diag(`send ${kind}: preparing ${file.size} bytes`)
-  const [part, size, waveform, thumbnail] = await Promise.all([
-    step('stream', streamFile(accountInvoke(id), id, file)),
+  const streamed = streamFile(
+    accountInvoke(id),
+    id,
+    file,
+    PIECE_BYTES,
+    rawPiece(id),
+  )
+  // The message waits for the bytes anyway, and handing over a big file
+  // keeps the page busy: what is read from it has its seconds after that.
+  const within = <A>(ms: number, work: Promise<A>, fallback: A) =>
+    withinAfter(streamed, ms, work, fallback)
+  const [part, size, waveform, thumbnail, song] = await Promise.all([
+    step('stream', streamed),
     known.duration === undefined
-      ? step('measure', within(3_000, measure(file), none))
+      ? step(
+          'measure',
+          within(
+            // Its still is waited for anyway.
+            file.type.startsWith('video/') ? STILL_WAIT_MS : 3_000,
+            facts.size,
+            NO_SIZE,
+          ),
+        )
       : Promise.resolve({
           width: known.side ?? 0,
           height: known.side ?? 0,
@@ -1215,8 +1356,14 @@ const upload = async (
       ? stillOf(known.still, known.side)
       : (kind === 'video' || kind === 'videoNote' || kind === 'animation') &&
           file.type.startsWith('video/')
-        ? step('still', within(5_000, videoThumbnail(file), undefined))
+        ? step(
+            'still',
+            within(STILL_WAIT_MS, facts.still.then(uploadStill), undefined),
+          )
         : Promise.resolve(undefined),
+    kind === 'audio'
+      ? step('tags', within(5_000, songOf(file), {}))
+      : Promise.resolve({}),
   ])
   diag(`send ${kind}: prepared in ${since(start)} ms (${steps.join(', ')})`)
   return {
@@ -1225,11 +1372,18 @@ const upload = async (
     part,
     caption,
     ...size,
+    ...howFields(known),
     ...(waveform === '' ? {} : { waveform }),
     ...(thumbnail === undefined ? {} : { thumbnail }),
+    ...song,
     ...(replyTo === undefined ? {} : { replyTo }),
+    ...(known.options === undefined
+      ? {}
+      : { options: sendOptionsArg(known.options) }),
   }
 }
+
+type Prepared = Awaited<ReturnType<typeof upload>>
 
 /** Sends a file as one of the eight media kinds, with an optional caption. */
 export const sendMedia = async (
@@ -1241,12 +1395,53 @@ export const sendMedia = async (
   replyTo?: string,
   known?: Known,
 ): Promise<TdMessage> => {
-  const prepared = await upload(id, kind, file, caption, replyTo, known)
   const start = performance.now()
-  const sent = await accountCall(id, 'send_media', { chatId, upload: prepared })
+  const sent = await inOrder(
+    known?.batch,
+    upload(id, kind, file, caption, replyTo, known),
+    prepared => accountCall(id, 'send_media', { chatId, upload: prepared }),
+  )
   diag(`send ${kind}: the client answered in ${since(start)} ms`)
   return messageOrFail(sent)
 }
+
+/** A picked photo or video as one call carries it, for a story. */
+export const storyUpload = async (id: string, file: File) =>
+  upload(
+    id,
+    file.type.startsWith('video/') ? 'video' : 'photo',
+    file,
+    '',
+    undefined,
+  )
+
+/** A picked picture as one call carries it, for a poll. */
+const pictureUpload = async (id: string, file: File) =>
+  upload(id, 'photo', file, '', undefined)
+
+/**
+ * Puts another file in a sent message, keeping its words. A photo's place
+ * is taken by a photo or video, a file's by a file.
+ */
+export const replaceMedia = async (
+  id: string,
+  chatId: string,
+  before: ChatLine,
+  file: File,
+): Promise<TdMessage> =>
+  messageOrFail(
+    await accountCall(id, 'replace_media', {
+      chatId,
+      messageId: before.id ?? '',
+      upload: await upload(
+        id,
+        before.media?.kind === 'document' ? 'document' : kindForFile(file),
+        file,
+        before.media?.caption ?? before.text,
+        undefined,
+      ),
+    }),
+  )
 
 /**
  * Sends photos and videos together as one album, as Telegram groups them;
@@ -1258,10 +1453,34 @@ export const sendAlbum = async (
   files: ReadonlyArray<File>,
   caption: string,
   replyTo?: string,
-): Promise<Array<TdMessage>> => {
+  known: Pick<Known, 'batch' | 'covered' | 'options'> = {},
+): Promise<Array<TdMessage>> =>
+  messagesFrom(
+    await inOrder(
+      known.batch,
+      albumOf(id, files, caption, replyTo, known),
+      uploads => accountCall(id, 'send_album', { chatId, uploads }),
+    ),
+  )
+
+/** An album's files as uploads; none are left behind when one fails. */
+const albumOf = async (
+  id: string,
+  files: ReadonlyArray<File>,
+  caption: string,
+  replyTo: string | undefined,
+  known: Known,
+): Promise<ReadonlyArray<Prepared>> => {
   const settled = await Promise.allSettled(
     files.map((file, index) =>
-      upload(id, kindForFile(file), file, index === 0 ? caption : '', replyTo),
+      upload(
+        id,
+        kindForFile(file),
+        file,
+        index === 0 ? caption : '',
+        replyTo,
+        known,
+      ),
     ),
   )
   const uploads = settled.flatMap(result =>
@@ -1275,7 +1494,7 @@ export const sendAlbum = async (
     )
     throw refused.reason
   }
-  return messagesFrom(await accountCall(id, 'send_album', { chatId, uploads }))
+  return uploads
 }
 
 // In the browser TDLib's files live in the Origin Private File System, which
@@ -1317,22 +1536,167 @@ const appFileUrl = (
   fileId: number,
   mime: string,
 ): string | undefined => {
+  const file = `${id}/${fileId}/${mime}`
   const internals: unknown = Reflect.get(globalThis, '__TAURI_INTERNALS__')
   const convert: unknown = isRecord(internals)
     ? Reflect.get(internals, 'convertFileSrc')
     : undefined
   return typeof convert === 'function'
-    ? String(
-        Reflect.apply(convert, internals, [
-          `${id}/${fileId}/${mime}`,
-          'tdfile',
-        ]),
-      )
+    ? String(Reflect.apply(convert, internals, [file, 'tdfile']))
     : undefined
 }
 
-/** A file's bytes as an object URL the page can show or play. */
+/**
+ * Where the Linux app's page plays a video or audio file from: the app's own
+ * server on this computer (desktop/src/media_server.rs). Its web view plays
+ * nothing from `tdfile:`, and an object URL past 2 MiB only now and then.
+ * Undefined in the other shells, and for a small file.
+ */
+const servedMediaUrl = async (
+  id: string,
+  fileId: number,
+  mime: string,
+): Promise<string | undefined> => {
+  const tauri = tauriInvoke()
+  if (tauri === undefined || !/^(audio|video)\//.test(mime)) {
+    return undefined
+  }
+  // What went wrong with the file, its bytes say below (`fileBytesUrl`).
+  const base = await tauri('media_server', { id, fileId }).catch(
+    () => undefined,
+  )
+  return typeof base === 'string'
+    ? `${base}/${encodeURIComponent(`${id}/${fileId}/${mime}`)}`
+    : undefined
+}
+
+/** A piece of a file as it downloads, for the website's player. */
+const filePiece: GetPiece = async (id, fileId, offset, length) => {
+  const piece = await accountCall(id, 'file_piece', { fileId, offset, length })
+  const data = isRecord(piece) ? piece['data'] : undefined
+  const total = isRecord(piece) ? piece['total'] : undefined
+  if (typeof data !== 'string' || typeof total !== 'number') {
+    throw failed()
+  }
+  const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0))
+  return { bytes: bytes.buffer, total }
+}
+
+/**
+ * Where a video plays from while it downloads, on the networks with
+ * `streaming`: the Linux app's own server (desktop/src/media_stream.rs), the
+ * Android app's `tdfile:` protocol (files.rs), the website's media worker
+ * (webStream.ts). The whole file's address where none of them can.
+ */
+export const playableUrl = async (
+  id: string,
+  fileId: number,
+  mime: string,
+): Promise<string> => {
+  const base = await tauriInvoke()?.('media_stream', { id }).catch(
+    () => undefined,
+  )
+  return typeof base === 'string'
+    ? `${base}/${encodeURIComponent(`${id}/${fileId}/${mime}`)}`
+    : ((tauriInvoke() === undefined
+        ? await webStreamUrl(id, fileId, mime, filePiece)
+        : undefined) ?? fileUrl(id, fileId, mime))
+}
+
+/**
+ * The address to save a file from: a video that plays while it downloads
+ * is saved whole.
+ */
+export const savableUrl = async (url: string): Promise<string> => {
+  const file = fileOfStream(url)
+  return file === undefined
+    ? url
+    : fileBytesUrl(file.account, file.fileId, file.mime)
+}
+
+/** Whether the network gives a piece of a file now. */
+export const givesPieces = (id: string, fileId: number): Promise<boolean> =>
+  filePiece(id, fileId, 0, 1).then(
+    () => true,
+    () => false,
+  )
+
+/**
+ * A file's first bytes: a piece of it where the network gives one, else of
+ * the client's copy, downloaded first.
+ */
+export const fileHead = async (
+  id: string,
+  fileId: number,
+  mime: string,
+): Promise<Uint8Array> => {
+  try {
+    return new Uint8Array((await filePiece(id, fileId, 0, HEAD_BYTES)).bytes)
+  } catch {
+    // Below: from the whole file.
+  }
+  const tauri = tauriInvoke()
+  if (tauri !== undefined) {
+    const head = await tauri('file_head', { id, fileId })
+    if (typeof head !== 'string') {
+      throw failed()
+    }
+    return Uint8Array.from(atob(head), char => char.charCodeAt(0))
+  }
+  const url = await fileBytesUrl(id, fileId, mime)
+  try {
+    const blob = await (await fetch(url)).blob()
+    return new Uint8Array(await blob.slice(0, HEAD_BYTES).arrayBuffer())
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+// The object URLs made of files' bytes here, each for one file.
+const madeUrls = new Set<string>()
+
+const madeUrl = (blob: Blob): string => {
+  const url = URL.createObjectURL(blob)
+  madeUrls.add(url)
+  return url
+}
+
+/** Lets go of a file's address that nothing shows any more, if it was made
+ *  here: its bytes stay in memory for as long as it stands. */
+export const releaseUrl = (url: string): void => {
+  if (madeUrls.delete(url)) {
+    URL.revokeObjectURL(url)
+  }
+}
+
+/**
+ * A picture's address at the app's own copy on the disk, where there is an
+ * app: nothing of it is kept in the page's memory.
+ */
+export const diskUrl = async (
+  id: string,
+  fileId: number,
+  mime: string,
+): Promise<string> => {
+  const url = appFileUrl(id, fileId, mime)
+  if (url === undefined) {
+    return fileUrl(id, fileId, mime)
+  }
+  // Downloaded first, so that what fails says why.
+  await accountCall(id, 'file_path', { fileId })
+  return url
+}
+
+/** An address the page can show or play a file from. */
 export const fileUrl = async (
+  id: string,
+  fileId: number,
+  mime: string,
+): Promise<string> =>
+  (await servedMediaUrl(id, fileId, mime)) ?? fileBytesUrl(id, fileId, mime)
+
+/** A file's bytes as an object URL, which the page can also read. */
+export const fileBytesUrl = async (
   id: string,
   fileId: number,
   mime: string,
@@ -1341,7 +1705,7 @@ export const fileUrl = async (
     try {
       const path = await accountCall(id, 'file_path', { fileId })
       if (typeof path === 'string') {
-        return URL.createObjectURL(await opfsFile(path, mime))
+        return madeUrl(await opfsFile(path, mime))
       }
     } catch {
       // Below: the bytes through the client, up to its size limit.
@@ -1353,13 +1717,11 @@ export const fileUrl = async (
   } catch (error) {
     // Past the client's byte limit the desktop and Android apps play the
     // file from the client's copy instead, never holding it in the page.
-    // (`tdfile:` serves Telegram's and Discord's files.)
-    const network = networkOf(id)
-    const big =
-      String(error).includes('FILE_TOO_LARGE') &&
-      (network === 'telegram' || network === 'discord')
-        ? appFileUrl(id, fileId, mime)
-        : undefined
+    // The app finds the account's network itself (`file_on_disk`), so this
+    // is for every network's files.
+    const big = String(error).includes('FILE_TOO_LARGE')
+      ? appFileUrl(id, fileId, mime)
+      : undefined
     if (big === undefined) {
       throw error
     }
@@ -1373,7 +1735,7 @@ export const fileUrl = async (
   for (let index = 0; index < binary.length; index += 1) {
     bytes[index] = binary.charCodeAt(index)
   }
-  return URL.createObjectURL(new Blob([bytes], { type: mime }))
+  return madeUrl(new Blob([bytes], { type: mime }))
 }
 
 // The Android app's answer to a save (MainActivity.kt's `saveLater`).
@@ -1422,6 +1784,130 @@ const androidBridge = ():
   }
 }
 
+// The Android app's word of a file it makes playable (MediaConvert.kt).
+const MADE_EVENT = 'crm:made'
+let makeTickets = 0
+
+const madeBridge = () => {
+  const bridge: unknown = Reflect.get(globalThis, 'CrmAndroid')
+  const call = (name: string): unknown =>
+    isRecord(bridge) ? Reflect.get(bridge, name) : undefined
+  const make = call('makePlayable')
+  const stop = call('stopMaking')
+  return typeof make === 'function' && typeof stop === 'function'
+    ? {
+        make: (path: string, ticket: string) =>
+          Reflect.apply(make, bridge, [path, ticket]),
+        stop: () => Reflect.apply(stop, bridge, []),
+      }
+    : undefined
+}
+
+/** Whether the app can make a file its web view has no player for into one
+ *  it plays: on Android, with the phone's own decoders. The Linux app's web
+ *  view plays them as they are. */
+export const makesPlayable = (): boolean => madeBridge() !== undefined
+
+/** Resolves to where the file made of one can be played from; '' if the app
+ *  could not. One at a time: another ends the one before. */
+export const makePlayable = async (
+  id: string,
+  fileId: number,
+  report: (percent: number) => void,
+): Promise<string> => {
+  const bridge = madeBridge()
+  const path = await accountCall(id, 'file_path', { fileId })
+  if (bridge === undefined || typeof path !== 'string') {
+    return ''
+  }
+  return new Promise<string>(resolve => {
+    makeTickets += 1
+    const ticket = String(makeTickets)
+    const told = (event: Event) => {
+      const detail: unknown =
+        event instanceof CustomEvent ? event.detail : undefined
+      if (!isRecord(detail) || detail['ticket'] !== ticket) {
+        return
+      }
+      const name = detail['name']
+      if (typeof name !== 'string') {
+        report(Number(detail['percent']))
+        return
+      }
+      document.removeEventListener(MADE_EVENT, told)
+      resolve(name === '' ? '' : `http://tdfile.localhost/made/${name}`)
+    }
+    document.addEventListener(MADE_EVENT, told)
+    bridge.make(path, ticket)
+  })
+}
+
+export const stopMaking = (): void => {
+  madeBridge()?.stop()
+}
+
+// The Android app's word of a file it handed to another app.
+const OPENED_EVENT = 'crm:opened'
+let openTickets = 0
+
+const openLater = ():
+  | ((...args: ReadonlyArray<string>) => void)
+  | undefined => {
+  const bridge: unknown = Reflect.get(globalThis, 'CrmAndroid')
+  const open: unknown = isRecord(bridge)
+    ? Reflect.get(bridge, 'openLater')
+    : undefined
+  return typeof open === 'function'
+    ? (...args) => {
+        Reflect.apply(open, bridge, args)
+      }
+    : undefined
+}
+
+/** Whether a file can be handed to another app: not from a browser's page. */
+export const opensElsewhere = (): boolean =>
+  openLater() !== undefined ||
+  (tauriInvoke() !== undefined && androidBridge() === undefined)
+
+/** Opens a sound or video in the device's own app for it. Fails without one. */
+export const openElsewhere = async (
+  id: string,
+  fileId: number,
+  name: string,
+  mime: string,
+): Promise<void> => {
+  const open = openLater()
+  if (open === undefined) {
+    const tauri = tauriInvoke()
+    if (tauri === undefined) {
+      throw failed()
+    }
+    await tauri('open_file', { id, fileId })
+    return
+  }
+  const path = await accountCall(id, 'file_path', { fileId })
+  if (typeof path !== 'string') {
+    throw failed()
+  }
+  const opened = await new Promise<boolean>(resolve => {
+    openTickets += 1
+    const ticket = String(openTickets)
+    const told = (event: Event) => {
+      const detail: unknown =
+        event instanceof CustomEvent ? event.detail : undefined
+      if (isRecord(detail) && detail['ticket'] === ticket) {
+        document.removeEventListener(OPENED_EVENT, told)
+        resolve(detail['opened'] === true)
+      }
+    }
+    document.addEventListener(OPENED_EVENT, told)
+    open(path, name, mime, ticket)
+  })
+  if (!opened) {
+    throw failed()
+  }
+}
+
 /** Whether files are saved by the shell itself (the Android app). */
 export const savesNatively = (): boolean =>
   androidBridge() !== undefined || tauriInvoke() !== undefined
@@ -1458,7 +1944,44 @@ export const saveToDevice = async (
   }
   const saved = await bridge.save(path, name, mime)
   if (saved === '') {
-    throw new Error('Could not save the file.')
+    throw new Error(t('Could not save the file.'))
+  }
+  return saved
+}
+
+/**
+ * Saves words of the app's own as a file: in the apps to Downloads, as any
+ * file goes there (the shell writes it, `save_text`), in a browser as a
+ * download. Resolves to where it went.
+ */
+export const saveText = async (
+  text: string,
+  name: string,
+  mime: string,
+): Promise<string> => {
+  const tauri = tauriInvoke()
+  if (tauri === undefined) {
+    const url = URL.createObjectURL(new Blob([text], { type: mime }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = name
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 10_000)
+    return name
+  }
+  const written = await tauri('save_text', { text, name })
+  if (typeof written !== 'string') {
+    throw failed()
+  }
+  const bridge = androidBridge()
+  if (bridge === undefined) {
+    return written
+  }
+  // On Android the shell wrote it for the app alone: Kotlin copies it.
+  const saved = await bridge.save(written, name, mime)
+  await tauri('save_text', { text: null, name })
+  if (saved === '') {
+    throw new Error(t('Could not save the file.'))
   }
   return saved
 }
@@ -1663,9 +2186,50 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
           ]
         : []
     }
+    case 'Extras':
+      return typeof chatId === 'string' &&
+        typeof value['messageId'] === 'string'
+        ? [
+            LiveEvent.Extras({
+              chatId,
+              messageId: value['messageId'],
+              ...Option.match(
+                Schema.decodeUnknownOption(Extras)(value['extras']),
+                { onNone: () => ({}), onSome: extras => ({ extras }) },
+              ),
+            }),
+          ]
+        : []
+    case 'Keyboard':
+      return typeof chatId === 'string'
+        ? [
+            LiveEvent.Keyboard({
+              chatId,
+              ...Option.match(
+                Schema.decodeUnknownOption(ChatKeyboard)(value['keyboard']),
+                { onNone: () => ({}), onSome: keyboard => ({ keyboard }) },
+              ),
+            }),
+          ]
+        : []
+    case 'Location':
+      // A live location moved or ended (places.rs).
+      return typeof chatId === 'string' &&
+        typeof value['messageId'] === 'string'
+        ? Option.toArray(
+            Schema.decodeUnknownOption(Location)(value['location']),
+          ).map(location =>
+            LiveEvent.Location({
+              chatId,
+              messageId: String(value['messageId']),
+              location,
+            }),
+          )
+        : []
     case 'Deleted': {
       const ids = value['messageIds']
       const kept = value['kept']
+      const expired = value['expired']
       return typeof chatId === 'string' && Array.isArray(ids)
         ? [
             LiveEvent.Deleted({
@@ -1673,6 +2237,9 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
               messageIds: ids.filter(item => typeof item === 'string'),
               ...(Array.isArray(kept)
                 ? { kept: kept.filter(item => typeof item === 'string') }
+                : {}),
+              ...(Array.isArray(expired)
+                ? { expired: expired.filter(item => typeof item === 'string') }
                 : {}),
             }),
           ]
@@ -1682,6 +2249,30 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
       return typeof chatId === 'string' &&
         typeof value['messageId'] === 'string'
         ? [LiveEvent.WasEdited({ chatId, messageId: value['messageId'] })]
+        : []
+    case 'Headcount':
+      return typeof chatId === 'string' && typeof value['online'] === 'number'
+        ? [
+            LiveEvent.Headcount({
+              chatId,
+              online: value['online'],
+              ...(typeof value['members'] === 'number'
+                ? { members: value['members'] }
+                : {}),
+            }),
+          ]
+        : []
+    case 'Views':
+      return typeof chatId === 'string' &&
+        typeof value['messageId'] === 'string' &&
+        typeof value['views'] === 'number'
+        ? [
+            LiveEvent.Views({
+              chatId,
+              messageId: value['messageId'],
+              views: value['views'],
+            }),
+          ]
         : []
     case 'Reactions': {
       const reactions = Schema.decodeUnknownOption(Schema.Array(Reaction))(
@@ -1702,6 +2293,10 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
           ]
         : []
     }
+    case 'TopicGone':
+      return typeof chatId === 'string' && typeof value['topicId'] === 'number'
+        ? [LiveEvent.TopicGone({ chatId, topicId: value['topicId'] })]
+        : []
     case 'Topic': {
       const info = Schema.decodeUnknownOption(TopicInfo)(value['info'])
       const state = Schema.decodeUnknownOption(TopicState)(value['state'])
@@ -1736,9 +2331,29 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
             }),
           ]
         : []
+    case 'Reach':
+      return Option.toArray(decodeReach(value['reach'])).map(reach =>
+        LiveEvent.Reach({ reach }),
+      )
+    case 'Contacts':
+      return [LiveEvent.Contacts()]
+    case 'Stories':
+      return [LiveEvent.Stories()]
+    case 'PersonNote':
+      return typeof value['user'] === 'string' &&
+        typeof value['text'] === 'string'
+        ? [LiveEvent.PersonNote({ user: value['user'], text: value['text'] })]
+        : []
     case 'Trouble':
       return typeof value['text'] === 'string'
-        ? [LiveEvent.Trouble({ text: value['text'] })]
+        ? [
+            LiveEvent.Trouble({
+              text: value['text'],
+              ...(typeof value['page'] === 'string' && {
+                page: value['page'],
+              }),
+            }),
+          ]
         : []
     case 'Progress': {
       const { fileId, done, total } = value
@@ -1761,6 +2376,8 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
         typeof value['messageId'] === 'string'
         ? [LiveEvent.Opened({ chatId, messageId: value['messageId'] })]
         : []
+    case 'Rules':
+      return typeof chatId === 'string' ? [LiveEvent.Rules({ chatId })] : []
     case 'Preview':
       return decodeFace(value['preview']).map(face =>
         LiveEvent.Preview({ face }),
@@ -1880,16 +2497,34 @@ export const Account = Schema.Struct({
   title: Schema.String,
   network: Network,
   chats: Schema.Array(ChatSchema),
+  // The network's own id of its user, '' when unknown: two accounts with
+  // the same one are one account added twice (duplicates.ts).
+  user: Schema.optional(Schema.String),
+  // Its user name or phone number, which tells two of one name apart.
+  handle: Schema.optional(Schema.String),
+  // Where others find it (crates/core's `Reach`).
+  reach: Schema.optional(Reach),
+  // When it was added here, unix seconds.
+  added: Schema.optional(Schema.Number),
 })
 export type Account = typeof Account.Type
 
 export const AuthResult = UiSchema.TaggedEnum({
   Code: { id: Schema.String },
+  // An e-mail address to send the codes to, then the code sent there; the
+  // address shows with most of it hidden.
+  Email: { id: Schema.String },
+  EmailCode: { id: Schema.String, address: Schema.String },
   Password: { id: Schema.String },
   Qr: { id: Schema.String, image: Schema.String },
   // The network's own login page, open in a window of its own (Messenger,
   // Instagram).
   Window: { id: Schema.String },
+  // The emoji to pick on the phone (Google Messages), '' until the phone
+  // has answered.
+  Emoji: { id: Schema.String, emoji: Schema.String },
+  // The code to type in the network's app on the phone (WhatsApp).
+  PairCode: { id: Schema.String, code: Schema.String },
   Authorized: {
     account: Account,
     faces: Schema.optional(Schema.Array(StoredFace)),
@@ -1901,6 +2536,11 @@ export const loadAccount = async (id: string): Promise<Account> =>
   decodeAccount(await accountCall(id, 'load_account'))
 
 const decodeActivity = Schema.decodeUnknownOption(ChatActivity)
+
+const isCarriage = Schema.is(Carriage)
+const isClosed = Schema.is(Closed)
+const isBadge = Schema.is(Badge)
+const isSimCard = Schema.is(SimCard)
 
 export const decodeFace = (value: unknown): Array<StoredFace> => {
   if (
@@ -1919,14 +2559,33 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
   const title = value['title']
   const kind = value['kind']
   const order = value['order']
+  const carriage = value['carriage']
+  const closed = value['closed']
+  const badge = value['badge']
+  const one = value['one']
+  const sim = value['sim']
   return [
     {
       id: value['id'],
       time: clockTime(value['date']),
       preview: value['text'],
+      // Said also when it is not, over what an older row said.
+      label: value['label'] === true ? true : undefined,
+      serviceLine: value['serviceLine'] === true ? true : undefined,
+      shared: value['shared'] === true ? true : undefined,
       unread: value['unread'],
-      receipt: receipt === 'sent' || receipt === 'read' ? receipt : 'none',
+      ...(value['unreadAtLeast'] === true ? { unreadAtLeast: true } : {}),
+      receipt:
+        receipt === 'sent' || receipt === 'delivered' || receipt === 'read'
+          ? receipt
+          : 'none',
       lines: [],
+      ...(typeof value['by'] === 'string' && value['by'] !== ''
+        ? { by: value['by'] }
+        : {}),
+      ...(typeof value['byId'] === 'string' && value['byId'] !== ''
+        ? { byId: value['byId'] }
+        : {}),
       ...(typeof draft === 'string' && draft !== '' ? { draft } : {}),
       ...(value['date'] > 0 ? { date: value['date'] } : {}),
       ...(typeof photo === 'number' ? { photo } : {}),
@@ -1954,10 +2613,34 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
         ? { canDeleteForAll: value['canDeleteForAll'] }
         : {}),
       ...(value['scheduled'] === true ? { scheduled: true } : {}),
+      ...(typeof value['mentions'] === 'number'
+        ? { mentions: value['mentions'] }
+        : {}),
+      ...(typeof value['reactions'] === 'number'
+        ? { reactions: value['reactions'] }
+        : {}),
+      ...(typeof value['readInbox'] === 'string'
+        ? { readInbox: value['readInbox'] }
+        : {}),
       ...(value['forum'] === true ? { forum: true } : {}),
       ...(typeof value['thread'] === 'string'
-        ? { thread: value['thread'] }
+        ? {
+            thread: value['thread'],
+            // Said also when it is not: an older row's is another topic's.
+            threadName:
+              typeof value['threadName'] === 'string'
+                ? value['threadName']
+                : undefined,
+          }
         : {}),
+      ...(isCarriage(carriage) ? { carriage } : {}),
+      ...(isClosed(closed) ? { closed } : {}),
+      ...(isBadge(badge) ? { badge } : {}),
+      ...(isSimCard(sim) ? { sim } : {}),
+      ...(value['encrypted'] === true ? { encrypted: true } : {}),
+      ...(value['bot'] === true ? { bot: true } : {}),
+      ...(value['muteForGood'] === true ? { muteForGood: true } : {}),
+      ...(isOne(one) ? { one } : {}),
       ...(typeof value['readOutbox'] === 'string'
         ? { readOutbox: value['readOutbox'] }
         : {}),
@@ -2003,6 +2686,12 @@ export const submitCode = async (
 ): Promise<AuthResult> =>
   decodeAuth(await accountCall(id, 'submit_code', { code }))
 
+export const submitEmail = async (
+  id: string,
+  address: string,
+): Promise<AuthResult> =>
+  decodeAuth(await accountCall(id, 'submit_email', { address }))
+
 export const submitPassword = async (
   id: string,
   password: string,
@@ -2017,17 +2706,68 @@ export const pollAccount = async (id: string): Promise<AuthResult> =>
  * (`<network>_begin_login`). From here on the id's commands go to that
  * network, `pollAccount` and `removeConnection` included. For a network's
  * login view (networkLogin.ts).
+ *
+ * `method` picks the way in where the network has more than one (Discord's
+ * QR code or its login window); without it the shell begins the network's
+ * first. `keys` are the way in where the network's site gives the person
+ * keys for this app (Slack).
+ *
+ * `again` is the account whose person logs in again: Messenger and Instagram
+ * then open their page in the browser that account used, and take no other
+ * person's login from it.
+ *
+ * `beside`: a login that works while the network's own website is open too
+ * (Google Messages).
  */
 export const beginNetworkLogin = async (
   network: Exclude<Network, 'telegram'>,
   id: string,
+  method?: LoginMethod,
+  keys?: ReadonlyArray<string>,
+  again?: string,
+  phone?: string,
+  beside?: boolean,
 ): Promise<AuthResult> => {
   accountNetworks.set(id, network)
-  return decodeAuth(await accountCall(id, 'begin_login'))
+  return decodeAuth(
+    await accountCall(id, 'begin_login', {
+      ...(keys !== undefined
+        ? { method: { _tag: 'Keys', keys } }
+        : method !== undefined && {
+            method: {
+              _tag: method,
+              ...(phone !== undefined && { phone }),
+            },
+          }),
+      ...(again !== undefined && { again }),
+      ...(beside === true && { beside }),
+    }),
+  )
 }
 
 export const pollQr = pollAccount
 
 export const removeConnection = async (id: string): Promise<void> => {
   await accountCall(id, 'logout')
+}
+
+/** Where an account's pushes go: a browser's Web Push subscription. */
+export type PushAddress = {
+  readonly endpoint: string
+  /** P-256 public key, base64url without padding. */
+  readonly p256dh: string
+  /** Authentication secret, base64url without padding. */
+  readonly auth: string
+}
+
+/**
+ * Gives the account's network the address its pushes go to, as its website
+ * registers a browser's subscription, or forgets it (`null`). Telegram:
+ * TDLib's `registerDevice` (docs/plans/web-push.md).
+ */
+export const setPushAddress = async (
+  id: string,
+  address: PushAddress | null,
+): Promise<void> => {
+  await accountCall(id, 'set_push_address', { address })
 }

@@ -1,14 +1,17 @@
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
+import * as Redacted from 'effect/Redacted'
 import { UiStruct } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
+import { LoadBots } from './botCalls'
 import { LiveEvent, Presence } from './chatFace'
+import { DeleteChosen, TakeNotifiedChat } from './commands'
+import { Login } from './login'
 import {
   App,
   BeginLogin,
-  DeleteMessages,
   Disconnect,
   KeepSecret,
   LoadFile,
@@ -24,8 +27,12 @@ import {
   SaveDraft,
   SendMedia,
   SendMessage,
+  SubmitAnswer,
   initialModel,
 } from './main'
+import { LookAtOutgoing } from './outgoing'
+import { LoadSpeech } from './speechUpdates'
+import { settleStartLoads } from './startLoads'
 import { AuthResult } from './telegram'
 
 const quiet = Message.CompletedQuietly()
@@ -48,7 +55,7 @@ const signedIn: Model = UiStruct.evolve(initialModel, {
   selectedAccountId: first.id,
 })
 
-test('attaching another account preserves the first account and switching selects it', () => {
+test('attaching another account preserves the first account, whose chats still open', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
     s.given(signedIn)
@@ -62,9 +69,13 @@ test('attaching another account preserves the first account and switching select
         }),
       )
       .resolve(Refresh, Message.SucceededRefresh({ account: second }))
+    settleStartLoads(s)
     expect(s.model.accounts).toEqual([first, second])
     expect(s.model.selectedAccountId).toBe('second')
-    s.send(Message.SelectedAccount({ id: 'first' }))
+    s.send(Message.ClickedChat({ id: first.chats[0]?.id ?? '' }))
+      .resolve(LoadPresence, Message.CompletedQuietly())
+      .resolve(LoadBots, Message.CompletedQuietly())
+      .resolve(LoadHistory, Message.FailedHistory({ id: 'first:1' }))
     expect(s.model.selectedAccountId).toBe('first')
     expect(s.model.accounts[0]?.chats[0]?.kind).toBe('Dialog')
   }).pipe(Effect.scoped, Effect.runSync)
@@ -119,6 +130,7 @@ test('a chat-list failure keeps the authenticated account available for retry', 
       Refresh,
       Message.SucceededRefresh({ account: first }),
     )
+    settleStartLoads(s)
     expect(s.model.error).toBe('')
     expect(s.model.accounts).toEqual([first])
   }).pipe(Effect.scoped, Effect.runSync)
@@ -127,7 +139,17 @@ test('a chat-list failure keeps the authenticated account available for retry', 
 test('a failed login can be retried', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
-    s.given(UiStruct.evolve(signedIn, { login: { _tag: 'Editing' } }))
+    s.given(
+      UiStruct.evolve(signedIn, {
+        login: { _tag: 'Editing' },
+        countryIso: 'US',
+        countryDial: '1',
+        recentCountries: ['US'],
+      }),
+    ).send(Message.ClickedPhoneLogin())
+    // Not the country's code alone.
+    expect(s.model.error).toBe('Enter your phone number')
+    s.send(Message.UpdatedPhone({ value: Redacted.make('5550100') }))
       .send(Message.ClickedPhoneLogin())
       .resolve(
         BeginLogin,
@@ -144,6 +166,39 @@ test('a failed login can be retried', () => {
     )
     expect(s.model.login).toEqual({ _tag: 'Code', id: 'retry' })
     expect(s.model.error).toBe('')
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a login by e-mail asks for the address, then the code sent to it', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const answered = (result: AuthResult) =>
+      Message.SucceededAuthenticate({ sourceId: 'tg', result })
+    s.given(
+      UiStruct.evolve(signedIn, { login: Login.Email({ id: 'tg' }) }),
+    ).send(Message.SubmittedAnswer())
+    expect(s.model.error).toBe('Enter your e-mail address')
+    s.send(Message.UpdatedAnswer({ value: Redacted.make('nobody') }))
+      .send(Message.SubmittedAnswer())
+      .resolve(
+        SubmitAnswer,
+        Message.FailedAuthenticate({ sourceId: 'tg', error: 'Incorrect' }),
+      )
+    // The poll that finds the same step leaves the error standing.
+    s.send(answered(AuthResult.Email({ id: 'tg' })))
+    expect(s.model.error).toBe('Incorrect')
+    const code = { id: 'tg', address: 'a***@example.com' }
+    s.send(Message.UpdatedAnswer({ value: Redacted.make('ann@example.com') }))
+      .send(Message.SubmittedAnswer())
+      .resolve(SubmitAnswer, answered(AuthResult.EmailCode(code)))
+    expect(s.model.login).toEqual(Login.EmailCode(code))
+    expect(s.model.status).toBe('Ready')
+    // Telegram may want its own app's code after that.
+    s.send(Message.UpdatedAnswer({ value: Redacted.make('12345') }))
+      .send(Message.SubmittedAnswer())
+      .resolve(SubmitAnswer, answered(AuthResult.Code({ id: 'tg' })))
+    expect(s.model.login).toEqual(Login.Code({ id: 'tg' }))
+    expect(s.model.status).toBe('Ready')
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -173,6 +228,7 @@ test('a QR poll that reaches Ready opens the chat list', () => {
         result: AuthResult.Authorized({ account: first }),
       }),
     ).resolve(Refresh, Message.SucceededRefresh({ account: first }))
+    settleStartLoads(s)
     expect(s.model.login._tag).toBe('Closed')
     expect(s.model.accounts).toEqual([first])
     expect(s.model.selectedAccountId).toBe('first')
@@ -225,6 +281,9 @@ test('startup restores a saved account', () => {
         ],
       }),
     )
+    // The app has no chat from a notification to open.
+    s.resolve(TakeNotifiedChat, quiet)
+    settleStartLoads(s)
     expect(s.model.login._tag).toBe('Closed')
     expect(s.model.status).toBe('Ready')
     expect(s.model.accounts).toEqual([first])
@@ -249,6 +308,7 @@ test('scrolling to the top of a long thread loads older pages until the start', 
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(
         LoadHistory,
         Message.LoadedHistory({
@@ -306,6 +366,7 @@ test('a failed older page can be retried by scrolling again', () => {
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(
         LoadHistory,
         Message.LoadedHistory({
@@ -343,6 +404,7 @@ test('an older page that does not move the cursor back ends paging', () => {
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(
         LoadHistory,
         Message.LoadedHistory({ id: 'first:1', lines: newest, oldestId: '41' }),
@@ -372,6 +434,8 @@ test('startup keeps the loading view until restore, then shows chats or login', 
     const restored = yield* Story.make(App, {})
     expect(restored.model.starting).toBe(true)
     restored.resolve(Restore, Message.CompletedRestore({ accounts: [first] }))
+    restored.resolve(TakeNotifiedChat, quiet)
+    settleStartLoads(restored)
     expect(restored.model.starting).toBe(false)
     expect(restored.model.login._tag).toBe('Closed')
 
@@ -396,6 +460,7 @@ test('sending the draft adds the message to the thread and the chat preview', ()
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(
         LoadHistory,
         Message.LoadedHistory({
@@ -440,6 +505,7 @@ test('a failed send puts the text back in the composer', () => {
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(LoadHistory, Message.LoadedHistory({ id: 'first:1', lines: [] }))
       .send(Message.UpdatedDraft({ value: 'hello' }))
       .send(Message.ClickedSend())
@@ -453,6 +519,93 @@ test('a failed send puts the text back in the composer', () => {
       )
     expect(s.model.draft).toBe('hello')
     expect(s.model.error).toBe('Telegram requires a wait before trying again.')
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a failed send does not lose the text to what was typed since, nor to another chat', () => {
+  Effect.gen(function* () {
+    const failed = Message.FailedSend({
+      id: 'first:1',
+      text: 'hello',
+      error: 'Not allowed',
+    })
+    const s = yield* Story.make(App, {})
+    s.given(signedIn)
+      .send(Message.ClickedChat({ id: 'first:1' }))
+      .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
+      .resolve(LoadHistory, Message.LoadedHistory({ id: 'first:1', lines: [] }))
+      .send(Message.UpdatedDraft({ value: 'hello' }))
+      .send(Message.ClickedSend())
+      .keepPending(SendMessage)
+      .send(Message.UpdatedDraft({ value: 'and more' }))
+      .resolve(SendMessage, failed)
+    expect(s.model.draft).toBe('hello\nand more')
+
+    const t = yield* Story.make(App, {})
+    t.given(signedIn)
+      .send(Message.ClickedChat({ id: 'first:1' }))
+      .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
+      .resolve(LoadHistory, Message.LoadedHistory({ id: 'first:1', lines: [] }))
+      .send(Message.UpdatedDraft({ value: 'hello' }))
+      .send(Message.ClickedSend())
+      .keepPending(SendMessage)
+      .send(Message.ClickedBack())
+      .resolve(SendMessage, failed)
+      .resolve(SaveDraft, Message.CompletedSaveDraft())
+    expect(t.model.draft).toBe('')
+    expect(t.model.faces.find(face => face.id === 'first:1')?.draft).toBe(
+      'hello',
+    )
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test("a sent message shows in an empty chat when Telegram's Sent comes before the send's reply", () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(signedIn)
+      .send(Message.ClickedChat({ id: 'first:1' }))
+      .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
+      .resolve(LoadHistory, Message.LoadedHistory({ id: 'first:1', lines: [] }))
+      .send(Message.UpdatedDraft({ value: 'first words' }))
+      .send(Message.ClickedSend())
+      .keepPending(SendMessage)
+      .send(
+        Message.ReceivedLive({
+          accountId: 'first',
+          events: [
+            LiveEvent.Sent({
+              chatId: 'first:1',
+              oldId: '901',
+              line: {
+                id: '1048576',
+                text: 'first words',
+                mine: true,
+                time: '12:01',
+              },
+            }),
+          ],
+        }),
+      )
+      .resolve(
+        SendMessage,
+        Message.SentMessage({
+          id: 'first:1',
+          line: {
+            id: '901',
+            text: 'first words',
+            mine: true,
+            time: '12:01',
+            sending: true,
+          },
+        }),
+      )
+    const face = s.model.faces.find(item => item.id === 'first:1')
+    expect(face?.lines.map(item => [item.id, item.text])).toEqual([
+      ['1048576', 'first words'],
+    ])
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -495,10 +648,12 @@ test('a chat keeps its draft across chat switches and saves it to Telegram', () 
     })
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(MarkRead, quiet)
       .send(Message.UpdatedDraft({ value: 'half written' }))
       .send(Message.ClickedChat({ id: 'first:2' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(MarkRead, quiet)
       .keepPending(SaveDraft)
     expect(saved()).toEqual([
@@ -509,6 +664,7 @@ test('a chat keeps its draft across chat switches and saves it to Telegram', () 
     s.resolve(SaveDraft, Message.CompletedSaveDraft())
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(MarkRead, quiet)
     // Nothing changed in the second chat, so nothing is saved for it.
     expect(saved()).toEqual([])
@@ -538,6 +694,7 @@ test('live updates add, confirm, edit and delete messages in an open thread', ()
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(
         LoadHistory,
         Message.LoadedHistory({
@@ -614,7 +771,7 @@ test('live updates add, confirm, edit and delete messages in an open thread', ()
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
-test('a chat-list update reorders the list and loads the chat photo', () => {
+test('a chat-list update reorders the list, and its photo loads once its avatar shows', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
     s.given(signedIn).send(
@@ -639,6 +796,9 @@ test('a chat-list update reorders the list and loads the chat photo', () => {
     expect(s.model.faces.find(face => face.id === 'first:1')?.preview).toBe(
       'new',
     )
+    // Not for a row nobody sees: an account has a thousand of them.
+    expect(s.model.files['first:55']).toBeUndefined()
+    s.send(Message.ShownAvatar({ accountId: 'first', fileId: 55 }))
     expect(s.model.files['first:55']).toBe('')
     s.resolve(
       LoadFile,
@@ -670,6 +830,7 @@ test('history with media loads the image each bubble shows, and a tap loads a vi
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(
         LoadHistory,
         Message.LoadedHistory({
@@ -700,6 +861,7 @@ test('history with media loads the image each bubble shows, and a tap loads a vi
           oldestId: '1',
         }),
       )
+      .resolve(LoadSpeech, Message.AskedNothingMore())
       .keepPending(LoadFile)
     // The photo itself, the video's thumbnail; a voice note waits for a tap.
     expect(loads()).toEqual([7, 8])
@@ -741,6 +903,7 @@ test('secret media is kept, opened with a timer, and stays after Telegram destro
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(
         LoadHistory,
         Message.LoadedHistory({
@@ -823,6 +986,7 @@ test('a message that arrives while history loads stays after the loaded page', (
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .keepPending(LoadHistory)
       .send(
         Message.ReceivedLive({
@@ -873,6 +1037,7 @@ test('the viewer opens a photo full size, steps through media, and closes', () =
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(
         LoadHistory,
         Message.LoadedHistory({
@@ -1052,6 +1217,7 @@ test('a sent photo shows the picked file at once, marked sending until Telegram 
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(LoadHistory, Message.LoadedHistory({ id: 'first:1', lines: [] }))
       .send(
         Message.SentMessage({
@@ -1106,9 +1272,21 @@ test('picked files are each sent as their type says, the first with the caption'
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(LoadHistory, Message.LoadedHistory({ id: 'first:1', lines: [] }))
       .send(Message.UpdatedDraft({ value: 'holiday' }))
-      .send(Message.ChoseAttachment({ files: [photo, clip, notes] }))
+      .send(
+        Message.OpenedSendPreview({
+          chatId: 'first:1',
+          items: [clip, notes, photo].map((file, key) => ({
+            key,
+            file,
+            kind: 'file' as const,
+            url: '',
+          })),
+        }),
+      )
+      .send(Message.ClickedSendFiles())
       .keepPending(SendMedia)
     const sends = s.pending
       .filter(item => item.command.name === 'SendMedia')
@@ -1117,9 +1295,9 @@ test('picked files are each sent as their type says, the first with the caption'
         return [Reflect.get(args, 'kind'), Reflect.get(args, 'caption')]
       })
     expect(sends).toEqual([
-      ['photo', 'holiday'],
-      ['video', ''],
+      ['video', 'holiday'],
       ['document', ''],
+      ['photo', ''],
     ])
     expect(s.model.draft).toBe('')
     for (let sent = 0; sent < 3; sent += 1) {
@@ -1128,6 +1306,11 @@ test('picked files are each sent as their type says, the first with the caption'
         Message.FailedSend({ id: 'first:1', text: '', error: 'test' }),
       )
     }
+    // The video and the photo; a file of another kind has nothing to look at.
+    s.resolve(LookAtOutgoing, Message.SawOutgoing({ id: '' })).resolve(
+      LookAtOutgoing,
+      Message.SawOutgoing({ id: '' }),
+    )
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -1137,6 +1320,7 @@ test('a voice message records, sends as a voice note, and can be cancelled', () 
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(LoadHistory, Message.LoadedHistory({ id: 'first:1', lines: [] }))
       .send(Message.ClickedRecordVoice())
     expect(Option.isSome(s.model.recording)).toBe(true)
@@ -1224,6 +1408,7 @@ test('a refused message shows why, and can be sent again or deleted', () => {
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(
         LoadHistory,
         Message.LoadedHistory({
@@ -1260,10 +1445,46 @@ test('a refused message shows why, and can be sent again or deleted', () => {
     ).resolve(ResendMessage, quiet)
     expect(line()).toMatchObject({ id: '902', sending: true })
     expect(line()?.failed).toBeUndefined()
-    // Delete gives it up.
+    // Delete gives it up; when that is refused, it is back and says why.
+    const failed = line()
+    s.send(Message.ClickedDeleteFailed({ chatId: 'first:1', messageId: '902' }))
+    expect(line()).toBeUndefined()
+    s.resolve(
+      DeleteChosen,
+      Message.FailedChange({
+        chatId: 'first:1',
+        before: failed === undefined ? [] : [failed],
+        error: 'Not now',
+      }),
+    )
+    expect(line()).toEqual(failed)
+    expect(s.model.error).toBe('Not now')
     s.send(
       Message.ClickedDeleteFailed({ chatId: 'first:1', messageId: '902' }),
-    ).resolve(DeleteMessages, quiet)
+    ).resolve(DeleteChosen, quiet)
     expect(line()).toBeUndefined()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+// A tapped notification (the Android app's) opens its chat: the page asks
+// the app which, then opens it as a click would.
+test('a notified chat opens once the page takes it from the app', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(signedIn)
+      .send(Message.NotifiedChat())
+      .resolve(TakeNotifiedChat, Message.ClickedChat({ id: 'first:1' }))
+    expect(s.model.maybeOpenChatId).toEqual(Option.some('first:1'))
+    s.resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
+      .resolve(
+        LoadHistory,
+        Message.LoadedHistory({
+          id: 'first:1',
+          lines: [],
+          oldestId: '',
+          complete: true,
+        }),
+      )
   }).pipe(Effect.scoped, Effect.runSync)
 })

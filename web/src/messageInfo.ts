@@ -9,6 +9,9 @@
 import * as Schema from 'effect/Schema'
 
 import { ChatLine, Sender, type StoredFace } from './chatFace'
+import { dayOf, daysLabel } from './dates'
+import { type Network, networkName } from './networks'
+import { english, locale, t } from './words'
 
 /** Who sent a message, or whom a forward is from. */
 export const DetailsPeer = Schema.Struct({
@@ -122,6 +125,17 @@ export const serverNumber = (id: string | undefined): string => {
     : ''
 }
 
+/**
+ * What a network calls a message: Telegram's own number, elsewhere the id as
+ * it is. '' for one this client made up while the message is on its way.
+ */
+export const shownId = (id: string | undefined, network: Network): string =>
+  network === 'telegram'
+    ? serverNumber(id)
+    : id === undefined || /^(?:local|outbox)-/.test(id)
+      ? ''
+      : id
+
 const MONTHS = [
   'Jan',
   'Feb',
@@ -143,15 +157,24 @@ export const fullTime = (unix: number): string => {
     return ''
   }
   const date = new Date(unix * 1000)
-  return `${date.getDate()} ${MONTHS[date.getMonth()] ?? ''} ${date.getFullYear()}, ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+  const day =
+    locale() === 'en'
+      ? `${date.getDate()} ${MONTHS[date.getMonth()] ?? ''} ${date.getFullYear()}`
+      : dayOf(unix)
+  return `${day}, ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
 }
 
 /** A size in bytes as Telegram writes it: "512 B", "1.5 KB", "12.3 MB". */
 export const byteSize = (bytes: number): string => {
   if (!Number.isFinite(bytes) || bytes <= 0) {
-    return '0 B'
+    return t('{size} B', { size: '0' })
   }
-  const units = ['B', 'KB', 'MB', 'GB'] as const
+  const units = [
+    english('{size} B'),
+    english('{size} KB'),
+    english('{size} MB'),
+    english('{size} GB'),
+  ] as const
   let value = bytes
   let unit = 0
   while (value >= 1024 && unit < units.length - 1) {
@@ -160,7 +183,8 @@ export const byteSize = (bytes: number): string => {
   }
   const shown =
     unit === 0 || value >= 100 ? Math.round(value) : value.toFixed(1)
-  return `${shown} ${units[unit]}`
+  const text = units[unit] ?? units[0]
+  return t(text, { size: String(shown) })
 }
 
 /** A length in seconds: "0:07", "12:05", "1:02:03". */
@@ -175,12 +199,12 @@ export const clockLength = (seconds: number): string => {
 /** A span of seconds in words: "30 s", "5 min", "2 h", "3 days". */
 export const spanWords = (seconds: number): string =>
   seconds < 60
-    ? `${Math.max(0, Math.round(seconds))} s`
+    ? t('{count} s', { count: Math.max(0, Math.round(seconds)) })
     : seconds < 3600
-      ? `${Math.round(seconds / 60)} min`
+      ? t('{count} min', { count: Math.round(seconds / 60) })
       : seconds < 86_400
-        ? `${Math.round(seconds / 3600)} h`
-        : `${Math.round(seconds / 86_400)} days`
+        ? t('{count} h', { count: Math.round(seconds / 3600) })
+        : daysLabel(Math.round(seconds / 86_400))
 
 /** A person or chat as the details name them: "Ann Lee (@ann)". */
 export const peerLabel = (peer: DetailsPeer): string =>
@@ -201,6 +225,8 @@ export type DetailRow = {
   readonly label: string
   readonly value: string
   readonly copy?: string
+  // Whose name it is.
+  readonly who?: { readonly id: string; readonly name: string }
 }
 
 /**
@@ -211,99 +237,120 @@ export const detailRows = (
   line: ChatLine,
   details: MessageDetails | undefined,
   chatId: string,
+  network: Network,
 ): ReadonlyArray<DetailRow> => {
   const rows: Array<DetailRow> = []
-  const add = (label: string, value: string, copy?: string) => {
+  const add = (
+    label: string,
+    value: string,
+    copy?: string,
+    who?: DetailRow['who'],
+  ) => {
     if (value !== '') {
-      rows.push(copy === undefined ? { label, value } : { label, value, copy })
+      rows.push({
+        label,
+        value,
+        ...(copy === undefined ? {} : { copy }),
+        ...(who === undefined ? {} : { who }),
+      })
     }
   }
   const date = details?.date ?? line.date ?? 0
-  add('Sent', fullTime(date))
+  add(t('Sent'), fullTime(date))
   if (details !== undefined && details.editDate > 0) {
-    add('Edited', fullTime(details.editDate))
+    add(t('Edited'), fullTime(details.editDate))
   } else if (line.edited === true) {
-    add('Edited', 'yes')
+    add(t('Edited'), t('yes'))
   }
   if (line.deleted === true) {
-    add('Deleted', 'in Telegram · kept here')
+    add(
+      t('Deleted'),
+      t('in {network} · kept here', { network: networkName[network] }),
+    )
   }
-  const number = details?.messageId ?? serverNumber(line.id)
-  add('Message ID', number, number)
+  const number = details?.messageId ?? shownId(line.id, network)
+  add(t('Message ID'), number, number)
   const sender = details?.sender
   if (sender !== undefined) {
-    add('From', peerLabel(sender))
-    add('Sender ID', sender.number, sender.number)
+    add(t('From##sender'), peerLabel(sender), undefined, sender)
+    add(t('Sender ID'), sender.number, sender.number)
   } else if (line.sender !== undefined) {
-    add('From', line.sender.name)
+    add(t('From##sender'), line.sender.name, undefined, line.sender)
     const number = line.sender.id.split(':')[1] ?? ''
-    add('Sender ID', number, number)
+    add(t('Sender ID'), number, number)
   }
   if (details?.signature !== undefined) {
-    add('Signed', details.signature)
+    add(t('Signed'), details.signature)
   }
   const chatNumber = details?.chatId ?? chatId.split(':').pop() ?? ''
-  add('Chat ID', chatNumber, chatNumber)
+  add(t('Chat ID'), chatNumber, chatNumber)
   if (details?.forward !== undefined) {
     const { from, name } = details.forward
     add(
-      'Forwarded from',
+      t('Forwarded from'),
       from === undefined
         ? name
         : name === ''
           ? peerLabel(from)
           : `${peerLabel(from)} · ${name}`,
+      undefined,
+      from,
     )
-    add('Originally sent', fullTime(details.forward.date))
+    add(t('Originally sent'), fullTime(details.forward.date))
   } else if (line.forward !== undefined) {
-    add('Forwarded from', line.forward.from)
+    add(t('Forwarded from'), line.forward.from)
   }
   if (details !== undefined) {
-    if (details.views > 0) add('Views', details.views.toLocaleString('en-US'))
+    if (details.views > 0)
+      add(t('Views'), details.views.toLocaleString(locale('en-US')))
     if (details.forwards > 0) {
-      add('Forwards', details.forwards.toLocaleString('en-US'))
+      add(t('Forwards'), details.forwards.toLocaleString(locale('en-US')))
     }
     if (details.replies > 0) {
-      add('Replies', details.replies.toLocaleString('en-US'))
+      add(t('Replies'), details.replies.toLocaleString(locale('en-US')))
     }
     if (details.selfDestruct !== undefined) {
       add(
-        'Self-destructs',
+        t('Self-destructs'),
         details.selfDestruct === 0
-          ? 'once viewed'
-          : `${spanWords(details.selfDestruct)} after opening`,
+          ? t('once viewed')
+          : t('{time} after opening', {
+              time: spanWords(details.selfDestruct),
+            }),
       )
     }
     if (details.autoDeleteIn > 0) {
-      add('Auto-deletes in', spanWords(details.autoDeleteIn))
+      add(t('Auto-deletes in'), spanWords(details.autoDeleteIn))
     }
   } else if (line.media?.destruct !== undefined) {
     add(
-      'Self-destructs',
+      t('Self-destructs'),
       line.media.destruct.after === 0
-        ? 'once viewed'
-        : `${spanWords(line.media.destruct.after)} after opening`,
+        ? t('once viewed')
+        : t('{time} after opening', {
+            time: spanWords(line.media.destruct.after),
+          }),
     )
   }
   const file = details?.file
   const media = line.media
   if (file !== undefined) {
-    add('File name', file.name)
-    add('Size', byteSize(file.size))
-    add('Type', file.mime)
+    add(t('File name'), file.name)
+    add(t('Size'), byteSize(file.size))
+    add(t('Type'), file.mime)
     if (file.width > 0 && file.height > 0) {
-      add('Dimensions', `${file.width} × ${file.height}`)
+      add(t('Dimensions'), `${file.width} × ${file.height}`)
     }
-    if (file.duration > 0) add('Duration', clockLength(file.duration))
+    if (file.duration > 0) add(t('Duration'), clockLength(file.duration))
   } else if (media !== undefined) {
     // A sticker's name is its emoji, and a voice message has none.
-    if (NAMED.has(media.kind)) add('File name', media.name)
-    if (media.size > 0) add('Size', byteSize(media.size))
-    add('Type', media.mime)
+    if (NAMED.has(media.kind)) add(t('File name'), media.name)
+    if (media.size > 0) add(t('Size'), byteSize(media.size))
+    add(t('Type'), media.mime)
     if (media.width > 0 && media.height > 0) {
-      add('Dimensions', `${media.width} × ${media.height}`)
+      add(t('Dimensions'), `${media.width} × ${media.height}`)
     }
-    if (media.duration > 0) add('Duration', clockLength(media.duration))
+    if (media.duration > 0) add(t('Duration'), clockLength(media.duration))
   }
   return rows
 }

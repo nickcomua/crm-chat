@@ -7,6 +7,8 @@
 import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
+import { locale, t } from './words'
+
 /** When a scheduled message goes out: a Unix time, or once online. */
 export const Schedule = UiSchema.TaggedEnum({
   At: { date: Schema.Number },
@@ -14,16 +16,40 @@ export const Schedule = UiSchema.TaggedEnum({
 })
 export type Schedule = typeof Schedule.Type
 
-/** "Send without sound" and "Schedule message". */
+/** A part of a message: its words, and where they start (UTF-16). */
+export const Quote = Schema.Struct({
+  text: Schema.String,
+  position: Schema.Number,
+})
+export type Quote = typeof Quote.Type
+
+/** What becomes of the link's card (crates/core `LinkCard`); what is not
+ *  here is as the network does it. */
+export const LinkChoice = Schema.Struct({
+  off: Schema.optional(Schema.Boolean),
+  large: Schema.optional(Schema.Boolean),
+  above: Schema.optional(Schema.Boolean),
+})
+export type LinkChoice = typeof LinkChoice.Type
+
+/** "Send without sound", "Schedule message", and what of a message, or a
+ *  message of which other chat, is answered (replying.ts). */
 export const SendOptions = Schema.Struct({
   silent: Schema.optional(Schema.Boolean),
   schedule: Schema.optional(Schedule),
+  quote: Schema.optional(Quote),
+  replyChat: Schema.optional(Schema.String),
+  link: Schema.optional(LinkChoice),
+  // An animation that plays when it arrives, by its id.
+  effect: Schema.optional(Schema.String),
 })
 export type SendOptions = typeof SendOptions.Type
 
 /** The options as crates/telegram's `SendOptions` reads them. */
 export const sendOptionsArg = (options: SendOptions) => ({
   silent: options.silent === true,
+  ...(options.link === undefined ? {} : { link: options.link }),
+  ...(options.effect === undefined ? {} : { effect: options.effect }),
   ...(options.schedule === undefined
     ? {}
     : {
@@ -32,6 +58,8 @@ export const sendOptionsArg = (options: SendOptions) => ({
             ? { _tag: 'At', date: options.schedule.date }
             : { _tag: 'WhenOnline' },
       }),
+  ...(options.quote === undefined ? {} : { quote: options.quote }),
+  ...(options.replyChat === undefined ? {} : { replyChat: options.replyChat }),
 })
 
 /** Telegram takes a scheduled time at most this far ahead. */
@@ -88,13 +116,13 @@ export const scheduleProblem = (
 ): string => {
   const seconds = Math.floor(now.getTime() / 1000)
   if (unix === undefined) {
-    return 'Choose a date and a time'
+    return t('Choose a date and a time')
   }
   if (unix <= seconds + 30) {
-    return 'Choose a time in the future'
+    return t('Choose a time in the future')
   }
   if (unix > seconds + SCHEDULE_DAYS_MAX * 86_400) {
-    return 'Choose a time within a year'
+    return t('Choose a time within a year')
   }
   return ''
 }
@@ -108,23 +136,23 @@ export const atLabel = (unix: number, now: Date): string => {
   const days = Math.round((startOfDay(date) - startOfDay(now)) / 86_400_000)
   const time = timeValue(date)
   if (days === 0) {
-    return `today at ${time}`
+    return t('today at {time}', { time })
   }
   if (days === 1) {
-    return `tomorrow at ${time}`
+    return t('tomorrow at {time}', { time })
   }
-  const day = date.toLocaleDateString('en-US', {
+  const day = date.toLocaleDateString(locale('en-US'), {
     month: 'long',
     day: 'numeric',
     ...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
   })
-  return `on ${day} at ${time}`
+  return t('on {day} at {time}', { day, time })
 }
 
 /** When a scheduled message goes out, as its row says it. */
 export const scheduleLabel = (schedule: Schedule, now: Date): string =>
   schedule._tag === 'WhenOnline'
-    ? 'When online'
+    ? t('When online')
     : (() => {
         const label = atLabel(schedule.date, now)
         return label.charAt(0).toUpperCase() + label.slice(1)
@@ -132,4 +160,6 @@ export const scheduleLabel = (schedule: Schedule, now: Date): string =>
 
 /** The picker's button: "Send today at 14:05", as Telegram's says. */
 export const sendAtLabel = (unix: number | undefined, now: Date): string =>
-  unix === undefined ? 'Schedule' : `Send ${atLabel(unix, now)}`
+  unix === undefined
+    ? t('Schedule')
+    : t('Send {at}', { at: atLabel(unix, now) })

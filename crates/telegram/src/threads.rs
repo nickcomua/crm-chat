@@ -25,7 +25,7 @@ use super::{
 /// Between a chat's id and its thread.
 const SEPARATOR: char = '~';
 /// Topics asked for at once: getForumTopics' most.
-const TOPICS_PAGE: i32 = 100;
+pub(crate) const TOPICS_PAGE: i32 = 100;
 /// Messages on each side of one jumped to, as `search.rs` asks.
 const AROUND: i32 = 20;
 /// "Go to first message" in a topic pages back at most this many times.
@@ -135,6 +135,9 @@ pub(crate) fn topic_info_of(info: &types::ForumTopicInfo) -> TopicInfo {
         general: info.is_general,
         closed: info.is_closed,
         hidden: info.is_hidden,
+        posts: false,
+        voice: false,
+        group: String::new(),
     }
 }
 
@@ -145,11 +148,15 @@ pub(crate) fn topic_state_of(update: &types::UpdateForumTopic) -> TopicState {
         read_inbox: update.last_read_inbox_message_id.to_string(),
         mentions: update.unread_mention_count.max(0),
         muted: update.notification_settings.mute_for > 0,
+        follows_mute: update.notification_settings.use_default_mute_for,
+        uncounted: false,
+        unread: None,
+        unread_at_least: false,
     }
 }
 
 /// getForumTopics' offsets, as the page carries them: `date:message:topic`.
-fn cursor(page: &types::ForumTopics) -> Option<String> {
+pub(crate) fn cursor(page: &types::ForumTopics) -> Option<String> {
     let none = page.next_offset_date == 0
         && page.next_offset_message_id == 0
         && page.next_offset_forum_topic_id == 0;
@@ -161,7 +168,7 @@ fn cursor(page: &types::ForumTopics) -> Option<String> {
     })
 }
 
-fn parse_cursor(next: &str) -> Result<(i32, i64, i32), String> {
+pub(crate) fn parse_cursor(next: &str) -> Result<(i32, i64, i32), String> {
     let mut parts = next.split(':');
     let mut part = || parts.next().ok_or_else(|| "bad topic cursor".to_owned());
     let date = part()?.parse().map_err(|_| "bad topic cursor".to_owned())?;
@@ -275,21 +282,89 @@ async fn roots(chat: i64, root: i64, client_id: i32) -> Vec<Message> {
     messages
 }
 
+/// TDLib takes a topic's unread count from the server's topic list and
+/// does not add new messages to it: a topic whose newest message came in
+/// after it was last read can still say 0 (the forum's row says 1). Then
+/// the topic's history after the read mark is counted, up to a page. The
+/// mark is the topic's or the forum's, the later: reading the forum's
+/// history reads its topics too, and TDLib's topic mark can lag it.
+pub(crate) async fn topic_unread(topic: &types::ForumTopic, chat: i64, client_id: i32) -> i32 {
+    let chat_read = match functions::get_chat(chat, client_id).await {
+        Ok(enums::Chat::Chat(chat)) => chat.last_read_inbox_message_id,
+        Err(_) => 0,
+    };
+    let read = topic.last_read_inbox_message_id.max(chat_read);
+    let newer_incoming = topic
+        .last_message
+        .as_ref()
+        .is_some_and(|last| !last.is_outgoing && last.id > read);
+    if topic.unread_count > 0 || !newer_incoming {
+        return topic.unread_count.max(0);
+    }
+    let page = functions::get_forum_topic_history(
+        chat,
+        topic.info.forum_topic_id,
+        0,
+        0,
+        UNREAD_PAGE,
+        client_id,
+    )
+    .await;
+    let counted = match page {
+        Ok(enums::Messages::Messages(page)) => page
+            .messages
+            .into_iter()
+            .flatten()
+            .filter(|message| !message.is_outgoing && message.id > read)
+            .count(),
+        Err(_) => 0,
+    };
+    i32::try_from(counted).unwrap_or(i32::MAX).max(1)
+}
+
+/// The account's own newest message in a forum topic, to be read along with
+/// `ids`. Once it wrote there TDLib takes all before as read and tells
+/// Telegram nothing of them being read, so the topic would stay unread on
+/// Telegram, and in the list that comes from there, for good.
+pub(crate) async fn answered(
+    chat_id: &str,
+    td_chat_id: i64,
+    ids: &[i64],
+    client_id: i32,
+) -> Option<i64> {
+    let Some(Thread::Topic(topic)) = Thread::of(chat_id) else {
+        return None;
+    };
+    let enums::ForumTopic::ForumTopic(topic) =
+        functions::get_forum_topic(td_chat_id, topic, client_id)
+            .await
+            .ok()?;
+    let last = topic.last_message?;
+    (last.is_outgoing && ids.iter().all(|id| *id < last.id)).then_some(last.id)
+}
+
+/// The most messages [`topic_unread`] counts.
+const UNREAD_PAGE: i32 = 100;
+
 fn topic_from_td(topic: types::ForumTopic) -> ForumTopic {
     let thread = Thread::Topic(topic.info.forum_topic_id);
     ForumTopic {
         info: topic_info_of(&topic.info),
         pinned: topic.is_pinned,
         unread: topic.unread_count.max(0),
+        unread_at_least: false,
         mentions: topic.unread_mention_count.max(0),
         order: topic.order.to_string(),
         last: topic
             .last_message
             .map(message_from_td)
             .map(|message| without_root_reply(message, thread)),
+        read_inbox: topic.last_read_inbox_message_id.to_string(),
         read_outbox: topic.last_read_outbox_message_id.to_string(),
         draft: topic.draft_message.map(draft_text).unwrap_or_default(),
         muted: topic.notification_settings.mute_for > 0,
+        follows_mute: topic.notification_settings.use_default_mute_for,
+        uncounted: false,
     }
 }
 
@@ -322,11 +397,17 @@ impl Client {
         )
         .await
         .map_err(public_error)?;
+        let all = next.is_none() && cursor(&page).is_none();
         let next = cursor(&page);
-        let mut topics = page
-            .topics
+        let mut counted = Vec::with_capacity(page.topics.len());
+        for topic in page.topics {
+            let unread = topic_unread(&topic, td_chat_id, client_id).await;
+            counted.push((topic, unread));
+        }
+        crate::forums::listed(&self.shared, client_id, td_chat_id, &counted, all);
+        let mut topics = counted
             .into_iter()
-            .map(topic_from_td)
+            .map(|(topic, unread)| self.counted_topic(client_id, td_chat_id, topic, unread))
             .collect::<Vec<_>>();
         self.enrich_topics(td_chat_id, client_id, &mut topics).await;
         Ok(TopicPage {
@@ -350,9 +431,29 @@ impl Client {
             functions::get_forum_topic(td_chat_id, topic_id, client_id)
                 .await
                 .map_err(public_error)?;
-        let mut topics = vec![topic_from_td(topic)];
+        let unread = topic_unread(&topic, td_chat_id, client_id).await;
+        let counted = [(topic, unread)];
+        crate::forums::listed(&self.shared, client_id, td_chat_id, &counted, false);
+        let [(topic, unread)] = counted;
+        let mut topics = vec![self.counted_topic(client_id, td_chat_id, topic, unread)];
         self.enrich_topics(td_chat_id, client_id, &mut topics).await;
         topics.pop().ok_or_else(|| "REQUEST_FAILED".to_owned())
+    }
+
+    /// A topic with what is unread of it, as the row of its forum counts it.
+    fn counted_topic(
+        &self,
+        client_id: i32,
+        td_chat_id: i64,
+        topic: types::ForumTopic,
+        unread: i32,
+    ) -> ForumTopic {
+        let id = topic.info.forum_topic_id;
+        let counted = self.shared.forums.topic(client_id, td_chat_id, id);
+        ForumTopic {
+            unread: counted.unwrap_or(unread),
+            ..topic_from_td(topic)
+        }
     }
 
     /// Names on the topics' newest messages.
@@ -628,9 +729,11 @@ impl Client {
     /// Creates a forum supergroup owned by the account.
     pub async fn create_forum(&self, id: &str, title: &str) -> Result<String, String> {
         let client_id = self.ready_client(id)?;
+        // A plain supergroup, then topics on: asked for a forum straight
+        // away, Telegram made the test accounts a broadcast channel.
         let enums::Chat::Chat(chat) = functions::create_new_supergroup_chat(
             title.to_owned(),
-            true,
+            false,
             false,
             String::new(),
             None,
@@ -640,7 +743,9 @@ impl Client {
         )
         .await
         .map_err(public_error)?;
-        Ok(format!("{id}:{}", chat.id))
+        let chat_id = format!("{id}:{}", chat.id);
+        self.make_forum(id, &chat_id).await?;
+        Ok(chat_id)
     }
 
     /// Turns topics on in a supergroup the account owns (a test fixture:
@@ -653,6 +758,9 @@ impl Client {
         let enums::ChatType::Supergroup(supergroup) = chat.r#type else {
             return Err("not a supergroup".into());
         };
+        if supergroup.is_channel {
+            return Err("a channel, not a group: it takes no topics".into());
+        }
         functions::toggle_supergroup_is_forum(
             supergroup.supergroup_id,
             true,
@@ -684,7 +792,7 @@ impl Client {
             client_id,
         )
         .await
-        .map_err(public_error)?;
+        .map_err(|error| format!("{} ({})", public_error(error.clone()), error.message))?;
         Ok(topic_info_of(&info))
     }
 
@@ -848,7 +956,8 @@ mod tests {
             serde_json::json!({
                 "id": 4, "name": "Plans", "color": 7_322_096, "emoji": "5312536423851630001",
                 "closed": true, "pinned": true, "unread": 3, "mentions": 1,
-                "order": "9000000000000000001", "readOutbox": "5242880", "muted": false
+                "order": "9000000000000000001", "readInbox": "0",
+                "readOutbox": "5242880", "muted": false, "followsMute": true
             })
         );
     }
@@ -861,7 +970,10 @@ mod tests {
                 message_id: id.into(),
                 chat_id: String::new(),
                 sender: String::new(),
+                sender_id: String::new(),
                 text: String::new(),
+                label: false,
+                quoted: false,
             }),
             ..Message::default()
         }
@@ -963,6 +1075,9 @@ mod tests {
                 general: false,
                 closed: false,
                 hidden: false,
+                posts: false,
+                voice: false,
+                group: String::new(),
             }),
             state: None,
         };
@@ -980,6 +1095,10 @@ mod tests {
                 read_inbox: "5242880".into(),
                 mentions: 0,
                 muted: true,
+                follows_mute: false,
+                uncounted: false,
+                unread: None,
+                unread_at_least: false,
             }),
         };
         assert_eq!(

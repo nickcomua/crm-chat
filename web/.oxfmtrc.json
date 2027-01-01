@@ -23,6 +23,7 @@
     "dist",
     "repos",
     "*.tsbuildinfo",
-    "pnpm-lock.yaml"
+    "pnpm-lock.yaml",
+    "src/languages/uk.md"
   ]
 }

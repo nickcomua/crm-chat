@@ -7,6 +7,8 @@ description = "Telegram accounts, login, chats, and messages through TDLib"
 
 [dependencies]
 crm-chat-core = { path = "../core" }
+# The network contract (`src/network.rs`).
+crm-chat-network = { path = "../network" }
 serde ={ version = "1", features = ["derive"] }
 serde_json = "1"
 tdlib-rs = { path = "../../third_party/tdlib-rs/tdlib-rs", default-features = false, features = ["pkg-config"] }
@@ -22,6 +24,10 @@ tokio = { version = "1", default-features = false, features = ["macros", "sync"]
 wasm-bindgen = "0.2.129"
 wasm-bindgen-futures = "0.4.79"
 js-sys = "0.3.106"
+
+[features]
+# Test hooks of the network contract (`drop_connections`), for the network half.
+testing = ["crm-chat-network/testing"]
 
 [dev-dependencies]
 log = "0.4"

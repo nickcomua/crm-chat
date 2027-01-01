@@ -1,3 +1,37 @@
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
+import { Command } from 'effect/ui'
+
+import { sendAnySticker } from './across'
+import { ChatChange } from './chatChange'
+import {
+  ChatLine,
+  ForwardInfo,
+  MediaKind,
+  Reaction,
+  SharedTab,
+} from './chatFace'
+import { historyFailed } from './historyFailure'
+import { desktopNotified } from './laterClient'
+import { Message } from './message'
+import { StaysConnected } from './networks'
+import {
+  forget,
+  forgetAccount as forgetSendsOf,
+  keepSend,
+} from './outgoingKept'
+import { albumArgs, outgoingAlone, outgoingKey } from './outgoingSchema'
+import { notSent, sendKey } from './pictureFailure'
+import { cameAgain } from './pictureLog'
+import {
+  PushUnavailable,
+  closeChatNotifications,
+  disablePush,
+  enablePush,
+  forgetPush,
+  registerPush,
+  takeNotifiedChat,
+} from './push'
 /**
  * Commands for what a person does to messages and chats beyond sending:
  * reply, edit, delete, react, forward, translate, search, the chat list's
@@ -5,12 +39,7 @@
  * status is `typing.ts`).
  * Each calls the Telegram client (`telegram.ts`) and reports a Message.
  */
-import * as Effect from 'effect/Effect'
-import * as Schema from 'effect/Schema'
-import { Command } from 'effect/ui'
-
-import { ForwardInfo, MediaKind, Reaction, SharedTab } from './chatFace'
-import { Message } from './message'
+import { SendOptions } from './sendOptions'
 import {
   ForwardTarget,
   StickerItem,
@@ -22,13 +51,14 @@ import {
   desktopFailure,
   editMessage,
   firstMessage,
-  forwardMessages,
   forwardTarget,
+  inApp,
   kindForFile,
   lineFrom,
   loadAround,
   loadNewer,
   messageActions,
+  moreChats,
   networkChanged,
   openContent,
   openLink,
@@ -43,7 +73,6 @@ import {
   searchChats,
   searchMessages,
   sendAlbum,
-  sendSticker,
   setArchived,
   setAutoDelete,
   setChatRead,
@@ -58,7 +87,10 @@ import {
   stickerPack,
   stickerPacks,
   translateMessage,
+  tryAgain,
 } from './telegram'
+import { forgetTextsOf } from './unsentTexts'
+import { t } from './words'
 
 const quietly = {
   onSuccess: () => Message.CompletedQuietly(),
@@ -76,9 +108,11 @@ export const LoadAround = Command.make(
       accountId: Schema.String,
       chatId: Schema.String,
       messageId: Schema.String,
+      // Where the unread messages begin, not a message to show.
+      unread: Schema.optional(Schema.Boolean),
     },
   },
-  ({ accountId, chatId, messageId }) =>
+  ({ accountId, chatId, messageId, unread }) =>
     Effect.tryPromise(() => loadAround(accountId, chatId, messageId)).pipe(
       Effect.match({
         onSuccess: messages =>
@@ -90,8 +124,9 @@ export const LoadAround = Command.make(
             // Whether newer messages follow is learnt by paging on: the
             // first empty page joins the thread to the newest again.
             newest: false,
+            ...(unread === true ? { unread } : {}),
           }),
-        onFailure: () => Message.FailedHistory({ id: chatId }),
+        onFailure: () => Message.FailedAround({ id: chatId, messageId }),
       }),
     ),
 )
@@ -155,7 +190,8 @@ export const LoadStart = Command.make(
             newest: false,
             start: true,
           }),
-        onFailure: () => Message.FailedHistory({ id: chatId }),
+        onFailure: error =>
+          Message.FailedHistory({ id: chatId, ...historyFailed(error.cause) }),
       }),
     ),
 )
@@ -199,7 +235,7 @@ export const FollowForward = Command.make(
           Message.FoundForwardTarget({
             accountId,
             target: ForwardTarget.Notice({
-              reason: 'The original message is not available',
+              reason: t('The original message is not available'),
             }),
           }),
       }),
@@ -225,6 +261,35 @@ export const LoadMessageActions = Command.make(
     ),
 )
 
+/** What may be done to every one of the messages chosen to delete. */
+export const LoadDeletable = Command.make(
+  'LoadDeletable',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      messageIds: Schema.Array(Schema.String),
+    },
+  },
+  ({ accountId, chatId, messageIds }) =>
+    Effect.forEach(
+      messageIds,
+      messageId =>
+        Effect.tryPromise(() => messageActions(accountId, chatId, messageId)),
+      { concurrency: 8 },
+    ).pipe(
+      Effect.map(all => ({
+        canForAll: all.every(actions => actions.canDeleteForAll),
+        canForSelf: all.every(actions => actions.canDeleteForSelf),
+        goesWith: [...new Set(all.flatMap(actions => actions.goesWith ?? []))],
+      })),
+      Effect.option,
+      Effect.map(allowed =>
+        Message.LoadedDeletable({ chatId, messageIds, allowed }),
+      ),
+    ),
+)
+
 export const EditMessage = Command.make(
   'EditMessage',
   {
@@ -233,16 +298,23 @@ export const EditMessage = Command.make(
       chatId: Schema.String,
       messageId: Schema.String,
       text: Schema.String,
+      // The message before, put back if the network refuses.
+      before: Schema.Array(ChatLine),
     },
   },
-  ({ accountId, chatId, messageId, text }) =>
+  ({ accountId, chatId, messageId, text, before }) =>
     Effect.tryPromise(() =>
       editMessage(accountId, chatId, messageId, text),
     ).pipe(
       Effect.match({
         onSuccess: message =>
           Message.EditedMessage({ chatId, line: lineFrom(message) }),
-        onFailure: failure,
+        onFailure: error =>
+          Message.FailedChange({
+            chatId,
+            before,
+            error: desktopFailure(error.cause),
+          }),
       }),
     ),
 )
@@ -255,15 +327,22 @@ export const DeleteChosen = Command.make(
       chatId: Schema.String,
       messageIds: Schema.Array(Schema.String),
       revoke: Schema.Boolean,
+      // The messages, put back if the network refuses.
+      before: Schema.Array(ChatLine),
     },
   },
-  ({ accountId, chatId, messageIds, revoke }) =>
+  ({ accountId, chatId, messageIds, revoke, before }) =>
     Effect.tryPromise(() =>
       deleteMessages(accountId, chatId, messageIds, revoke),
     ).pipe(
       Effect.match({
         onSuccess: () => Message.CompletedQuietly(),
-        onFailure: failure,
+        onFailure: error =>
+          Message.FailedChange({
+            chatId,
+            before,
+            error: desktopFailure(error.cause),
+          }),
       }),
     ),
 )
@@ -325,34 +404,6 @@ export const Translate = Command.make(
     ),
 )
 
-export const Forward = Command.make(
-  'Forward',
-  {
-    args: {
-      accountId: Schema.String,
-      fromChatId: Schema.String,
-      messageIds: Schema.Array(Schema.String),
-      toChatId: Schema.String,
-    },
-  },
-  ({ accountId, fromChatId, messageIds, toChatId }) =>
-    Effect.tryPromise(() =>
-      forwardMessages(accountId, fromChatId, messageIds, toChatId),
-    ).pipe(
-      Effect.match({
-        onSuccess: messages =>
-          Message.Forwarded({
-            chatId: toChatId,
-            lines: messages
-              .map(lineFrom)
-              .filter(showable)
-              .map(line => ({ ...line, sending: true })),
-          }),
-        onFailure: failure,
-      }),
-    ),
-)
-
 /** Saves a file to the device's Downloads (the desktop and Android apps). */
 export const SaveToDevice = Command.make(
   'SaveToDevice',
@@ -392,16 +443,7 @@ export const ChangeChat = Command.make(
     args: {
       accountId: Schema.String,
       chatId: Schema.String,
-      change: Schema.Literals([
-        'Pin',
-        'Unpin',
-        'Archive',
-        'Unarchive',
-        'Mute',
-        'Unmute',
-        'Read',
-        'Unread',
-      ]),
+      change: ChatChange,
       // The list the chat is in, for a pin.
       archived: Schema.Boolean,
     },
@@ -415,6 +457,10 @@ export const ChangeChat = Command.make(
         case 'Archive':
         case 'Unarchive':
           return setArchived(accountId, chatId, change === 'Archive')
+        case 'UnarchivePinned':
+          return setArchived(accountId, chatId, false).then(() =>
+            setPinned(accountId, chatId, true, false),
+          )
         case 'Mute':
         case 'Unmute':
           return setMuted(accountId, chatId, change === 'Mute')
@@ -425,8 +471,27 @@ export const ChangeChat = Command.make(
     }).pipe(
       Effect.match({
         onSuccess: () => Message.CompletedQuietly(),
-        onFailure: failure,
+        onFailure: error =>
+          Message.FailedChangeChat({
+            chatId,
+            change,
+            error: desktopFailure(error.cause),
+          }),
       }),
+    ),
+)
+
+/**
+ * A chat read as another own account is read as this one too (ones.ts). One
+ * that cannot be reached is no fault of what the person does: nothing is said.
+ */
+export const ReadElsewhere = Command.make(
+  'ReadElsewhere',
+  { args: { accountId: Schema.String, chatId: Schema.String } },
+  ({ accountId, chatId }) =>
+    Effect.tryPromise(() => setChatRead(accountId, chatId, true)).pipe(
+      Effect.ignore,
+      Effect.as(Message.CompletedQuietly()),
     ),
 )
 
@@ -450,7 +515,9 @@ export const DeleteChat = Command.make(
         onSuccess: () => Message.DeletedChat({ accountId, chatId }),
         onFailure: error =>
           Message.FailedDeleteChat({
-            error: `Could not delete the chat: ${desktopFailure(error.cause)}`,
+            error: t('Could not delete the chat: {error}', {
+              error: desktopFailure(error.cause),
+            }),
           }),
       }),
     ),
@@ -475,7 +542,9 @@ export const SetAutoDelete = Command.make(
           Message.FailedAutoDelete({
             chatId,
             seconds: before,
-            error: `Could not change auto-delete: ${desktopFailure(error.cause)}`,
+            error: t('Could not change auto-delete: {error}', {
+              error: desktopFailure(error.cause),
+            }),
           }),
       }),
     ),
@@ -489,12 +558,20 @@ export const LogOut = Command.make(
   'LogOut',
   { args: { accountId: Schema.String } },
   ({ accountId }) =>
-    Effect.tryPromise(() => removeConnection(accountId)).pipe(
+    Effect.tryPromise(async () => {
+      // Its pushes stop first: the logout ends the session they go to.
+      await forgetPush(accountId).catch(() => undefined)
+      await removeConnection(accountId)
+      forgetSendsOf(accountId)
+      forgetTextsOf(accountId)
+    }).pipe(
       Effect.match({
         onSuccess: () => Message.LoggedOut({ accountId }),
         onFailure: error =>
           Message.FailedLogOut({
-            error: `Could not log out: ${desktopFailure(error.cause)}`,
+            error: t('Could not log out: {error}', {
+              error: desktopFailure(error.cause),
+            }),
           }),
       }),
     ),
@@ -506,20 +583,34 @@ export const SearchTelegram = Command.make(
   { args: { accountId: Schema.String, query: Schema.String } },
   ({ accountId, query }) =>
     Effect.tryPromise(async () => {
-      const [chats, messages] = await Promise.all([
-        searchChats(accountId, query).catch(() => []),
-        searchMessages(accountId, query).catch(() => []),
+      // What one of the two finds shows without the other.
+      const [chats, messages] = await Promise.allSettled([
+        searchChats(accountId, query),
+        searchMessages(accountId, query),
       ])
-      return { chats, messages }
+      return {
+        chats: chats.status === 'fulfilled' ? chats.value : [],
+        messages: messages.status === 'fulfilled' ? messages.value : [],
+        failed: chats.status === 'rejected' || messages.status === 'rejected',
+      }
     }).pipe(
       Effect.match({
-        onSuccess: ({ chats, messages }) =>
+        onSuccess: ({ chats, messages, failed }) =>
           Message.FoundChats({
+            accountId,
             query,
             chats,
             messages: messages.filter(found => showable(found.line)),
+            ...(failed ? { failed } : {}),
           }),
-        onFailure: () => Message.FoundChats({ query, chats: [], messages: [] }),
+        onFailure: () =>
+          Message.FoundChats({
+            accountId,
+            query,
+            chats: [],
+            messages: [],
+            failed: true,
+          }),
       }),
     ),
 )
@@ -552,6 +643,7 @@ export const SearchInChat = Command.make(
             chatId,
             query,
             lines: [],
+            failed: true,
             ...(sender === undefined ? {} : { sender }),
           }),
       }),
@@ -609,7 +701,7 @@ export const LoadSharedMedia = Command.make(
     Effect.tryPromise(() =>
       // Saved Messages' Chats tab is its topics, not a search; Messages
       // lists what was saved from one of them.
-      tab === 'chats'
+      tab === 'chats' || tab === 'posts' || tab === 'members'
         ? Promise.resolve({ lines: [], next: undefined })
         : tab === 'messages'
           ? savedTopicMessages(accountId, topic ?? '', from)
@@ -748,17 +840,24 @@ export const SendSticker = Command.make(
       chatId: Schema.String,
       sticker: StickerItem,
       replyTo: Schema.optional(Schema.String),
+      options: Schema.optional(SendOptions),
     },
   },
-  ({ accountId, chatId, sticker, replyTo }) =>
+  ({ accountId, chatId, sticker, replyTo, options }) =>
     Effect.tryPromise(() =>
-      sendSticker(accountId, chatId, sticker, replyTo),
+      sendAnySticker(
+        accountId,
+        chatId,
+        { accountId, sticker },
+        replyTo,
+        options,
+      ),
     ).pipe(
       Effect.match({
         onSuccess: message =>
           Message.SentMessage({
             id: chatId,
-            line: { ...lineFrom(message), sending: true },
+            line: lineFrom(message),
           }),
         onFailure: error =>
           Message.FailedSend({
@@ -772,41 +871,63 @@ export const SendSticker = Command.make(
 
 /**
  * Photos and videos picked together, sent as one album, as Telegram groups
- * them. What was picked shows at once while it uploads.
+ * them (outgoing.ts shows them meanwhile).
  */
 export const SendAlbum = Command.make(
   'SendAlbum',
   {
-    args: {
-      accountId: Schema.String,
-      chatId: Schema.String,
-      files: Schema.Array(Schema.instanceOf(File)),
-      caption: Schema.String,
-      replyTo: Schema.optional(Schema.String),
-    },
+    args: { ...albumArgs, sending: outgoingKey, alone: outgoingAlone },
   },
-  ({ accountId, chatId, files, caption, replyTo }) =>
-    Effect.tryPromise(() =>
-      sendAlbum(accountId, chatId, files, caption, replyTo),
-    ).pipe(
+  ({
+    accountId,
+    chatId,
+    files,
+    caption,
+    replyTo,
+    options,
+    covered,
+    batch,
+    sending,
+    alone,
+  }) =>
+    Effect.tryPromise(async () => {
+      if (sending !== undefined) {
+        keepSend(
+          sending,
+          { accountId, chatId, caption, alone },
+          files.map(file => ({ file, kind: kindForFile(file) })),
+        )
+      }
+      const messages = await sendAlbum(
+        accountId,
+        chatId,
+        files,
+        caption,
+        replyTo,
+        { batch, covered, options },
+      )
+      forget(sending === undefined ? [] : [sending])
+      cameAgain(sendKey(sending))
+      return messages
+    }).pipe(
       Effect.match({
         onSuccess: messages =>
           Message.SentAlbum({
             id: chatId,
-            lines: messages.map(message => ({
-              ...lineFrom(message),
-              sending: true,
-            })),
-            localUrls: files.map(file =>
-              isVisual(kindForFile(file)) ? URL.createObjectURL(file) : '',
-            ),
+            lines: messages.map(lineFrom),
+            sending,
           }),
-        onFailure: error =>
-          Message.FailedSend({
+        onFailure: error => {
+          if (files.some(file => kindForFile(file) === 'photo')) {
+            notSent(accountId, error, sending)
+          }
+          return Message.FailedSend({
             id: chatId,
             text: caption,
             error: desktopFailure(error.cause),
-          }),
+            sending,
+          })
+        },
       }),
     ),
 )
@@ -844,6 +965,24 @@ export const NetworkChanged = Command.make(
     ),
 )
 
+/** Connects an account now, as the person asked (`tryAgain`). */
+export const TryAgain = Command.make(
+  'TryAgain',
+  { args: { accountId: Schema.String } },
+  ({ accountId }) =>
+    Effect.tryPromise(() => tryAgain(accountId)).pipe(Effect.match(quietly)),
+)
+
+/** Asks an account's network for the older chats it has not listed yet. */
+export const MoreChats = Command.make(
+  'MoreChats',
+  { args: { accountId: Schema.String, all: Schema.Boolean } },
+  ({ accountId, all }) =>
+    Effect.tryPromise(() => moreChats(accountId, all)).pipe(
+      Effect.match(quietly),
+    ),
+)
+
 /**
  * Streamer mode where the shell can: the Android app hides itself from
  * screenshots and screen capture.
@@ -862,6 +1001,135 @@ export const SetSecure = Command.make(
       }
       return Message.CompletedQuietly()
     }),
+)
+
+/**
+ * Where the Android app has notifications come from: Google's FCM for the
+ * networks that send it (`native`), else the UnifiedPush distributor
+ * (docs/plans/android-native-push.md). Nothing elsewhere.
+ */
+export const SetPushMode = Command.make(
+  'SetPushMode',
+  { args: { native: Schema.Boolean } },
+  ({ native }) =>
+    Effect.sync(() => {
+      const bridge: unknown = Reflect.get(globalThis, 'CrmAndroid')
+      if (typeof bridge === 'object' && bridge !== null) {
+        const set: unknown = Reflect.get(bridge, 'setPushMode')
+        if (typeof set === 'function') {
+          Reflect.apply(set, bridge, [native])
+        }
+      }
+      return Message.CompletedQuietly()
+    }),
+)
+
+/**
+ * Whether the Android app stays connected to a network while it is closed
+ * (StayConnected.kt). Nothing elsewhere.
+ */
+export const SetStayConnected = Command.make(
+  'SetStayConnected',
+  { args: { network: StaysConnected, on: Schema.Boolean } },
+  ({ network, on }) =>
+    Effect.sync(() => {
+      const bridge: unknown = Reflect.get(globalThis, 'CrmAndroid')
+      if (typeof bridge === 'object' && bridge !== null) {
+        const set: unknown = Reflect.get(bridge, 'setStayConnected')
+        if (typeof set === 'function') {
+          Reflect.apply(set, bridge, [network, on])
+        }
+      }
+      return Message.CompletedQuietly()
+    }),
+)
+
+/** Opens what a notification names: a chat, or a reminder (`reminder:<id>`). */
+const openNotified = (id: string | undefined) =>
+  id === undefined || id === ''
+    ? Message.CompletedQuietly()
+    : id.startsWith('reminder:')
+      ? Message.ClickedReminder({ id: id.slice('reminder:'.length) })
+      : Message.ClickedChat({ id })
+
+/**
+ * The chat a tapped notification opens. The Android app keeps it until the
+ * page takes it (`takeChat` in MainActivity.kt), so a notification that
+ * started the app opens its chat once the accounts are back. The desktop
+ * app keeps a clicked reminder's (desktop/src/later.rs).
+ */
+export const TakeNotifiedChat = Command.make('TakeNotifiedChat', {}, () =>
+  Effect.promise(async () => {
+    const bridge: unknown = Reflect.get(globalThis, 'CrmAndroid')
+    if (typeof bridge !== 'object' || bridge === null) {
+      // The browser: a clicked Web Push notification (push.ts).
+      return openNotified(
+        inApp() ? await desktopNotified().catch(() => '') : takeNotifiedChat(),
+      )
+    }
+    const take: unknown = Reflect.get(bridge, 'takeChat')
+    const id: unknown =
+      typeof take === 'function' ? Reflect.apply(take, bridge, []) : ''
+    return openNotified(typeof id === 'string' ? id : '')
+  }),
+)
+
+/**
+ * Turns the browser's notifications on: asks for permission (the switch's
+ * click is the gesture), then subscribes every account
+ * (docs/plans/web-push.md).
+ */
+export const EnablePush = Command.make(
+  'EnablePush',
+  { args: { accountIds: Schema.Array(Schema.String) } },
+  ({ accountIds }) =>
+    Effect.tryPromise(() => enablePush(accountIds)).pipe(
+      Effect.match({
+        onSuccess: () => Message.EnabledNotifications(),
+        onFailure: error =>
+          Message.FailedNotifications({
+            error:
+              error.cause instanceof PushUnavailable
+                ? error.cause.message
+                : t('Could not turn notifications on: {error}', {
+                    error: desktopFailure(error.cause),
+                  }),
+          }),
+      }),
+    ),
+)
+
+/**
+ * Subscribes accounts without asking, while notifications are on: at start
+ * and after a login. A network that refuses is tried again next start.
+ */
+export const RegisterPush = Command.make(
+  'RegisterPush',
+  { args: { accountIds: Schema.Array(Schema.String) } },
+  ({ accountIds }) =>
+    Effect.tryPromise(() => registerPush(accountIds)).pipe(
+      Effect.match(quietly),
+    ),
+)
+
+/** Turns the browser's notifications off for every account. */
+export const DisablePush = Command.make(
+  'DisablePush',
+  { args: { accountIds: Schema.Array(Schema.String) } },
+  ({ accountIds }) =>
+    Effect.tryPromise(() => disablePush(accountIds)).pipe(
+      Effect.match(quietly),
+    ),
+)
+
+/** A chat opened in the page: its notification comes down. */
+export const CloseChatNotifications = Command.make(
+  'CloseChatNotifications',
+  { args: { accountId: Schema.String, chatId: Schema.String } },
+  ({ accountId, chatId }) =>
+    Effect.tryPromise(() => closeChatNotifications(accountId, chatId)).pipe(
+      Effect.match(quietly),
+    ),
 )
 
 /** Keeps the per-device settings in localStorage. */
@@ -930,8 +1198,14 @@ export const SetMessagePinned = Command.make(
       setMessagePinned(accountId, chatId, messageId, pinned),
     ).pipe(
       Effect.match({
-        onSuccess: () => Message.CompletedQuietly(),
-        onFailure: failure,
+        onSuccess: () => Message.ChangedPin({ chatId }),
+        onFailure: error =>
+          Message.FailedPinMessage({
+            chatId,
+            messageId,
+            pinned,
+            error: desktopFailure(error.cause),
+          }),
       }),
     ),
 )

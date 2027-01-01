@@ -20,6 +20,7 @@ import {
   initialModel,
 } from './main'
 import { RecordButton } from './recordButton'
+import { WatchThread } from './threadWatch'
 
 const CHAT = 'f:e:7'
 const CODE = 'MADE-UP-CODE'
@@ -88,6 +89,12 @@ const scene = (
     const s = yield* makeScene()
     s.given(model)
     s.expectMount(SwipeGestures({ back: true, reply: true }))
+    const first = model.faces.find(({ id }) =>
+      Option.contains(model.maybeOpenChatId, id),
+    )?.lines[0]?.id
+    if (first !== undefined) {
+      s.expectMount(WatchThread({ first }))
+    }
     s.expectMount(EmojiField({ text: '' }))
     s.expectMount(RecordButton({}))
     run(s)

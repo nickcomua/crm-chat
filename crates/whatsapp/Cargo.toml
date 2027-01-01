@@ -5,32 +5,57 @@ edition = "2021"
 publish = false
 description = "WhatsApp accounts: a linked device on the multi-device protocol"
 
+[features]
+# `Network::drop_connections` for the network half of the scenario tests.
+testing = ["crm-chat-network/testing"]
+
 [dependencies]
 # The page model the shells hand the page (src/page.rs).
 crm-chat-core = { path = "../core" }
+# The network contract (`src/network.rs`).
+crm-chat-network = { path = "../network" }
 base64 = "0.22"
 # The protocol: Noise socket, Signal, app state, history sync and media
 # crypto. SQLite is compiled in (bundled), so Linux and Android need no
-# system library; TLS is rustls with ring.
+# system library. The chat socket and HTTP are our own (src/transport.rs):
+# BoringSSL with Chrome's fingerprint, not the rustls transport and ureq.
 whatsapp-rust = { version = "0.8", default-features = false, features = [
     "sqlite-storage",
     "sqlite-storage-bundled",
-    "tokio-transport",
     "tokio-runtime",
     "tokio-native",
-    "ureq-client",
 ] }
+crm-chat-chrome-net = { path = "../chrome-net" }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std", "io"] }
 # This client's own chats and messages, in the same bundled SQLite the
 # session store links (libsqlite3-sys 0.40).
 rusqlite = { version = "0.43", features = ["bundled"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "fs"] }
 serde = { version = "1", features = ["derive"] }
+# What a business's buttons do, which WhatsApp sends as JSON.
+serde_json = "1"
 thiserror = "2"
 log = "0.4"
+# A sticker pack sent as a message is a zip (MIT; flate2 with its Rust code).
+zip = { version = "8", default-features = false, features = ["deflate-flate2"] }
+flate2 = "1"
+# The end of a restriction, in the person's time zone (MIT or Apache-2.0).
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 qrcode = { version = "0.15", default-features = false }
 png = "0.18"
 imagesize = "0.15"
+# A link's card: its page's address, and its picture made small.
+url = "2"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+# A new poll's secret.
+rand = "0.10"
 
 [dev-dependencies]
+crm-chat-webpush = { path = "../webpush", features = ["receiver"] }
 env_logger = { version = "0.11", default-features = false }
 tokio = { version = "1", features = ["io-std", "io-util", "signal"] }
+
+[[example]]
+name = "push_check"
+required-features = ["testing"]

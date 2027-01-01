@@ -158,12 +158,23 @@ pub fn check(
 ) {
     use wacore_libsignal::protocol::PublicKey;
     let info: DeviceInfo = serde_json::from_value(info.clone()).expect("the request's shape");
-    let device_key = info.device_public_key.strip_prefix(&[0xff, 1]).expect("a prefix");
+    let device_key = info
+        .device_public_key
+        .strip_prefix(&[0xff, 1])
+        .expect("a prefix");
     let key = PublicKey::from_djb_public_key_bytes(device_key).expect("a key");
     for (domain, signed, signature) in [
-        (0x30, &info.epoch_storage_pubkey, &info.epoch_storage_pubkey_sig),
+        (
+            0x30,
+            &info.epoch_storage_pubkey,
+            &info.epoch_storage_pubkey_sig,
+        ),
         (0x31, &info.epoch_auth_pubkey, &info.epoch_auth_pubkey_sig),
-        (0x33, &info.armadillo_public_key, &info.armadillo_key_signature),
+        (
+            0x33,
+            &info.armadillo_public_key,
+            &info.armadillo_key_signature,
+        ),
     ] {
         let signature = signature.strip_prefix(&[0xff, 3]).expect("a prefix");
         let message = [&[domain], signed.as_slice()].concat();
@@ -175,7 +186,9 @@ pub fn check(
     let mut proof = Hmac::<Sha256>::new_from_slice(epoch.key("epoch_devices").as_slice())
         .expect("HMAC takes any key length");
     proof.update(&info.device_public_key);
-    proof.verify_slice(&info.device_epoch_hmac).expect("knows the epoch's key");
+    proof
+        .verify_slice(&info.device_epoch_hmac)
+        .expect("knows the epoch's key");
     assert_eq!(info.epoch_root_key_fingerprint, epoch.fingerprint());
     let token: [u8; 32] = info.ocmf_rotation_token.try_into().expect("a scalar");
     let token = Option::<Scalar>::from(Scalar::from_canonical_bytes(token)).expect("a scalar");

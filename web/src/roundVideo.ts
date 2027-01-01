@@ -4,6 +4,8 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Mount } from 'effect/ui'
 
+import { ASIDE, STANDS_IN } from './mediaOpening'
+
 /** What a round video message reports to the page. */
 export type RoundEvent =
   | { readonly kind: 'toggle' }
@@ -93,7 +95,9 @@ export const PlayRoundVideo = Mount.makeStream(
         let nonce = first.seekNonce
         let seeking = false
         let wired: HTMLVideoElement | undefined
-        const video = () => node.querySelector('video') ?? undefined
+        const video = () =>
+          node.querySelector<HTMLVideoElement>(`video:not([${ASIDE}])`) ??
+          undefined
         const report = () => {
           const element = video()
           if (element === undefined) {
@@ -134,10 +138,10 @@ export const PlayRoundVideo = Mount.makeStream(
           if (element === undefined || args.src === '') {
             return
           }
-          if (args.seekNonce !== nonce) {
+          const sought = args.seekNonce !== nonce
+          if (sought) {
             nonce = args.seekNonce
             element.currentTime = args.seekAt
-            report()
           }
           if (element.playbackRate !== args.rate) {
             element.playbackRate = args.rate
@@ -146,6 +150,11 @@ export const PlayRoundVideo = Mount.makeStream(
             element.play().catch(() => report())
           } else if (!args.playing && !element.paused) {
             element.pause()
+          }
+          // Only now is it known whether it plays on from there; said before,
+          // it read as a pause.
+          if (sought) {
+            report()
           }
         }
         const fractionAt = (event: PointerEvent) => {
@@ -204,6 +213,7 @@ export const PlayRoundVideo = Mount.makeStream(
             node.addEventListener('pointerup', up)
             node.addEventListener('pointercancel', up)
             node.addEventListener('click', click)
+            node.addEventListener(STANDS_IN, apply)
           }),
           () =>
             Effect.sync(() => {
@@ -212,6 +222,7 @@ export const PlayRoundVideo = Mount.makeStream(
               node.removeEventListener('pointerup', up)
               node.removeEventListener('pointercancel', up)
               node.removeEventListener('click', click)
+              node.removeEventListener(STANDS_IN, apply)
               wired?.removeEventListener('timeupdate', report)
               video()?.pause()
             }),

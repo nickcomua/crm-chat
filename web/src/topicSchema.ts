@@ -12,16 +12,24 @@ export const ForumTopic = Schema.Struct({
   ...TopicInfo.fields,
   pinned: Schema.Boolean,
   unread: Schema.Number,
+  // There may be more unread than `unread` (unreadBadge.ts).
+  unreadAtLeast: Schema.optional(Schema.Boolean),
   // Unread messages that mention this account or reply to it.
   mentions: Schema.Number,
   // Telegram's sort key, larger first; a decimal string.
   order: Schema.String,
   // The topic's newest message.
   last: Schema.optional(ChatLine),
+  // The newest message this account has read: the unread ones follow it.
+  readInbox: Schema.optional(Schema.String),
   // The newest of this account's messages someone has read.
   readOutbox: Schema.String,
   draft: Schema.optional(Schema.String),
   muted: Schema.Boolean,
+  // It is as quiet as its forum, whatever `muted` says.
+  followsMute: Schema.optional(Schema.Boolean),
+  // The row of its forum does not count what is unread in it.
+  uncounted: Schema.optional(Schema.Boolean),
 })
 export type ForumTopic = typeof ForumTopic.Type
 
@@ -75,6 +83,8 @@ export const topicModel = {
 export const topicMessages = {
   // A topic in a forum's list opens its thread.
   ClickedTopic: { chatId: Schema.String, topicId: Schema.Number },
+  // "Mark as read" of a topic in the list.
+  ReadTopic: { chatId: Schema.String, topicId: Schema.Number },
   // A page of a forum's topics (`more`: one after those shown).
   LoadedTopics: {
     chatId: Schema.String,

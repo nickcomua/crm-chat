@@ -20,6 +20,8 @@ mod polls_schedule;
 mod threads;
 
 const LOGIN_PROBE: &str = "login-probe";
+/// A phone login's step, never a QR login's.
+const LOGIN_EMAIL: &str = "Telegram asked for an e-mail during a QR login";
 /// Other networks log in on a page in a window; Telegram has no such step.
 const LOGIN_WINDOW: &str = "Telegram asked for a login window, which it does not have";
 
@@ -182,6 +184,10 @@ fn shape() -> Result<(), String> {
                 kind: crm_chat_telegram::ChatKind::Channel,
             },
         ],
+        user: "7".to_owned(),
+        handle: String::new(),
+        reach: crm_chat_telegram::Reach::default(),
+        added: 0,
     };
     crm_chat_telegram::require_desktop_authorized(&account)?;
     println!("authorized shape: pass");
@@ -232,7 +238,10 @@ async fn qr_login(
         AuthStep::Code { .. } => {
             return Err("Telegram asked for a phone code during a QR login".into());
         }
-        AuthStep::Window { .. } => return Err(LOGIN_WINDOW.into()),
+        AuthStep::Email { .. } | AuthStep::EmailCode { .. } => return Err(LOGIN_EMAIL.into()),
+        AuthStep::Window { .. } | AuthStep::Emoji { .. } | AuthStep::PairCode { .. } => {
+            return Err(LOGIN_WINDOW.into())
+        }
     };
     let confirmed = client.confirm_qr(approver, &link).await;
     drop(link);
@@ -247,7 +256,12 @@ async fn qr_login(
             Ok(AuthStep::Code { .. }) => {
                 return Err("Telegram asked for a phone code during a QR login".into());
             }
-            Ok(AuthStep::Window { .. }) => return Err(LOGIN_WINDOW.into()),
+            Ok(AuthStep::Email { .. } | AuthStep::EmailCode { .. }) => {
+                return Err(LOGIN_EMAIL.into())
+            }
+            Ok(AuthStep::Window { .. } | AuthStep::Emoji { .. } | AuthStep::PairCode { .. }) => {
+                return Err(LOGIN_WINDOW.into())
+            }
             Ok(AuthStep::Qr { .. }) => {}
             Err(error)
                 if error == "Telegram is still starting"
@@ -351,19 +365,49 @@ async fn approve() -> Result<(), String> {
     Ok(())
 }
 
-async fn login(slot: &str) -> Result<(), String> {
-    if slot != "1" && slot != "2" {
-        return Err("usage: login <1|2>".into());
+/// An account id the client takes: letters, digits, `-` and `_`.
+fn account_id(id: &str) -> Result<&str, String> {
+    let ok = !id.is_empty()
+        && id.len() <= 80
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if ok {
+        Ok(id)
+    } else {
+        Err("usage: login <account id> | elsewhere <from> <account id>".into())
     }
+}
+
+/// Logs account `slot` in with a phone number and the code Telegram sends,
+/// in the TDLib root (`CRM_CHAT_TDLIB_DIR` or the desktop shell's). The
+/// desktop tests use `1` and `2`; the network half `a`, `b`, `c`.
+async fn login(slot: &str) -> Result<(), String> {
+    let slot = account_id(slot)?;
     let (api_id, api_hash) = credentials_from_env()?;
     let root = database_root();
     let client = Client::open(root)?;
     let phone = prompt("Phone number with country code:", false)?;
-    let mut step = client.begin_phone(slot, api_id, &api_hash, &phone).await?;
+    let step = client.begin_phone(slot, api_id, &api_hash, &phone).await?;
+    let outcome = finish_login(&client, slot, step).await;
+    client.close().await;
+    outcome
+}
+
+/// Answers the code and password Telegram asks for until the account is in.
+async fn finish_login(client: &Client, slot: &str, mut step: AuthStep) -> Result<(), String> {
     loop {
         match step {
             AuthStep::Code { .. } => {
                 let code = prompt("Code from Telegram:", true)?;
+                step = client.submit_code(slot, &code).await?;
+            }
+            AuthStep::Email { .. } => {
+                let address = prompt("E-mail address for Telegram's codes:", false)?;
+                step = client.submit_email(slot, &address).await?;
+            }
+            AuthStep::EmailCode { address, .. } => {
+                let code = prompt(&format!("Code Telegram sent to {address}:"), true)?;
                 step = client.submit_code(slot, &code).await?;
             }
             AuthStep::Password { .. } => {
@@ -371,13 +415,50 @@ async fn login(slot: &str) -> Result<(), String> {
                 step = client.submit_password(slot, &password).await?;
             }
             AuthStep::Qr { .. } => return Err("QR login is not used by this command".into()),
-            AuthStep::Window { .. } => return Err(LOGIN_WINDOW.into()),
+            AuthStep::Window { .. } | AuthStep::Emoji { .. } | AuthStep::PairCode { .. } => {
+                return Err(LOGIN_WINDOW.into());
+            }
             AuthStep::Authorized { .. } => {
                 println!("login-test-account: saved account {slot}");
                 return Ok(());
             }
         }
     }
+}
+
+/// A second session of a logged-in account (the network half's "A
+/// elsewhere"): a QR login of account `id`, approved from account `from`
+/// in the same TDLib root. No code; the two-step password if the account
+/// has one.
+async fn elsewhere(from: &str, id: &str) -> Result<(), String> {
+    let (from, id) = (account_id(from)?, account_id(id)?);
+    let (api_id, api_hash) = credentials_from_env()?;
+    let client = Client::open(database_root())?;
+    let outcome = async {
+        let restored = client
+            .restore_accounts(&[from.to_owned()], api_id, &api_hash)
+            .await?;
+        if restored.is_empty() {
+            return Err(format!("account {from} is not logged in"));
+        }
+        let link = match client.begin_qr(id, api_id, &api_hash).await? {
+            AuthStep::Qr { link, .. } => link,
+            step => return finish_login(&client, id, step).await,
+        };
+        client.confirm_qr(from, &link).await?;
+        for _ in 0..60 {
+            match client.poll(id).await? {
+                AuthStep::Qr { .. } => {
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                }
+                step => return finish_login(&client, id, step).await,
+            }
+        }
+        Err(format!("account {id} was not let in within a minute"))
+    }
+    .await;
+    client.close().await;
+    outcome
 }
 
 /// Pages through whole chat histories with the shared client, newest to
@@ -912,7 +993,7 @@ async fn peer_do(action: &str, first: &str, second: &str) -> Result<(), String> 
                 .ok_or("the pack has no stickers")?;
             let sent = pair
                 .client
-                .send_sticker(&pair.b, &b_chat, sticker, None)
+                .send_sticker(&pair.b, &b_chat, sticker, None, &Default::default())
                 .await?;
             wait_sent(&pair, &[sent.id], "sticker").await?;
             println!("peer-do: pack {} stickers={}", pack.id, pack.stickers.len());
@@ -1114,14 +1195,17 @@ async fn peer_do(action: &str, first: &str, second: &str) -> Result<(), String> 
             println!("peer-do: a-forward id={} origin={origin}", copy.id);
         }
         "a-chat" => {
-            // How A's chat with B stands in Telegram: pinned, archived.
+            // How A's chat with B stands in Telegram, as another device of
+            // A's sees it: pinned, archived, marked unread by hand.
             let (a_chat, _) = pair_chats(&pair).await?;
+            wait_up_to_date(&pair.client, &pair.a).await?;
             let previews = pair.client.chat_previews(&pair.a).await?;
             let row = previews.iter().find(|preview| preview.id == a_chat);
             println!(
-                "peer-do: a-chat pinned={} archived={}",
+                "peer-do: a-chat pinned={} archived={} marked={}",
                 row.is_some_and(|row| row.pinned),
-                row.is_some_and(|row| row.archived)
+                row.is_some_and(|row| row.archived),
+                row.is_some_and(|row| row.marked_unread)
             );
         }
         "a-restore" => {
@@ -1206,6 +1290,7 @@ async fn peer_do(action: &str, first: &str, second: &str) -> Result<(), String> 
             }
         }
         "receipt" => {
+            wait_up_to_date(&pair.client, &pair.b).await?;
             let previews = pair.client.chat_previews(&pair.b).await?;
             let receipt = previews
                 .iter()
@@ -1451,6 +1536,10 @@ async fn main() {
         "account" => accounts().await,
         "approve" => approve().await,
         "login" => login(&args.next().unwrap_or_default()).await,
+        "elsewhere" => {
+            let from = args.next().unwrap_or_default();
+            elsewhere(&from, &args.next().unwrap_or_default()).await
+        }
         "history" => history(&args.next().unwrap_or_default()).await,
         "peer" => peer().await,
         "peer-send" => {
@@ -1476,7 +1565,7 @@ async fn main() {
             peer_do(&action, &first, &args.next().unwrap_or_default()).await
         }
         _ => Err(
-            "usage: shape | credentials | account | approve | login <1|2> | history [title]".into(),
+            "usage: shape | credentials | account | approve | login <id> | elsewhere <from> <id> | history [title]".into(),
         ),
     };
     if let Err(error) = result {
@@ -1563,6 +1652,10 @@ mod tests {
             title: "Ada".to_owned(),
             network: crm_chat_telegram::Network::Telegram,
             chats: Vec::new(),
+            user: "7".to_owned(),
+            handle: String::new(),
+            reach: crm_chat_telegram::Reach::default(),
+            added: 0,
         };
         assert_eq!(
             require_listed_chats(&account).expect_err("empty list"),
@@ -1581,6 +1674,10 @@ mod tests {
                 title: "Ada".to_owned(),
                 kind: crm_chat_telegram::ChatKind::Dialog,
             }],
+            user: "7".to_owned(),
+            handle: String::new(),
+            reach: crm_chat_telegram::Reach::default(),
+            added: 0,
         };
         require_listed_chats(&account).expect("chat list");
     }

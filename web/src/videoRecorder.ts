@@ -5,6 +5,8 @@ import * as Stream from 'effect/Stream'
 import { Mount } from 'effect/ui'
 
 import { diag, since } from './diag'
+import { onWebKitGtk, setSilent, stopTracks } from './webKitGtk'
+import { t } from './words'
 
 /*
  * Round video messages, recorded as Telegram's apps make them: a square
@@ -39,21 +41,73 @@ export const videoNoteFormat = (
     typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(type),
 ): string | undefined => FORMATS.find(type => supported(type))
 
+/** How long the sound may take to stop before the recorder is stopped. */
+const QUIET_WITHIN_MS = 500
+
+type RecordableSound = {
+  readonly tracks: ReadonlyArray<MediaStreamTrack>
+  /** Stops the recorder that records these tracks. */
+  readonly stopRecorder: (
+    recorder: Pick<MediaRecorder, 'state' | 'stop'>,
+  ) => void
+  /** Ends the sound, not the microphone, once the recorder is stopped. */
+  readonly close: () => void
+}
+
 /**
- * WebKitGTK (the desktop app's web view): its MediaRecorder says it writes
- * MPEG-4, but recording took the web process down (in GStreamer, as its
- * video playback does), so round videos are not recorded there.
+ * The microphone's tracks as this page can record them. WebKitGTK (the
+ * Linux app) writes an empty file for a microphone's own track as AAC, and
+ * a whole one for the same sound through Web Audio.
+ *
+ * There the sound stops before the recorder. A recorder that stops lets go
+ * of its end of the sound, on the sound's own thread if that is just bringing
+ * more. That thread then waits for the page, and the page for it, as it
+ * closes the sound: the app stands still for good.
  */
-export const isWebKitGtk = (userAgent: string): boolean =>
-  /AppleWebKit/.test(userAgent) &&
-  /Safari/.test(userAgent) &&
-  /(X11|Linux)/.test(userAgent) &&
-  !/(Chrome|Chromium|Android)/.test(userAgent)
+export const recordableSound = (
+  tracks: ReadonlyArray<MediaStreamTrack>,
+  webKitGtk = onWebKitGtk(),
+): RecordableSound => {
+  const stop = (recorder: Pick<MediaRecorder, 'state' | 'stop'>) => {
+    if (recorder.state !== 'inactive') {
+      recorder.stop()
+    }
+  }
+  if (!webKitGtk || tracks.length === 0) {
+    return { tracks, stopRecorder: stop, close: () => undefined }
+  }
+  const context = new AudioContext()
+  context.resume().catch(() => undefined)
+  const through = context.createMediaStreamDestination()
+  context.createMediaStreamSource(new MediaStream([...tracks])).connect(through)
+  let quiet: Promise<unknown> | undefined
+  const end = () => {
+    if (context.state !== 'closed') {
+      context.close().catch(() => undefined)
+    }
+  }
+  return {
+    tracks: through.stream.getAudioTracks(),
+    stopRecorder: recorder => {
+      quiet ??= Promise.race([
+        context.suspend().catch(() => undefined),
+        new Promise(resolve => setTimeout(resolve, QUIET_WITHIN_MS)),
+      ])
+      quiet = quiet.then(() => stop(recorder))
+    },
+    close: () => {
+      if (quiet === undefined) {
+        end()
+      } else {
+        void quiet.then(end)
+      }
+    },
+  }
+}
 
 /** Whether this page can record round video messages at all. */
 export const canRecordVideoNotes = (): boolean =>
   typeof navigator !== 'undefined' &&
-  !isWebKitGtk(navigator.userAgent) &&
   typeof navigator.mediaDevices?.getUserMedia === 'function' &&
   typeof HTMLCanvasElement !== 'undefined' &&
   typeof HTMLCanvasElement.prototype.captureStream === 'function' &&
@@ -105,10 +159,10 @@ export type VideoRecordEvent =
 const failure = (error: unknown): string => {
   const name = error instanceof DOMException ? error.name : ''
   return name === 'NotAllowedError'
-    ? 'Allow the camera and microphone to record a video message.'
+    ? t('Allow the camera and microphone to record a video message.')
     : name === 'NotFoundError' || name === 'OverconstrainedError'
-      ? 'No camera to record a video message with.'
-      : 'Could not record a video message here.'
+      ? t('No camera to record a video message with.')
+      : t('Could not record a video message here.')
 }
 
 /**
@@ -126,6 +180,7 @@ export const RecordVideo = Mount.makeStream(
       Effect.fnUntraced(function* (queue) {
         let camera: MediaStream | undefined
         let recorder: MediaRecorder | undefined
+        let sound: RecordableSound | undefined
         let frame: number | undefined
         let startedAt: number | undefined
         let still: Blob | undefined
@@ -148,10 +203,9 @@ export const RecordVideo = Mount.makeStream(
             cancelAnimationFrame(frame)
             frame = undefined
           }
-          for (const track of camera?.getTracks() ?? []) {
-            track.stop()
-          }
           const shown = preview()
+          stopTracks(camera?.getTracks() ?? [], shown)
+          sound?.close()
           if (shown !== null) {
             shown.srcObject = null
           }
@@ -214,7 +268,7 @@ export const RecordVideo = Mount.makeStream(
           if (!finished || chunks.length === 0) {
             Queue.offerUnsafe(queue, {
               kind: 'failed',
-              error: 'Could not record a video message here.',
+              error: t('Could not record a video message here.'),
             })
             return
           }
@@ -239,7 +293,7 @@ export const RecordVideo = Mount.makeStream(
           if (recorder.state === 'inactive') {
             deliver(recorder)
           } else {
-            recorder.stop()
+            sound?.stopRecorder(recorder)
           }
         }
         // First, so it runs however the circle goes, even while the camera
@@ -248,8 +302,8 @@ export const RecordVideo = Mount.makeStream(
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             closed = true
-            if (!finished && recorder?.state !== 'inactive') {
-              recorder?.stop()
+            if (!finished && recorder !== undefined) {
+              sound?.stopRecorder(recorder)
             }
             // Whatever happened, the camera and microphone end with the
             // circle.
@@ -275,7 +329,7 @@ export const RecordVideo = Mount.makeStream(
             if (shown === null) {
               throw new Error('no preview')
             }
-            shown.muted = true
+            setSilent(shown, true)
             shown.srcObject = camera
             await shown.play().catch(() => undefined)
             if (shown.videoWidth === 0) {
@@ -311,9 +365,10 @@ export const RecordVideo = Mount.makeStream(
                 }),
               )
               .catch(() => undefined)
+            sound = recordableSound(camera.getAudioTracks())
             const output = new MediaStream([
               ...canvas.captureStream(30).getVideoTracks(),
-              ...camera.getAudioTracks(),
+              ...sound.tracks,
             ])
             const made = new MediaRecorder(output, {
               mimeType: format,
@@ -366,9 +421,7 @@ export const RecordVideo = Mount.makeStream(
             return
           }
           const audio = current.getAudioTracks()
-          for (const track of current.getVideoTracks()) {
-            track.stop()
-          }
+          stopTracks(current.getVideoTracks(), preview())
           const open = (facing: boolean) =>
             navigator.mediaDevices.getUserMedia({
               video: cameraConstraints(facing, true),
@@ -381,7 +434,7 @@ export const RecordVideo = Mount.makeStream(
           if (opened === undefined) {
             Queue.offerUnsafe(queue, {
               kind: 'failed',
-              error: 'The camera stopped.',
+              error: t('The camera stopped.'),
             })
             return
           }

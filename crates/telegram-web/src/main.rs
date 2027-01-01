@@ -19,9 +19,10 @@ mod web {
     use std::cell::OnceCell;
     use std::ffi::{c_char, c_void, CString};
     use std::panic::AssertUnwindSafe;
-    use std::rc::Rc;
+    use std::path::PathBuf;
+    use std::sync::Arc;
 
-    use crm_chat_telegram::Client;
+    use crm_chat_telegram::{Client, LaterChange, LaterFile};
     use serde::Serialize;
     use serde_json::Value;
     use wasm_bindgen::prelude::*;
@@ -29,8 +30,31 @@ mod web {
     /// TDLib's databases, one directory per account: the OPFS mount point.
     pub const DATABASE_ROOT: &str = "/tdlib";
 
+    /// The app's own stickers: beside the accounts, under a name that is no
+    /// account's.
+    const STICKERS: &str = "/tdlib/.stickers";
+
+    /// Telegram alone, for the commands that reach over networks.
+    struct Browser;
+
+    impl crm_chat_share::Hub for Browser {
+        fn network(
+            &self,
+            name: &str,
+        ) -> crm_chat_network::Result<Arc<dyn crm_chat_network::Network>> {
+            if name != "telegram" {
+                return Err(crm_chat_network::Error::unsupported(name));
+            }
+            Ok(Arc::new(crm_chat_telegram::Telegram::new(client()?, 0, "")))
+        }
+
+        fn stickers(&self) -> crm_chat_network::Result<PathBuf> {
+            Ok(STICKERS.into())
+        }
+    }
+
     thread_local! {
-        static CLIENT: OnceCell<Rc<Client>> = const { OnceCell::new() };
+        static CLIENT: OnceCell<Arc<Client>> = const { OnceCell::new() };
     }
 
     unsafe extern "C" {
@@ -68,16 +92,22 @@ mod web {
             }
             let client =
                 Client::open(DATABASE_ROOT.into()).map_err(|error| JsValue::from_str(&error))?;
+            // Before any account connects: the page tells of ghost mode later.
+            let kept = crm_chat_telegram::blocking(|| {
+                use crm_chat_share::ghost::{Rules, FILE};
+                Rules::read(&PathBuf::from(STICKERS).with_file_name(FILE))
+            });
+            client.ghosts().keep(kept.await.shared());
             CLIENT
-                .with(|cell| cell.set(Rc::new(client)))
+                .with(|cell| cell.set(Arc::new(client)))
                 .map_err(|_| JsValue::from_str("TDLib is already open"))?;
             Ok(JsValue::UNDEFINED)
         }))
     }
 
-    fn client() -> Result<Rc<Client>, String> {
+    fn client() -> Result<Arc<Client>, String> {
         CLIENT
-            .with(|cell| cell.get().map(Rc::clone))
+            .with(|cell| cell.get().map(Arc::clone))
             .ok_or_else(|| "TDLib is not open".to_owned())
     }
 
@@ -127,6 +157,31 @@ mod web {
         serde_json::to_string(&value).map_err(|_| "REQUEST_FAILED".to_owned())
     }
 
+    /// The browser's clock, in Unix seconds.
+    fn now() -> i64 {
+        (js_sys::Date::now() / 1000.0) as i64
+    }
+
+    /// Reminders and snoozed chats, in a file beside the accounts' databases.
+    /// The page sends these one at a time (web/src/laterClient.ts).
+    async fn later(command: &str, args: &Value) -> Result<String, String> {
+        let file = LaterFile::new(std::path::Path::new(DATABASE_ROOT));
+        let now = now();
+        match command {
+            "later" => json(crm_chat_telegram::blocking(move || file.read(now)).await?),
+            "later_change" => {
+                let change: LaterChange = decoded(args, "change")?;
+                json(crm_chat_telegram::blocking(move || file.change(change, now)).await?)
+            }
+            // The browser has no shell to notify: the page takes the due ones.
+            _ => json(
+                crm_chat_telegram::blocking(move || file.take_due(now))
+                    .await?
+                    .0,
+            ),
+        }
+    }
+
     async fn run(command: &str, args: &Value) -> Result<String, String> {
         let client = client()?;
         match command {
@@ -139,19 +194,28 @@ mod web {
                     let phone = text(args, "phone")?;
                     client.begin_phone(&id, api_id(args)?, &hash, &phone).await
                 };
-                json(step?)
+                json(client.renew_login(&id, step).await?)
             }
-            "telegram_submit_code" => json(
-                client
-                    .submit_code(&text(args, "id")?, &text(args, "code")?)
-                    .await?,
-            ),
-            "telegram_submit_password" => json(
-                client
-                    .submit_password(&text(args, "id")?, &text(args, "password")?)
-                    .await?,
-            ),
-            "telegram_poll" => json(client.poll(&text(args, "id")?).await?),
+            "telegram_submit_code" => {
+                let id = text(args, "id")?;
+                let step = client.submit_code(&id, &text(args, "code")?).await;
+                json(client.renew_login(&id, step).await?)
+            }
+            "telegram_submit_email" => {
+                let id = text(args, "id")?;
+                let step = client.submit_email(&id, &text(args, "address")?).await;
+                json(client.renew_login(&id, step).await?)
+            }
+            "telegram_submit_password" => {
+                let id = text(args, "id")?;
+                let step = client.submit_password(&id, &text(args, "password")?).await;
+                json(client.renew_login(&id, step).await?)
+            }
+            "telegram_poll" => {
+                let id = text(args, "id")?;
+                let step = client.poll(&id).await;
+                json(client.renew_login(&id, step).await?)
+            }
             "telegram_load_account" => json(client.load_account(&text(args, "id")?).await?),
             "telegram_messages" => {
                 let before = args.get("before").and_then(Value::as_str);
@@ -200,6 +264,63 @@ mod web {
                         &decoded(args, "poll")?,
                         &decoded(args, "options").unwrap_or_default(),
                     )
+                    .await?,
+            ),
+            // Locations and contacts (places.rs).
+            "telegram_send_location" => json(
+                client
+                    .send_location(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &decoded(args, "location")?,
+                        &decoded(args, "options").unwrap_or_default(),
+                    )
+                    .await?,
+            ),
+            "telegram_start_live_location" => json(
+                client
+                    .start_live_location(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &decoded(args, "point")?,
+                        decoded(args, "seconds")?,
+                    )
+                    .await?,
+            ),
+            "telegram_move_live_location" => json(
+                client
+                    .move_live_location(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "messageId")?,
+                        &decoded(args, "point")?,
+                    )
+                    .await?,
+            ),
+            "telegram_stop_live_location" => json(
+                client
+                    .stop_live_location(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "messageId")?,
+                    )
+                    .await?,
+            ),
+            "telegram_live_shares" => json(client.live_shares(&text(args, "id")?).await?),
+            "telegram_send_contact" => json(
+                client
+                    .send_contact(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &decoded(args, "contact")?,
+                        &decoded(args, "options").unwrap_or_default(),
+                    )
+                    .await?,
+            ),
+            "telegram_contacts" => json(client.contacts(&text(args, "id")?).await?),
+            "telegram_contact_chat" => json(
+                client
+                    .contact_chat(&text(args, "id")?, &decoded(args, "contact")?)
                     .await?,
             ),
             // Scheduled messages (schedule.rs).
@@ -637,6 +758,20 @@ mod web {
                     .await?,
             ),
             "telegram_recent_stickers" => json(client.recent_stickers(&text(args, "id")?).await?),
+            "telegram_search_stickers" => json(
+                client
+                    .search_stickers(&text(args, "id")?, &text(args, "query")?)
+                    .await?,
+            ),
+            "across" => json(
+                crm_chat_share::run(
+                    &Browser,
+                    &text(args, "command")?,
+                    args.get("args").cloned().unwrap_or_default(),
+                    js_sys::Date::now() as i64,
+                )
+                .await?,
+            ),
             "telegram_set_sticker_pack_installed" => json(
                 client
                     .set_sticker_pack_installed(
@@ -653,6 +788,7 @@ mod web {
                         &text(args, "chatId")?,
                         decoded(args, "sticker")?,
                         optional_text(args, "replyTo"),
+                        &decoded(args, "options").unwrap_or_default(),
                     )
                     .await?,
             ),
@@ -664,15 +800,199 @@ mod web {
                         .await?,
                 )
             }
+            // People, stories and groups (crates/telegram/src/people.rs).
+            "telegram_find_people" => json(
+                client
+                    .find_people(&text(args, "id")?, &text(args, "query")?)
+                    .await?,
+            ),
+            "telegram_person" => json(
+                client
+                    .person(&text(args, "id")?, &text(args, "user")?)
+                    .await?,
+            ),
+            "telegram_person_of_chat" => json(
+                client
+                    .person_of_chat(&text(args, "id")?, &text(args, "chatId")?)
+                    .await?,
+            ),
+            "telegram_relate" => json(
+                client
+                    .relate(
+                        &text(args, "id")?,
+                        &text(args, "user")?,
+                        decoded(args, "action")?,
+                    )
+                    .await?,
+            ),
+            // Telegram has no friend requests.
+            "telegram_people_asking" => json(Vec::<()>::new()),
+            "telegram_person_chat" => json(
+                client
+                    .person_chat(&text(args, "id")?, &text(args, "user")?)
+                    .await?,
+            ),
+            "telegram_match_contacts" => json(
+                client
+                    .match_contacts(&text(args, "id")?, &decoded::<Vec<_>>(args, "contacts")?)
+                    .await?,
+            ),
+            "telegram_profile_photos" => json(
+                client
+                    .profile_photos(
+                        &text(args, "id")?,
+                        &text(args, "user")?,
+                        optional_text(args, "from"),
+                    )
+                    .await?,
+            ),
+            "telegram_chat_photos" => json(
+                client
+                    .chat_photos(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        optional_text(args, "from"),
+                    )
+                    .await?,
+            ),
+            "telegram_add_own_photo" => json(
+                client
+                    .add_own_photo(&text(args, "id")?, decoded(args, "upload")?)
+                    .await?,
+            ),
+            "telegram_set_own_photo" => json(
+                client
+                    .set_own_photo(&text(args, "id")?, &text(args, "photo")?)
+                    .await?,
+            ),
+            "telegram_delete_own_photo" => json(
+                client
+                    .delete_own_photo(&text(args, "id")?, &text(args, "photo")?)
+                    .await?,
+            ),
+            "telegram_add_chat_photo" => json(
+                client
+                    .add_chat_photo(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        decoded(args, "upload")?,
+                    )
+                    .await?,
+            ),
+            "telegram_delete_chat_photo" => json(
+                client
+                    .delete_chat_photo(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "photo")?,
+                    )
+                    .await?,
+            ),
+            "telegram_group_members" => json(
+                client
+                    .group_members(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        optional_text(args, "from"),
+                    )
+                    .await?,
+            ),
+            "telegram_own_bio" => json(client.own_bio(&text(args, "id")?).await?),
+            "telegram_own_bio_now" => json(client.own_bio_now(&text(args, "id")?).await?),
+            "telegram_set_own_bio" => json(
+                client
+                    .set_own_bio(&text(args, "id")?, &text(args, "text")?)
+                    .await?,
+            ),
+            "telegram_story_authors" => json(client.story_authors(&text(args, "id")?).await?),
+            "telegram_stories" => json(
+                client
+                    .stories(&text(args, "id")?, &text(args, "user")?)
+                    .await?,
+            ),
+            "telegram_reply_to_story" => json(
+                client
+                    .reply_to_story(
+                        &text(args, "id")?,
+                        &text(args, "user")?,
+                        &text(args, "story")?,
+                        &text(args, "text")?,
+                    )
+                    .await?,
+            ),
+            "telegram_react_to_story" => json(
+                client
+                    .react_to_story(
+                        &text(args, "id")?,
+                        &text(args, "user")?,
+                        &text(args, "story")?,
+                        &text(args, "emoji")?,
+                    )
+                    .await?,
+            ),
+            "telegram_posts" => json(
+                client
+                    .posts(
+                        &text(args, "id")?,
+                        &text(args, "user")?,
+                        optional_text(args, "from"),
+                    )
+                    .await?,
+            ),
+            "telegram_own_user_id" => json(client.own_user_id(&text(args, "id")?).await?),
+            "telegram_create_group" => json(
+                client
+                    .create_group(
+                        &text(args, "id")?,
+                        &text(args, "title")?,
+                        &decoded::<Vec<String>>(args, "members")?,
+                    )
+                    .await?,
+            ),
+            "telegram_leave_group" => json(
+                client
+                    .leave_group(&text(args, "id")?, &text(args, "chatId")?)
+                    .await?,
+            ),
+            "telegram_delete_group" => json(
+                client
+                    .delete_group(&text(args, "id")?, &text(args, "chatId")?)
+                    .await?,
+            ),
+            "later" | "later_change" | "later_due" => later(command, args).await,
             "telegram_chat_previews" => json(client.chat_previews(&text(args, "id")?).await?),
             "telegram_logout" => json(client.logout(&text(args, "id")?).await?),
+            // The browser's Web Push subscription for the account, or none to
+            // forget it (docs/plans/web-push.md).
+            "telegram_set_push_address" => json(
+                client
+                    .set_push_address(
+                        &text(args, "id")?,
+                        decoded::<Option<crm_chat_telegram::PushAddress>>(args, "address")?,
+                    )
+                    .await?,
+            ),
             "telegram_restore" => json(
                 client
                     .restore(api_id(args)?, &text(args, "apiHash")?)
                     .await?,
             ),
-            _ => Err(format!("unknown command {command}")),
+            _ => on_trait(command, args).await,
         }
+    }
+
+    /// What Telegram answers through its trait, as the desktop's dispatcher
+    /// does (`crm_chat_network::commands`).
+    async fn on_trait(command: &str, args: &Value) -> Result<String, String> {
+        let telegram = crm_chat_telegram::Telegram::new(client()?, 0, "");
+        let known = command.strip_prefix("telegram_").zip(args.as_object());
+        if let Some((command, args)) = known {
+            let answer = crm_chat_network::commands::answer(&telegram, command, args).await;
+            if let Some(answer) = answer {
+                return json(answer?);
+            }
+        }
+        Err(format!("unknown command {command}"))
     }
 
     /// One desktop-shell command. `args` is a JSON object string. Resolves

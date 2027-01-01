@@ -1,0 +1,78 @@
+[package]
+name = "crm-chat-signal"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Signal accounts: a linked device, on Signal's own library. Compiles to nothing without the feature `agpl-signal`"
+
+[features]
+# OFF by default, and in no build that is given to anyone. presage,
+# libsignal-service and libsignal are AGPL-3.0-only: a program that contains
+# them must be offered under the AGPL too, which is the owner's decision
+# (docs/plans/new-networks.md, "Signal's licence"). Needs protoc to build.
+agpl-signal = [
+    "library-mended",
+    "dep:aes-gcm",
+    "dep:base64",
+    "dep:chrono",
+    "dep:crm-chat-account-kit",
+    "dep:crm-chat-core",
+    "dep:crm-chat-network",
+    "dep:flate2",
+    "dep:futures",
+    "dep:hkdf",
+    "dep:hmac",
+    "dep:http",
+    "dep:libsignal-net",
+    "dep:presage",
+    "dep:prost",
+    "dep:rand",
+    "dep:rusqlite",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:sha2",
+    "dep:thiserror",
+    "dep:tokio",
+    "dep:tracing",
+    "dep:url",
+    "dep:usernames",
+]
+testing = ["crm-chat-account-kit?/testing"]
+# The build has a libsignal-service whose copies of what was sent are right.
+# Without it nothing is sent (src/sending.rs). With another library than the
+# fork the workspace's Cargo.toml names, build.rs stops the build.
+library-mended = []
+
+[dependencies]
+aes-gcm = { version = "0.11", optional = true }
+base64 = { version = "0.23", optional = true }
+chrono = { version = "0.4", default-features = false, features = ["clock"], optional = true }
+crm-chat-account-kit = { path = "../account-kit", optional = true }
+crm-chat-core = { path = "../core", optional = true }
+crm-chat-network = { path = "../network", optional = true }
+flate2 = { version = "1", optional = true }
+futures = { version = "0.3", optional = true }
+hkdf = { version = "0.13", optional = true }
+hmac = { version = "0.13", optional = true }
+http = { version = "1", optional = true }
+# Its number lookup's errors: how long Signal wants to be left alone. The very
+# libsignal that libsignal-service has. AGPL-3.0-only.
+libsignal-net = { git = "https://github.com/signalapp/libsignal", tag = "v0.108.2", optional = true }
+# Signal's protocol. AGPL-3.0-only.
+presage = { git = "https://github.com/whisperfish/presage", rev = "81815abf15f7c7efe476f7476481a86171cd2e40", default-features = false, features = ["cdsi"], optional = true }
+prost = { version = "0.14", optional = true }
+rand = { version = "0.9", optional = true }
+rusqlite = { version = "0.43", features = ["bundled"], optional = true }
+serde = { version = "1", optional = true }
+serde_json = { version = "1", optional = true }
+sha2 = { version = "0.11", optional = true }
+thiserror = { version = "2", optional = true }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"], optional = true }
+tracing = { version = "0.1", optional = true }
+url = { version = "2", optional = true }
+# Its hashes, proofs and links, from the same libsignal. AGPL-3.0-only.
+usernames = { git = "https://github.com/signalapp/libsignal", tag = "v0.108.2", optional = true }
+
+[dev-dependencies]
+crm-chat-account-kit = { path = "../account-kit", features = ["testing"] }
+crm-chat-network = { path = "../network", features = ["testing"] }

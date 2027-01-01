@@ -1,12 +1,14 @@
-//! The HTTP client: rustls with the ring provider and the Mozilla roots
-//! (no OpenSSL, no platform verifier, so it builds the same for Android),
-//! browser-like headers, and the few request shapes the extractors use.
+//! The HTTP client: BoringSSL with the TLS and HTTP/2 fingerprint of the
+//! Chrome [`BROWSER_UA`] names (`crm-chat-chrome-net`), browser-like
+//! headers, and the few request shapes the extractors use.
 
-use std::sync::Arc;
 use std::time::Duration;
 
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue, LOCATION, SET_COOKIE};
-use reqwest::redirect::Policy;
+use crm_chat_chrome_net::wreq::{
+    self,
+    header::{HeaderMap, HeaderName, HeaderValue, LOCATION, SET_COOKIE},
+    redirect::Policy,
+};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
@@ -19,7 +21,10 @@ pub(crate) const BROWSER_UA: &str =
 
 /// Headers a browser sends when it opens a page from the address bar.
 pub(crate) const NAVIGATE: &[(&str, &str)] = &[
-    ("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"),
+    (
+        "Accept",
+        "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    ),
     ("Accept-Language", "en-US,en;q=0.9"),
     ("Sec-Fetch-Dest", "document"),
     ("Sec-Fetch-Mode", "navigate"),
@@ -41,27 +46,13 @@ pub(crate) struct Page {
 /// The shared HTTP client.
 #[derive(Clone)]
 pub(crate) struct Http {
-    client: reqwest::Client,
+    client: wreq::Client,
     /// Same, but does not follow redirects (to read short links' targets).
-    manual: reqwest::Client,
+    manual: wreq::Client,
 }
 
-fn tls_config() -> rustls::ClientConfig {
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let mut config = rustls::ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .expect("the ring provider supports TLS 1.2 and 1.3")
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-    config
-}
-
-fn builder(policy: Policy) -> reqwest::ClientBuilder {
-    reqwest::Client::builder()
-        .tls_backend_preconfigured(tls_config())
+fn builder(policy: Policy) -> wreq::ClientBuilder {
+    crm_chat_chrome_net::client_builder(BROWSER_UA)
         .redirect(policy)
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(60))
@@ -109,7 +100,7 @@ impl Http {
             .send()
             .await?;
         let status = response.status().as_u16();
-        let final_url = response.url().to_string();
+        let final_url = response.uri().to_string();
         let cookies = set_cookies(response.headers());
         let body = response.text().await?;
         Ok(Page {
@@ -147,7 +138,11 @@ impl Http {
     }
 
     /// Where a short link redirects to, or `None` when it answers itself.
-    pub async fn redirect_target(&self, url: &str, headers: &[(&str, &str)]) -> Result<Option<String>> {
+    pub async fn redirect_target(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<Option<String>> {
         let response = self
             .manual
             .get(url)
@@ -157,7 +152,11 @@ impl Http {
         if !response.status().is_redirection() {
             return Ok(None);
         }
-        let Some(location) = response.headers().get(LOCATION).and_then(|v| v.to_str().ok()) else {
+        let Some(location) = response
+            .headers()
+            .get(LOCATION)
+            .and_then(|v| v.to_str().ok())
+        else {
             return Ok(None);
         };
         let base = url::Url::parse(url).map_err(|e| Error::Unsupported(format!("{url}: {e}")))?;
@@ -174,12 +173,15 @@ impl Http {
         url: &str,
         headers: &[(String, String)],
         range: Option<(u64, u64)>,
-    ) -> Result<reqwest::Response> {
+    ) -> Result<wreq::Response> {
         let mut request = self.client.get(url);
         for (name, value) in headers {
             request = request.header(name.as_str(), value.as_str());
         }
-        if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("user-agent")) {
+        if !headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
+        {
             request = request.header("User-Agent", BROWSER_UA);
         }
         if let Some((start, end)) = range {
@@ -206,7 +208,9 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.append(
             SET_COOKIE,
-            HeaderValue::from_static("tt_chain_token=abc==; path=/; domain=.tiktok.com; secure; httponly"),
+            HeaderValue::from_static(
+                "tt_chain_token=abc==; path=/; domain=.tiktok.com; secure; httponly",
+            ),
         );
         headers.append(SET_COOKIE, HeaderValue::from_static("ttwid=1%7Cx; Path=/"));
         headers.append(SET_COOKIE, HeaderValue::from_static("gone=; Max-Age=0"));

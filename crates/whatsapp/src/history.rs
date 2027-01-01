@@ -11,7 +11,7 @@ use crate::model::{ChatKind, Receipt};
 use crate::session::{store_error, Own};
 use crate::store::{Db, Store};
 use crate::view::{self, ME};
-use crate::Error;
+use crate::{events, pins, polls, service, timers, Error};
 
 /// What one chunk brought.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -76,6 +76,7 @@ pub fn apply(store: &Store, own: &Own, history: &wa::HistorySync) -> Result<Appl
                     applied.messages += messages;
                 }
             }
+            crate::stickers::recent(db, &history.recent_stickers)?;
             Ok(applied)
         })
         .map_err(store_error)
@@ -140,6 +141,13 @@ fn apply_conversation(
         chat.history_complete = true;
     }
     db.put_chat(&chat)?;
+    if let (Some(seconds), ChatKind::Dialog | ChatKind::Saved | ChatKind::Group) = (
+        conversation.ephemeral_expiration.filter(|_| !on_demand),
+        kind,
+    ) {
+        let at = conversation.ephemeral_setting_timestamp.unwrap_or(0);
+        db.learn_chat_timer(&chat_id, seconds, timers::seconds(at))?;
+    }
     let mut stored = 0;
     for item in &conversation.messages {
         if let Some(info) = item.message.as_option() {
@@ -168,6 +176,48 @@ fn receipt(status: Option<wa::web_message_info::Status>) -> Receipt {
     }
 }
 
+/// Stores what a message without content tells: who joined, a missed call.
+/// Deleted messages have none either, and stay out.
+fn apply_stub(
+    db: &Db<'_>,
+    chat_id: &str,
+    kind: ChatKind,
+    key: &wa::MessageKey,
+    id: &str,
+    info: &wa::WebMessageInfo,
+) -> rusqlite::Result<bool> {
+    let by = if key.from_me.unwrap_or(false) {
+        db.meta("account")?
+    } else {
+        key.participant
+            .clone()
+            .or_else(|| info.participant.clone())
+            .or_else(|| (kind == ChatKind::Dialog).then(|| chat_id.to_owned()))
+    };
+    let by = by.as_deref().and_then(ids::parse);
+    let Some(ts) = info.message_timestamp.and_then(|ts| i64::try_from(ts).ok()) else {
+        return Ok(false);
+    };
+    let mut stored = false;
+    for (n, (by, event)) in service::of_stub(db, info, by.as_ref())?
+        .into_iter()
+        .enumerate()
+    {
+        let line = service::Line {
+            id: if n == 0 {
+                id.to_owned()
+            } else {
+                format!("{id}:{n}")
+            },
+            by,
+            ts,
+            event,
+        };
+        stored |= service::put(db, chat_id, kind, &line)?.is_some();
+    }
+    Ok(stored)
+}
+
 /// Stores one message of a history chunk, with its reactions. True when
 /// it was new.
 fn apply_message(
@@ -183,8 +233,7 @@ fn apply_message(
         return Ok(false);
     };
     let Some(message) = info.message.as_option() else {
-        // Deleted messages and group notices (stubs) carry no message.
-        return Ok(false);
+        return apply_stub(db, chat_id, kind, key, id, info);
     };
     let from_me = key.from_me.unwrap_or(false);
     let sender = match (kind, from_me) {
@@ -223,10 +272,39 @@ fn apply_message(
         },
         server_id: None,
     };
+    // The secret a poll's votes and an event's answers need may come beside
+    // the message.
+    let mut kept = std::borrow::Cow::Borrowed(message);
+    let answered = polls::creation(message).is_some() || events::of(message).is_some();
+    if let (Some(secret), true) = (&info.message_secret, answered) {
+        let context = kept.to_mut().message_context_info.get_or_insert_default();
+        if context.message_secret.is_none() {
+            context.message_secret = Some(secret.clone());
+        }
+    }
+    let message = &*kept;
     let inserted = matches!(
         live::apply_content(db, chat_id, kind, &incoming, message)?,
         live::Effect::Inserted(_)
     );
+    if let Some(pin) = pins::beside(id, info) {
+        pins::keep(db, chat_id, &pin, ts)?;
+    }
+    if info.starred == Some(true) {
+        db.set_star(chat_id, id, true)?;
+    }
+    polls::apply_history(db, chat_id, id, &info.poll_updates)?;
+    events::apply_history(db, chat_id, id, &info.event_responses)?;
+    if from_me {
+        for receipt in &info.user_receipt {
+            // The phone keeps 0 for what has not happened.
+            let read = receipt.read_timestamp.or(receipt.played_timestamp);
+            if let Some(at) = read.filter(|at| *at > 0) {
+                let who = view::person_key(db, &receipt.user_jid)?;
+                db.read_by(chat_id, &[id.to_owned()], &who, at)?;
+            }
+        }
+    }
     for reaction in &info.reactions {
         let Some(emoji) = reaction.text.as_deref() else {
             continue;
@@ -306,6 +384,8 @@ mod tests {
             conversation.id = "777@lid".into();
             conversation.unread_count = Some(1);
             conversation.pinned = Some(1_700_000_000);
+            conversation.ephemeral_expiration = Some(604_800);
+            conversation.ephemeral_setting_timestamp = Some(5);
             conversation
                 .messages
                 .push(web_message("M2", true, None, 20, "fine, you?"));
@@ -351,6 +431,12 @@ mod tests {
                     (dialog.unread, dialog.pinned, dialog.last_ts),
                     (1, 1_700_000_000, 20)
                 );
+                assert_eq!(
+                    db.chat_timer(&dialog.id)?,
+                    Some((604_800, 5)),
+                    "the phone says the chat's timer"
+                );
+                assert_eq!(db.chat_timer("120363000000000001@g.us")?, None);
                 let page = db.page("15552223333@s.whatsapp.net", None, 10)?;
                 assert_eq!(
                     page.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),

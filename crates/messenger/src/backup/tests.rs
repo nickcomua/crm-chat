@@ -47,9 +47,17 @@ const START: i64 = 1_704_067_200_000;
 pub enum What<'a> {
     Text(&'a str),
     /// An empty emoji takes it back.
-    React { target: &'a str, emoji: &'a str },
-    Edit { target: &'a str, text: &'a str },
-    Unsend { target: &'a str },
+    React {
+        target: &'a str,
+        emoji: &'a str,
+    },
+    Edit {
+        target: &'a str,
+        text: &'a str,
+    },
+    Unsend {
+        target: &'a str,
+    },
 }
 
 /// It, as the backup keeps it.
@@ -95,9 +103,11 @@ pub fn said(sender: &str, id: &str, at: i64, what: What<'_>) -> BackupMessage {
         What::Unsend { target } => {
             let revoke = ca::ConsumerApplicationRevokeMessage { key: key(target) };
             let content = Some(ApplicationContent::Revoke(revoke));
-            payload(Payload::ApplicationData(ca::ConsumerApplicationApplicationData {
-                application_content: content,
-            }))
+            payload(Payload::ApplicationData(
+                ca::ConsumerApplicationApplicationData {
+                    application_content: content,
+                },
+            ))
         }
     };
     BackupMessage {
@@ -201,7 +211,8 @@ impl Server {
         let entry = json!({ "otid": id(n), "attachment_data": [], "protobuf_stanzas": stanzas });
         self.messages.retain(|(time, _)| *time != at(n));
         self.messages.push((at(n), entry));
-        self.messages.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
+        self.messages
+            .sort_by_key(|(time, _)| std::cmp::Reverse(*time));
     }
 
     fn count(&self, operation: &str) -> usize {
@@ -267,7 +278,10 @@ impl Server {
             "EBAddDeviceMutation" => {
                 let info = &variables["input"]["device_info"];
                 assert_eq!(variables["input"]["request_uuid"], info["trace_id"]);
-                assert_eq!((&info["backup_id"], &info["device_registration_id"]), (&json!(BACKUP), &json!("registration")));
+                assert_eq!(
+                    (&info["backup_id"], &info["device_registration_id"]),
+                    (&json!(BACKUP), &json!("registration"))
+                );
                 let (epoch_id, epoch) = &self.chain.epochs[2];
                 assert_eq!(info["base_epoch_id"], *epoch_id);
                 enrol::check(info, epoch, &self.identity, self.ocmf);
@@ -303,7 +317,11 @@ impl Server {
         let key = code.virtual_device(ME).key;
         let secret = |name: &str, value: &[u8]| {
             let aad = format!("virtual_device:{name}");
-            base64(&seal(key.as_slice(), base64(value).as_bytes(), aad.as_bytes()))
+            base64(&seal(
+                key.as_slice(),
+                base64(value).as_bytes(),
+                aad.as_bytes(),
+            ))
         };
         let (epoch_id, epoch) = &self.chain.epochs[1];
         let listed = self.chain.listed(0..3, &self.storage.public_key);
@@ -328,23 +346,36 @@ impl Server {
 
     fn page(&self, variables: &Value) -> Value {
         assert_eq!(variables["app_id"], "2220");
-        let request = variables["restore_payload_strings"][0].as_str().expect("a request");
+        let request = variables["restore_payload_strings"][0]
+            .as_str()
+            .expect("a request");
         let request: Value = serde_json::from_str(request).expect("JSON");
         let success = &request["success"];
         let device = &success["device_context"];
         assert_eq!(device["device_id"], DEVICE);
-        assert_eq!(field(&device["raw_tokens"], "mailbox_root_key"), b"mailbox root key");
+        assert_eq!(
+            field(&device["raw_tokens"], "mailbox_root_key"),
+            b"mailbox root key"
+        );
         assert_eq!(request["restore_context"]["act_thread_id"], PEER);
-        assert_eq!((&success["server_thread_key"], &success["direction"]), (&json!(77), &json!(1)));
+        assert_eq!(
+            (&success["server_thread_key"], &success["direction"]),
+            (&json!(77), &json!(1))
+        );
         let before: i64 = success["reference_timestamp"]
             .as_str()
             .and_then(|at| at.parse().ok())
             .expect("a time");
         let count = success["query_num_messages"].as_u64().expect("a number");
         let older = self.messages.iter().filter(|(time, _)| *time < before);
-        let page: Vec<_> = older.clone().take(usize::try_from(count).expect("small")).collect();
+        let page: Vec<_> = older
+            .clone()
+            .take(usize::try_from(count).expect("small"))
+            .collect();
         let more = older.count() > page.len();
-        let known = device["locally_available_epochs"].as_array().expect("a list");
+        let known = device["locally_available_epochs"]
+            .as_array()
+            .expect("a list");
         let edges: Vec<Value> = match &self.device {
             Some(key) if !known.contains(&json!(self.chain.epochs[3].0)) => {
                 vec![edge_json(&self.chain.edge(2, 3, key))]
@@ -412,9 +443,7 @@ fn epoch_json(epoch: &SyncEpoch) -> Value {
 }
 
 fn edge_json(edge: &EpochEdge) -> Value {
-    let name = |epoch: &super::requests::EpochRef| {
-        json!({ "epoch_id": epoch.epoch_id, "epoch_anon_id": base64(&epoch.epoch_anon_id) })
-    };
+    let name = |epoch: &super::requests::EpochRef| json!({ "epoch_id": epoch.epoch_id, "epoch_anon_id": base64(&epoch.epoch_anon_id) });
     json!({
         "from_epoch": name(&edge.from_epoch),
         "to_epoch": name(&edge.to_epoch),
@@ -442,8 +471,12 @@ async fn request(stream: &mut TcpStream) -> Option<String> {
         };
         let head = String::from_utf8_lossy(&bytes[..end]).to_lowercase();
         assert!(head.starts_with("post /api/graphql/ "), "{head}");
-        let length = head.lines().find_map(|line| line.strip_prefix("content-length: "));
-        let length: usize = length.and_then(|n| n.trim().parse().ok()).expect("a length");
+        let length = head
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length: "));
+        let length: usize = length
+            .and_then(|n| n.trim().parse().ok())
+            .expect("a length");
         while bytes.len() < end + 4 + length {
             if stream.read_buf(&mut bytes).await.ok()? == 0 {
                 return None;
@@ -458,8 +491,9 @@ async fn serve(listener: TcpListener, server: Arc<Mutex<Server>>) {
         let Some(form) = request(&mut stream).await else {
             continue;
         };
-        let fields: HashMap<String, String> =
-            url::form_urlencoded::parse(form.as_bytes()).into_owned().collect();
+        let fields: HashMap<String, String> = url::form_urlencoded::parse(form.as_bytes())
+            .into_owned()
+            .collect();
         let operation = fields["fb_api_req_friendly_name"].as_str();
         let variables = serde_json::from_str(&fields["variables"]).expect("JSON");
         let body = {
@@ -507,6 +541,7 @@ impl Drop for World {
 impl World {
     async fn new() -> Self {
         let dir = std::env::temp_dir().join(format!("crm-chat-backup-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("a folder");
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
         let address = listener.local_addr().expect("an address");
         let identity = StoredKeyPair::generate();
@@ -545,15 +580,19 @@ impl World {
     }
 
     async fn restore(&self, method: Method) -> Result<(), BackupError> {
-        self.backup.restore(&self.service(), &self.identity, method).await
+        self.backup
+            .restore(&self.service(), &self.identity, method)
+            .await
     }
 
     async fn pin(&self, pin: &str) -> Result<(), BackupError> {
-        self.restore(Method::Pin(Secret::from(pin.to_owned()))).await
+        self.restore(Method::Pin(Secret::from(pin.to_owned())))
+            .await
     }
 
     async fn code(&self, code: &str) -> Result<(), BackupError> {
-        self.restore(Method::Code(Secret::from(code.to_owned()))).await
+        self.restore(Method::Code(Secret::from(code.to_owned())))
+            .await
     }
 
     async fn older(&self, before: Option<&HistoryCursor>) -> Result<Vec<Message>, BackupError> {
@@ -594,12 +633,25 @@ const PAGE: &str = "EBMessageRangeQueryForThreadsQuery";
 async fn a_recovery_code_brings_the_whole_chat_back() {
     let world = World::new().await;
     assert_eq!(world.backup.standing(), Standing::None);
-    assert_eq!(world.older(None).await, Ok(Vec::new()), "asks nobody before");
+    assert_eq!(
+        world.older(None).await,
+        Ok(Vec::new()),
+        "asks nobody before"
+    );
     assert_eq!(world.count(PAGE), 0);
     let typed = CODE.to_lowercase();
-    assert_eq!(world.code(&format!("{} {}", &typed[..20], &typed[20..])).await, Ok(()));
+    assert_eq!(
+        world
+            .code(&format!("{} {}", &typed[..20], &typed[20..]))
+            .await,
+        Ok(())
+    );
     assert_eq!(world.backup.standing(), Standing::Ready);
-    assert_eq!(world.count(INIT) + world.count(BEGIN), 0, "the PIN's vault is not asked");
+    assert_eq!(
+        world.count(INIT) + world.count(BEGIN),
+        0,
+        "the PIN's vault is not asked"
+    );
 
     // Scrolling up, a page at a time.
     let mut all = world.older(None).await.expect("a page");
@@ -629,7 +681,11 @@ async fn a_recovery_code_brings_the_whole_chat_back() {
 #[tokio::test]
 async fn the_pin_opens_the_backup_with_one_attempt() {
     let world = World::new().await;
-    let status = world.backup.check(&world.service()).await.expect("a status");
+    let status = world
+        .backup
+        .check(&world.service())
+        .await
+        .expect("a status");
     assert_eq!((status.pin, status.attempts), (true, Some(10)));
     assert_eq!(status.pin_refusal(), None);
     assert_eq!(world.count(BEGIN), 0, "looking uses no attempt");
@@ -654,15 +710,25 @@ async fn the_pin_opens_the_backup_with_one_attempt() {
 #[tokio::test]
 async fn a_wrong_pin_costs_one_attempt_and_is_not_tried_again() {
     let world = World::new().await;
-    assert_eq!(world.pin("654321").await, Err(BackupError::WrongPin(Some(9))));
+    assert_eq!(
+        world.pin("654321").await,
+        Err(BackupError::WrongPin(Some(9)))
+    );
     assert_eq!((world.count(BEGIN), world.count(FINISH)), (1, 0));
     assert_eq!(world.backup.standing(), Standing::None);
     let calls = world.server.lock().expect("the server").calls.len();
-    for (wrong, expected) in [("12345", BackupError::PinShape), ("", BackupError::PinShape)] {
+    for (wrong, expected) in [
+        ("12345", BackupError::PinShape),
+        ("", BackupError::PinShape),
+    ] {
         assert_eq!(world.pin(wrong).await, Err(expected));
     }
     assert_eq!(world.code("abc").await, Err(BackupError::CodeShape));
-    assert_eq!(world.server.lock().expect("the server").calls.len(), calls, "nothing sent");
+    assert_eq!(
+        world.server.lock().expect("the server").calls.len(),
+        calls,
+        "nothing sent"
+    );
 }
 
 #[tokio::test]
@@ -675,7 +741,11 @@ async fn the_pin_is_not_sent_when_few_attempts_are_left() {
         (None, BackupError::AttemptsUnknown),
     ] {
         world.change(|server| server.attempts = attempts);
-        let status = world.backup.check(&world.service()).await.expect("a status");
+        let status = world
+            .backup
+            .check(&world.service())
+            .await
+            .expect("a status");
         assert_eq!(status.pin_refusal(), Some(expected.clone()));
         assert_eq!(world.pin(PIN).await, Err(expected));
     }
@@ -689,7 +759,11 @@ async fn a_dropped_connection_is_not_followed_by_another_attempt() {
     for lost in [BEGIN, FINISH] {
         let world = World::new().await;
         world.change(|server| server.loses = vec![lost]);
-        assert_eq!(world.pin(PIN).await, Err(BackupError::PinInterrupted), "{lost}");
+        assert_eq!(
+            world.pin(PIN).await,
+            Err(BackupError::PinInterrupted),
+            "{lost}"
+        );
         assert_eq!(world.count(BEGIN), 1, "{lost}");
         assert!(world.count(FINISH) <= 1, "{lost}");
         assert_eq!(world.count(ADD), 0);
@@ -703,7 +777,9 @@ async fn an_unverified_vault_gets_nothing_of_the_pin() {
     // With the real roots the made-up vault is a stranger.
     let backup = Backup::new(&world.dir);
     let method = Method::Pin(Secret::from(PIN.to_owned()));
-    let refused = backup.restore(&world.service(), &world.identity, method).await;
+    let refused = backup
+        .restore(&world.service(), &world.identity, method)
+        .await;
     assert_eq!(refused, Err(BackupError::VaultUnverified));
     assert_eq!(world.count(BEGIN), 0);
 
@@ -726,15 +802,24 @@ async fn an_unverified_vault_gets_nothing_of_the_pin() {
 #[tokio::test]
 async fn a_lost_answer_is_asked_for_again_only_by_the_person() {
     let world = World::new().await;
-    assert_eq!(world.restore(Method::Finish).await, Err(BackupError::NothingToFinish));
+    assert_eq!(
+        world.restore(Method::Finish).await,
+        Err(BackupError::NothingToFinish)
+    );
     world.change(|server| server.loses = vec![ADD]);
     assert_eq!(world.code(CODE).await, Err(BackupError::Unfinished));
-    assert_eq!((world.count(ADD), world.backup.standing()), (1, Standing::Unfinished));
+    assert_eq!(
+        (world.count(ADD), world.backup.standing()),
+        (1, Standing::Unfinished)
+    );
     assert_eq!(world.older(None).await, Ok(Vec::new()), "not ready yet");
     let first = device_key(&world);
     world.change(|server| server.loses.clear());
     assert_eq!(world.restore(Method::Finish).await, Ok(()));
-    assert_eq!((world.count(ADD), world.backup.standing()), (2, Standing::Ready));
+    assert_eq!(
+        (world.count(ADD), world.backup.standing()),
+        (2, Standing::Ready)
+    );
     assert_eq!(device_key(&world), first, "the same device");
     // Once ready, another press adds nothing.
     assert_eq!(world.code(CODE).await, Ok(()));
@@ -755,11 +840,20 @@ async fn refusals_leave_nothing_behind() {
         "device_id": null, "code": "INVALID_EPOCH", "message": "secret" } } });
     world.change(|server| drop(server.instead.insert(ADD, refused)));
     assert_eq!(world.code(CODE).await, Err(BackupError::DeviceRefused));
-    assert_eq!((world.saved(), world.backup.standing()), (None, Standing::None));
+    assert_eq!(
+        (world.saved(), world.backup.standing()),
+        (None, Standing::None)
+    );
     let find = "useMWEncryptedBackupsFetchBackupIdsV2Query";
     for (answer, expected) in [
-        (json!({ "data": { "xfb_backup": null } }), BackupError::NoBackup),
-        (json!({ "data": { "xfb_backup": { "id": "1" } } }), BackupError::NoPin),
+        (
+            json!({ "data": { "xfb_backup": null } }),
+            BackupError::NoBackup,
+        ),
+        (
+            json!({ "data": { "xfb_backup": { "id": "1" } } }),
+            BackupError::NoPin,
+        ),
         (json!({ "error": 1_357_001 }), BackupError::LoggedOut),
     ] {
         world.change(|server| drop(server.instead.insert(find, answer)));
@@ -793,6 +887,9 @@ fn live(id: &str, timestamp_ms: i64, text: &str) -> Message {
         deleted: false,
         service: false,
         unreadable: false,
+        shared: false,
+        location: None,
+        contacts: Vec::new(),
     }
 }
 
@@ -803,22 +900,36 @@ async fn restored_messages_go_before_the_ones_here() {
     // more was sent in that second, just before.
     let second = at(90) - 250;
     let oldest = live(&id(90), second, "message 90");
-    world.history.lock().expect("the history").insert(oldest.clone());
+    world
+        .history
+        .lock()
+        .expect("the history")
+        .insert(oldest.clone());
     let close = (u64::try_from(second + 100).expect("a time") << 22).to_string();
     let message = said(PEER, &close, second + 100, What::Text("just before"));
     world.change(|server| {
         let stanza = server.stanza(1, "", &message);
         let entry = json!({ "otid": close, "protobuf_stanzas": { "top_level_protobuf": stanza } });
         server.messages.push((second + 100, entry));
-        server.messages.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
+        server
+            .messages
+            .sort_by_key(|(time, _)| std::cmp::Reverse(*time));
     });
     assert_eq!(world.code(CODE).await, Ok(()));
-    assert_eq!(world.older(None).await.expect("here").len(), 1, "nothing is asked for yet");
+    assert_eq!(
+        world.older(None).await.expect("here").len(),
+        1,
+        "nothing is asked for yet"
+    );
     assert_eq!(world.count(PAGE), 0);
     let page = world.older(Some(&cursor(&oldest))).await.expect("a page");
     assert_eq!(page[0].text, "just before");
     assert_eq!(page[1].text, "message 89");
-    let all = world.history.lock().expect("the history").page(&world.chat, None, 200);
+    let all = world
+        .history
+        .lock()
+        .expect("the history")
+        .page(&world.chat, None, 200);
     assert_eq!(all.messages.iter().filter(|m| m.id == id(90)).count(), 1);
     assert_eq!(all.messages[0].text, "message 90");
 }
@@ -831,18 +942,30 @@ async fn edits_reactions_and_unsent_messages_come_as_they_stand() {
         let text = |n: i64| said(PEER, &id(n), at(n), What::Text("first"));
         let more = |what: What<'_>| said(PEER, &id(50), at(50), what);
         let [one, two, three] = [id(1), id(2), id(3)];
-        let react = What::React { target: &one, emoji: "👍" };
-        let edit = What::Edit { target: &two, text: "second" };
+        let react = What::React {
+            target: &one,
+            emoji: "👍",
+        };
+        let edit = What::Edit {
+            target: &two,
+            text: "second",
+        };
         for (n, addition) in [
             (1, more(react)),
             (2, more(edit)),
             (3, more(What::Unsend { target: &three })),
         ] {
-            let (top, addition) = (server.stanza(0, "", &text(n)), server.stanza(2, "", &addition));
-            server.put(n, json!({
-                "top_level_protobuf": top,
-                "supplemental_protobufs": [addition, { "encrypted_protobuf_stanza": 5 }],
-            }));
+            let (top, addition) = (
+                server.stanza(0, "", &text(n)),
+                server.stanza(2, "", &addition),
+            );
+            server.put(
+                n,
+                json!({
+                    "top_level_protobuf": top,
+                    "supplemental_protobufs": [addition, { "encrypted_protobuf_stanza": 5 }],
+                }),
+            );
         }
         // The oldest format, which is not read yet.
         server.put(4, Value::Null);
@@ -850,7 +973,11 @@ async fn edits_reactions_and_unsent_messages_come_as_they_stand() {
     assert_eq!(world.code(CODE).await, Ok(()));
     let page = world.older(None).await.expect("a page");
     let ids: Vec<&str> = page.iter().map(|m| m.id.as_str()).collect();
-    assert_eq!(ids, [id(4), id(2), id(1)], "the unsent one is not brought back");
+    assert_eq!(
+        ids,
+        [id(4), id(2), id(1)],
+        "the unsent one is not brought back"
+    );
     assert!(page[0].unreadable && page[0].text.contains("cannot be read here yet"));
     assert_eq!(page[0].timestamp_ms, at(4));
     assert_eq!((page[1].text.as_str(), page[1].edited), ("second", true));
@@ -863,7 +990,10 @@ async fn a_page_that_is_wrong_changes_nothing() {
     assert_eq!(world.code(CODE).await, Ok(()));
     let late = (START * 2).to_string();
     for (page, expected) in [
-        (json!({ "exception_string": "secret 100099" }), BackupError::Refused),
+        (
+            json!({ "exception_string": "secret 100099" }),
+            BackupError::Refused,
+        ),
         (json!({ "message_range_info": null }), BackupError::Answer),
         (
             json!({ "message_range_info": {
@@ -879,7 +1009,12 @@ async fn a_page_that_is_wrong_changes_nothing() {
     ] {
         world.change(|server| server.page = page);
         assert_eq!(world.older(None).await, Err(expected));
-        assert!(world.history.lock().expect("the history").recent().is_empty());
+        assert!(world
+            .history
+            .lock()
+            .expect("the history")
+            .recent()
+            .is_empty());
     }
     world.change(|server| server.page = json!({}));
     world.change(|server| server.loses = vec![PAGE]);
@@ -907,7 +1042,9 @@ async fn scrolling_does_not_ask_again_and_again_for_a_page_that_failed() {
 async fn a_chat_the_backup_does_not_have_is_asked_for_once() {
     let world = World::new().await;
     assert_eq!(world.code(CODE).await, Ok(()));
-    world.change(|server| server.page = json!({ "thread_not_found": true, "encrypted_messages": [] }));
+    world.change(|server| {
+        server.page = json!({ "thread_not_found": true, "encrypted_messages": [] })
+    });
     assert_eq!(world.older(None).await, Ok(Vec::new()));
     assert_eq!(world.older(None).await, Ok(Vec::new()));
     assert_eq!(world.count(PAGE), 1);
@@ -915,13 +1052,23 @@ async fn a_chat_the_backup_does_not_have_is_asked_for_once() {
 
 #[tokio::test]
 async fn a_backup_that_is_gone_is_forgotten() {
-    for page in [json!({ "should_delete_mailbox": true }), json!({ "backup_id": "3001" })] {
+    for page in [
+        json!({ "should_delete_mailbox": true }),
+        json!({ "backup_id": "3001" }),
+    ] {
         let world = World::new().await;
         assert_eq!(world.code(CODE).await, Ok(()));
         world.change(|server| server.page = page);
         assert_eq!(world.older(None).await, Err(BackupError::Gone));
-        assert_eq!((world.saved(), world.backup.standing()), (None, Standing::None));
-        assert_eq!(world.older(None).await, Ok(Vec::new()), "and not asked again");
+        assert_eq!(
+            (world.saved(), world.backup.standing()),
+            (None, Standing::None)
+        );
+        assert_eq!(
+            world.older(None).await,
+            Ok(Vec::new()),
+            "and not asked again"
+        );
         assert_eq!(world.count(PAGE), 1);
     }
 }
@@ -945,7 +1092,11 @@ async fn one_restore_runs_at_a_time() {
 fn no_error_shows_anything_from_outside() {
     // Every text is this crate's own: it has numbers of attempts at most.
     for error in [BackupError::WrongPin(Some(2)), BackupError::FewAttempts(3)] {
-        let digits: String = error.to_string().chars().filter(char::is_ascii_digit).collect();
+        let digits: String = error
+            .to_string()
+            .chars()
+            .filter(char::is_ascii_digit)
+            .collect();
         assert_eq!(digits.len(), 1);
     }
 }

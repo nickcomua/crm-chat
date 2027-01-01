@@ -27,8 +27,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crm_chat_whatsapp::{
-    qr, Chat, ChatKind, Connection, LoginStep, Media, MediaKind, Message, Options, Receipt, Update,
-    WhatsApp,
+    qr, Chat, ChatKind, Connection, LoginStep, Media, MediaKind, Message, Options, Receipt,
+    Showing, Update, WhatsApp,
 };
 use tokio::io::AsyncBufReadExt;
 use tokio::time::Instant;
@@ -231,7 +231,7 @@ impl Cli {
             Some("send") => {
                 let chat = self.chat_id(words.get(1))?;
                 let message = wa
-                    .send_text(&chat, &rest(2), None)
+                    .send_text(&chat, &rest(2), None, None)
                     .await
                     .map_err(|error| error.to_string())?;
                 println!("sent {}", message.id);
@@ -240,7 +240,7 @@ impl Cli {
                 let chat = self.chat_id(words.get(1))?;
                 let to = words.get(2).ok_or("which message?")?;
                 let message = wa
-                    .send_text(&chat, &rest(3), Some(to))
+                    .send_text(&chat, &rest(3), Some(to), None)
                     .await
                     .map_err(|error| error.to_string())?;
                 println!("sent {}", message.id);
@@ -261,9 +261,15 @@ impl Cli {
                 let path = PathBuf::from(words.get(2).ok_or("which file?")?);
                 let caption = rest(3);
                 let sent = match kind {
-                    "photo" => wa.send_photo(&chat, &path, &caption, None).await,
+                    "photo" => {
+                        let showing = Showing {
+                            caption: &caption,
+                            ..Showing::default()
+                        };
+                        wa.send_photo(&chat, &path, &showing).await
+                    }
                     "file" => wa.send_file(&chat, &path, &caption, None).await,
-                    _ => wa.send_voice(&chat, &path, None).await,
+                    _ => wa.send_voice(&chat, &path, Vec::new(), None).await,
                 }
                 .map_err(|error| error.to_string())?;
                 println!("sent {}", sent.id);
@@ -329,6 +335,7 @@ fn print_update(update: &Update) {
         }
         Update::Login(LoginStep::Failed { error }) => println!("linking failed: {error}"),
         Update::Connection(connection) => println!("connection: {connection:?}"),
+        Update::Notice { text } => println!("notice: {text}"),
         Update::Message { message } => println!("[{}] {}", message.chat_id, message_line(message)),
         Update::Sent { message } => {
             println!("[{}] sent {}", message.chat_id, message_line(message))
@@ -337,11 +344,47 @@ fn print_update(update: &Update) {
             chat_id,
             message_id,
             text,
+            ..
         } => println!("[{chat_id}] {message_id} edited: {text}"),
+        Update::Played {
+            chat_id,
+            message_ids,
+        } => println!("[{chat_id}] played: {}", message_ids.join(", ")),
+        Update::Rules { chat_id } => println!("[{chat_id}] what may be written changed"),
+        Update::Views {
+            chat_id,
+            message_id,
+            views,
+        } => println!("[{chat_id}] {views} saw {message_id}"),
+        Update::Pinned {
+            chat_id,
+            message_id,
+            pinned,
+        } => println!("[{chat_id}] {message_id} pinned: {pinned}"),
+        Update::Extras { message } => println!(
+            "[{}] {} starred: {}, {} rows of buttons",
+            message.chat_id,
+            message.id,
+            message.starred,
+            message.buttons.len()
+        ),
+        Update::Media { message } => {
+            println!("[{}] the pack of {} is known", message.chat_id, message.id)
+        }
+        Update::Poll {
+            chat_id,
+            message_id,
+            poll,
+        } => println!("[{chat_id}] {message_id} has {} votes", poll.total),
         Update::Deleted {
             chat_id,
             message_ids,
-        } => println!("[{chat_id}] deleted: {}", message_ids.join(", ")),
+            kept,
+        } => println!(
+            "[{chat_id}] deleted{}: {}",
+            if *kept { " (kept)" } else { "" },
+            message_ids.join(", ")
+        ),
         Update::Reactions {
             chat_id,
             message_id,
@@ -371,7 +414,13 @@ fn print_update(update: &Update) {
             println!("[{chat_id}] {receipt:?}: {}", message_ids.join(", "));
         }
         Update::Chat { chat } => println!("chat: {}", chat_line(chat)),
+        Update::Statuses => println!("who has status updates changed"),
+        Update::Expired {
+            chat_id,
+            message_ids,
+        } => println!("[{chat_id}] expired: {}", message_ids.join(", ")),
         Update::ChatRemoved { chat_id } => println!("chat removed: {chat_id}"),
+        Update::Folders { folders } => println!("lists: {}", folders.len()),
         Update::History {
             chats,
             messages,
@@ -380,6 +429,26 @@ fn print_update(update: &Update) {
             Some(progress) => println!("history: {chats} chats, {messages} messages ({progress}%)"),
             None => println!("history: {chats} chats, {messages} messages"),
         },
+        Update::Progress {
+            file_id,
+            done,
+            total,
+            upload,
+        } => {
+            let way = if *upload { "up" } else { "down" };
+            println!("file {file_id}: {done} of {total} bytes {way}");
+        }
+        Update::Activity {
+            chat_id,
+            sender,
+            activity,
+            ..
+        } => println!("[{chat_id}] {sender}: {activity:?}"),
+        Update::Presence {
+            chat_id,
+            online,
+            last_seen,
+        } => println!("[{chat_id}] online: {online}, last seen {last_seen:?}"),
     }
 }
 
@@ -406,8 +475,8 @@ fn chat_line(chat: &Chat) -> String {
     if chat.unread > 0 || chat.marked_unread {
         flags.push(format!("{} unread", chat.unread));
     }
-    if chat.is_community {
-        flags.push("community".to_owned());
+    if !chat.listed() {
+        flags.push("in no list".to_owned());
     }
     if let Some(community) = &chat.community {
         flags.push(format!("in {community}"));

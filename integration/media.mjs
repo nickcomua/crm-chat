@@ -30,7 +30,7 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { holdAndLock, shellFromEnv } from './driver.mjs'
+import { attachFiles, chooseTelegram, holdAndLock, shellFromEnv } from './driver.mjs'
 
 const shots = process.env.CRM_CHAT_SHOTS ?? join(tmpdir(), 'crm-chat-media')
 const helper = process.env.CRM_CHAT_QR_APPROVER ?? ''
@@ -261,6 +261,7 @@ try {
     if (Date.now() > shown) {
       throw fail('neither the QR nor the chat list showed within 60s')
     }
+    await chooseTelegram(page)
     await delay(200)
   }
   if (await qr.isVisible()) {
@@ -767,7 +768,7 @@ try {
     }
     const beforeKey = await lastRowR().getAttribute('data-key').catch(() => '')
     const reloadStarted = Math.floor(Date.now() / 1000) - 2
-    await page.getByLabel('Attach').setInputFiles(files.bigFile)
+    await attachFiles(page, files.bigFile)
     const uploading = await waitFor('upload started', async () =>
       Number(
         await thread
@@ -830,7 +831,7 @@ try {
       if (process.env.CRM_CHAT_FRESH_AFTER_RELOAD === '1') {
         // Diagnosis: a brand-new upload after the reload, next to the
         // recovered one.
-        await page.getByLabel('Attach').setInputFiles(files.bigVideo)
+        await attachFiles(page, files.bigVideo)
       }
       // It finishes, or is clearly marked as failed with a way to resend.
       const outcome = await (async () => {
@@ -884,7 +885,7 @@ try {
   await page.press('Enter')
   check('send text', await waitFor('text', async () => (await bubbleWith(textNonce).count()) > 0, 20_000))
 
-  // The paper clip opens the browser's file picker at once (no type menu);
+  // The paper clip's menu has File, which opens the browser's file picker;
   // each file is sent as its type says. [file, Telegram kind, what shows]
   const sendKinds = [
     [files.photo, 'photo', 'img.tg-media-fill'],
@@ -900,13 +901,15 @@ try {
   ]
   const lastRow = () => thread.locator('[data-key]').last()
   const lastKey = () => lastRow().getAttribute('data-key').catch(() => '')
-  // A click on the paper clip reaches its file input, which is what opens
+  // A click on File reaches its file input, which is what opens
   // the picker. The click is cancelled so no picker opens: neither shell's
   // automation could close it.
+  await page.locator('.tg-attach').click()
+  await page.locator('.tg-attach-menu').waitFor({ timeout: 5_000 })
   const multiple = await page.evaluate(() => {
-    const label = document.querySelector('label.tg-attach')
-    const input = label?.querySelector('input[type="file"]')
-    if (input === null || input === undefined) {
+    const input = document.querySelector('.tg-attach-menu input[data-attach="file"]')
+    const label = input?.closest('label')
+    if (input === null || label === null || label === undefined) {
       return undefined
     }
     let reached = false
@@ -919,10 +922,10 @@ try {
     input.removeEventListener('click', stop)
     return reached ? input.multiple : undefined
   })
-  check('the paper clip opens the file picker', multiple !== undefined && multiple !== null, multiple ? 'several files allowed' : '')
+  check('File in the attach menu opens the file picker', multiple !== undefined && multiple !== null, multiple ? 'several files allowed' : '')
   for (const [file, kind, shows] of sendKinds) {
     const before = await lastKey()
-    await page.getByLabel('Attach').setInputFiles(file)
+    await attachFiles(page, file)
     const alert = page.locator('[role="alert"]')
     let error = ''
     const sent = await waitFor(`send ${kind}`, async () => {

@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use serde::de::DeserializeOwned;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::Error;
 
@@ -111,7 +111,7 @@ pub struct ConnectionClass {
 }
 
 /// What a request from this page carries: the page's tokens and build.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageConfig {
     pub lsd: String,
     /// The anti-forgery token (`fb_dtsg`); empty when logged out.
@@ -228,7 +228,10 @@ mod tests {
     #[test]
     fn reads_a_logged_in_instagram_page() {
         let html = LOGGED_OUT
-            .replace(r#"["DTSGInitialData",[],{},258]"#, r#"["DTSGInitialData",[],{"token":"NAf:1:2"},258]"#)
+            .replace(
+                r#"["DTSGInitialData",[],{},258]"#,
+                r#"["DTSGInitialData",[],{"token":"NAf:1:2"},258]"#,
+            )
             .replace(
                 r#""USER_ID":"0","NAME":"""#,
                 r#""USER_ID":"0","NAME":"","NON_FACEBOOK_USER_ID":"17841400000000001""#,
@@ -236,7 +239,10 @@ mod tests {
         let page = PageConfig::parse(&html).unwrap();
         assert_eq!(page.dtsg, "NAf:1:2");
         assert_eq!(page.user_id, "0");
-        assert_eq!(page.non_facebook_user_id.as_deref(), Some("17841400000000001"));
+        assert_eq!(
+            page.non_facebook_user_id.as_deref(),
+            Some("17841400000000001")
+        );
         assert!(page.logged_in());
     }
 

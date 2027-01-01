@@ -2,9 +2,12 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import { Mount, UiSchema } from 'effect/ui'
 import { BrowserHost, Html } from 'effect/ui/html'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
+  FAILED_AFTER_MS,
+  HIDE_AFTER_MS,
+  STUCK_AFTER_MS,
   type SeekStep,
   ViewerVideo,
   type ViewerVideoEvent,
@@ -195,6 +198,53 @@ const key = (target: Element, name: string) => {
 }
 
 describe('the viewer video player', () => {
+  it('is built anew in WebKitGTK when its file does not open or changes meanwhile', () => {
+    vi.useFakeTimers()
+    const load = vi
+      .spyOn(HTMLMediaElement.prototype, 'load')
+      .mockImplementation(() => {})
+    const opening = vi
+      .spyOn(HTMLMediaElement.prototype, 'networkState', 'get')
+      .mockReturnValue(2)
+    const host = document.createElement('div')
+    document.body.append(host)
+    const player = attachViewerVideo(
+      host,
+      { src: 'blob:clip' },
+      () => undefined,
+      true,
+    )
+    const first = host.querySelector('video')
+    vi.advanceTimersByTime(10_000)
+    const second = host.querySelector('video')
+    expect(second).not.toBe(first)
+    player.update({ src: 'blob:other' })
+    const third = host.querySelector('video')
+    expect(third).not.toBe(second)
+    expect(third?.getAttribute('src')).toBe('blob:other')
+    expect(host.querySelectorAll('video')).toHaveLength(1)
+    player.dispose()
+    // None of them was closed while it opened.
+    expect(load).not.toHaveBeenCalled()
+    host.remove()
+    opening.mockRestore()
+    load.mockRestore()
+    vi.useRealTimers()
+  })
+
+  it('starts where another size of the video was, once it knows its length', () => {
+    const { player, seeks, video, seeked } = setUp()
+    player.update({ src: 'blob:small', from: 42 })
+    expect(seeks).toEqual([])
+    video.dispatchEvent(new Event('loadedmetadata'))
+    expect(seeks).toEqual([42])
+    seeked()
+    // Only once: the metadata of the same file again moves nothing.
+    video.dispatchEvent(new Event('loadedmetadata'))
+    expect(seeks).toEqual([42])
+    player.dispose()
+  })
+
   it('builds a video and Telegram-style controls, and takes them away', () => {
     const { host, video, seek, button, player, events } = setUp()
     expect(video.hasAttribute('playsinline')).toBe(true)
@@ -275,6 +325,96 @@ describe('the viewer video player', () => {
     expect(button('Play')).not.toBeNull()
     player.dispose()
     host.remove()
+  })
+
+  it('says a video that fails does not play, and offers to save it', () => {
+    vi.useFakeTimers()
+    const { video, events, host, player } = setUp()
+    const fails = (error: unknown) =>
+      Object.defineProperty(video, 'error', {
+        configurable: true,
+        value: error,
+      })
+    // One that the page opens again at once (`watchOpenings`) has not failed.
+    fails({ code: 4 })
+    video.dispatchEvent(new Event('error'))
+    fails(null)
+    vi.advanceTimersByTime(FAILED_AFTER_MS)
+    expect(host.querySelector('[role=alert]')).toBeNull()
+    fails({ code: 4 })
+    video.dispatchEvent(new Event('error'))
+    vi.advanceTimersByTime(FAILED_AFTER_MS)
+    const note = host.querySelector('[role=alert]')
+    expect(note?.textContent).toContain("This video doesn't play here.")
+    note?.querySelector('button')?.click()
+    expect(events.at(-1)).toEqual({ kind: 'save' })
+    // The next video starts afresh.
+    fails(null)
+    player.update({ src: 'blob:next' })
+    expect(host.querySelector('[role=alert]')).toBeNull()
+    player.dispose()
+    host.remove()
+    vi.useRealTimers()
+  })
+
+  it('says so when a video never starts moving, until it does', () => {
+    vi.useFakeTimers()
+    const { video, host, player } = setUp()
+    const note = () => host.querySelector('[role=alert]')
+    vi.advanceTimersByTime(STUCK_AFTER_MS - 1000)
+    expect(note()).toBeNull()
+    vi.advanceTimersByTime(2000)
+    expect(note()).not.toBeNull()
+    video.currentTime = 1
+    vi.advanceTimersByTime(1000)
+    expect(note()).toBeNull()
+    // A paused one is not stuck.
+    video.pause()
+    vi.advanceTimersByTime(STUCK_AFTER_MS * 2)
+    expect(note()).toBeNull()
+    player.dispose()
+    host.remove()
+    vi.useRealTimers()
+  })
+
+  it('has no controls and takes no keys while it says it does not play, and has them again after', () => {
+    vi.useFakeTimers()
+    const { video, seeks, host, player } = setUp()
+    const root = host.firstElementChild!
+    const controls = () =>
+      host.querySelector('[aria-label="Video controls"]') !== null
+    const viewer: Array<string> = []
+    const listen = (event: KeyboardEvent) => viewer.push(event.key)
+    document.addEventListener('keydown', listen)
+    expect(controls()).toBe(true)
+    vi.advanceTimersByTime(STUCK_AFTER_MS + 1000)
+    expect(host.querySelector('[role=alert]')).not.toBeNull()
+    expect(controls()).toBe(false)
+    expect(host.querySelectorAll('button')).toHaveLength(1)
+    // The arrows step through the viewer's media.
+    expect(key(root, 'ArrowRight').defaultPrevented).toBe(false)
+    key(root, ' ')
+    video.click()
+    expect(viewer).toEqual(['ArrowRight', ' '])
+    expect(seeks).toEqual([])
+    expect(video.paused).toBe(false)
+    // The pointer is not hidden from the note's button.
+    vi.advanceTimersByTime(HIDE_AFTER_MS * 2)
+    expect(root.classList.contains('cursor-none')).toBe(false)
+    // Another video, and this one again once it moves.
+    player.update({ src: 'blob:next' })
+    expect(controls()).toBe(true)
+    vi.advanceTimersByTime(STUCK_AFTER_MS + 1000)
+    expect(controls()).toBe(false)
+    video.currentTime = 1
+    vi.advanceTimersByTime(1000)
+    expect(controls()).toBe(true)
+    key(root, ' ')
+    expect(video.paused).toBe(true)
+    document.removeEventListener('keydown', listen)
+    player.dispose()
+    host.remove()
+    vi.useRealTimers()
   })
 
   it('a tap on the video plays and pauses, and the viewer behind never sees it', () => {

@@ -11,6 +11,7 @@
 //! The franking tag sent beside the ciphertexts is HMAC-SHA256 of the
 //! MessageApplication bytes under its own franking key.
 
+use crm_chat_core::{Contact, Degrees, LiveLocation, Location};
 use hmac::{KeyInit, Mac};
 use prost::Message as _;
 
@@ -31,6 +32,8 @@ pub enum Content {
         media: Box<Media>,
         caption: String,
     },
+    Location(Box<Location>),
+    Contacts(Vec<Contact>),
     /// A reaction to `target`; `None` takes it back.
     Reaction {
         target: String,
@@ -176,7 +179,21 @@ fn consumer_content(bytes: &[u8]) -> Result<Content, Error> {
             })?
         }
         Some(C::VideoMessage(m)) => {
-            media_content(MediaKind::Video, m.video, text(m.caption), None, |b| {
+            // A GIF is a video played as one (`gifPlayback`).
+            let gif = m
+                .video
+                .as_ref()
+                .and_then(|s| s.payload.as_deref())
+                .and_then(|b| decode::<mt::VideoTransport>(b, "VideoTransport").ok())
+                .and_then(|t| t.ancillary)
+                .and_then(|a| a.gif_playback)
+                .unwrap_or(false);
+            let kind = if gif {
+                MediaKind::Animation
+            } else {
+                MediaKind::Video
+            };
+            media_content(kind, m.video, text(m.caption), None, |b| {
                 let t: mt::VideoTransport = decode(b, "VideoTransport")?;
                 let ancillary = t.ancillary.unwrap_or_default();
                 Ok((
@@ -243,9 +260,76 @@ fn consumer_content(bytes: &[u8]) -> Result<Content, Error> {
             },
             None => Content::Unsupported("edit without a key".to_owned()),
         },
+        Some(C::LocationMessage(m)) => place(m.location, m.address, None, String::new()),
+        Some(C::LiveLocationMessage(m)) => {
+            // Where it goes from here comes in messages of another kind,
+            // which this client does not read.
+            let live = LiveLocation::default();
+            let mut content = place(m.location, None, Some(live), text(m.caption));
+            if let Content::Location(location) = &mut content {
+                location.accuracy = m
+                    .accuracy_in_meters
+                    .map_or(0, |metres| i32::try_from(metres).unwrap_or(i32::MAX));
+            }
+            content
+        }
+        Some(C::ContactMessage(m)) => Content::Contacts(vec![contact(m)?]),
+        Some(C::ContactsArrayMessage(m)) => Content::Contacts(
+            m.contacts
+                .into_iter()
+                .map(contact)
+                .collect::<Result<_, _>>()?,
+        ),
         Some(other) => Content::Unsupported(format!("{other:?}").chars().take(40).collect()),
         None => Content::Unsupported("no content".to_owned()),
     })
+}
+
+/// A shared place, when it says where it is.
+fn place(
+    point: Option<ca::ConsumerApplicationLocation>,
+    address: Option<String>,
+    live: Option<LiveLocation>,
+    caption: String,
+) -> Content {
+    let point = point.unwrap_or_default();
+    let (Some(latitude), Some(longitude)) = (point.degrees_latitude, point.degrees_longitude)
+    else {
+        return Content::Unsupported("a location without a point".to_owned());
+    };
+    Content::Location(Box::new(Location {
+        latitude: Degrees(latitude),
+        longitude: Degrees(longitude),
+        title: point
+            .name
+            .filter(|name| !name.is_empty())
+            .unwrap_or(caption),
+        address: address.unwrap_or_default(),
+        live,
+        ..Location::default()
+    }))
+}
+
+/// A shared contact: a name beside a vCard. A card kept as a file of its own
+/// shows by its name alone.
+fn contact(message: ca::ConsumerApplicationContactMessage) -> Result<Contact, Error> {
+    let bytes = message.contact.and_then(|s| s.payload).unwrap_or_default();
+    let transport: mt::ContactTransport = decode(&bytes, "ContactTransport")?;
+    let name = transport
+        .ancillary
+        .and_then(|a| a.display_name)
+        .unwrap_or_default();
+    let card = match transport.integral.and_then(|i| i.contact) {
+        Some(mt::contact_transport_integral::Contact::Vcard(card)) => card,
+        _ => String::new(),
+    };
+    Ok(Contact::from_vcard(&name, &card))
+}
+
+/// Contacts as one line, for lists and replies.
+pub fn line_of(contacts: &[Contact]) -> String {
+    let lines: Vec<String> = contacts.iter().map(Contact::line).collect();
+    lines.join(", ")
 }
 
 type TransportFields = (Option<mt::WaMediaTransport>, i64, i64, i64);
@@ -311,6 +395,18 @@ pub enum Outgoing<'a> {
         emoji: Option<&'a str>,
     },
     Media(&'a UploadedMedia),
+    /// New words for one of this account's messages (`target`, in the
+    /// chat with `chat_jid`).
+    Edit {
+        target: &'a str,
+        chat_jid: &'a str,
+        text: &'a str,
+    },
+    /// Unsends one of this account's messages for everyone.
+    Revoke {
+        target: &'a str,
+        chat_jid: &'a str,
+    },
 }
 
 /// A file uploaded for an encrypted chat, ready to put in a message.
@@ -327,6 +423,8 @@ pub struct UploadedMedia {
     pub height: u32,
     pub seconds: u32,
     pub key_timestamp: i64,
+    /// Sent with a photo or a video (Messenger's other files have none).
+    pub caption: String,
 }
 
 fn wa_media_transport(media: &UploadedMedia) -> mt::WaMediaTransport {
@@ -350,7 +448,45 @@ fn wa_media_transport(media: &UploadedMedia) -> mt::WaMediaTransport {
 /// The ConsumerApplication bytes of an outgoing message.
 pub fn consumer_bytes(outgoing: &Outgoing<'_>) -> Vec<u8> {
     use ca::consumer_application_content::Content as C;
+    use ca::consumer_application_payload::Payload;
+    // One of this account's own messages, as an edit or a revoke names it.
+    let own = |target: &str, chat_jid: &str| MessageKey {
+        remote_jid: Some(chat_jid.to_owned()),
+        from_me: Some(true),
+        id: Some(target.to_owned()),
+        participant: None,
+    };
     let content = match outgoing {
+        // An unsend is application data, not content.
+        Outgoing::Revoke { target, chat_jid } => {
+            let revoke = ca::ConsumerApplicationRevokeMessage {
+                key: Some(own(target, chat_jid)),
+            };
+            let data = ca::ConsumerApplicationApplicationData {
+                application_content: Some(
+                    ca::consumer_application_application_data::ApplicationContent::Revoke(revoke),
+                ),
+            };
+            return ca::ConsumerApplication {
+                payload: Some(ca::ConsumerApplicationPayload {
+                    payload: Some(Payload::ApplicationData(data)),
+                }),
+                metadata: None,
+            }
+            .encode_to_vec();
+        }
+        Outgoing::Edit {
+            target,
+            chat_jid,
+            text,
+        } => C::EditMessage(ca::ConsumerApplicationEditMessage {
+            key: Some(own(target, chat_jid)),
+            message: Some(MessageText {
+                text: Some((*text).to_owned()),
+                ..MessageText::default()
+            }),
+            timestamp_ms: Some(crate::meta::cookies::unix_now() * 1000),
+        }),
         Outgoing::Text(text) => C::MessageText(MessageText {
             text: Some((*text).to_owned()),
             ..MessageText::default()
@@ -387,7 +523,10 @@ pub fn consumer_bytes(outgoing: &Outgoing<'_>) -> Vec<u8> {
                         .encode_to_vec(),
                         1,
                     )),
-                    caption: Some(MessageText::default()),
+                    caption: Some(MessageText {
+                        text: Some(media.caption.clone()).filter(|c| !c.is_empty()),
+                        ..Default::default()
+                    }),
                 }),
                 MediaKind::Video | MediaKind::Animation => {
                     C::VideoMessage(ca::ConsumerApplicationVideoMessage {
@@ -396,6 +535,7 @@ pub fn consumer_bytes(outgoing: &Outgoing<'_>) -> Vec<u8> {
                                 integral: Some(mt::VideoTransportIntegral { transport }),
                                 ancillary: Some(mt::VideoTransportAncillary {
                                     seconds: Some(media.seconds),
+                                    gif_playback: Some(media.kind == MediaKind::Animation),
                                     height: Some(media.height),
                                     width: Some(media.width),
                                     ..Default::default()
@@ -404,7 +544,10 @@ pub fn consumer_bytes(outgoing: &Outgoing<'_>) -> Vec<u8> {
                             .encode_to_vec(),
                             1,
                         )),
-                        caption: Some(MessageText::default()),
+                        caption: Some(MessageText {
+                            text: Some(media.caption.clone()).filter(|c| !c.is_empty()),
+                            ..Default::default()
+                        }),
                     })
                 }
                 MediaKind::Voice | MediaKind::Audio => {
@@ -547,6 +690,40 @@ mod tests {
     }
 
     #[test]
+    fn a_gif_and_a_caption_round_trip() {
+        let media = UploadedMedia {
+            kind: MediaKind::Animation,
+            encrypted: crate::e2ee::media::EncryptedMedia {
+                direct_path: "/v/x".into(),
+                media_key: vec![1; 32],
+                file_sha256: vec![2; 32],
+                file_enc_sha256: vec![3; 32],
+                media_type: MediaType::Video,
+                object_id: None,
+            },
+            direct_path: "/v/x".into(),
+            object_id: None,
+            size: 10,
+            mime: "video/mp4".into(),
+            name: "gif.mp4".into(),
+            width: 2,
+            height: 2,
+            seconds: 1,
+            key_timestamp: 0,
+            caption: "a caption".into(),
+        };
+        let (application, _) = application_bytes(consumer_bytes(&Outgoing::Media(&media)), None);
+        let app = parse_application(&application).unwrap();
+        let Content::Media { media, caption } = app.content else {
+            panic!("not media: {:?}", app.content);
+        };
+        assert_eq!(
+            (media.kind, caption.as_str()),
+            (MediaKind::Animation, "a caption")
+        );
+    }
+
+    #[test]
     fn round_trips_a_reply() {
         let consumer = consumer_bytes(&Outgoing::Text("hi"));
         let (application, _) = application_bytes(consumer, Some(("123", "9@msgr")));
@@ -556,6 +733,47 @@ mod tests {
         let app = parse_application(&parsed.application.unwrap()).unwrap();
         assert_eq!(app.content, Content::Text("hi".into()));
         assert_eq!(app.reply_to, Some(("123".into(), Some("9@msgr".into()))));
+    }
+
+    #[test]
+    fn an_edit_and_an_unsend_name_this_accounts_message() {
+        let edit = consumer_bytes(&Outgoing::Edit {
+            target: "7538663366584199488",
+            chat_jid: "100000000000001@msgr",
+            text: "better words",
+        });
+        assert_eq!(
+            consumer_content(&edit).unwrap(),
+            Content::Edit {
+                target: "7538663366584199488".into(),
+                text: "better words".into()
+            }
+        );
+        let revoke = consumer_bytes(&Outgoing::Revoke {
+            target: "7538663366584199488",
+            chat_jid: "100000000000001@msgr",
+        });
+        assert_eq!(
+            consumer_content(&revoke).unwrap(),
+            Content::Revoke {
+                target: "7538663366584199488".into()
+            }
+        );
+        // The key says the message is this account's, in that chat.
+        let consumer: ca::ConsumerApplication = decode(&revoke, "ConsumerApplication").unwrap();
+        let Some(ca::consumer_application_payload::Payload::ApplicationData(data)) =
+            consumer.payload.and_then(|p| p.payload)
+        else {
+            panic!("not application data");
+        };
+        let Some(ca::consumer_application_application_data::ApplicationContent::Revoke(r)) =
+            data.application_content
+        else {
+            panic!("not a revoke");
+        };
+        let key = r.key.unwrap();
+        assert_eq!(key.from_me, Some(true));
+        assert_eq!(key.remote_jid.as_deref(), Some("100000000000001@msgr"));
     }
 
     #[test]
@@ -569,6 +787,92 @@ mod tests {
                 emoji: Some("❤".into())
             }
         );
+    }
+
+    fn content_of(content: ca::consumer_application_content::Content) -> Content {
+        let bytes = ca::ConsumerApplication {
+            payload: Some(ca::ConsumerApplicationPayload {
+                payload: Some(ca::consumer_application_payload::Payload::Content(
+                    ca::ConsumerApplicationContent {
+                        content: Some(content),
+                    },
+                )),
+            }),
+            metadata: None,
+        }
+        .encode_to_vec();
+        consumer_content(&bytes).unwrap()
+    }
+
+    #[test]
+    fn reads_a_place_and_a_live_location() {
+        use ca::consumer_application_content::Content as C;
+        let point = ca::ConsumerApplicationLocation {
+            degrees_latitude: Some(48.5),
+            degrees_longitude: Some(-3.25),
+            name: Some("Harbour".into()),
+        };
+        let place = content_of(C::LocationMessage(ca::ConsumerApplicationLocationMessage {
+            location: Some(point.clone()),
+            address: Some("1 Quay".into()),
+        }));
+        let Content::Location(place) = place else {
+            panic!("not a location: {place:?}");
+        };
+        assert_eq!(
+            (place.latitude, place.longitude),
+            (Degrees(48.5), Degrees(-3.25))
+        );
+        assert_eq!((&*place.title, &*place.address), ("Harbour", "1 Quay"));
+        assert_eq!(place.live, None);
+
+        let live = content_of(C::LiveLocationMessage(
+            ca::ConsumerApplicationLiveLocationMessage {
+                location: Some(point),
+                accuracy_in_meters: Some(12),
+                ..Default::default()
+            },
+        ));
+        let Content::Location(live) = live else {
+            panic!("not a location: {live:?}");
+        };
+        assert_eq!((live.accuracy, live.live.is_some()), (12, true));
+
+        let nowhere = content_of(C::LocationMessage(Default::default()));
+        assert!(matches!(nowhere, Content::Unsupported(_)));
+    }
+
+    #[test]
+    fn reads_shared_contacts() {
+        use ca::consumer_application_content::Content as C;
+        let card = |name: &str, number: &str| ca::ConsumerApplicationContactMessage {
+            contact: Some(sub(
+                mt::ContactTransport {
+                    integral: Some(mt::ContactTransportIntegral {
+                        contact: Some(mt::contact_transport_integral::Contact::Vcard(format!(
+                            "BEGIN:VCARD\nVERSION:3.0\nFN:{name}\nTEL:{number}\nEND:VCARD"
+                        ))),
+                    }),
+                    ancillary: Some(mt::ContactTransportAncillary {
+                        display_name: Some(name.to_owned()),
+                    }),
+                }
+                .encode_to_vec(),
+                1,
+            )),
+        };
+        let both = content_of(C::ContactsArrayMessage(
+            ca::ConsumerApplicationContactsArrayMessage {
+                display_name: None,
+                contacts: vec![card("Ada", "+1 555 0101"), card("Bo", "+1 555 0102")],
+            },
+        ));
+        let Content::Contacts(contacts) = both else {
+            panic!("not contacts: {both:?}");
+        };
+        assert_eq!(contacts.len(), 2);
+        assert_eq!(contacts[1].name, "Bo");
+        assert_eq!(contacts[1].phones, ["+1 555 0102"]);
     }
 
     #[test]

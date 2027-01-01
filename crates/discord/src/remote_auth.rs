@@ -11,17 +11,14 @@ use std::time::Duration;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
-use http::header::{ORIGIN, USER_AGENT};
 use rsa::pkcs8::EncodePublicKey;
 use rsa::{Oaep, RsaPrivateKey, RsaPublicKey};
 use sha2::{Digest, Sha256};
 use tokio::time::Instant;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 use crate::error::{Error, Result};
 use crate::model::{account_from_wire, QrLoginEvent};
-use crate::properties::WEB_USER_AGENT;
 use crate::proto::remote_auth::{RemoteAuthClientMessage, RemoteAuthServerMessage, ScannedUser};
 use crate::rest::RestClient;
 use crate::session::Session;
@@ -83,22 +80,17 @@ impl EphemeralRsaKey {
 }
 
 /// Connects to `wss://remote-auth-gateway.discord.gg/?v=2` with `Origin: https://discord.com`.
-async fn connect_remote_auth() -> Result<
-    tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
-> {
-    let mut req = REMOTE_AUTH_GATEWAY_URL
-        .into_client_request()
-        .map_err(|err| Error::RemoteAuth(format!("build WS request: {err}")))?;
-    let headers = req.headers_mut();
-    headers.insert(ORIGIN, "https://discord.com".parse().expect("origin"));
-    headers.insert(USER_AGENT, WEB_USER_AGENT.parse().expect("ua"));
+async fn connect_remote_auth() -> Result<tls::WsStream> {
+    let req = crate::gateway::gateway_request(
+        REMOTE_AUTH_GATEWAY_URL,
+        &crate::properties::WebIdentity::default(),
+        "en-US",
+    )
+    .map_err(|err| Error::RemoteAuth(format!("build WS request: {err}")))?;
 
-    let (ws, _resp) =
-        tokio_tungstenite::connect_async_tls_with_config(req, None, false, Some(tls::ws_connector()))
-            .await
-            .map_err(|err| Error::RemoteAuth(format!("connect remote auth gateway: {err}")))?;
+    let ws = tls::connect_ws(req, &crate::properties::WebIdentity::default().user_agent)
+        .await
+        .map_err(|err| Error::RemoteAuth(format!("connect remote auth gateway: {err}")))?;
     Ok(ws)
 }
 
@@ -124,8 +116,9 @@ pub async fn probe_remote_auth_handshake() -> Result<String> {
         let WsMessage::Text(text) = frame else {
             continue;
         };
-        let msg: RemoteAuthServerMessage = serde_json::from_str(&text)
-            .map_err(|err| Error::RemoteAuth(format!("parse remote auth frame: {err}; raw={text}")))?;
+        let msg: RemoteAuthServerMessage = serde_json::from_str(&text).map_err(|err| {
+            Error::RemoteAuth(format!("parse remote auth frame: {err}; raw={text}"))
+        })?;
 
         match msg {
             RemoteAuthServerMessage::Hello { .. } => {
@@ -185,7 +178,9 @@ where
 
     loop {
         if Instant::now() >= deadline {
-            return Err(Error::RemoteAuth("QR login timed out before confirmation".into()));
+            return Err(Error::RemoteAuth(
+                "QR login timed out before confirmation".into(),
+            ));
         }
 
         tokio::select! {
@@ -300,7 +295,14 @@ async fn finalize_session<F>(
 where
     F: FnMut(QrLoginEvent),
 {
-    let mut provisional = Session::new(token, String::new(), String::new(), None, None, build_number);
+    let mut provisional = Session::new(
+        token,
+        String::new(),
+        String::new(),
+        None,
+        None,
+        build_number,
+    );
     provisional.fingerprint = fingerprint_preauth;
     provisional.cookies = preauth_cookies;
     let authed_rest = RestClient::with_session(provisional)?;
@@ -343,6 +345,8 @@ pub struct PendingQrLogin {
     qr_url: String,
     rx: tokio::sync::watch::Receiver<InternalQrState>,
     task: tokio::task::JoinHandle<()>,
+    /// The phone has scanned the code (and shows its confirmation).
+    scanned: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl PendingQrLogin {
@@ -350,12 +354,18 @@ impl PendingQrLogin {
     /// and resolves once the QR link (`https://discord.com/ra/<fingerprint>`) is ready.
     pub async fn start() -> Result<Self> {
         let (tx, mut rx) = tokio::sync::watch::channel(InternalQrState::Starting);
+        let scanned = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = std::sync::Arc::clone(&scanned);
         let task = tokio::spawn(async move {
             let tx_events = tx.clone();
-            let outcome = run_qr_login(|event| {
-                if let QrLoginEvent::Qr { url, .. } = event {
+            let outcome = run_qr_login(|event| match event {
+                QrLoginEvent::Qr { url, .. } => {
                     let _ = tx_events.send(InternalQrState::Pending { url });
                 }
+                QrLoginEvent::Scanned(_) => {
+                    seen.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                _ => {}
             })
             .await;
             match outcome {
@@ -391,7 +401,12 @@ impl PendingQrLogin {
         .await;
 
         match wait {
-            Ok(Ok(qr_url)) => Ok(Self { qr_url, rx, task }),
+            Ok(Ok(qr_url)) => Ok(Self {
+                qr_url,
+                rx,
+                task,
+                scanned,
+            }),
             Ok(Err(err)) => {
                 task.abort();
                 Err(err)
@@ -407,6 +422,12 @@ impl PendingQrLogin {
 
     pub fn qr_url(&self) -> &str {
         &self.qr_url
+    }
+
+    /// Whether the phone has scanned the code: the person is confirming
+    /// the login there.
+    pub fn scanned(&self) -> bool {
+        self.scanned.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn poll(&self) -> QrPollState {
@@ -431,12 +452,7 @@ impl Drop for PendingQrLogin {
     }
 }
 
-async fn send_client_msg(
-    ws: &mut tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
-    msg: &RemoteAuthClientMessage,
-) -> Result<()> {
+async fn send_client_msg(ws: &mut tls::WsStream, msg: &RemoteAuthClientMessage) -> Result<()> {
     let text = serde_json::to_string(msg)
         .map_err(|err| Error::RemoteAuth(format!("encode client frame: {err}")))?;
     ws.send(WsMessage::Text(text.into()))

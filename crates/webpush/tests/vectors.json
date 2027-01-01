@@ -1,0 +1,44 @@
+{
+  "how": "node crates/webpush/tests/vectors.mjs (RFC 8291 section 5 keys, salt and text)",
+  "receiver": {
+    "private": "q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94",
+    "public": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+    "auth": "BTBZMqHH6r4Tts7J_aSIgg"
+  },
+  "aes128gcm": [
+    {
+      "plaintext": "When I grow up, I want to be a watermelon",
+      "sealed": "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN"
+    },
+    {
+      "plaintext": "Привіт 👋🏽 — a push long enough to take several records: watermelon watermelon watermelon watermelon watermelon watermelon watermelon watermelon watermelon watermelon watermelon watermelon ",
+      "sealed": "DGv6ra1nlYgDCS1FRnbzlwAAAChBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A91YGq1smpKpPAqAgxZKrquFvUbWmYViKjwiLMFLdLfdGBs3y67VC1hiw-lUgvOMCv3DYjPKNBgmjXVSPPAunDDLvDXOrPhL7b9p1P4iow2eCG-vOUS-EYpxd_fwhObAX5k48VQbTeIc-Y14ZyvBo4ylqSGMCT8qZ4Bxy_9S4LudO3sjEEEhYQOvYiFZi4WDUGhlVhffJboBPmpK4K7eRqV0u3NWtjw0POnnijAAINeIZdNKiGb25sv35a7oxNphO8h7uxz04-yhQlpoFoI6MfMA6dv2V9rBWp1H8ZIUl5EPJ9zt-nYgGHHVd1X5GrHwbM5M3u_qvhPSpyN7uUZ7wTGTFalqTcQYCSKA-T_evkimRVIXu779_kLflRiF-EKJFjEQRjAosu9f9mt3hHgo_VlHbQGhi3kSbzZbV4Qp28B1BXgdLKnh5TExuMgIZYSqG6XtfaYAN4isKGXhKRvn4TAViDK"
+    }
+  ],
+  "aesgcm": [
+    {
+      "plaintext": "When I grow up, I want to be a watermelon",
+      "encryption": "salt=DGv6ra1nlYgDCS1FRnbzlw;rs=4096",
+      "cryptoKey": "dh=BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8",
+      "body": "4qwOLFm_mNy0vf1A8f3Bm6B5UD15y3aV_xZy14pixUhcPTIoZKHzq5i3dZ6PzqSMxBI_-VDUZ4jW04M"
+    },
+    {
+      "plaintext": "When I grow up, I want to be a watermelon",
+      "encryption": "salt=DGv6ra1nlYgDCS1FRnbzlw;rs=4096",
+      "cryptoKey": "dh=BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8",
+      "body": "4qlZRDzRuML8v-EPz_3TmeMuOWh-hjio_xV8mZwnkUZcKDZ8YPPpr4C9aTVYpQ-F3_YnkKdf4Mna-Gsxz_OUwg"
+    },
+    {
+      "plaintext": "Привіт 👋🏽 — a push long enough to take several records: watermelon watermelon watermelon watermelon watermelon watermelon watermelon watermelon watermelon watermelon watermelon watermelon ",
+      "encryption": "salt=DGv6ra1nlYgDCS1FRnbzlw;rs=25",
+      "cryptoKey": "dh=BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8",
+      "body": "4qyJ2-1RaC1EaF65V1-UGxPIku2RJaXBPaxtf7ed3W7ydmnZA_ppPVxV7Brdi2bnJVoe5K_9G0uVZMDMbM0Ee8P9qkGbHnz2jJOTAbbgmHu5MzycBuGZvrzoJcryT46d1UX1h27fFBTIumg4HRe6N1dzQhFs7auaE2Lhj-u8vRkvKfsLbfXMScksksIc_HQgx56OXEqxt5uuSiepK0wYZUPLemF8vbpXEgDug0-w47aCsWFEHR5cEGgkPpgBCs_gEjwYCH_ROuaAeLvXvjVaawwBph7hzu4Y7WQfMnc7SxlDD7gH4AfpwV4CklgdzMqMxlUHVfQ3UH6B5ZSg6XD89LnInxyYi4uhkVp0LZdXAqi6K0biibr9YSJ-vh6-uw2-N9vsmtSbQt-IvZkEU55eb9fSynBbzuA3u4LuMwiWgSgS_4QOkxXF1T8VBEMwOMUpeadhAYc_-9tYRxrZaYB_RwDNNPq1TUPaOQiKqw"
+    },
+    {
+      "plaintext": "When I grow up, I want to be a watermelon",
+      "encryption": "salt=DGv6ra1nlYgDCS1FRnbzlw",
+      "cryptoKey": "dh=BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8",
+      "body": "4qwOLFm_mNy0vf1A8f3Bm6B5UD15y3aV_xZy14pixUhcPTIoZKHzq5i3dZ6PzqSMxBI_-VDUZ4jW04M"
+    }
+  ]
+}

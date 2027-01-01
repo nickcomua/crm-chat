@@ -56,7 +56,10 @@ The build is pure Nix, cached per step:
   prebuilt in the store and frozen (`FROZEN_CACHE`), so later builds neither
   rebuild nor copy it.
 - `nix/openssl-wasm.nix`, `nix/tdlib-wasm.nix`: OpenSSL 1.1.0l and TDLib as
-  static wasm libraries (`nix build .#tdlibWasm`).
+  static wasm libraries (`nix build .#tdlibWasm`). The browser build keeps
+  OpenSSL: TDLib uses it only for MTProto's own crypto there, and the
+  connection's TLS is the browser's. The native builds link BoringSSL
+  (`nix/boringssl.nix`, `docs/plans/client-identity.md`).
 - `nix/tdlib-wasm-archive.nix`: one `libtdwasm.a` with every TDLib library,
   OpenSSL and a shim for TDLib's scheduler timeout. tdlib-rs links it on
   emscripten through `TDLIB_WASM_DIR`; a dependency's build script cannot pass
@@ -64,6 +67,19 @@ The build is pure Nix, cached per step:
 - `telegramWeb` in `flake.nix`: crane builds `crates/telegram-web` with its
   own fenix toolchain (so the emscripten target does not invalidate desktop
   builds) and `wasm-bindgen-cli_0_2_129`, matching `Cargo.lock` exactly.
+
+TDLib's JSON is decoded in one place, `payload.rs` of
+`third_party/tdlib-rs`, for updates and answers alike. People's messages nest
+(formatted posts), the sender picks how deep, and the generated types are
+large: an unoptimised build takes 0.6 MB of stack for a plain message and 2.1
+MB for the deepest JSON serde_json reads, more than a usual thread has, and
+running out ends the whole app. So decoding makes a stack of its own where the
+thread's is too small, and a message content nested deeper than 64 is replaced
+by an empty one before anything goes down into it: the message shows as a
+"Long formatted post", as all of them do for now, and its chat opens. A payload
+that cannot be read at all answers its request with an error. Telegram's own
+limit is 16 levels of blocks and texts (`rich_message_depth_max`, a number
+its server sends). The browser build has one stack of 8 MB instead.
 
 On wasm the client has one thread. `crates/telegram/src/rt.rs` replaces the
 tokio runtime and the blocking receive thread with JS `setTimeout` timers and

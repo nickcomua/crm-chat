@@ -1,12 +1,16 @@
+// main.ts first: the page's modules import each other.
+import './main'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import { UiStruct } from 'effect/ui'
+import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { VirtualList } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
 import { expect, test, vi } from 'vitest'
 
 import { PlayAudio } from './audioPlayer'
+import { LoadBots } from './botCalls'
 import { type ChatLine, LiveEvent, type StoredFace } from './chatFace'
 import {
   CancelFirstMessage,
@@ -16,10 +20,10 @@ import {
   EditMessage,
   FirstMessage,
   FollowForward,
-  Forward,
   LoadAround,
   LoadChatProfile,
   LoadCustomEmoji,
+  LoadDeletable,
   LoadMessageActions,
   LoadNewer,
   LoadPinned,
@@ -29,6 +33,7 @@ import {
   LoadStart,
   LoadStickers,
   LogOut,
+  MoreChats,
   NetworkChanged,
   OpenContent,
   OpenLink,
@@ -42,13 +47,16 @@ import {
   StoreRecentEmoji,
   StoreSettings,
 } from './commands'
+import { FindReactionEffect } from './effects'
 import { EmojiField } from './emojiField'
+import { ForwardAcross, WatchForward } from './forward'
 import { SwipeGestures } from './gestures'
 import { LoadMembership } from './join'
 import {
   App,
   BACK_EVENT,
   BeginLogin,
+  ListSavedMessages,
   LoadFile,
   LoadHistory,
   LoadPresence,
@@ -63,16 +71,31 @@ import {
   lineIn,
   toggleReaction,
 } from './main'
+import { NowPlaying } from './nowPlaying'
+import { LookAtOutgoing } from './outgoing'
+import { LoadPersonOfChat } from './people'
+import { LoadPins } from './pins'
 import { adjacentTrack } from './player'
 import { RecordButton } from './recordButton'
 import { PlayRoundVideo } from './roundVideo'
+import { LoadShelf } from './stickerShelf'
 import { ForwardTarget } from './telegram'
-import { albumLayout, rowsOf } from './threadView'
+import { albumLayout, heldRows, rowsOf } from './threadView'
+import { WatchThread } from './threadWatch'
+import { topicThreadId } from './topics'
 import { RecordVideo } from './videoRecorder'
+import { LoadVideoSizes, StreamFile } from './videoSizes'
 import { ViewerVideo } from './viewerVideo'
 import { ZoomPhoto } from './viewerZoom'
+import { LeavePlace, ReturnToPlace } from './whoPlace'
 
 const quiet = Message.CompletedQuietly()
+
+// Saved Messages, as the client gives it.
+const savedChat = {
+  accountId: 'a',
+  chat: { id: 'a:9', title: 'Saved Messages', kind: 'Saved' as const },
+}
 
 const line = (
   id: string,
@@ -220,6 +243,7 @@ test('the message field keeps its node while bars come and go', () => {
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
     // The reply bar comes with a swipe, and goes with the send.
@@ -227,7 +251,10 @@ test('the message field keeps its node while bars come and go', () => {
       kind: 'reply',
       messageId: '1048576',
     })
-    s.mounted(EmojiField({ text: '' }), { kind: 'input', text: 'sure' })
+    s.mounted(EmojiField({ text: '', focus: 1 }), {
+      kind: 'input',
+      text: 'sure',
+    })
     s.click(HtmlLocator.role('button', { name: 'Send' }))
       // Sent, the field is empty: the record button is back.
       .expectMount(RecordButton({}))
@@ -240,6 +267,7 @@ test('the message field keeps its node while bars come and go', () => {
       )
       // In-chat search and the older-page pill come and go above it.
       .click(HtmlLocator.role('button', { name: 'Search' }))
+      .resolve(HtmlCommand.Focus, { found: true })
       .click(HtmlLocator.role('button', { name: 'Search' }))
       .childEmit(VirtualList, 'thread:a:1', {
         _tag: 'Scrolled',
@@ -256,11 +284,86 @@ test('the message field keeps its node while bars come and go', () => {
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+// The list keeps the top of the row the screen's top cuts in place, so a row
+// that got shorter there, its day or name gone, took all below it up.
+test('the first loaded message waits for the page before it', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const page = (from: number, count: number) =>
+      Array.from({ length: count }, (_, index) =>
+        line(String(from + index), 'hi'),
+      )
+    s.given(
+      UiStruct.evolve(openAnn, {
+        faces: [
+          face('a:1', {
+            history: 'Loaded',
+            oldestId: '100',
+            older: 'Idle',
+            lines: page(100, 30),
+          }),
+        ],
+      }),
+    )
+    const held = () => {
+      const open = s.model.faces.find(item => item.id === 'a:1')
+      return open === undefined ? -1 : heldRows(open, rowsOf(open.lines), [])
+    }
+    const answered = (
+      message: Parameters<typeof s.resolve<typeof LoadHistory>>[1],
+    ) =>
+      s
+        .send(Message.ScrolledThread({ id: 'a:1', first: 0, atEnd: false }))
+        .resolve(LoadHistory, message)
+    expect(held()).toBe(1)
+    // The page did not come: what is loaded is all there is to show.
+    answered(Message.FailedOlderHistory({ id: 'a:1' }))
+    expect(held()).toBe(0)
+    // It came: the first of its own waits in turn.
+    answered(
+      Message.LoadedHistory({
+        id: 'a:1',
+        older: true,
+        before: '100',
+        oldestId: '90',
+        lines: page(90, 10),
+      }),
+    )
+    expect(held()).toBe(1)
+    // Nothing is before it.
+    answered(
+      Message.LoadedHistory({
+        id: 'a:1',
+        older: true,
+        before: '90',
+        lines: [],
+        complete: true,
+      }),
+    )
+    expect(held()).toBe(0)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('few messages, and one looked for, are drawn at once', () => {
+  const rows = (count: number) =>
+    rowsOf(
+      Array.from({ length: count }, (_, index) => line(String(index), 'hi')),
+    )
+  const paging = { ...face('a:1'), oldestId: '0', older: 'Idle' as const }
+  const many = rows(30)
+  expect(heldRows(paging, many, [undefined])).toBe(1)
+  expect(heldRows(paging, many, [many[0]])).toBe(0)
+  expect(heldRows(paging, rows(20), [])).toBe(0)
+  expect(heldRows({ ...paging, older: 'Complete' }, many, [])).toBe(0)
+  expect(heldRows(face('a:1'), many, [])).toBe(0)
+})
+
 test('scrolled up, buttons go to the first message and back to the newest', () => {
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, {})
     s.given(openAnn)
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       // At the newest message nothing floats over the thread.
@@ -290,6 +393,51 @@ test('scrolled up, buttons go to the first message and back to the newest', () =
       .click(HtmlLocator.role('button', { name: 'Scroll to newest messages' }))
       .expect(HtmlLocator.role('button', { name: 'Go to first message' }))
       .toBeAbsent()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test.each([
+  [false, 'and any other'],
+  [true, 'and no others'],
+])('the menu offers the listed reactions (only these: %s) %s', only => {
+  Effect.gen(function* () {
+    const arrow = HtmlLocator.role('button', { name: 'More reactions' })
+    const actions = {
+      canEdit: false,
+      canDeleteForAll: false,
+      canDeleteForSelf: true,
+      canReply: true,
+      canTranslate: false,
+      canPin: false,
+      reactions: ['👍', '❤️'],
+    }
+    const menu = Option.some({
+      chatId: 'a:1',
+      messageId: '1048576',
+      x: 10,
+      y: 10,
+      actions: Option.some(
+        only ? { ...actions, onlyListedReactions: true } : actions,
+      ),
+    })
+    const model = UiStruct.evolve(openAnn, {
+      accounts: [{ ...account, network: 'whatsapp' as const }],
+      reportedFeatures: [
+        { network: 'whatsapp' as const, features: ['anyReaction' as const] },
+      ],
+    })
+    const s = yield* HtmlScene.make(App, {})
+    s.given(UiStruct.evolve(model, { messageMenu: menu }))
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(EmojiField({ text: '' }))
+      .expectMount(WatchThread({ first: '1048576' }))
+      .expect(HtmlLocator.role('button', { name: 'React 👍' }))
+      .toExist()
+    if (only) {
+      s.expect(arrow).toBeAbsent()
+    } else {
+      s.expect(arrow).toExist()
+    }
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -350,7 +498,7 @@ test('editing puts the text in the composer and saves it with Send', () => {
     s.send(Message.UpdatedDraft({ value: 'Second, fixed' })).send(
       Message.ClickedSend(),
     )
-    expect(pendingArgs(s, 'EditMessage')).toEqual([
+    expect(pendingArgs(s, 'EditMessage')).toMatchObject([
       {
         accountId: 'a',
         chatId: 'a:1',
@@ -371,6 +519,18 @@ test('editing puts the text in the composer and saves it with Send', () => {
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+/** The network's answer on deleting these messages of Ann's chat. */
+const deletable = (
+  messageIds: ReadonlyArray<string>,
+  allowed: { canForAll: boolean; canForSelf: boolean },
+  goesWith: ReadonlyArray<string> = [],
+) =>
+  Message.LoadedDeletable({
+    chatId: 'a:1',
+    messageIds,
+    allowed: Option.some({ ...allowed, goesWith }),
+  })
+
 test('deleting asks first, then deletes for everyone or only here', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
@@ -378,12 +538,212 @@ test('deleting asks first, then deletes for everyone or only here', () => {
       Message.ClickedDelete({ chatId: 'a:1', messageIds: ['2097152'] }),
     )
     expect(Option.getOrUndefined(s.model.deleting)?.forAll).toBe(true)
+    s.resolve(
+      LoadDeletable,
+      deletable(['2097152'], { canForAll: true, canForSelf: true }),
+    )
     s.send(Message.ToggledDeleteForAll()).send(Message.ConfirmedDelete())
-    expect(pendingArgs(s, 'DeleteChosen')).toEqual([
+    expect(pendingArgs(s, 'DeleteChosen')).toMatchObject([
       { accountId: 'a', chatId: 'a:1', messageIds: ['2097152'], revoke: false },
     ])
     expect(s.model.faces.find(item => item.id === 'a:1')?.lines).toHaveLength(1)
+    s.resolve(StoreSettings, quiet).resolve(DeleteChosen, quiet)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the box for the others’ copy stays as it was left, for messages alone', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const ask = (allowed: { canForAll: boolean; canForSelf: boolean }) => {
+      s.send(Message.ClickedDelete({ chatId: 'a:1', messageIds: ['2097152'] }))
+      s.resolve(LoadDeletable, deletable(['2097152'], allowed))
+      return Option.getOrUndefined(s.model.deleting)?.forAll
+    }
+    const choice = { canForAll: true, canForSelf: true }
+    s.given(openAnn)
+    expect(ask(choice)).toBe(true)
+    // Not a choice yet: the dialog is closed again.
+    s.send(Message.ToggledDeleteForAll()).send(Message.ClosedDeleteDialog())
+    expect(ask(choice)).toBe(true)
+    s.send(Message.ToggledDeleteForAll()).send(Message.ConfirmedDelete())
+    s.resolve(StoreSettings, quiet).resolve(DeleteChosen, quiet)
+    expect(s.model.settings.deleteForAll).toBe(false)
+    expect(ask(choice)).toBe(false)
+    s.send(Message.ClosedDeleteDialog())
+    // Where a message goes for everyone or not at all, there is no choice,
+    // and none is remembered.
+    expect(ask({ canForAll: true, canForSelf: false })).toBe(true)
+    s.send(Message.ConfirmedDelete()).resolve(DeleteChosen, quiet)
+    expect(s.model.settings.deleteForAll).toBe(false)
+    expect(ask(choice)).toBe(false)
+    s.send(Message.ToggledDeleteForAll()).send(Message.ConfirmedDelete())
+    s.resolve(StoreSettings, quiet).resolve(DeleteChosen, quiet)
+    expect(ask(choice)).toBe(true)
+    s.send(Message.ClosedDeleteDialog())
+    // A whole chat asks anew each time.
+    s.send(Message.ClickedDeleteListed({ chatId: 'a:1' }))
+    expect(Option.getOrUndefined(s.model.deletingChat)?.revoke).toBe(false)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the delete dialog offers what the network allows for these messages', () => {
+  const answered = (allowed: { canForAll: boolean; canForSelf: boolean }) =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      s.given(openAnn).send(
+        Message.ClickedDelete({ chatId: 'a:1', messageIds: ['2097152'] }),
+      )
+      expect(Option.getOrUndefined(s.model.deleting)?.asking).toBe(true)
+      s.resolve(LoadDeletable, deletable(['2097152'], allowed))
+      return Option.getOrUndefined(s.model.deleting)
+    }).pipe(Effect.scoped, Effect.runSync)
+  // Messenger: its own messages, for everyone and no other way.
+  expect(answered({ canForAll: true, canForSelf: false })).toMatchObject({
+    asking: false,
+    forAll: true,
+    canForSelf: false,
+  })
+  // WhatsApp: another's message, only here.
+  expect(answered({ canForAll: false, canForSelf: true })).toMatchObject({
+    forAll: false,
+    canForAll: false,
+  })
+  // Messenger: another's message, not at all.
+  expect(answered({ canForAll: false, canForSelf: false })).toMatchObject({
+    forAll: false,
+    canForAll: false,
+    canForSelf: false,
+  })
+})
+
+test('what a deletion takes along is said first, and goes too', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(openAnn).send(
+      Message.ClickedDelete({ chatId: 'a:1', messageIds: ['2097152'] }),
+    )
+    s.resolve(
+      LoadDeletable,
+      deletable(['2097152'], { canForAll: true, canForSelf: false }, [
+        '1048576',
+        '2097152',
+      ]),
+    )
+    expect(Option.getOrUndefined(s.model.deleting)?.goesWith).toEqual([
+      '1048576',
+    ])
+    s.send(Message.ConfirmedDelete())
+    expect(pendingArgs(s, 'DeleteChosen')).toMatchObject([
+      { messageIds: ['2097152', '1048576'], revoke: true },
+    ])
+    expect(s.model.faces.find(item => item.id === 'a:1')?.lines).toEqual([])
     s.resolve(DeleteChosen, quiet)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the delete dialog names the other files that go', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(
+      UiStruct.evolve(openAnn, {
+        deleting: () =>
+          Option.some({
+            chatId: 'a:1',
+            messageIds: ['2097152'],
+            forAll: true,
+            canForAll: true,
+            canForSelf: false,
+            goesWith: ['1048576', '3145728'],
+            asking: false,
+          }),
+      }),
+    )
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
+      .expectMount(EmojiField({ text: '' }))
+      .expectMount(RecordButton({}))
+      .expect(HtmlLocator.role('dialog', { name: 'Delete message' }))
+      .toHaveText(/came with 2 other files/)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a refused edit or deletion is taken back', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(openAnn)
+    const linesNow = () =>
+      s.model.faces.find(item => item.id === 'a:1')?.lines ?? []
+    const before = linesNow()
+    s.send(Message.ClickedEdit({ chatId: 'a:1', messageId: '2097152' }))
+      .send(Message.UpdatedDraft({ value: 'Too late' }))
+      .send(Message.ClickedSend())
+    const old = before.filter(item => item.id === '2097152')
+    expect(pendingArgs(s, 'EditMessage')).toMatchObject([{ before: old }])
+    s.resolve(
+      EditMessage,
+      Message.FailedChange({
+        chatId: 'a:1',
+        before: old,
+        error: 'Too old to edit',
+      }),
+    )
+    expect(linesNow()).toEqual(before)
+    expect(s.model.error).toBe('Too old to edit')
+
+    // The first and the last come back where they stood.
+    s.send(
+      Message.ClickedDelete({
+        chatId: 'a:1',
+        messageIds: before.map(item => item.id ?? ''),
+      }),
+    )
+    s.resolve(
+      LoadDeletable,
+      deletable(
+        before.map(item => item.id ?? ''),
+        { canForAll: true, canForSelf: true },
+      ),
+    )
+    s.send(Message.ConfirmedDelete())
+    expect(linesNow()).toEqual([])
+    expect(pendingArgs(s, 'DeleteChosen')).toMatchObject([{ before }])
+    s.resolve(
+      DeleteChosen,
+      Message.FailedChange({
+        chatId: 'a:1',
+        before,
+        error: 'Not allowed',
+      }),
+    )
+    expect(linesNow()).toEqual(before)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a refused pin is taken back', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(openAnn)
+      .send(
+        Message.ClickedPinMessage({
+          chatId: 'a:1',
+          messageId: '1048576',
+          pinned: true,
+        }),
+      )
+      .resolve(
+        SetMessagePinned,
+        Message.FailedPinMessage({
+          chatId: 'a:1',
+          messageId: '1048576',
+          pinned: true,
+          error: 'Not allowed',
+        }),
+      )
+      .resolve(LoadPinned, Message.LoadedPinned({ chatId: 'a:1' }))
+    expect(s.model.pinnedBar['a:1']).toBeUndefined()
+    expect(
+      s.model.faces.find(item => item.id === 'a:1')?.lines[0]?.pinned,
+    ).toBe(false)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -408,7 +768,7 @@ test('a refused reaction is taken back', () => {
         reactions: [],
         error: 'REACTION_INVALID',
       }),
-    )
+    ).resolve(FindReactionEffect, quiet)
     expect(reactions()).toEqual([])
   }).pipe(Effect.scoped, Effect.runSync)
 })
@@ -429,27 +789,35 @@ test('selected messages forward to the chat picked, which opens', () => {
         messageIds: ['1048576', '2097152'],
       }),
     )
+      // The picker asks for Saved Messages, which it offers first.
+      .resolve(ListSavedMessages, Message.ListedSavedMessages(savedChat))
       .send(Message.ChoseForwardChat({ chatId: 'a:2' }))
       .resolve(LoadHistory, Message.LoadedHistory({ id: 'a:2', lines: [] }))
-    expect(pendingArgs(s, 'Forward')).toEqual([
+    expect(pendingArgs(s, 'ForwardAcross')).toMatchObject([
       {
-        accountId: 'a',
-        fromChatId: 'a:1',
-        messageIds: ['1048576', '2097152'],
-        toChatId: 'a:2',
+        job: 'f1',
+        from: { accountId: 'a', chatId: 'a:1' },
+        to: { accountId: 'a', chatId: 'a:2' },
+        lines: [{ id: '1048576' }, { id: '2097152' }],
       },
     ])
     expect(Option.getOrUndefined(s.model.maybeOpenChatId)).toBe('a:2')
     expect(Option.isNone(s.model.selection)).toBe(true)
     s.resolve(
-      Forward,
-      Message.Forwarded({
-        chatId: 'a:2',
-        lines: [
+      ForwardAcross,
+      Message.FinishedForward({
+        job: 'f1',
+        sent: [
           line('3', 'Hello there', { mine: true, forward: { from: 'Ann' } }),
         ],
+        failed: [],
       }),
     )
+      .resolve(WatchForward, Message.GotForwardStage({ job: 'f1' }))
+      .resolve(LoadBots, quiet)
+    // It shows in the chat it opened: nothing more to say.
+    expect(s.model.forwards).toEqual([])
+    expect(s.model.notice).toBe('')
     expect(
       s.model.faces.find(item => item.id === 'a:2')?.lines[0]?.forward?.from,
     ).toBe('Ann')
@@ -468,6 +836,7 @@ test('a found message opens its chat on the history around it', () => {
     s.resolve(
       SearchTelegram,
       Message.FoundChats({
+        accountId: 'a',
         query: 'invoice',
         chats: [],
         messages: [{ chatId: 'a:2', line: line('7340032', 'the invoice') }],
@@ -486,7 +855,9 @@ test('a found message opens its chat on the history around it', () => {
         oldestId: '6291456',
         newest: false,
       }),
-    ).resolve(MarkRead, quiet)
+    )
+      .resolve(LoadBots, quiet)
+      .resolve(MarkRead, quiet)
     const team = s.model.faces.find(item => item.id === 'a:2')
     expect(team?.newer).toBe('Idle')
     expect(Option.getOrUndefined(s.model.jump)?.messageId).toBe('7340032')
@@ -519,6 +890,65 @@ test('a found message opens its chat on the history around it', () => {
       'the invoice',
       'later',
     ])
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('back at the newest messages, a page asked further up joins nothing', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(signedIn).send(
+      Message.ClickedFoundMessage({ chatId: 'a:2', messageId: '7340032' }),
+    )
+    const around = Message.LoadedAround({
+      id: 'a:2',
+      messageId: '7340032',
+      lines: [line('6291456', 'before'), line('7340032', 'the invoice')],
+      oldestId: '6291456',
+      newest: false,
+    })
+    const texts = () =>
+      s.model.faces
+        .find(item => item.id === 'a:2')
+        ?.lines.map(item => item.text)
+    s.resolve(LoadAround, around)
+      .resolve(LoadBots, quiet)
+      .resolve(MarkRead, quiet)
+    // Pages both ways are on their way when the thread leaves for the end.
+    s.send(Message.ScrolledThreadEnd({ id: 'a:2' }))
+      .keepPending(LoadNewer)
+      .send(Message.ScrolledThread({ id: 'a:2', first: 0, atEnd: false }))
+      .keepPending(LoadHistory)
+      .send(Message.ClickedScrollDown())
+      .keepPending(LoadHistory)
+    expect(texts()).toEqual([])
+    s.resolve(
+      LoadNewer,
+      Message.LoadedNewer({
+        id: 'a:2',
+        lines: [line('8388608', 'after')],
+        complete: false,
+      }),
+    ).resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'a:2',
+        lines: [line('5242880', 'long ago')],
+        older: true,
+        before: '6291456',
+        oldestId: '5242880',
+      }),
+    )
+    expect(texts()).toEqual([])
+    s.resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'a:2',
+        lines: [line('9437184', 'newest')],
+        oldestId: '9437184',
+      }),
+    ).resolve(MarkRead, quiet)
+    expect(texts()).toEqual(['newest'])
+    expect(s.model.faces.find(item => item.id === 'a:2')?.newer).toBeUndefined()
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -559,6 +989,7 @@ test('"Forwarded from" asks the client where it goes; a hidden account says so',
     const s = yield* HtmlScene.make(App, {})
     s.given(withForwards)
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(goToOriginal('News'))
@@ -704,6 +1135,7 @@ test('a Saved Messages copy\'s "Forwarded from" opens the sender\'s chat when th
     expect(Option.getOrUndefined(s.model.maybeOpenChatId)).toBe('a:12')
     expect(pendingArgs(s, 'LoadAround')).toEqual([])
     s.resolve(LoadPresence, quiet)
+      .resolve(LoadBots, quiet)
       .resolve(
         LoadHistory,
         Message.LoadedHistory({ id: 'a:12', lines: [line('9437184', 'hey')] }),
@@ -718,6 +1150,16 @@ test('a Saved Messages copy\'s "Forwarded from" opens the sender\'s chat when th
       }),
     )
     expect(s.model.notice).toBe('')
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the Archive opens whole, whatever was searched for', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(UiStruct.evolve(initialModel, { query: 'nowhere' })).send(
+      Message.ClickedArchive(),
+    )
+    expect([s.model.archiveOpen, s.model.query]).toEqual([true, ''])
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -767,6 +1209,45 @@ test('ghost mode sends no read receipts and is kept', () => {
       )
     // Without ghost mode the newest messages would be marked read here.
     expect(pendingArgs(s, 'MarkRead')).toEqual([])
+    s.resolve(LoadBots, quiet)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the end of the list and a search ask Instagram for its older chats', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given({
+      ...signedIn,
+      accounts: [
+        ...signedIn.accounts,
+        { id: 'ig', title: 'Ann', network: 'instagram' as const, chats: [] },
+      ],
+    }).send(Message.ScrolledChatListEnd())
+    // Telegram has its whole list.
+    expect(pendingArgs(s, 'MoreChats')).toEqual([
+      { accountId: 'ig', all: false },
+    ])
+    s.resolve(MoreChats, quiet)
+      .send(Message.UpdatedQuery({ value: 'bob' }))
+      .send(Message.SearchPaused({ query: 'bob' }))
+    expect(pendingArgs(s, 'MoreChats')).toEqual([
+      { accountId: 'ig', all: true },
+    ])
+    s.resolve(MoreChats, quiet)
+    // Its search looks through the messages this device has.
+    expect(pendingArgs(s, 'SearchTelegram').length).toBe(2)
+    for (const accountId of ['a', 'ig']) {
+      s.resolve(
+        SearchTelegram,
+        Message.FoundChats({
+          accountId,
+          query: 'bob',
+          chats: [],
+          messages: [],
+        }),
+      )
+    }
+    expect(s.pending).toEqual([])
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -828,6 +1309,74 @@ test('live edits keep the earlier text and deletes keep a copy', () => {
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('a message whose timer ran out stays, marked expired, mine too', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(openAnn).send(
+      Message.ReceivedLive({
+        accountId: 'a',
+        events: [
+          LiveEvent.Deleted({
+            chatId: 'a:1',
+            messageIds: ['1048576', '2097152'],
+            kept: ['1048576', '2097152'],
+            expired: ['1048576'],
+          }),
+        ],
+      }),
+    )
+    const lines = s.model.faces.find(item => item.id === 'a:1')?.lines ?? []
+    expect(lines.map(line => [line.id, line.deleted, line.expired])).toEqual([
+      ['1048576', true, true],
+      ['2097152', true, undefined],
+    ])
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('an expired message says so quietly, and can be deleted here', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(
+      UiStruct.evolve(openAnn, {
+        faces: faces =>
+          faces.map(item => ({
+            ...item,
+            lines: item.lines.map(line =>
+              line.id === '1048576'
+                ? { ...line, deleted: true, expired: true }
+                : line,
+            ),
+          })),
+        messageMenu: Option.some({
+          chatId: 'a:1',
+          messageId: '1048576',
+          x: 10,
+          y: 10,
+          actions: Option.some({
+            canEdit: false,
+            canDeleteForAll: false,
+            canDeleteForSelf: true,
+            canReply: false,
+            canTranslate: false,
+            canPin: false,
+            reactions: [],
+          }),
+        }),
+      }),
+    )
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
+      .expectMount(EmojiField({ text: '' }))
+      .expectMount(RecordButton({}))
+      .expect(HtmlLocator.role('region', { name: 'Open chat' }))
+      .toHaveText(/expired/)
+      .expect(HtmlLocator.role('menuitem', { name: 'Delete' }))
+      .toExist()
+      .expect(HtmlLocator.role('menuitem', { name: 'Reply' }))
+      .toBeAbsent()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('photos picked together go as one album, with the reply', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
@@ -837,14 +1386,25 @@ test('photos picked together go as one album, with the reply', () => {
       UiStruct.evolve(openAnn, {
         reply: Option.some({ chatId: 'a:1', messageId: '1048576' }),
       }),
-    ).send(Message.ChoseAttachment({ files: [photo('a.jpg'), photo('b.jpg')] }))
+    )
+      .send(
+        Message.OpenedSendPreview({
+          chatId: 'a:1',
+          items: ['a.jpg', 'b.jpg'].map((name, key) => ({
+            key,
+            file: photo(name),
+            kind: 'picture' as const,
+            url: '',
+          })),
+        }),
+      )
+      .send(Message.ClickedSendFiles())
     const [args] = pendingArgs(s, 'SendAlbum')
     expect(args?.replyTo).toBe('1048576')
     expect(args?.files).toHaveLength(2)
-    s.resolve(
-      SendAlbum,
-      Message.SentAlbum({ id: 'a:1', lines: [], localUrls: [] }),
-    )
+    s.resolve(SendAlbum, Message.SentAlbum({ id: 'a:1', lines: [] }))
+      .resolve(LookAtOutgoing, Message.SawOutgoing({ id: '' }))
+      .resolve(LookAtOutgoing, Message.SawOutgoing({ id: '' }))
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -862,6 +1422,10 @@ test('the sticker panel loads the packs and sends a sticker', () => {
     s.given(openAnn)
       .send(Message.ClickedEmoji())
       .send(Message.ClickedComposerTab({ tab: 'Stickers' }))
+      .resolve(
+        LoadShelf,
+        Message.LoadedShelf({ shelf: { saved: [], recent: [] } }),
+      )
       .resolve(
         LoadStickers,
         Message.LoadedStickers({
@@ -1043,6 +1607,7 @@ test('the desktop app saves a document of any size to Downloads, with its progre
       })
       s.given(bigDocument)
         .expectMount(SwipeGestures({ back: true, reply: true }))
+        .expectMount(WatchThread({ first: '1048576' }))
         .expectMount(EmojiField({ text: '' }))
         .expectMount(RecordButton({}))
         .expect(HtmlLocator.role('progressbar'))
@@ -1056,6 +1621,7 @@ test('the desktop app saves a document of any size to Downloads, with its progre
           }),
         )
         .expectMount(SwipeGestures({ back: true, reply: true }))
+        .expectMount(WatchThread({ first: '1048576' }))
         .expectMount(EmojiField({ text: '' }))
         .expectMount(RecordButton({}))
         .expect(HtmlLocator.role('progressbar', { name: 'Downloading' }))
@@ -1128,7 +1694,7 @@ test('a login the network ended says so, and its chats stay', () => {
       }),
     )
       .expect(HtmlLocator.role('status', { name: 'Connection' }))
-      .toHaveText('Logged out. Remove the account and log in again.')
+      .toHaveText('Logged out. Log in again under Accounts in the menu.')
       .expect(HtmlLocator.role('listitem'))
       .toHaveCount(3)
   }).pipe(Effect.scoped, Effect.runSync)
@@ -1208,6 +1774,20 @@ test('an open chat shows loading, failure with Retry, and no messages', () => {
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('alert'))
       .toHaveText(/Could not load messages/)
+      .given(
+        UiStruct.evolve(opened('Failed'), {
+          faces: faces =>
+            faces.map(item => ({
+              ...item,
+              historyError: 'Discord refused this connection.',
+            })),
+        }),
+      )
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(EmojiField({ text: '' }))
+      .expectMount(RecordButton({}))
+      .expect(HtmlLocator.role('alert'))
+      .toHaveText(/Discord refused this connection\./)
       .click(HtmlLocator.role('button', { name: 'Retry' }))
       .resolve(LoadHistory, Message.LoadedHistory({ id: 'a:1', lines: [] }))
       .expect(HtmlLocator.role('region', { name: 'Open chat' }))
@@ -1251,6 +1831,7 @@ test('a message shows its reply, author, reactions and menu', () => {
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('region', { name: 'Open chat' }))
@@ -1264,8 +1845,9 @@ test('a message shows its reply, author, reactions and menu', () => {
       .expect(HtmlLocator.role('menu', { name: 'Message menu' }))
       .toHaveText(/Reply/)
       .click(HtmlLocator.role('menuitem', { name: 'Forward' }))
+      .resolve(ListSavedMessages, Message.ListedSavedMessages(savedChat))
       .expect(HtmlLocator.role('dialog', { name: 'Forward to' }))
-      .toExist()
+      .toHaveText(/Saved Messages/)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -1301,18 +1883,30 @@ test('formatting, links, spoilers and emoji show as Telegram shows them', () => 
                 },
               }),
               line('3145728', '🎉🎉'),
+              // Only a username is an address: t.me/news is not the tag's.
+              line('4194304', 'ask @ann of #news', {
+                entities: [
+                  { offset: 4, length: 4, type: 'mention' },
+                  { offset: 12, length: 5, type: 'mention' },
+                ],
+              }),
             ],
           }),
         ],
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(Locator.tag('strong'))
       .toHaveText('bold')
       .expect(HtmlLocator.role('link', { name: 'link' }))
       .toHaveAttribute('href', 'https://telegram.org')
+      .expect(HtmlLocator.role('link', { name: '@ann' }))
+      .toHaveAttribute('href', 'https://t.me/ann')
+      .expect(HtmlLocator.role('link', { name: '#news' }))
+      .toHaveCount(0)
       .expect(Locator.className('tg-spoiler'))
       .toHaveText('secret')
       .expect(HtmlLocator.role('img', { name: '👍' }))
@@ -1336,6 +1930,7 @@ test("the emoji panel has all of Apple's emoji by section, and the ones used las
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('tab', { name: 'Smileys & People' }))
@@ -1400,6 +1995,7 @@ test('custom emoji are asked for once and drawn from their stickers', () => {
     ])
     // Asked once: an edit with the same emoji asks nothing more.
     s.resolve(MarkRead, quiet)
+      .resolve(LoadBots, quiet)
       .resolve(LoadFile, Message.LoadedFile({ key: 'a:10', url: 'blob:still' }))
       .resolve(LoadFile, Message.LoadedFile({ key: 'a:9', url: 'blob:tgs' }))
       .send(
@@ -1522,7 +2118,11 @@ test('one thing plays at a time, and a voice message plays on into the next', ()
     // A video in the viewer pauses it.
     s.send(Message.ClickedViewMedia({ chatId: 'a:1', messageId: '13631488' }))
     expect(Option.getOrUndefined(s.model.audio)?.playing).toBe(false)
-    s.resolve(LoadFile, Message.LoadedFile({ key: 'a:13', url: 'blob:13' }))
+    s.resolve(StreamFile, Message.LoadedFile({ key: 'a:13', url: 'blob:13' }))
+      .resolve(
+        LoadVideoSizes,
+        Message.LoadedVideoSizes({ messageId: '13631488', sizes: [] }),
+      )
       .send(Message.ClosedViewer())
       // The bar steps back to the first; close stops it.
       .send(Message.ClickedPlayerStep({ step: -1 }))
@@ -1532,6 +2132,23 @@ test('one thing plays at a time, and a voice message plays on into the next', ()
     s.send(Message.ClickedPlayerClose())
     expect(Option.isNone(s.model.audio)).toBe(true)
   }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('Esc closes a menu over the profile first, then the profile', () => {
+  const beside = UiStruct.evolve(openAnn, {
+    profile: Option.some({
+      chatId: 'a:5',
+      tab: 'media' as const,
+      counts: {},
+      topics: [],
+      items: [],
+      status: 'Loaded' as const,
+    }),
+    reply: Option.some({ chatId: 'a:5', messageId: '1' }),
+  })
+  const menu = UiStruct.evolve(beside, { headerMenuOpen: true })
+  expect(backMessage(menu)).toEqual(Option.some(Message.ClickedHeaderMenu()))
+  expect(backMessage(beside)).toEqual(Option.some(Message.ClosedProfile()))
 })
 
 test("a voice message played from the profile has the profile's next and previous", () => {
@@ -1588,8 +2205,22 @@ test('the viewer plays a video in its own player, and stops the voice playing', 
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '11534336' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
+      .expectMount(
+        NowPlaying({
+          title: 'Voice message',
+          artist: 'Ann',
+          cover: '',
+          playing: true,
+          time: 1,
+          duration: 4,
+          rate: 1,
+          previous: false,
+          next: true,
+        }),
+      )
       .expectMount(
         PlayAudio({ src: '', playing: true, seekAt: 0, seekNonce: 0, rate: 1 }),
       )
@@ -1611,6 +2242,42 @@ test('the viewer plays a video in its own player, and stops the voice playing', 
           HtmlLocator.role('button', { name: 'Play' }),
         ),
       )
+      .toExist()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the viewer says a video that could not be loaded does not play, and its Save tries again', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    const viewer = HtmlLocator.role('dialog', { name: 'Media viewer' })
+    const saving = Locator.inside(
+      viewer,
+      HtmlLocator.role('button', { name: 'Save video' }),
+    )
+    s.given(
+      UiStruct.evolve(voices, {
+        files: { 'a:13': 'failed' },
+        viewer: Option.some({ chatId: 'a:1', messageId: '13631488' }),
+      }),
+    )
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '11534336' }))
+      .expectMount(EmojiField({ text: '' }))
+      .expectMount(RecordButton({}))
+      .expect(Locator.inside(viewer, HtmlLocator.role('alert')))
+      .toExist()
+      .expect(Locator.inside(viewer, HtmlLocator.role('status')))
+      .toBeAbsent()
+      .click(saving)
+      // Loading again: it spins, and no longer says so.
+      .expect(Locator.inside(viewer, HtmlLocator.role('status')))
+      .toExist()
+      .expect(saving)
+      .toBeAbsent()
+      .resolve(LoadFile, Message.FailedFile({ key: 'a:13' }))
+      .expect(saving)
+      .toExist()
+      .expect(Locator.text('Could not download the file.'))
       .toExist()
   }).pipe(Effect.scoped, Effect.runSync)
 })
@@ -1747,6 +2414,7 @@ test('a round video full screen goes on from its circle, its controls under it',
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '22020096' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       // The thread's circle shows its still while the viewer has it: one
@@ -1842,6 +2510,7 @@ test("Esc closes a message's menu, and never the open chat itself", () => {
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('button', { name: 'Close menu' }))
@@ -1873,6 +2542,7 @@ test('Esc closes an open profile', () => {
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('complementary', { name: 'Profile' }))
@@ -1903,14 +2573,16 @@ test('messages this account sent show a spinner, a check, then two', () => {
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '2097152' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('img', { name: 'Read' }))
       .toHaveCount(1)
       .expect(HtmlLocator.role('img', { name: 'Sent' }))
       .toHaveCount(1)
+      // In its bubble and in the chat's row.
       .expect(HtmlLocator.role('img', { name: 'Sending' }))
-      .toHaveCount(1)
+      .toHaveCount(2)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -1938,8 +2610,22 @@ test("the player bar shows what plays, as Telegram's", () => {
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '11534336' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
+      .expectMount(
+        NowPlaying({
+          title: 'Voice message',
+          artist: 'Ann',
+          cover: '',
+          playing: true,
+          time: 1,
+          duration: 4,
+          rate: 1,
+          previous: true,
+          next: false,
+        }),
+      )
       .expectMount(
         PlayAudio({
           src: '',
@@ -1996,11 +2682,69 @@ const photoLine = (id: string): ChatLine =>
     },
   })
 
+test('a GIF in the profile shows its still, or its first frame where it has none', () => {
+  Effect.gen(function* () {
+    const gif = (id: string, fileId: number, thumbFileId?: number) => {
+      const line = photoLine(id)
+      return {
+        ...line,
+        media: {
+          ...line.media!,
+          kind: 'animation' as const,
+          mime: 'video/mp4',
+          fileId,
+          ...(thumbFileId === undefined ? {} : { thumbFileId }),
+        },
+      }
+    }
+    const story = yield* Story.make(App, {})
+    const opened = UiStruct.evolve(openAnn, {
+      profile: Option.some({
+        chatId: 'a:1',
+        tab: 'gifs' as const,
+        counts: { gifs: 2 },
+        topics: [],
+        items: [],
+        status: 'Loading' as const,
+      }),
+    })
+    const loaded = Message.LoadedSharedMedia({
+      chatId: 'a:1',
+      tab: 'gifs',
+      lines: [gif('3', 41, 42), gif('2', 43)],
+      more: false,
+    })
+    story.given(opened).send(loaded)
+    expect(pendingArgs(story, 'LoadFile').map(({ fileId }) => fileId)).toEqual([
+      41, 43, 42,
+    ])
+    for (const id of [41, 43, 42]) {
+      story.resolve(
+        LoadFile,
+        Message.LoadedFile({ key: `a:${id}`, url: `blob:${id}` }),
+      )
+    }
+    const s = yield* HtmlScene.make(App, {})
+    s.given(story.model)
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
+      .expectMount(EmojiField({ text: '' }))
+      .expectMount(RecordButton({}))
+      .expect(Locator.attr('src', 'blob:42'))
+      .toExist()
+      .expect(Locator.attr('src', 'blob:43'))
+      .toExist()
+      .expect(Locator.attr('src', 'blob:41'))
+      .toBeAbsent()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test("a chat's avatar opens its profile, with its shared media by tab", () => {
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, {})
     s.given(openAnn)
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .click(HtmlLocator.role('button', { name: 'Chat info' }))
@@ -2034,6 +2778,9 @@ test("a chat's avatar opens its profile, with its shared media by tab", () => {
           info: { username: 'ann', phone: '123', bio: 'Hello', members: 0 },
         }),
       )
+      .resolve(LeavePlace, quiet)
+      // Telegram knows people: the profile asks who the chat is with.
+      .resolve(LoadPersonOfChat, Message.CompletedQuietly())
       .expect(HtmlLocator.role('complementary', { name: 'Profile' }))
       .toHaveText(/@ann/)
       // Tabs Telegram counts nothing in are left out.
@@ -2051,6 +2798,7 @@ test("a chat's avatar opens its profile, with its shared media by tab", () => {
       .fireCustomEvent(BACK_EVENT)
       .expect(HtmlLocator.role('complementary', { name: 'Profile' }))
       .toBeAbsent()
+      .resolve(ReturnToPlace, quiet)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -2084,7 +2832,124 @@ test('Show in chat goes from the profile and its viewer to the message', () => {
     expect(pendingArgs(s, 'LoadAround')).toEqual([
       { accountId: 'a', chatId: 'a:1', messageId: '31457280' },
     ])
-    s.resolve(LoadAround, Message.FailedHistory({ id: 'a:1' }))
+    s.resolve(
+      LoadAround,
+      Message.FailedAround({ id: 'a:1', messageId: '31457280' }),
+    )
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a quoted message is looked for page by page where the history cannot open at it', () => {
+  const discord: Model = UiStruct.evolve(openAnn, {
+    accounts: [{ ...account, network: 'discord' }],
+    faces: faces =>
+      faces.map(item =>
+        item.id === 'a:1' ? { ...item, oldestId: '1048576' } : item,
+      ),
+  })
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(discord)
+      .send(Message.ClickedQuote({ chatId: 'a:1', messageId: 'first' }))
+      .resolve(
+        LoadAround,
+        Message.FailedAround({ id: 'a:1', messageId: 'first' }),
+      )
+    expect(pendingArgs(s, 'LoadHistory')).toEqual([
+      { accountId: 'a', chatId: 'a:1', before: '1048576' },
+    ])
+    s.resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'a:1',
+        older: true,
+        before: '1048576',
+        oldestId: 'middle',
+        complete: false,
+        lines: [line('middle', 'Between')],
+      }),
+    )
+    expect(pendingArgs(s, 'LoadHistory')).toEqual([
+      { accountId: 'a', chatId: 'a:1', before: 'middle' },
+    ])
+    s.resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'a:1',
+        older: true,
+        before: 'middle',
+        oldestId: 'first',
+        complete: false,
+        lines: [line('first', 'The first word')],
+      }),
+    )
+    expect(pendingArgs(s, 'LoadHistory')).toEqual([])
+    expect(Option.getOrUndefined(s.model.jump)).toMatchObject({
+      chatId: 'a:1',
+      messageId: 'first',
+    })
+    expect(s.model.error).toBe('')
+
+    // One that is nowhere is said not to be there, and the thread stays.
+    s.send(Message.ClickedQuote({ chatId: 'a:1', messageId: 'gone' }))
+      .resolve(
+        LoadAround,
+        Message.FailedAround({ id: 'a:1', messageId: 'gone' }),
+      )
+      .resolve(
+        LoadHistory,
+        Message.LoadedHistory({
+          id: 'a:1',
+          older: true,
+          before: 'first',
+          complete: true,
+          lines: [],
+        }),
+      )
+    expect(s.model.error).toBe('That message could not be found in this chat.')
+    expect(Option.isNone(s.model.seeking)).toBe(true)
+    expect(s.model.faces.find(item => item.id === 'a:1')?.lines).toHaveLength(4)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a message found opens in a chat not opened before, where the history cannot open at it', () => {
+  const instagram: Model = UiStruct.evolve(openAnn, {
+    accounts: [{ ...account, network: 'instagram' }],
+    maybeOpenChatId: Option.none(),
+    faces: faces =>
+      faces.map(item =>
+        item.id === 'a:1' ? { ...item, lines: [], history: undefined } : item,
+      ),
+  })
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(instagram)
+      .send(Message.ClickedFoundMessage({ chatId: 'a:1', messageId: 'first' }))
+      .resolve(
+        LoadAround,
+        Message.FailedAround({ id: 'a:1', messageId: 'first' }),
+      )
+    // Nothing else was asked for: its newest page is now.
+    expect(pendingArgs(s, 'LoadHistory')).toEqual([
+      { accountId: 'a', chatId: 'a:1' },
+    ])
+    s.resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'a:1',
+        complete: true,
+        lines: [line('first', 'The first word'), line('second', 'Another')],
+      }),
+    )
+    expect(Option.getOrUndefined(s.model.jump)).toMatchObject({
+      chatId: 'a:1',
+      messageId: 'first',
+    })
+    expect(Option.isNone(s.model.seeking)).toBe(true)
+    s.resolve(LoadPresence, Message.CompletedQuietly()).resolve(
+      MarkRead,
+      Message.CompletedQuietly(),
+    )
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -2124,6 +2989,7 @@ test('Saved Messages lists the chats it has messages from, each a filter', () =>
       }),
     )
       .resolve(LoadSharedCounts, quiet)
+      .resolve(LeavePlace, quiet)
       .send(Message.ClickedSavedTopic({ topic: '77' }))
     // The messages saved from Ann, and every tab, counted for her.
     expect(pendingArgs(s, 'LoadSharedMedia')).toEqual([
@@ -2182,6 +3048,7 @@ test('the media viewer opens over a chat, and Escape closes it', () => {
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       // A photo zooms in the viewer, not the page.
@@ -2242,7 +3109,10 @@ test('a pinned message shows in its bar and can be unpinned', () => {
     expect(pendingArgs(s, 'SetMessagePinned')).toEqual([
       { accountId: 'a', chatId: 'a:1', messageId: '1048576', pinned: true },
     ])
-    s.resolve(SetMessagePinned, quiet)
+    s.resolve(SetMessagePinned, Message.ChangedPin({ chatId: 'a:1' })).resolve(
+      LoadPins,
+      Message.LoadedPins({ chatId: 'a:1', lines: [] }),
+    )
     expect(s.model.pinnedBar['a:1']?.text).toBe('Hello there')
     expect(
       s.model.faces.find(item => item.id === 'a:1')?.lines[0]?.pinned,
@@ -2253,7 +3123,9 @@ test('a pinned message shows in its bar and can be unpinned', () => {
         messageId: '1048576',
         pinned: false,
       }),
-    ).resolve(SetMessagePinned, quiet)
+    )
+      .resolve(SetMessagePinned, Message.ChangedPin({ chatId: 'a:1' }))
+      .resolve(LoadPins, Message.LoadedPins({ chatId: 'a:1', lines: [] }))
     expect(s.model.pinnedBar['a:1']).toBeUndefined()
     // Pinned elsewhere: a message this page has goes in the bar at once.
     s.send(
@@ -2269,6 +3141,7 @@ test('a pinned message shows in its bar and can be unpinned', () => {
       }),
     )
     expect(s.model.pinnedBar['a:1']?.id).toBe('2097152')
+    s.resolve(LoadPins, Message.LoadedPins({ chatId: 'a:1', lines: [] }))
     // Unpinned elsewhere: the bar asks Telegram which is pinned now.
     s.send(
       Message.ReceivedLive({
@@ -2281,7 +3154,9 @@ test('a pinned message shows in its bar and can be unpinned', () => {
           }),
         ],
       }),
-    ).resolve(LoadPinned, Message.LoadedPinned({ chatId: 'a:1' }))
+    )
+      .resolve(LoadPinned, Message.LoadedPinned({ chatId: 'a:1' }))
+      .resolve(LoadPins, Message.LoadedPins({ chatId: 'a:1', lines: [] }))
     expect(s.model.pinnedBar['a:1']).toBeUndefined()
   }).pipe(Effect.scoped, Effect.runSync)
 })
@@ -2403,6 +3278,20 @@ test('a group is left from its menu, as Telegram does', () => {
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('leaving from a topic leaves the group it is in, by its name', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(
+      UiStruct.evolve(signedIn, {
+        maybeOpenChatId: Option.some(topicThreadId('a:2', 5)),
+      }),
+    ).send(Message.ClickedDeleteChat())
+    expect(s.model.deletingChat).toEqual(
+      Option.some({ chatId: 'a:2', revoke: false }),
+    )
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test("auto-delete shows the chat's timer from Telegram and sets another", () => {
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, {})
@@ -2453,6 +3342,31 @@ test("auto-delete shows the chat's timer from Telegram and sets another", () => 
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('a chat renamed on another device has its new name', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const renamed = (title: string) =>
+      Message.ReceivedLive({
+        accountId: 'a',
+        events: [
+          LiveEvent.Preview({
+            face: face('a:1', { order: '10', title, kind: 'Dialog' }),
+          }),
+        ],
+      })
+    const titles = () =>
+      s.model.accounts
+        .flatMap(item => item.chats)
+        .filter(chat => chat.id === 'a:1')
+        .map(chat => chat.title)
+    s.given(openAnn).send(renamed('Ann at work'))
+    expect(titles()).toEqual(['Ann at work'])
+    // A row that comes without a name takes none away.
+    s.send(renamed(''))
+    expect(titles()).toEqual(['Ann at work'])
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('an auto-delete timer set on another device shows in the menu', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
@@ -2475,20 +3389,6 @@ test('an auto-delete timer set on another device shows in the menu', () => {
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
-test('the Call button says calls are not supported yet', () => {
-  Effect.gen(function* () {
-    const s = yield* HtmlScene.make(App, {})
-    s.given(openAnn)
-      .expectMount(SwipeGestures({ back: true, reply: true }))
-      .expectMount(EmojiField({ text: '' }))
-      .expectMount(RecordButton({}))
-      .click(HtmlLocator.role('button', { name: 'Call' }))
-      .expect(notice('Calls are not supported in this app yet'))
-      .toExist()
-    expect(s.pending).toEqual([])
-  }).pipe(Effect.scoped, Effect.runSync)
-})
-
 const work = {
   id: 'b',
   title: 'Work',
@@ -2507,7 +3407,7 @@ test('Log out asks first, then the page shows the other account', () => {
       }),
     )
       .send(Message.ClickedMenu())
-      .send(Message.ClickedLogOut())
+      .send(Message.ClickedLogOut({ accountId: 'a' }))
     expect(s.model.loggingOut).toEqual(
       Option.some({ accountId: 'a', busy: false }),
     )
@@ -2531,7 +3431,7 @@ test('logging out the last account shows the login card with a QR code', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
     s.given(signedIn)
-      .send(Message.ClickedLogOut())
+      .send(Message.ClickedLogOut({ accountId: 'a' }))
       .send(Message.ConfirmedLogOut())
       .resolve(LogOut, Message.LoggedOut({ accountId: 'a' }))
     expect(s.model.accounts).toEqual([])
@@ -2545,12 +3445,14 @@ test('logging out the last account shows the login card with a QR code', () => {
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
-test('Log out is in the menu, and a refused log out keeps the account', () => {
+test('Log out is under Accounts, and a refused log out keeps the account', () => {
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, {})
     s.given(signedIn)
       .click(HtmlLocator.role('button', { name: 'Menu' }))
-      .click(HtmlLocator.role('button', { name: 'Log out' }))
+      .click(HtmlLocator.role('button', { name: 'Accounts' }))
+      .click(HtmlLocator.role('button', { name: 'Settings of Me' }))
+      .click(HtmlLocator.role('button', { name: 'Log out of Me' }))
       .expect(HtmlLocator.role('dialog', { name: 'Log out' }))
       .toHaveText(/Are you sure you want to log out of Me\?/)
       .click(HtmlLocator.role('button', { name: 'Log out' }))
@@ -2566,8 +3468,9 @@ test('Log out is in the menu, and a refused log out keeps the account', () => {
       .toBeAbsent()
       .expect(notice('Could not log out: Telegram did not answer in time'))
       .toExist()
-      .expect(HtmlLocator.role('listitem'))
-      .toHaveCount(2)
+      // Still there, on the account's page.
+      .expect(HtmlLocator.role('button', { name: 'Log out of Me' }))
+      .toExist()
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -2734,6 +3637,7 @@ test("the chat's menu has Go to first message", () => {
     const s = yield* HtmlScene.make(App, {})
     s.given(annLater)
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '5242880' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .click(HtmlLocator.role('button', { name: 'Chat menu' }))
@@ -2769,6 +3673,7 @@ test('the popup shows how many messages loaded, of about how many, and cancels',
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '5242880' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(popup)
@@ -2848,7 +3753,10 @@ test('Settings show how far the background download is', () => {
     const progress = HtmlLocator.role('status', {
       name: 'Background download',
     })
-    const open = UiStruct.evolve(signedIn, { settingsOpen: true })
+    const open = UiStruct.evolve(signedIn, {
+      settingsOpen: true,
+      settingsTab: 'Data',
+    })
     const on = (backfill: Model['backfill']) =>
       UiStruct.evolve(open, {
         settings: {
@@ -3040,6 +3948,7 @@ test('the record button shows its mode, and a round video records in a circle', 
     const s = yield* HtmlScene.make(App, {})
     s.given(UiStruct.evolve(openAnn, { recordMode: 'Video' }))
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('button', { name: 'Record video message' }))
@@ -3063,6 +3972,7 @@ test('the record button shows its mode, and a round video records in a circle', 
       }),
     )
       .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(WatchThread({ first: '1048576' }))
       .expectMount(RecordVideo({ send: false, front: true }))
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('img', { name: 'Camera' }))

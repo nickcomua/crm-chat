@@ -81,10 +81,11 @@ after reconnecting.
   refreshes it live). A choice shows at once and is set with
   `setChatMessageAutoDeleteTime`; a refusal puts the old timer back with a
   notice.
-- Calls are not implemented: the header's Call button says so in a notice.
-- The menu's Log out asks first, then calls TDLib's `logOut`, which deletes
-  the account's TDLib data. The account leaves the page, which shows another
-  signed-in account, or the login card (with a QR code) when none is left.
+- Calls are not implemented on any network, so nothing in the page offers one.
+- Log out, in the account's row under Accounts (Settings' account manager,
+  `web/src/accountManager.ts`), asks first, then calls TDLib's `logOut`,
+  which deletes the account's TDLib data. The account leaves the page, which
+  shows the login card (with a QR code) when none is left.
   The account's directory stays with TDLib's data gone, so a restart opens
   it, finds no session and leaves it out.
 
@@ -121,8 +122,9 @@ set.
 - **React**: one reaction at a time, as for accounts without Premium; the
   chips under a message add or take back one's own. Reactions update live.
 - **Forward** and **Select**: selection mode picks messages with a tap; the
-  header offers Forward and Delete. The picker lists the account's chats;
-  forwarding opens the chat it went to. Forwarded messages say who from.
+  header offers Forward and Delete. The picker lists every account's chats, on
+  every network (`docs/plans/forward-and-stickers.md`). Forwarded messages say
+  who from.
 - **Copy text**, **Translate** (Telegram's `translateMessageText`, into the
   browser's language, shown under the original), **Save to device**, **Open
   full screen** (round video messages), **View sticker pack**.
@@ -392,7 +394,9 @@ chat's history downloaded once is read from the device after that.
 ## Stickers
 
 - The composer's emoji button opens a panel: emoji, and the account's
-  installed sticker packs with its recent stickers. A tap sends one.
+  installed sticker packs with its recent stickers. A tap sends one. The other
+  networks' stickers and the ones saved in the app are there too
+  (`docs/plans/forward-and-stickers.md`).
 - A sticker in a chat opens its pack, with "Add N stickers" or "Remove N
   stickers" (`changeStickerSet`).
 - Animated (TGS) stickers play: a TGS file is gzipped Lottie JSON, which the
@@ -408,8 +412,8 @@ drops its copy. The client remembers the incoming messages it showed
 (`history.rs`, the newest 5,000 per account) and on an edit or delete saves
 what it had under the account's `history/` directory. Pages then show an
 edited message's earlier texts ("Edited · show the original") and a deleted
-message in its place, marked "deleted". Only messages from others; secret
-chats and self-destructing media are left alone.
+message in its place, marked "deleted". Only messages from others, in
+secret chats too; self-destructing media has its own copy (`kept.rs`).
 
 - **It outlasts a restart.** The remembered messages are kept on the
   device too, a file per chat under `history/seen/` (written at most every
@@ -422,7 +426,8 @@ chats and self-destructing media are left alone.
   Telegram deletes the message (`delete_message_files`), before the client
   hears of it, so the client links each remembered message's file as soon
   as it is on the device: TDLib's `updateFile` for a download, `getFile`
-  for one already there (nothing is downloaded for this). The link is a
+  for one already there (nothing is downloaded for this, but for messages
+  with an auto-delete timer). The link is a
   hard link under `history/files/` (no extra space; in the browser's file
   system, which has none, a copy of files up to 20 MB). On a delete it
   moves into the account's `kept/` directory under a negative file id, as
@@ -441,6 +446,32 @@ chats and self-destructing media are left alone.
   their kept files (`clear_deleted`); earlier texts of edited messages
   stay. Nothing leaves the device.
 
+## Disappearing messages stay, marked "expired"
+
+The owner's rule for every network: a message whose timer ran out stays here
+with its files. It is a kept copy like a deleted one (`deleted`: no reply,
+reaction or edit) that also carries `expired`, and the bubble says a muted
+"expired" in place of the red "deleted". Live, `Deleted` names it in `kept`
+and `expired`. Only this device's copy stays: the network and the other side's
+app delete theirs. Files with a timer are fetched without waiting for a tap,
+up to 100 MB each.
+
+- **Telegram** (`history.rs`): TDLib deletes the message when its
+  auto-delete time comes; the remembered copy is kept, and told from one
+  deleted by hand by `auto_delete_in`. The account's own messages are
+  remembered too when they have a timer. As with deletes, only messages this
+  client has shown (the newest 5,000), and in the browser files over 20 MB
+  lose their file.
+- **WhatsApp** (`timers.rs`): no server tells of it; each message says how
+  long it lasts (`ContextInfo.expiration`), and this client's clock marks it.
+  Not there: "Keep in chat" is not read, so a message kept by someone is
+  marked expired all the same, and what this client sends in such a chat
+  carries no timer, so it does not disappear at the other side.
+- **Signal** (`crates/signal/src/timer.rs`): the timer starts when the
+  message is read (sent, for the account's own).
+- Messages a timer took before this rule was built are gone.
+- View-once media has its own copy (`kept.rs`) and mark.
+
 ## Ghost mode and streamer mode (KAM-49, KAM-52)
 
 Settings (the menu's Settings, kept in `localStorage` on the device):
@@ -452,7 +483,77 @@ Settings (the menu's Settings, kept in `localStorage` on the device):
   choosing a sticker), as Telegram's apps do; in ghost mode for a chat
   nothing is sent there, not even the cancel of a report made before it
   went on ("Typing status").
-  Sending a message still shows the account online: Telegram requires it.
+  Sending a message shows the account online for a moment: Telegram's
+  servers do that by themselves, for five minutes, and the client says
+  offline again as soon as the message is sent (`docs/plans/tdlib-online.md`).
+- **With one person** (`web/src/ghost.ts`): the chat's menu and the profile
+  have "Ghost mode": as in Settings, on or off with them, or only in this
+  chat. On or off with them holds in every private chat with that person, on
+  each network their contact is merged from, and goes before Settings. "Only
+  in this chat", which a group or a topic has too, goes before both. Merging contacts keeps the choice (Always, when the
+  two differ); splitting one leaves it with both.
+  The page also gives the shell the rules (`ghost_rules`, kept in
+  `.ghost.json` next to the accounts), so that Reply and Mark as read in a
+  notification follow them while no page is open. They hold in the running
+  app also when the file cannot be written (a full disk), Discord's
+  "invisible" too; the page then says that ghost mode may be off when the
+  app starts again (`ghostNotice`). Mark as read in a notification reads the chat for the
+  person all the same: on a network that would tell the sender it waits in
+  `.read-here.json` until the page takes it (`web/src/noticed.ts`).
+  The other way round the page tells the shell what was read on this device
+  only (`seen_here`, kept in `.seen-here.json`): the network counts it as
+  unread still, and Telegram's client puts its notification up again each
+  time the app starts. Those messages are in no notification, and one that
+  is up comes down (`Notices.takeDownSeen`).
+- **What waited for a connection** goes by ghost mode as it is when it could
+  go, not as it was when the chat was read (`Network::ghosts`,
+  `scenarios/ghost-late.feature`): a read or played mark, typing, on every
+  network. On Telegram they are handed to TDLib only over a standing
+  connection, for TDLib keeps them in its file and tells them later by
+  itself. **Marks an older version left in TDLib's file** (chats read
+  offline before the update) still go out once, at the first connect after
+  the update, ghost mode or not.
+- **Read here** (`web/src/readHere.ts`,
+  `scenarios/ui-only/read-offline.feature`): a chat's number goes on this
+  device as soon as it is read, on every network, with a connection or
+  without, in ghost mode or not. The network's own count is kept beside it,
+  so only what came since is counted when the number comes back: in the
+  list, the folder tabs, the app's icon, "Mark all as read" and the "Unread
+  messages" line. This tells nobody; the read mark goes by ghost mode as
+  above. A chat marked unread while its read mark waited is marked again
+  once that went, for the read mark undoes it on most networks. It is kept
+  while the page runs only: after a restart without a connection a chat
+  shows the number the network last gave.
+- **Online with one person**: only Telegram lets it differ
+  (`hideOnline`: `OnlineStatus::hide_online` edits its "Last seen &
+  online" exceptions). Telegram then hides theirs as well. Only whom the app
+  put on that list comes off it again. On other networks the online status
+  is one for everybody, and the menu says so. WhatsApp has such a list too,
+  for last seen only, sent as a whole; the app does not edit it.
+- **What each network can hide.** "Hidden" is by all three switches (the
+  chat's, the person's, Settings) unless said; the online status is by
+  Settings only, for everybody at once, unless said. Nobody can hide that a
+  message was sent. Read off the code; only Telegram's online status was
+  measured live (`docs/plans/tdlib-online.md`).
+
+  | Network | Hidden | Not hidden, or not told by this app at all |
+  |---|---|---|
+  | Telegram | read, played, opened (view-once, timers), typing and recording; online, also from one person (then theirs is hidden too) | sending shows the account online for a moment, to whom it is not hidden from |
+  | WhatsApp | read, played, typing and recording; online | the delivery receipt goes out; last seen from one person: WhatsApp keeps such a list, the app does not edit it |
+  | Messenger | read, typing | the delivery receipt of encrypted chats goes out; played and online are never told by the app |
+  | Instagram | read, typing; online | played is never told by the app |
+  | Discord | typing; online ("invisible") | what is read shows to nobody but this account's other devices, and is not marked there either |
+  | TikTok | read | typing, played and online are never told by the app |
+  | Signal | read, typing | the delivery receipt goes out; Signal has no online status |
+  | Google Messages | read, typing (RCS) | the phone sends the delivery receipt by itself, and the phone's own app follows its own settings; no online status |
+  | Google Chat | read, typing | the app never says it is active; Google may show that by itself (not measured) |
+  | Slack | – | what is read shows to nobody but this account's other devices; typing is never told; the app never says it is active; Slack may show a connected account by itself (not measured) |
+  | LinkedIn | read, typing; online (the "active" heartbeats stop) | the delivery acknowledgement goes out |
+  | X | read, typing | no online status |
+
+  Stories (Telegram, WhatsApp, Instagram) are seen unseen with ghost mode on
+  or off; an answer or a reaction to one shows by itself. Reply and Mark as
+  read in a notification follow the same switches.
 - Ghost mode also covers what is played: a voice or round video message,
   in the thread or full screen, is not reported. The 🔥 Open pill of a
   self-destructing message (which tells Telegram and starts its timer) says
@@ -499,11 +600,56 @@ A round video message records in a circle over the thread
   only in that format.
 - **The sound.** AAC where the browser has an AAC encoder (Android's
   WebView), else Opus: Chromium on Linux has no AAC encoder.
-- **Not in the desktop app.** WebKitGTK's MediaRecorder says it writes
-  MPEG-4, but starting a recording took its web process down, in GStreamer
-  as its video playback does. So the desktop app stays on voice and says
-  "Video messages cannot be recorded here" (`isWebKitGtk` in
-  `videoRecorder.ts`).
+- **In the Linux app.** WebKitGTK's MediaRecorder writes an empty file for
+  a microphone's own track as AAC, so the sound goes through Web Audio
+  there (`recordableSound` in `videoRecorder.ts`).
+- **Silent playback in the Linux app.** A muted video or camera preview
+  never moves on in WebKitGTK 2.54.1: it says it plays and its time stays 0
+  (files with a sound track, and every stream). At volume 0 it plays, so
+  what plays without sound is turned down there and muted elsewhere
+  (`web/src/webKitGtk.ts`).
+- **Stopping and closing media in the Linux app.** WebKitGTK freezes the
+  page when a camera's track stops while its preview still plays it
+  (`stopTracks` in `webKitGtk.ts` detaches the preview first), and when a
+  video is closed while its first data comes in (`letGo` in
+  `mediaOpening.ts` waits for it). Stacks of both: the page's thread waits
+  for GStreamer's, which waits for the page's.
+- **Ending a round video or camera recording in the Linux app.** The sound
+  is stopped before the recorder, and closed after it (`recordableSound` in
+  `videoRecorder.ts`). The other way round WebKitGTK now and then froze the
+  app for good: about once in 100 short recordings under load.
+- **A muted video out of view in the Linux app.** WebKitGTK stops its player,
+  and freezes the page the same way when the file is just opening: a video
+  just sent, about every second time. So a video that only shows a frame is
+  turned down there too (`silent`), never muted.
+- **Switching voice messages in the Linux app.** The next one asked for while
+  the last is still opening waits until it is open (`changesOf` in
+  `mediaOpening.ts`). After 10 s it plays in a new player instead, and the
+  old one is kept aside. Switched at once, up to 110 ms after a start, the page
+  froze or its process crashed (PulseAudio's
+  `pa_threaded_mainloop_lock` assertion) in most runs of 200 switches.
+- **Big files in the Linux app.** WebKitGTK now and then does not open a
+  `blob:` video past 2 MiB: its player reads it through a 2 MiB ring, whose
+  start is written over while the player still counts on it. Files from the
+  network do not come that way (see "Saving files"); one being sent does, so
+  `mediaOpening.ts` tries more than once: for the preview, the bubble, the
+  viewer and the still sent along. Each further try is another player beside
+  the first, and the first of them to open is used. In the page a second try
+  begins after 10 s, or at once when the first fails, and a third after 20 s.
+  For the still there are up to five, 3 s apart. If none opens for two minutes, the file is sent without
+  its still. The slow one is never opened again in its own player: that
+  closes it, and can freeze the page.
+- **A video that stops while it plays in the Linux app.** WebKit pauses its
+  player to buffer whenever the queue is not full, and drops the order to
+  play on when the data is back before that pause is done. `keepMoving`
+  (`mediaOpening.ts`) nudges what stands still by a seek of 0.05 s, after
+  1.5 s and then twice as long each time. A file from the network that has
+  not moved since its start or a seek gets 6 s first: it may be decoding from
+  its last whole picture on, which a nudge starts over.
+- **The Linux app's microphone and camera.** WebKitGTK refuses both unless
+  the app answers its request, so the shell allows them to its own page
+  (`devices` in `desktop/src/lib.rs`). Under WebDriver they are always
+  allowed, so no scenario shows a missing answer.
 - **What is sent.** A still taken from the canvas, and the recorded length
   and side, go with it as an `inputMessageVideoNote`, so nothing needs to
   read the file back.
@@ -544,7 +690,13 @@ file whole, then it is copied into the Downloads folder (XDG's, or
 and the page says where; the document's button shows TDLib's progress
 meanwhile. The page used to get a file's bytes over IPC, which stops at
 64 MB; media bigger than that now plays from a `tdfile:` URL that serves
-TDLib's copy in ranges of at most 1 MiB. Its responses are never a page:
+TDLib's copy in ranges of at most 1 MiB. WebKitGTK plays nothing from an
+app's own scheme (WebKit bug 146351), so the Linux app serves files to its
+page over HTTP on 127.0.0.1, at an address with a random secret made at each
+start (`desktop/src/media_server.rs`): every video and sound over 1 MiB, of
+every network, as its player fails with bigger `blob:` files. The wrapper sets
+`WEBKIT_GST_USE_PLAYBIN3=1`: the older player WebKit uses for HTTP stopped
+for good in 12 of 20 openings, playbin3 in none of 20. The responses are never a page:
 `nosniff`, a `sandbox` CSP, and SVG served as bytes.
 
 Not done yet: such a video plays only once TDLib has downloaded it whole
@@ -584,6 +736,13 @@ app) gives a short row's hidden overlay scrollbar the clicks on its lower
 half, so a tab there could not be clicked once the row could scroll;
 `scrollbar-width: none` removes it.
 
+What scrolls up and down keeps its scrollbar, but not GTK's: that one lies
+over the right edge of the panel, seen or not, and takes the clicks on the
+switches, boxes and buttons there. In WebKitGTK `<html>` has the class
+`webkitgtk` (`web/src/webKitGtk.ts`), and `web/src/styles.css` gives every
+scrollbar there 8px of its own beside the content, kept free while
+everything fits, so nothing moves aside when it no longer does.
+
 ## Videos that leave the page
 
 A video leaving the page (a GIF or video sticker scrolled out of the
@@ -591,31 +750,100 @@ thread, the viewer closed) is stopped at once and lets go of its file
 (`web/src/videoTeardown.ts`), rather than when the garbage collector gets
 to it.
 
-In the desktop app, a long session that scrolled fast through a history
-full of GIFs took WebKitGTK's web process down in two ways:
+A video that plays by itself (a GIF, a video sticker, a custom emoji) gets its
+file only once it has been on the screen for 150 ms (`silentLoop` in
+`web/src/onScreenVideo.ts`); until then its still shows. The message list draws
+rows past both ends of the screen, and each used to open a player at once. On a
+busy machine 14 of them held the Linux app's page up for 1 to 8 s. The list then
+heard of each scroll that late (up to 17 s), and drew, one after another, places
+it had long left, with 14 more players each: the chat stood blank at its end.
+Measured on the mock, old and new app side by side at a load of up to 73
+(2026-12-27, 6 runs each of "A chat full of GIFs scrolls while more arrive"):
 
-- **A crash** in its video compositing
-  (`CoordinatedPlatformLayerBufferVideo::createBufferIfNeeded`).
-- **A deadlock**, with the teardown above in place. The main thread waited
-  forever in decodebin3's pad activation, from `managePlayerSuspend`:
-  WebKit suspending a video that left the view.
+| | before | now |
+|---|---|---|
+| runs that passed | 4 | 6 |
+| players opened in the last step | 192 | 66 |
+| looks at the chat's end that found it blank | 19 of 79 | 3 of 105 |
 
-Both are WebKitGTK 2.54.1 and GStreamer bugs. `integration/features.mjs`'s
-`firstmessage` step showed them: it pages forward through such a history
-after the other steps. The step passes when run alone.
+WebKitGTK 2.54.1 with GStreamer 1.28.7 can take the desktop app's page down
+in a chat full of GIFs, in four ways. The stacks were read from stuck web
+processes; each is a thread of the player and the page waiting for each
+other.
 
-The desktop wrapper sets `WEBKIT_DISABLE_COMPOSITING_MODE=1` (as a
-default the user can override). Without accelerated compositing, video is
-painted the plain way and the compositing crash stopped. It had come at the
-first chat full of videos: a full run of every step went through without
-it. The deadlock while paging fast through such a history remains; it is
-WebKit's, in GStreamer.
+- **A crash** pushing a frame that is a GL texture
+  (`CoordinatedPlatformLayerBufferVideo::createBufferIfNeeded`). The wrapper
+  sets `WEBKIT_GST_DISABLE_GL_SINK=1`, so frames come in plain memory.
+- **A freeze without compositing.** With `WEBKIT_DISABLE_COMPOSITING_MODE=1`
+  (what the wrapper set before) the player's thread waits in
+  `triggerRepaint` until the page has painted the frame. The page waits for
+  that thread when it pauses or seeks the video. A machine without GL
+  composites nothing. Twelve GIFs played again and again froze such a page
+  in 3 of 5 runs of 150 s, however the replay was done (a seek first, a
+  later seek, the file loaded anew). So `watchLoops` does not replay where
+  `(-webkit-transform-3d)` does not match, which is WebKit's own word for
+  "no compositing": a GIF plays once and keeps its last picture.
+- **A freeze from `loop`.** WebKit loops such a video with a seek that does
+  not flush, from the start of its play on. The demuxer then waits for its
+  own thread, which waits for room in a full queue. `looping` and
+  `watchLoops` (`webKitGtk.ts`) play the video again from `ended` instead,
+  with a stop of about 0.2 s between (measured on a busy machine).
+- **A freeze closing a video** that has shown nothing yet, or that failed.
+  The player's thread tells the page of the file's tracks
+  (`handleStreamCollectionMessage`) and waits for it, holding a pad. The page
+  closes the player at that moment (`tearDown`) and waits for the pad. Then
+  both wait for ever. WebKit has no call that ends a player without this:
+  `load()`, taking the `src` away and the garbage collector all lead there.
+  WebKitGTK's own small browser freezes the same way without our app. The
+  report is `docs/research/webkitgtk-video-close-freeze.md`.
+  No moment before the first data is safe. Clocks of 10 s and 30 s closed it
+  before, and two of nine forced runs with a 70 MB video froze (2026-12-23).
+  Then a file that failed was closed about 10 ms after its `error`, and two of
+  11 runs froze. So `letGo` (`mediaOpening.ts`) now does this:
+  - A video with data, and no seek going on, is closed at once.
+  - One that is still opening or seeking is put aside: without sound and out
+    of the page. It is closed when its first data or the end of the seek
+    comes.
+  - One that failed, or that never shows anything, stays aside while the page
+    lives. The page keeps hold of it, so the garbage collector does not close
+    it.
+  - Only when more than 8 are aside, the oldest is closed, and only if it has
+    waited for more than 5 minutes. This could still freeze the page. For a
+    short time there can be more than 8.
 
-Two other WebKit switches made it worse, so the app does not set them: the
-compositing crash came within minutes.
+  A player kept aside costs about 13 MB of memory, 2 threads and 2 or 3 open
+  files. This was measured with 42 of them and a video of 15.6 MB (2026-12-24).
+  Eight cost about 105 MB.
+  With this, 42 forced runs with a 70 MB video had no freeze (2026-12-24). 40 of
+  them got to Send, the other two ended early in the test's own probe. In two of
+  the 40 the file was still being prepared after 60 s, on a machine with much
+  other work.
+  Cameras are not part of this: they stop at once (`stopTracks`).
+  Giving an element another `src` closes its old file the same way, where
+  `letGo` never sees it. So a view that shows a video is keyed by its
+  address: another file is another element. A file keeps the address it has
+  while the page knows it (`hasAddress` in `outgoing.ts`), so a video just
+  sent plays on when the network answers with its own copy.
+
+Quitting closes every video at once and met the same freeze: the web process
+stood for ten seconds after the app and ended with a core dump. On Linux the
+window is now hidden first, the page lets go of its videos (`letGoOfAll`),
+and the window closes once they are settled, after at most 2 s (`leaving` and
+`quit` in `desktop/src/background.rs`). The networks are closed after that,
+as before. A SIGTERM (the session ends) quits the same way; an app that stands
+still ends 10 s after it.
+
+Two other WebKit switches brought the crash within minutes when they were
+tried with compositing and the GL sink, so the app does not set them:
 
 - `WEBKIT_GST_ALLOW_PLAYBACK_OF_INVISIBLE_VIDEOS=1` (no suspending).
 - `WEBKIT_GST_USE_PLAYBIN3=0` (the older playbin).
+
+The UI half of the scenarios runs with Mesa's software GL
+(`CRM_CHAT_MESA`, `integration/driver.mjs`), as WebKit composites nothing in
+a plain Xvfb. "A chat full of GIFs scrolls while more arrive, and the page
+never freezes" is the check; it needs luck to freeze, so one pass proves
+little.
 
 A round video message toggles on the `click` that ends a tap, not on the
 pointer events (`tapTracker` in `web/src/roundVideo.ts`). Toggled on
@@ -827,13 +1055,26 @@ a forum's row) and `web/src/topicSchema.ts`.
   screen too) goes to the topic list, whose Back leaves the forum. A jump
   into a forum (a search result, "Forwarded from", Show in chat) shows its
   merged messages, where the composer writes to General.
+- **A forum's number.** Telegram keeps how far a forum is read apart from how
+  far each topic is: reading the topics leaves TDLib's `unread_count` of the
+  forum, and marking the forum read leaves the topics'
+  (`integration/networks/examples/forum_read.rs` measures it). So
+  `crates/telegram/src/forums.rs` counts a forum by its topics: asked of
+  Telegram once for a forum with something unread (`getForumTopics`), then
+  followed from TDLib's updates and kept in the account's folder. "Mark as
+  read" on the forum reads every topic too, and the last topic read reads the
+  forum. On the page `web/src/topicsHere.ts` keeps what was read on this
+  device, also in ghost mode, and has the row say what its topics say once all
+  of them are here. "Mark as read" of one topic is the button on its row. A
+  topic with no sound of its own (`followsMute`) has its forum's grey badge.
 - **Live topics.** A new message in a topic moves its row up with the
   message and counts it unread, unless the topic is open here and read (not
   in ghost mode); a topic the list lacks is asked for (`getForumTopic`).
   `updateForumTopicInfo` renames a topic or changes its icon or closed
   state (a `Topic` live event with `info`); `updateForumTopic` its pinned,
   muted and mention state (`state`): a topic read up to its newest message,
-  here or elsewhere, has none unread (the update has no unread count).
+  here or elsewhere, has none unread (the update has no unread count: it is the
+  one `forums.rs` keeps).
   Opening a topic outside ghost mode reads what it loads, as a chat does,
   and its count goes.
 - **The chat list.** A forum's row names the topic of its newest message
@@ -856,7 +1097,7 @@ a forum's row) and `web/src/topicSchema.ts`.
   it. In the discussion group itself, comments show as replies to the
   post's copy, as before.
 - **Ghost mode** on a forum, a discussion group or a channel covers its
-  topics and comments; "Ghost mode here" in a topic covers that topic.
+  topics and comments; "Only in this chat" in a topic covers that topic.
 - Not done: custom emoji topic icons, creating, editing, closing or
   pinning topics, and a topic's own pinned messages. A poll (`polls.rs`)
   goes to the chat, not the open topic, and so does a media message the
@@ -1168,7 +1409,7 @@ a forum's row) and `web/src/topicSchema.ts`.
   (`mouse` or `touch`) presses, moves and lifts step by step so a scenario can look
   at the page while it is held (touch through DevTools, so web and Android;
   WebDriver actions on the desktop, mouse only), `pinch` (two touch points),
-  `wheelAt` (with Ctrl: Playwright's keyboard, or WebDriver's key and wheel
+  `wheelAt` (with Ctrl: DevTools' keyboard, or WebDriver's key and wheel
   sources) and `dblclickAt`. `backfillRecords()` reads the client's
   `backfill/<chat>.json` records: from the Origin Private File System
   (web), the app's data directory (desktop), or with run-as (Android; null

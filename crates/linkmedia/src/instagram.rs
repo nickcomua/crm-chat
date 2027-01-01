@@ -20,7 +20,9 @@ use url::Url;
 use crate::de;
 use crate::error::{extract, Error, Result};
 use crate::http::{Http, BROWSER_UA, NAVIGATE};
-use crate::model::{extension, image_mime, Author, HttpSource, Item, ItemKind, Kind, LinkMedia, Site};
+use crate::model::{
+    extension, image_mime, Author, HttpSource, Item, ItemKind, Kind, LinkMedia, Site,
+};
 use crate::scan;
 use crate::Extractor;
 
@@ -113,7 +115,11 @@ pub(crate) fn parse_link(url: &Url) -> Option<InstagramLink> {
 /// The numeric media id (`pk`) behind a shortcode. Private posts' codes
 /// carry 28 extra characters after the id.
 pub(crate) fn shortcode_to_pk(code: &str) -> Option<u128> {
-    let code = if code.len() > 28 { &code[..code.len() - 28] } else { code };
+    let code = if code.len() > 28 {
+        &code[..code.len() - 28]
+    } else {
+        code
+    };
     code.bytes().try_fold(0u128, |n, b| {
         let digit = ALPHABET.iter().position(|a| *a == b)? as u128;
         n.checked_mul(64)?.checked_add(digit)
@@ -269,7 +275,13 @@ fn photo_item(url: &str, width: Option<u32>, height: Option<u32>, stem: &str) ->
     }
 }
 
-fn video_item(url: &str, width: Option<u32>, height: Option<u32>, duration: Option<f64>, stem: &str) -> Item {
+fn video_item(
+    url: &str,
+    width: Option<u32>,
+    height: Option<u32>,
+    duration: Option<f64>,
+    stem: &str,
+) -> Item {
     Item {
         kind: ItemKind::Video,
         file_name: format!("{stem}.mp4"),
@@ -306,7 +318,8 @@ impl Media {
     }
 
     fn is_video(&self) -> bool {
-        self.media_type == 2 || (self.media_type == 0 && self.video_versions.as_ref().is_some_and(|v| !v.is_empty()))
+        self.media_type == 2
+            || (self.media_type == 0 && self.video_versions.as_ref().is_some_and(|v| !v.is_empty()))
     }
 
     /// The largest picture (the first candidate when sizes are missing).
@@ -381,18 +394,23 @@ fn post_url(code: &str, reel: bool) -> String {
 fn media_from_api(media: Media, code: &str) -> Result<LinkMedia> {
     let code = media.code.clone().unwrap_or_else(|| code.to_owned());
     let stem = format!("instagram-{code}");
-    let (kind, items, duration) = if let Some(children) = media.carousel_media.as_ref().filter(|c| !c.is_empty()) {
-        let items: Vec<Item> = children
-            .iter()
-            .enumerate()
-            .filter_map(|(i, child)| child.item(&format!("{stem}-{:02}", i + 1)))
-            .collect();
-        (Kind::Photos, items, None)
-    } else if media.is_video() {
-        (Kind::Video, media.item(&stem).into_iter().collect(), media.duration())
-    } else {
-        (Kind::Photos, media.item(&stem).into_iter().collect(), None)
-    };
+    let (kind, items, duration) =
+        if let Some(children) = media.carousel_media.as_ref().filter(|c| !c.is_empty()) {
+            let items: Vec<Item> = children
+                .iter()
+                .enumerate()
+                .filter_map(|(i, child)| child.item(&format!("{stem}-{:02}", i + 1)))
+                .collect();
+            (Kind::Photos, items, None)
+        } else if media.is_video() {
+            (
+                Kind::Video,
+                media.item(&stem).into_iter().collect(),
+                media.duration(),
+            )
+        } else {
+            (Kind::Photos, media.item(&stem).into_iter().collect(), None)
+        };
     if items.is_empty() {
         return Err(extract(SITE, "post without media URLs"));
     }
@@ -425,19 +443,32 @@ fn media_from_embed(context: EmbedContext, code: &str) -> Result<LinkMedia> {
             site: SITE,
             reason: "the embed page has no post data".to_owned(),
         })?;
-    let code = if media.shortcode.is_empty() { code.to_owned() } else { media.shortcode.clone() };
+    let code = if media.shortcode.is_empty() {
+        code.to_owned()
+    } else {
+        media.shortcode.clone()
+    };
     let stem = format!("instagram-{code}");
     let item = |node: &ShortcodeMedia, stem: &str| -> Option<Item> {
-        let (width, height) = node.dimensions.as_ref().map_or((None, None), |d| (d.width, d.height));
+        let (width, height) = node
+            .dimensions
+            .as_ref()
+            .map_or((None, None), |d| (d.width, d.height));
         if node.is_video {
             node.video_url
                 .as_deref()
                 .map(|url| video_item(url, width, height, node.video_duration, stem))
         } else {
-            node.display_url.as_deref().map(|url| renamed(photo_item(url, width, height, ""), stem))
+            node.display_url
+                .as_deref()
+                .map(|url| renamed(photo_item(url, width, height, ""), stem))
         }
     };
-    let children = media.edge_sidecar_to_children.as_ref().map(|e| e.edges.as_slice()).unwrap_or_default();
+    let children = media
+        .edge_sidecar_to_children
+        .as_ref()
+        .map(|e| e.edges.as_slice())
+        .unwrap_or_default();
     let (kind, items, duration) = if media.typename == "GraphSidecar" || !children.is_empty() {
         let items: Vec<Item> = children
             .iter()
@@ -446,9 +477,17 @@ fn media_from_embed(context: EmbedContext, code: &str) -> Result<LinkMedia> {
             .collect();
         (Kind::Photos, items, None)
     } else if media.is_video {
-        (Kind::Video, item(&media, &stem).into_iter().collect(), media.video_duration)
+        (
+            Kind::Video,
+            item(&media, &stem).into_iter().collect(),
+            media.video_duration,
+        )
     } else {
-        (Kind::Photos, item(&media, &stem).into_iter().collect(), None)
+        (
+            Kind::Photos,
+            item(&media, &stem).into_iter().collect(),
+            None,
+        )
     };
     if items.is_empty() {
         return Err(if media.is_video || blocked {
@@ -461,7 +500,10 @@ fn media_from_embed(context: EmbedContext, code: &str) -> Result<LinkMedia> {
         });
     }
     let thumbnail = media.display_url.as_deref().map(|url| {
-        let (width, height) = media.dimensions.as_ref().map_or((None, None), |d| (d.width, d.height));
+        let (width, height) = media
+            .dimensions
+            .as_ref()
+            .map_or((None, None), |d| (d.width, d.height));
         renamed(photo_item(url, width, height, ""), &format!("{stem}-cover"))
     });
     let title = caption(
@@ -499,10 +541,12 @@ fn media_from_page(html: &str, code: &str) -> Result<LinkMedia> {
         });
     };
     let polaris = polaris?;
-    let media = polaris.if_not_gated_logged_out.ok_or_else(|| Error::LoginRequired {
-        site: SITE,
-        reason: "Instagram shows this post only to signed-in accounts".to_owned(),
-    })?;
+    let media = polaris
+        .if_not_gated_logged_out
+        .ok_or_else(|| Error::LoginRequired {
+            site: SITE,
+            reason: "Instagram shows this post only to signed-in accounts".to_owned(),
+        })?;
     media_from_api(media, code)
 }
 
@@ -530,11 +574,20 @@ impl Instagram {
         Instagram { auth }
     }
 
-    async fn via_api(&self, http: &Http, session: &InstagramSession, code: &str, reel: bool) -> Result<LinkMedia> {
+    async fn via_api(
+        &self,
+        http: &Http,
+        session: &InstagramSession,
+        code: &str,
+        reel: bool,
+    ) -> Result<LinkMedia> {
         let pk = shortcode_to_pk(code).ok_or_else(|| Error::Unsupported(code.to_owned()))?;
         let referer = post_url(code, reel);
         let mut headers = vec![
-            ("User-Agent", session.user_agent.as_deref().unwrap_or(BROWSER_UA)),
+            (
+                "User-Agent",
+                session.user_agent.as_deref().unwrap_or(BROWSER_UA),
+            ),
             ("Accept", "*/*"),
             ("Accept-Language", "en-US,en;q=0.9"),
             ("Cookie", session.cookies.as_str()),
@@ -571,10 +624,14 @@ impl Instagram {
             });
         }
         let info: MediaInfo = serde_json::from_str(&page.body)?;
-        let media = info.items.into_iter().next().ok_or_else(|| Error::Unavailable {
-            site: SITE,
-            reason: "the API returned no media".to_owned(),
-        })?;
+        let media = info
+            .items
+            .into_iter()
+            .next()
+            .ok_or_else(|| Error::Unavailable {
+                site: SITE,
+                reason: "the API returned no media".to_owned(),
+            })?;
         media_from_api(media, code)
     }
 
@@ -600,14 +657,20 @@ impl Instagram {
     async fn via_embed(&self, http: &Http, code: &str) -> Result<LinkMedia> {
         let headers = [
             ("User-Agent", BROWSER_UA),
-            ("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
+            (
+                "Accept",
+                "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            ),
             ("Accept-Language", "en-US,en;q=0.9"),
             ("Sec-Fetch-Dest", "iframe"),
             ("Sec-Fetch-Mode", "navigate"),
             ("Sec-Fetch-Site", "cross-site"),
         ];
         let page = http
-            .get_page(&format!("https://www.instagram.com/p/{code}/embed/captioned/"), &headers)
+            .get_page(
+                &format!("https://www.instagram.com/p/{code}/embed/captioned/"),
+                &headers,
+            )
             .await?;
         if page.status == 404 {
             return Err(Error::Unavailable {
@@ -625,23 +688,27 @@ impl Extractor for Instagram {
     }
 
     async fn resolve(&self, http: &Http, url: &Url) -> Result<LinkMedia> {
-        let (code, reel) = match parse_link(url).ok_or_else(|| Error::Unsupported(url.to_string()))? {
-            InstagramLink::Post { code, reel } => (code, reel),
-            InstagramLink::Share(share) => {
-                let mut headers = vec![("User-Agent", BROWSER_UA)];
-                headers.extend_from_slice(NAVIGATE);
-                let page = http.get_page(&share, &headers).await?;
-                match Url::parse(&page.url).ok().as_ref().and_then(parse_link) {
-                    Some(InstagramLink::Post { code, reel }) => (code, reel),
-                    _ => {
-                        return Err(Error::Unavailable {
-                            site: SITE,
-                            reason: format!("the share link does not lead to a post (ended at {})", page.url),
-                        })
+        let (code, reel) =
+            match parse_link(url).ok_or_else(|| Error::Unsupported(url.to_string()))? {
+                InstagramLink::Post { code, reel } => (code, reel),
+                InstagramLink::Share(share) => {
+                    let mut headers = vec![("User-Agent", BROWSER_UA)];
+                    headers.extend_from_slice(NAVIGATE);
+                    let page = http.get_page(&share, &headers).await?;
+                    match Url::parse(&page.url).ok().as_ref().and_then(parse_link) {
+                        Some(InstagramLink::Post { code, reel }) => (code, reel),
+                        _ => {
+                            return Err(Error::Unavailable {
+                                site: SITE,
+                                reason: format!(
+                                    "the share link does not lead to a post (ended at {})",
+                                    page.url
+                                ),
+                            })
+                        }
                     }
                 }
-            }
-        };
+            };
         if let Some(session) = self.auth.as_ref().and_then(|auth| auth.session()) {
             match self.via_api(http, &session, &code, reel).await {
                 Ok(media) => return Ok(media),
@@ -652,12 +719,13 @@ impl Extractor for Instagram {
         }
         match self.via_page(http, &code, reel).await {
             Ok(media) => Ok(media),
-            Err(page_error @ (Error::LoginRequired { .. } | Error::Extract { .. })) => {
-                self.via_embed(http, &code).await.map_err(|embed_error| match embed_error {
+            Err(page_error @ (Error::LoginRequired { .. } | Error::Extract { .. })) => self
+                .via_embed(http, &code)
+                .await
+                .map_err(|embed_error| match embed_error {
                     Error::LoginRequired { .. } | Error::Extract { .. } => page_error,
                     other => other,
-                })
-            }
+                }),
             Err(error) => Err(error),
         }
     }
@@ -686,16 +754,41 @@ mod tests {
 
     #[test]
     fn parses_links() {
-        let post = |code: &str, reel| Some(InstagramLink::Post { code: code.into(), reel });
-        assert_eq!(link("https://www.instagram.com/p/BQ0eAlwhDrw/"), post("BQ0eAlwhDrw", false));
-        assert_eq!(link("https://instagram.com/reel/Chunk8-jurw/?igsh=MWQ1"), post("Chunk8-jurw", true));
-        assert_eq!(link("https://www.instagram.com/reels/Chunk8-jurw/"), post("Chunk8-jurw", true));
-        assert_eq!(link("https://www.instagram.com/tv/BkfuX9UB-eK/"), post("BkfuX9UB-eK", false));
-        assert_eq!(link("https://www.instagram.com/nasa/p/BYEswcABpQZ/"), post("BYEswcABpQZ", false));
-        assert_eq!(link("https://instagr.am/p/BYEswcABpQZ"), post("BYEswcABpQZ", false));
+        let post = |code: &str, reel| {
+            Some(InstagramLink::Post {
+                code: code.into(),
+                reel,
+            })
+        };
+        assert_eq!(
+            link("https://www.instagram.com/p/BQ0eAlwhDrw/"),
+            post("BQ0eAlwhDrw", false)
+        );
+        assert_eq!(
+            link("https://instagram.com/reel/Chunk8-jurw/?igsh=MWQ1"),
+            post("Chunk8-jurw", true)
+        );
+        assert_eq!(
+            link("https://www.instagram.com/reels/Chunk8-jurw/"),
+            post("Chunk8-jurw", true)
+        );
+        assert_eq!(
+            link("https://www.instagram.com/tv/BkfuX9UB-eK/"),
+            post("BkfuX9UB-eK", false)
+        );
+        assert_eq!(
+            link("https://www.instagram.com/nasa/p/BYEswcABpQZ/"),
+            post("BYEswcABpQZ", false)
+        );
+        assert_eq!(
+            link("https://instagr.am/p/BYEswcABpQZ"),
+            post("BYEswcABpQZ", false)
+        );
         assert_eq!(
             link("https://www.instagram.com/share/reel/BAabc123/"),
-            Some(InstagramLink::Share("https://www.instagram.com/share/reel/BAabc123/".into()))
+            Some(InstagramLink::Share(
+                "https://www.instagram.com/share/reel/BAabc123/".into()
+            ))
         );
         assert_eq!(link("https://www.instagram.com/nasa/"), None);
         assert_eq!(link("https://www.instagram.com/explore/tags/cats/"), None);
@@ -704,9 +797,18 @@ mod tests {
 
     #[test]
     fn shortcodes_map_to_media_ids() {
-        assert_eq!(shortcode_to_pk("Chunk8-jurw"), Some(2_913_440_072_144_448_240));
-        assert_eq!(shortcode_to_pk("BQ0eAlwhDrw"), Some(1_455_920_561_485_265_648));
-        assert_eq!(shortcode_to_pk("BYEswcABpQZ"), Some(1_586_589_811_387_831_321));
+        assert_eq!(
+            shortcode_to_pk("Chunk8-jurw"),
+            Some(2_913_440_072_144_448_240)
+        );
+        assert_eq!(
+            shortcode_to_pk("BQ0eAlwhDrw"),
+            Some(1_455_920_561_485_265_648)
+        );
+        assert_eq!(
+            shortcode_to_pk("BYEswcABpQZ"),
+            Some(1_586_589_811_387_831_321)
+        );
         assert_eq!(shortcode_to_pk("bad!"), None);
     }
 
@@ -740,10 +842,20 @@ mod tests {
         let names: Vec<&str> = media.items.iter().map(|i| i.file_name.as_str()).collect();
         assert_eq!(
             names,
-            ["instagram-BQ0eAlwhDrw-01.mp4", "instagram-BQ0eAlwhDrw-02.jpg", "instagram-BQ0eAlwhDrw-03.mp4"]
+            [
+                "instagram-BQ0eAlwhDrw-01.mp4",
+                "instagram-BQ0eAlwhDrw-02.jpg",
+                "instagram-BQ0eAlwhDrw-03.mp4"
+            ]
         );
-        assert_eq!((media.items[0].width, media.items[0].height), (Some(640), Some(640)));
-        assert_eq!(media.thumbnail.as_ref().unwrap().file_name, "instagram-BQ0eAlwhDrw-cover.jpg");
+        assert_eq!(
+            (media.items[0].width, media.items[0].height),
+            (Some(640), Some(640))
+        );
+        assert_eq!(
+            media.thumbnail.as_ref().unwrap().file_name,
+            "instagram-BQ0eAlwhDrw-cover.jpg"
+        );
     }
 
     #[test]
@@ -753,24 +865,37 @@ mod tests {
         assert_eq!(media.url, "https://www.instagram.com/reel/Chunk8-jurw/");
         assert_eq!(media.items.len(), 1);
         assert_eq!(media.items[0].file_name, "instagram-Chunk8-jurw.mp4");
-        assert_eq!((media.items[0].width, media.items[0].height), (Some(720), Some(1280)));
+        assert_eq!(
+            (media.items[0].width, media.items[0].height),
+            (Some(720), Some(1280))
+        );
         assert_eq!(media.duration, Some(4.967), "from the DASH manifest");
     }
 
     #[test]
     fn gated_post_needs_login() {
         let html = r#"<script type="application/json" data-sjs>{"x":{"xig_polaris_media":{"pk":"1","code":"abcde","if_not_gated_logged_out":null}}}</script>"#;
-        assert!(matches!(media_from_page(html, "abcde"), Err(Error::LoginRequired { .. })));
+        assert!(matches!(
+            media_from_page(html, "abcde"),
+            Err(Error::LoginRequired { .. })
+        ));
     }
 
     #[test]
     fn carousel_from_embed_fixture() {
-        let media = media_from_embed(embed_context(&fixture("instagram-embed.html")).unwrap(), "BQ0eAlwhDrw").unwrap();
+        let media = media_from_embed(
+            embed_context(&fixture("instagram-embed.html")).unwrap(),
+            "BQ0eAlwhDrw",
+        )
+        .unwrap();
         assert_eq!(media.kind, Kind::Photos);
         assert_eq!(media.items.len(), 3);
         assert!(media.items.iter().all(|i| i.kind == ItemKind::Video));
         assert_eq!(media.items[1].file_name, "instagram-BQ0eAlwhDrw-02.mp4");
-        assert_eq!(media.author.as_ref().and_then(|a| a.handle.as_deref()), Some("example.account"));
+        assert_eq!(
+            media.author.as_ref().and_then(|a| a.handle.as_deref()),
+            Some("example.account")
+        );
     }
 
     #[test]
@@ -793,16 +918,31 @@ mod tests {
     #[test]
     fn missing_post_is_unavailable() {
         let page = r#"<script type="application/json" data-sjs>{"require":[["PolarisErrorRoot","x"]]}</script>"#;
-        assert!(matches!(media_from_page(page, "AAAAAAAAAAA"), Err(Error::Unavailable { .. })));
+        assert!(matches!(
+            media_from_page(page, "AAAAAAAAAAA"),
+            Err(Error::Unavailable { .. })
+        ));
         let embed = r#"<script>{"require":[["PolarisEmbedSimple","init",[],[{"contextJSON":null}]]]}</script>"#;
-        assert!(matches!(embed_context(embed), Err(Error::Unavailable { .. })));
-        assert!(matches!(media_from_page("<html></html>", "AAAAAAAAAAA"), Err(Error::Extract { .. })));
+        assert!(matches!(
+            embed_context(embed),
+            Err(Error::Unavailable { .. })
+        ));
+        assert!(matches!(
+            media_from_page("<html></html>", "AAAAAAAAAAA"),
+            Err(Error::Extract { .. })
+        ));
     }
 
     #[test]
     fn reads_dash_durations() {
-        assert_eq!(dash_duration(r#"<MPD mediaPresentationDuration="PT0H0M4.967S">"#), Some(4.967));
-        assert_eq!(dash_duration(r#"<MPD mediaPresentationDuration="PT1M30S">"#), Some(90.0));
+        assert_eq!(
+            dash_duration(r#"<MPD mediaPresentationDuration="PT0H0M4.967S">"#),
+            Some(4.967)
+        );
+        assert_eq!(
+            dash_duration(r#"<MPD mediaPresentationDuration="PT1M30S">"#),
+            Some(90.0)
+        );
         assert_eq!(dash_duration("<MPD>"), None);
     }
 

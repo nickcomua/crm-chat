@@ -29,14 +29,17 @@ const SPKI_PREFIX: usize = 24;
 
 fn signed_by_a_root(roots: &[&str], key: &[u8], signature: &[u8]) -> bool {
     !key.is_empty()
-        && roots.iter().filter_map(|root| from_base64(root)).any(|root| {
-            let Some(root) = root.get(SPKI_PREFIX..) else {
-                return false;
-            };
-            UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, root)
-                .verify(key, signature)
-                .is_ok()
-        })
+        && roots
+            .iter()
+            .filter_map(|root| from_base64(root))
+            .any(|root| {
+                let Some(root) = root.get(SPKI_PREFIX..) else {
+                    return false;
+                };
+                UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, root)
+                    .verify(key, signature)
+                    .is_ok()
+            })
 }
 
 /// A vault whose keys the roots vouch for.
@@ -149,7 +152,10 @@ mod tests {
             assert!(root.starts_with(prefix));
             let key = from_base64(root).expect("base64");
             // SEQUENCE { INTEGER n (385 bytes), INTEGER 65537 }
-            assert_eq!(key[SPKI_PREFIX..][..8], [0x30, 0x82, 1, 0x8a, 2, 0x82, 1, 0x81]);
+            assert_eq!(
+                key[SPKI_PREFIX..][..8],
+                [0x30, 0x82, 1, 0x8a, 2, 0x82, 1, 0x81]
+            );
             assert!(key.ends_with(&[2, 3, 1, 0, 1]));
             assert_eq!(key.len(), SPKI_PREFIX + 398);
         }

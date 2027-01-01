@@ -1,11 +1,62 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Voice and video messages: the page records with getUserMedia, and wry
          asks for these at run time when it does. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Notifications of new messages (Notices.kt), and the short foreground
+         work a push starts while TDLib reads it (PushWork.kt). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <!-- WhatsApp sends no pushes, so the app stays connected to it
+         (StayConnected.kt). Without battery limits, which the person is
+         asked for, Android leaves that connection its network in Doze. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Reminders' alarms are set again after the phone restarts
+         (Reminders.kt). Granted at install, without asking. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Music that plays on while the app is away (PlaybackService.kt). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- Sending where the phone is: the page asks for it on a tap (wry shows
+         Android's question), and a live location is moved while the app is in
+         the background (LiveShareService.kt), always under its notification.
+         No ACCESS_BACKGROUND_LOCATION: that service starts in the app. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <!-- Settings → Contacts: the address book, asked for only when the person
+         taps "Import phone contacts" (PhoneContacts.kt). -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- What is changed on a contact's page is written to the phone's own
+         contact too: asked for at the first change (PhoneContactWriter.kt). -->
+    <uses-permission android:name="android.permission.WRITE_CONTACTS" />
+    <!-- The app lock's fingerprint (Fingerprint.kt). Granted at install. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- FCM pushes through Play Services (FcmReceiver.kt). -->
+    <uses-permission android:name="com.google.android.c2dm.permission.RECEIVE" />
+    <!-- FcmTokens.kt binds to Play Services' registration service. -->
+    <queries>
+        <package android:name="com.google.android.gms" />
+        <!-- The gallery apps a photo can be picked in (PhotoApps.kt). -->
+        <intent>
+            <action android:name="android.intent.action.GET_CONTENT" />
+            <category android:name="android.intent.category.OPENABLE" />
+            <data android:mimeType="image/*" />
+        </intent>
+        <!-- Which accounts take changes to their contacts, and which are an
+             app's own (PhoneContactWriter.kt). -->
+        <intent>
+            <action android:name="android.content.SyncAdapter" />
+        </intent>
+    </queries>
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <!-- Not required, so phones without a camera can still install the app. -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.front" android:required="false" />
@@ -45,7 +96,99 @@
                 <!-- AndroidTV support -->
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+            <!-- Chats in the share sheet itself (ShareTargets.kt). -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- What other apps share, and a text selected in one: shows
+             nothing, and hands it to MainActivity (ShareEntry.kt), where the
+             person picks the chat and sends it. -->
+        <activity
+            android:name=".ShareEntry"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/main_activity_title"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <!-- In the menu over the selected text. -->
+            <intent-filter android:label="@string/share_selected">
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <!-- What the UnifiedPush distributor (Sunup) sends: addresses and
+             pushes (PushReceiver.kt), decrypted with the app's keys. In
+             place of the connector's own receiver, which stands back when
+             the app has one. Exported, as the connector's: the distributor
+             is another app, and the connector checks each message's token. -->
+        <receiver
+            android:name=".PushReceiver"
+            android:enabled="true"
+            android:exported="true"
+            tools:ignore="ExportedReceiver">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.MESSAGE" />
+                <action android:name="org.unifiedpush.android.connector.UNREGISTERED" />
+                <action android:name="org.unifiedpush.android.connector.NEW_ENDPOINT" />
+                <action android:name="org.unifiedpush.android.connector.REGISTRATION_FAILED" />
+                <action android:name="org.unifiedpush.android.connector.TEMP_UNAVAILABLE" />
+            </intent-filter>
+        </receiver>
+        <!-- FCM pushes from Play Services, for tokens minted for a
+             network's sender (FcmReceiver.kt, FcmTokens.kt; no Firebase
+             SDK). Only Play Services holds the permission that may send
+             them. -->
+        <receiver
+            android:name=".FcmReceiver"
+            android:exported="true"
+            android:permission="com.google.android.c2dm.permission.SEND">
+            <intent-filter>
+                <action android:name="com.google.android.c2dm.intent.RECEIVE" />
+                <category android:name="${applicationId}" />
+            </intent-filter>
+        </receiver>
+        <!-- A reminder's alarm (from this app itself), and the phone's start,
+             which only the system may send. -->
+        <receiver
+            android:name=".ReminderReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name=".PushWork"
+            android:exported="false"
+            android:foregroundServiceType="remoteMessaging" />
+        <receiver
+            android:name=".StayReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name=".StayConnected"
+            android:exported="false"
+            android:foregroundServiceType="remoteMessaging" />
+        <service
+            android:name=".PlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+        <service
+            android:name=".LiveShareService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
 
         <provider
           android:name="androidx.core.content.FileProvider"

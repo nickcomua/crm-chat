@@ -19,3 +19,12 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+# The push calls are native methods that Rust exports by name
+# (desktop/src/push.rs): keep the class's and the methods' names.
+-keepclasseswithmembernames class app.crmchat.android.TelegramPush {
+    native <methods>;
+}
+# The same for live locations (desktop/src/live_share.rs).
+-keepclasseswithmembernames class app.crmchat.android.LiveShare {
+    native <methods>;
+}

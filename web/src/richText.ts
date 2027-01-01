@@ -3,13 +3,19 @@
  * spoilers…), its custom emoji (Premium's, drawn from their stickers), and
  * every other emoji as Apple's image (`emoji.ts`).
  */
+import * as Schema from 'effect/Schema'
 import { Mount, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import type { Entity } from './chatFace'
 import { pieces } from './emoji'
+import { FormatKind } from './formattingSchema'
 import { PlayLottie } from './lottie'
+import { MARKS } from './marks'
 import { Message } from './message'
+import type { Markup } from './networks'
+import { silentLoop } from './onScreenVideo'
+import { t } from './words'
 
 /** A custom emoji's file, once it is here: its object URL and type. */
 export type CustomShown = { readonly src: string; readonly mime: string }
@@ -60,17 +66,9 @@ export const customEmojiView = (
       )
   }
   if (shown.mime === 'video/webm') {
-    return h.video
-      .key(`custom:${shown.src}`)
+    return silentLoop(`custom:${shown.src}`, shown.src, h)
       .class(`tg-custom-emoji ${size}`)
-      .attrs({
-        src: shown.src,
-        autoplay: '',
-        loop: '',
-        playsinline: '',
-        'aria-label': emoji,
-      })
-      .prop('muted', true)
+      .attrs({ 'aria-label': emoji })
   }
   return h.img
     .class(`tg-custom-emoji ${size}`)
@@ -113,7 +111,10 @@ const runsOf = (text: string, entities: ReadonlyArray<Entity>): Array<Run> => {
 // Telegram's link colour: its accent, in an outgoing bubble that one's.
 const ACCENT = 'text-tg-primary group-[.bubble-out]/bubble:text-tg-bubble-meta'
 
-const LINK = `tg-link cursor-pointer underline-offset-2 hover:underline ${ACCENT}`
+// Blue in both themes, and underlined: on the night theme's purple bubble the
+// colour alone would not tell a link from the text.
+const LINK =
+  'tg-link cursor-pointer text-tg-link underline decoration-1 underline-offset-2 [overflow-wrap:anywhere] group-[.bubble-out]/bubble:text-tg-link-out'
 
 /** Where a link entity goes, or undefined for one that goes nowhere. */
 const hrefOf = (entity: Entity, text: string): string | undefined => {
@@ -151,7 +152,7 @@ const wrap = (
       return [
         h.code
           .class(
-            'tg-code rounded-[4px] bg-black/8 px-[3px] font-mono text-[0.9em]',
+            'tg-code rounded-tg-code bg-black/8 night:bg-white/12 px-[3px] font-mono text-[0.9em]',
           )
           .children(...content),
       ]
@@ -159,7 +160,7 @@ const wrap = (
       return [
         h.code
           .class(
-            'tg-pre my-1 block rounded-[6px] bg-black/8 px-2 py-1 font-mono text-[0.9em] whitespace-pre-wrap',
+            'tg-pre my-1 block rounded-tg-inset bg-black/8 night:bg-white/12 px-2 py-1 font-mono text-[0.9em] whitespace-pre-wrap',
           )
           .children(...content),
       ]
@@ -176,22 +177,56 @@ const wrap = (
       return [
         h.span
           .class('tg-spoiler')
-          .attrs({ tabindex: '0', 'aria-label': 'Spoiler: tap to show' })
+          .attrs({ tabindex: '0', 'aria-label': t('Spoiler: tap to show') })
           .children(...content),
       ]
-    // An @username opens its chat in the app, as in Telegram (join.ts).
+    // An @username opens its profile, a group's or channel's its chat
+    // (join.ts). A
+    // #hashtag, $cashtag or /command is no address: t.me has a stranger there.
     case 'mention': {
-      const url = `https://t.me/${text.slice(entity.offset + 1, entity.offset + entity.length)}`
+      const run = text.slice(entity.offset, entity.offset + entity.length)
+      // A tag is looked for, a bot's command is sent to it (finder.ts).
+      if (!run.startsWith('@')) {
+        return [
+          h.span
+            .class(`tg-mention ${ACCENT} cursor-pointer`)
+            .attrs({ role: 'button', tabindex: '0' })
+            .on('click', Message.ClickedTag({ tag: run }))
+            .children(...content),
+        ]
+      }
+      const url = `https://t.me/${run.slice(1)}`
       return [
         h.a
           .class(`tg-mention ${LINK}`)
-          .attrs({ href: url, target: '_blank', rel: 'noopener noreferrer' })
-          .on('click', Message.ClickedLink({ url }), { preventDefault: true })
+          .attrs({
+            href: url,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            'data-who': '',
+          })
+          .on('click', Message.ClickedHandle({ url }), { preventDefault: true })
           .children(...content),
       ]
     }
     case 'mentionName':
-      return [h.span.class(`tg-mention ${ACCENT}`).children(...content)]
+      return [
+        h.button
+          .class(
+            `tg-who tg-mention ${ACCENT} inline cursor-pointer border-0 bg-transparent p-0 text-left [font:inherit] hover:underline`,
+          )
+          .attrs({ type: 'button', 'data-who': entity.userId ?? '' })
+          .on(
+            'click',
+            Message.ClickedNamed({
+              user: entity.userId ?? '',
+              name: text
+                .slice(entity.offset, entity.offset + entity.length)
+                .replace(/^@/, ''),
+            }),
+          )
+          .children(...content),
+      ]
     default: {
       const href = hrefOf(
         entity,
@@ -279,34 +314,61 @@ export const veiled = (
   return out
 }
 
-// The markdown Telegram's desktop app takes, by entity type (TDLib's
-// `parseMarkdown` reads it back when the text is sent).
-const MARKS: Readonly<Record<string, readonly [string, string]>> = {
-  bold: ['**', '**'],
-  italic: ['__', '__'],
-  strike: ['~~', '~~'],
-  spoiler: ['||', '||'],
-  code: ['`', '`'],
-  pre: ['```', '```'],
+const isFormat = Schema.is(FormatKind)
+
+/** What goes before and after a run of formatted text. */
+const marksOf = (
+  entity: Entity,
+  markup: Markup,
+): readonly [string, string] | undefined => {
+  if (entity.type === 'textUrl' && entity.url !== undefined) {
+    return MARKS[markup].link === undefined
+      ? undefined
+      : ['[', `](${entity.url})`]
+  }
+  // Somebody without a handle is named by a link, as TDLib reads it.
+  if (entity.type === 'mentionName') {
+    return markup === 'telegram' && (entity.userId ?? '') !== ''
+      ? ['[', `](tg://user?id=${entity.userId})`]
+      : undefined
+  }
+  if (entity.type === 'pre') {
+    return markup === 'plain' ? undefined : ['```', '```']
+  }
+  return isFormat(entity.type) ? MARKS[markup][entity.type] : undefined
+}
+
+/** A quote is marked at each of its lines. */
+const quotedLines = (text: string, entity: Entity): ReadonlyArray<Entity> => {
+  const end = entity.offset + entity.length
+  const lines: Array<Entity> = []
+  for (let at = entity.offset; at < end;) {
+    const next = text.indexOf('\n', at)
+    const until = next < 0 || next > end ? end : next
+    lines.push({ ...entity, offset: at, length: until - at })
+    at = until + 1
+  }
+  return lines
 }
 
 /**
  * A message's text as markdown, for editing it: its formatting as the
- * composer takes it (`**bold**`, `||spoiler||`, `[text](url)`…), so an
- * edit keeps it. Kinds markdown has no mark for stay plain.
+ * composer takes it (`**bold**`, `||spoiler||`, `[text](url)`…, in the
+ * network's marks), so an edit keeps it. Kinds it has no mark for stay plain.
  */
 export const markdownOf = (
   text: string,
   entities: ReadonlyArray<Entity> | undefined,
+  markup: Markup,
 ): string => {
-  const marked = (entities ?? []).flatMap(entity => {
-    const link: readonly [string, string] | undefined =
-      entity.type === 'textUrl' && entity.url !== undefined
-        ? ['[', `](${entity.url})`]
-        : undefined
-    const marks = link ?? MARKS[entity.type]
-    return marks === undefined ? [] : [{ entity, marks }]
-  })
+  const marked = (entities ?? [])
+    .flatMap(entity =>
+      entity.type === 'quote' ? quotedLines(text, entity) : [entity],
+    )
+    .flatMap(entity => {
+      const marks = marksOf(entity, markup)
+      return marks === undefined ? [] : [{ entity, marks }]
+    })
   if (marked.length === 0) {
     return text
   }

@@ -12,7 +12,10 @@ mod kept;
 pub mod ls;
 pub mod mailbox;
 pub mod meta;
+pub mod network;
 pub mod page;
+pub mod people;
+mod push;
 pub mod session;
 mod store;
 pub mod types;
@@ -34,6 +37,17 @@ pub enum Error {
     LoggedOut(String),
     #[error("http: {0}")]
     Http(String),
+    /// Facebook wants the person to do something on its own page first
+    /// (a checkpoint, a consent): this one.
+    #[error("Facebook asks for something on its own page first")]
+    Checkpoint(String),
+    /// Facebook answered with another status than a success.
+    #[error("http: {what} answered HTTP {status}")]
+    Status { what: &'static str, status: u16 },
+    /// Messenger did not do what the person asked for: why, in this crate's
+    /// own words.
+    #[error("{0}")]
+    Refused(&'static str),
     /// A response did not have the expected shape.
     #[error("protocol: {0}")]
     Protocol(String),

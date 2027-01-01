@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use std::time::Duration;
 
 use crm_chat_core as core;
+use crm_chat_network::{news::News, renewal};
 use tokio::sync::{mpsc, Notify};
 use tokio::time::Instant;
 
@@ -34,6 +35,15 @@ const NAME_TRIES: u8 = 3;
 type Later<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 type Greet = dyn Fn(Arc<Im>) -> Later<Result<(Me, Domains)>> + Send + Sync;
 type Listen = dyn Fn(Arc<Im>) -> Later<Result<mpsc::UnboundedReceiver<Event>>> + Send + Sync;
+
+/// `base`, give or take: the pause before a look at TikTok nobody asked for
+/// one by one, never the same twice, so the looks do not come at a
+/// machine's even beat. Between 0.8 and 1.6 times `base`, as Discord's
+/// `paced`.
+pub(crate) fn paced(base: Duration) -> Duration {
+    let random = getrandom::u32().expect("the system random source failed");
+    base.mul_f64(0.8 + 0.8 * f64::from(random) / f64::from(u32::MAX))
+}
 
 /// How often TikTok is asked.
 #[derive(Debug, Clone)]
@@ -101,8 +111,15 @@ async fn listen(im: Arc<Im>) -> Result<mpsc::UnboundedReceiver<Event>> {
 /// A picture the page has been told of, by file id (its place in the list).
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum File {
-    Photo { chat: String, message: i64, thumbnail: bool },
-    Avatar { user: i64, url: String },
+    Photo {
+        chat: String,
+        message: i64,
+        thumbnail: bool,
+    },
+    Avatar {
+        user: i64,
+        url: String,
+    },
 }
 
 impl File {
@@ -110,8 +127,16 @@ impl File {
     /// app, the files stay.
     fn name(&self) -> String {
         match self {
-            File::Photo { message, thumbnail: false, .. } => format!("{message}-photo"),
-            File::Photo { message, thumbnail: true, .. } => format!("{message}-thumbnail"),
+            File::Photo {
+                message,
+                thumbnail: false,
+                ..
+            } => format!("{message}-photo"),
+            File::Photo {
+                message,
+                thumbnail: true,
+                ..
+            } => format!("{message}-thumbnail"),
             File::Avatar { user, url } => {
                 // Signed addresses differ from run to run in their query.
                 let address = url.split('?').next().unwrap_or_default();
@@ -132,11 +157,19 @@ pub struct Refusal {
 
 pub fn refusal(error: &Error) -> Refusal {
     let refused = |text: &str, retry: bool, holds_account: bool| Refusal {
-        step: Step::Failed { error: text.into(), retry, unknown: false },
+        step: Step::Failed {
+            error: text.into(),
+            retry,
+            unknown: false,
+        },
         holds_account,
     };
     let unknown = |text: &str| Refusal {
-        step: Step::Failed { error: text.into(), retry: true, unknown: true },
+        step: Step::Failed {
+            error: text.into(),
+            retry: true,
+            unknown: true,
+        },
         holds_account: false,
     };
     match error {
@@ -159,7 +192,7 @@ pub fn refusal(error: &Error) -> Refusal {
             code => refused(&format!("TikTok refused it (code {code})"), false, false),
         },
         Error::LoggedOut => {
-            refused("TikTok logged this account out. Remove the account and log in again", false, true)
+            refused("TikTok logged this account out. Log in again under Accounts", false, true)
         }
         Error::Http(error) if error.is_connect() => refused("there is no connection to TikTok", true, false),
         Error::Http(_) => unknown("TikTok did not answer, so it may have arrived. Check before you press Retry"),
@@ -169,6 +202,8 @@ pub fn refusal(error: &Error) -> Refusal {
 
 pub struct Live {
     id: String,
+    /// Counts what happened in any account.
+    news: Arc<News>,
     dir: PathBuf,
     site: Arc<Site>,
     im: RwLock<Arc<Im>>,
@@ -200,11 +235,12 @@ fn client(session: &Session) -> Result<Im> {
 impl Live {
     /// Opens the account in `dir` as it was kept, and starts the task that
     /// connects it, unless TikTok has logged it out.
-    pub fn open(id: &str, dir: PathBuf, site: Arc<Site>) -> Result<Arc<Live>> {
+    pub fn open(id: &str, dir: PathBuf, site: Arc<Site>, news: Arc<News>) -> Result<Arc<Live>> {
         let session = Session::load(&dir)?;
         let logged_out = dir.join(LOGGED_OUT).is_file();
         let live = Arc::new(Live {
             id: id.to_owned(),
+            news,
             im: RwLock::new(Arc::new(client(&session)?)),
             state: Mutex::new(State::load(&dir)),
             session: Mutex::new(session),
@@ -238,11 +274,25 @@ impl Live {
     }
 
     fn im(&self) -> Arc<Im> {
-        self.im.read().unwrap_or_else(PoisonError::into_inner).clone()
+        self.im
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// This account's TikTok user id.
+    pub fn me(&self) -> i64 {
+        self.im().my_id()
     }
 
     pub fn state(&self) -> core::Connection {
         *lock(&self.connection)
+    }
+
+    /// Asks the task to look at TikTok now (the device's network may have
+    /// changed), instead of at its next turn.
+    pub fn look_now(&self) {
+        self.look.notify_one();
     }
 
     /// The client, for what only TikTok can do.
@@ -259,8 +309,12 @@ impl Live {
 
     fn push(&self, events: Vec<core::LiveEvent>) {
         if !events.is_empty() {
+            let news = events.iter().any(crm_chat_network::news::is_news);
             lock(&self.events).extend(events);
             self.notify.notify_one();
+            if news {
+                self.news.raise();
+            }
         }
     }
 
@@ -281,31 +335,68 @@ impl Live {
 
     fn file_id(&self, file: File) -> i32 {
         let mut files = lock(&self.files);
-        let at = files.iter().position(|known| *known == file).unwrap_or_else(|| {
-            files.push(file);
-            files.len() - 1
-        });
+        let at = files
+            .iter()
+            .position(|known| *known == file)
+            .unwrap_or_else(|| {
+                files.push(file);
+                files.len() - 1
+            });
         i32::try_from(at).unwrap_or(i32::MAX)
     }
 
     /// Runs `work` on the chats, as the page sees them.
     fn with<T>(&self, work: impl FnOnce(&mut State, &Viewer) -> T) -> T {
         let photo = |chat: &str, message: i64, thumbnail: bool| {
-            self.file_id(File::Photo { chat: chat.to_owned(), message, thumbnail })
+            self.file_id(File::Photo {
+                chat: chat.to_owned(),
+                message,
+                thumbnail,
+            })
         };
-        let avatar = |user: i64, url: &str| self.file_id(File::Avatar { user, url: url.to_owned() });
-        let viewer = Viewer { account: &self.id, me: self.im().my_id(), photo: &photo, avatar: &avatar };
+        let avatar = |user: i64, url: &str| {
+            self.file_id(File::Avatar {
+                user,
+                url: url.to_owned(),
+            })
+        };
+        let viewer = Viewer {
+            account: &self.id,
+            me: self.im().my_id(),
+            photo: &photo,
+            avatar: &avatar,
+        };
         work(&mut lock(&self.state), &viewer)
     }
 
     pub fn account(&self) -> core::Account {
         let me = self.im().me().clone();
-        let me = Person { nickname: me.nickname, unique_id: me.unique_id, avatar: String::new() };
+        let user = me.user_id;
+        let reach = core::Reach::by_username(&me.unique_id);
+        let me = Person {
+            nickname: me.nickname,
+            unique_id: me.unique_id,
+            ..Person::default()
+        };
         core::Account {
             id: self.id.clone(),
             title: me.name().unwrap_or_else(|| "TikTok".into()),
             network: core::Network::TikTok,
             chats: self.with(|state, viewer| state.chats(viewer)),
+            user,
+            handle: reach.handle(),
+            reach,
+            added: renewal::added(&self.dir),
+        }
+    }
+
+    /// The account as a login is weighed against it.
+    pub fn kept(&self) -> renewal::Kept {
+        renewal::Kept {
+            id: self.id.clone(),
+            user: self.im().me().user_id.clone(),
+            works: self.state() != core::Connection::LoggedOut,
+            added: renewal::added(&self.dir),
         }
     }
 
@@ -313,13 +404,75 @@ impl Live {
         self.with(|state, viewer| state.previews(viewer))
     }
 
+    /// The messages here holding `query` (`State::search`).
+    pub fn search(
+        &self,
+        chat: Option<&str>,
+        query: &str,
+        sender: Option<&str>,
+    ) -> Vec<core::FoundMessage> {
+        self.with(|state, viewer| {
+            let sender = match sender {
+                None => None,
+                Some("me") => Some(viewer.me),
+                Some(sender) => match sender.strip_prefix("user:").unwrap_or(sender).parse() {
+                    Ok(sender) => Some(sender),
+                    Err(_) => return Vec::new(),
+                },
+            };
+            state.search(viewer, chat, query, sender)
+        })
+    }
+
+    pub fn writers(&self, chat: &str, query: &str) -> Vec<core::Sender> {
+        self.with(|state, viewer| state.writers(viewer.me, chat, query))
+    }
+
+    /// Someone from the chats, as TikTok named them.
+    pub fn person(&self, user: i64) -> Option<core::Person> {
+        self.with(|state, viewer| state.person(viewer, user))
+    }
+
+    /// Who a private chat is with.
+    pub fn person_of_chat(&self, chat: &str) -> Option<core::Person> {
+        self.with(|state, viewer| {
+            state
+                .peer_of(viewer.me, chat)
+                .and_then(|user| state.person(viewer, user))
+        })
+    }
+
+    pub fn members(&self, chat: &str) -> Option<core::MemberPage> {
+        self.with(|state, viewer| state.members(viewer, chat))
+    }
+
+    /// The row of the private chat with `user`, when there is one.
+    pub fn person_chat(&self, user: i64) -> Option<core::ChatPreview> {
+        self.with(|state, viewer| {
+            let chat = state.chat_with(viewer.me, user)?.to_owned();
+            state.preview(viewer, &chat)
+        })
+    }
+
+    pub fn profile_photo(&self, user: i64) -> Option<core::Message> {
+        self.with(|state, viewer| state.profile_photo(viewer, user))
+    }
+
     pub fn knows(&self, chat: &str, message: i64) -> bool {
-        lock(&self.state).chats.get(chat).is_some_and(|chat| chat.find(message).is_some())
+        lock(&self.state)
+            .chats
+            .get(chat)
+            .is_some_and(|chat| chat.find(message).is_some())
     }
 
     fn conversation(&self, chat: &str) -> std::result::Result<Conversation, String> {
         let state = lock(&self.state);
-        Ok(state.chats.get(chat).ok_or("This chat is not in the inbox")?.info.clone())
+        Ok(state
+            .chats
+            .get(chat)
+            .ok_or("This chat is not in the inbox")?
+            .info
+            .clone())
     }
 
     fn find(&self, chat: &str, message: i64) -> std::result::Result<Message, String> {
@@ -339,7 +492,10 @@ impl Live {
 /// Looks at the inbox now and then and listens to the push socket meanwhile.
 /// Ends when TikTok has ended the login, or with `live`.
 async fn keep_up(live: Weak<Live>) {
-    let Some((pace, look)) = live.upgrade().map(|live| (live.site.pace.clone(), live.look.clone())) else {
+    let Some((pace, look)) = live
+        .upgrade()
+        .map(|live| (live.site.pace.clone(), live.look.clone()))
+    else {
         return;
     };
     let mut greeted = false;
@@ -364,15 +520,12 @@ async fn keep_up(live: Weak<Live>) {
                             Err(error) => {
                                 tracing::info!("tiktok: push socket: {error}");
                                 socket_at = Instant::now() + socket_wait;
-                                socket_wait = (socket_wait * 2).min(pace.retry_last.max(pace.refresh));
+                                socket_wait =
+                                    (socket_wait * 2).min(pace.retry_last.max(pace.refresh));
                             }
                         }
                     }
-                    if delivers {
-                        pace.pushed
-                    } else {
-                        pace.refresh
-                    }
+                    paced(if delivers { pace.pushed } else { pace.refresh })
                 }
                 Err(Error::LoggedOut) => {
                     // Later starts do not try this login again either.
@@ -452,7 +605,9 @@ impl Live {
                 Err(Error::LoggedOut) => {
                     let out = match page_says_out {
                         Some(out) => out,
-                        None => matches!((self.site.greet)(im.clone()).await, Err(Error::LoggedOut)),
+                        None => {
+                            matches!((self.site.greet)(im.clone()).await, Err(Error::LoggedOut))
+                        }
                     };
                     return Err(if out {
                         Error::LoggedOut
@@ -473,12 +628,15 @@ impl Live {
             if !more {
                 break;
             }
-            tokio::time::sleep(self.site.pace.between_pages).await;
+            tokio::time::sleep(paced(self.site.pace.between_pages)).await;
         }
         *greeted = true;
         // Not every account has groups on the web: that is no failure. They
         // are looked at again only where there are some.
-        let has_groups = lock(&self.state).chats.values().any(|chat| chat.info.inbox_type == INBOX_GROUPS);
+        let has_groups = lock(&self.state)
+            .chats
+            .values()
+            .any(|chat| chat.info.inbox_type == INBOX_GROUPS);
         if first || has_groups {
             match im.inbox_of(INBOX_GROUPS, 0).await {
                 Ok(mut inbox) => {
@@ -546,7 +704,12 @@ impl Live {
                 .into_iter()
                 .filter(|id| {
                     let tries = asked.get(id).copied().unwrap_or(0);
-                    tries < if state.people.contains_key(id) { 1 } else { NAME_TRIES }
+                    tries
+                        < if state.people.contains_key(id) {
+                            1
+                        } else {
+                            NAME_TRIES
+                        }
                 })
                 .take(people::BATCH)
                 .collect();
@@ -566,7 +729,11 @@ impl Live {
                         new |= state.people.insert(id, person.clone()) != Some(person);
                     }
                     let all = state.chats.keys().cloned().collect();
-                    if new { state.rows(viewer, &all) } else { Vec::new() }
+                    if new {
+                        state.rows(viewer, &all)
+                    } else {
+                        Vec::new()
+                    }
                 });
                 self.push(events);
             }
@@ -579,7 +746,9 @@ impl Live {
         let me = self.im().my_id();
         match event {
             Event::Message(message) => {
-                let known = lock(&self.state).chats.contains_key(&message.conversation_id);
+                let known = lock(&self.state)
+                    .chats
+                    .contains_key(&message.conversation_id);
                 if known {
                     self.take(vec![*message], From::Push);
                     self.save();
@@ -588,12 +757,18 @@ impl Live {
                     self.look.notify_one();
                 }
             }
-            Event::Reactions { conversation_id, client_id, server_id, reactions } => {
+            Event::Reactions {
+                conversation_id,
+                client_id,
+                server_id,
+                reactions,
+            } => {
                 let changed = {
                     let state = lock(&self.state);
                     state.chats.get(&conversation_id).and_then(|chat| {
                         let named = |m: &&Message| {
-                            (!client_id.is_empty() && m.client_id == client_id) || m.server_id == server_id
+                            (!client_id.is_empty() && m.client_id == client_id)
+                                || m.server_id == server_id
                         };
                         chat.messages.values().rev().find(named).cloned()
                     })
@@ -603,7 +778,11 @@ impl Live {
                     self.take(vec![message], From::History);
                 }
             }
-            Event::Read { conversation_id, user_id, index } => {
+            Event::Read {
+                conversation_id,
+                user_id,
+                index,
+            } => {
                 self.read(&conversation_id, user_id == me, index);
             }
             Event::Typing { conversation_id } => {
@@ -627,8 +806,14 @@ impl Live {
             if here {
                 known.info.read_index = known.info.read_index.max(index);
                 let read = known.info.read_index;
-                let unread = known.messages.range(read.saturating_add(1)..).filter(|(_, m)| m.sender != viewer.me);
-                known.info.unread = known.info.unread.min(i64::try_from(unread.count()).unwrap_or(i64::MAX));
+                let unread = known
+                    .messages
+                    .range(read.saturating_add(1)..)
+                    .filter(|(_, m)| m.sender != viewer.me);
+                known.info.unread = known
+                    .info
+                    .unread
+                    .min(i64::try_from(unread.count()).unwrap_or(i64::MAX));
             } else if index > known.other_read {
                 known.other_read = index;
             } else {
@@ -645,7 +830,11 @@ impl Live {
 type Answer<T> = std::result::Result<T, String>;
 
 impl Live {
-    pub async fn messages(self: &Arc<Self>, chat: &str, before: Option<&str>) -> Answer<Vec<core::Message>> {
+    pub async fn messages(
+        self: &Arc<Self>,
+        chat: &str,
+        before: Option<&str>,
+    ) -> Answer<Vec<core::Message>> {
         let before = match before {
             None => None,
             // Only a message the page was given names an older page.
@@ -661,7 +850,9 @@ impl Live {
             })
         };
         let page = kept(None);
-        if self.state() != core::Connection::Ready && !page.is_empty() || self.state() == core::Connection::LoggedOut {
+        if self.state() != core::Connection::Ready && !page.is_empty()
+            || self.state() == core::Connection::LoggedOut
+        {
             return Ok(page);
         }
         let conversation = self.conversation(chat)?;
@@ -675,7 +866,11 @@ impl Live {
             }
             Err(error) => {
                 tracing::warn!("tiktok: history: {error}");
-                if page.is_empty() { Err(plain(&error)) } else { Ok(page) }
+                if page.is_empty() {
+                    Err(plain(&error))
+                } else {
+                    Ok(page)
+                }
             }
         }
     }
@@ -689,13 +884,21 @@ impl Live {
             let page = im.history(conversation, anchor, PAGE).await?;
             let more = page.has_more && page.next_cursor != anchor;
             anchor = page.next_cursor;
-            oldest = page.messages.iter().map(|m| m.index).min().unwrap_or(oldest).min(oldest);
+            oldest = page
+                .messages
+                .iter()
+                .map(|m| m.index)
+                .min()
+                .unwrap_or(oldest)
+                .min(oldest);
             self.take(page.messages, From::History);
-            let found = !self.with(|state, viewer| state.page(viewer, &conversation.id, oldest, before)).is_empty();
+            let found = !self
+                .with(|state, viewer| state.page(viewer, &conversation.id, oldest, before))
+                .is_empty();
             if found || !more {
                 break;
             }
-            tokio::time::sleep(self.site.pace.between_pages).await;
+            tokio::time::sleep(paced(self.site.pace.between_pages)).await;
         }
         Ok(oldest)
     }
@@ -704,7 +907,11 @@ impl Live {
         let im = self.im();
         match im.read_positions(conversation).await {
             Ok(positions) => {
-                let other = positions.into_iter().filter(|(user, _)| *user != im.my_id()).map(|(_, index)| index).max();
+                let other = positions
+                    .into_iter()
+                    .filter(|(user, _)| *user != im.my_id())
+                    .map(|(_, index)| index)
+                    .max();
                 if let Some(index) = other {
                     self.read(&conversation.id, false, index);
                 }
@@ -714,7 +921,12 @@ impl Live {
     }
 
     /// Puts a message in line to be sent and answers it as on its way.
-    pub fn queue(self: &Arc<Self>, chat: &str, text: &str, reply_to: Option<i64>) -> Answer<core::Message> {
+    pub fn queue(
+        self: &Arc<Self>,
+        chat: &str,
+        text: &str,
+        reply_to: Option<i64>,
+    ) -> Answer<core::Message> {
         self.conversation(chat)?;
         let message = self.with(|state, viewer| {
             let unsent = state.queue(chat, text, reply_to);
@@ -732,7 +944,9 @@ impl Live {
             let at = state
                 .unsent
                 .iter()
-                .position(|unsent| unsent.id.to_string() == message && matches!(unsent.step, Step::Failed { .. }))
+                .position(|unsent| {
+                    unsent.id.to_string() == message && matches!(unsent.step, Step::Failed { .. })
+                })
                 .ok_or("This message is no longer waiting to be sent")?;
             let mut unsent = state.unsent.remove(at);
             unsent.step = Step::Pending;
@@ -746,7 +960,9 @@ impl Live {
 
     /// Forgets a message that was not sent.
     pub fn drop_unsent(&self, message: &str) {
-        lock(&self.state).unsent.retain(|unsent| unsent.id.to_string() != message || unsent.step == Step::Pending);
+        lock(&self.state)
+            .unsent
+            .retain(|unsent| unsent.id.to_string() != message || unsent.step == Step::Pending);
         self.save();
     }
 
@@ -755,14 +971,21 @@ impl Live {
         let live = self.clone();
         tokio::spawn(async move {
             let mut held = live.sending.lock().await;
-            let next = lock(&live.state).unsent.iter().find(|unsent| unsent.step == Step::Pending).cloned();
+            let next = lock(&live.state)
+                .unsent
+                .iter()
+                .find(|unsent| unsent.step == Step::Pending)
+                .cloned();
             let Some(unsent) = next else {
                 return;
             };
             let step = match &*held {
                 Some((at, step)) if *at >= unsent.created => step.clone(),
                 _ => match live.send(&unsent).await {
-                    Ok(sent) => Step::Sent { server_id: sent.server_id, client_id: sent.client_id },
+                    Ok(sent) => Step::Sent {
+                        server_id: sent.server_id,
+                        client_id: sent.client_id,
+                    },
                     Err(error) => {
                         // The raw answer names the account: only its kind is logged.
                         let refusal = refusal(&error);
@@ -789,8 +1012,14 @@ impl Live {
         }
         let missing = |_| Error::NotFound("the chat".into());
         let conversation = self.conversation(&unsent.chat).map_err(missing)?;
-        let quoted = unsent.reply_to.map(|id| self.find(&unsent.chat, id)).transpose().map_err(missing)?;
-        self.im().send_text(&conversation, &unsent.text, quoted.as_ref()).await
+        let quoted = unsent
+            .reply_to
+            .map(|id| self.find(&unsent.chat, id))
+            .transpose()
+            .map_err(missing)?;
+        self.im()
+            .send_text(&conversation, &unsent.text, quoted.as_ref())
+            .await
     }
 
     /// Notes how a message went and tells the page.
@@ -807,8 +1036,16 @@ impl Live {
             let old_id = id.to_string();
             let message = state.unsent_message(viewer, &unsent);
             vec![match unsent.step {
-                Step::Failed { .. } => core::LiveEvent::SendFailed { chat_id, old_id, message },
-                _ => core::LiveEvent::Sent { chat_id, old_id, message },
+                Step::Failed { .. } => core::LiveEvent::SendFailed {
+                    chat_id,
+                    old_id,
+                    message,
+                },
+                _ => core::LiveEvent::Sent {
+                    chat_id,
+                    old_id,
+                    message,
+                },
             }]
         });
         self.push(events);
@@ -816,6 +1053,39 @@ impl Live {
     }
 
     /// Deletes messages from this account's side of a chat.
+    /// Makes a group of this account and `members`; kept with the chats.
+    /// Answers its conversation id. The list shows it once it has a
+    /// message.
+    pub async fn create_group(&self, name: &str, members: &[i64]) -> Answer<String> {
+        let im = self.client()?;
+        let made = im
+            .create_group(name, members)
+            .await
+            .map_err(|e| plain(&e))?;
+        let id = made.id.clone();
+        self.with(|state, _| state.take_chats(vec![made]));
+        self.save();
+        Ok(id)
+    }
+
+    /// Leaves a group (`dissolve`: ends it for everyone, its owner only);
+    /// it goes from the chats.
+    pub async fn leave_group(&self, chat: &str, dissolve: bool) -> Answer<()> {
+        let im = self.client()?;
+        let conversation = self.conversation(chat)?;
+        if conversation.kind != crate::im::CONVERSATION_GROUP {
+            return Err("This chat is not a group".into());
+        }
+        if dissolve {
+            im.dissolve(&conversation).await.map_err(|e| plain(&e))?;
+        } else {
+            im.leave(&conversation).await.map_err(|e| plain(&e))?;
+        }
+        self.with(|state, _| state.chats.remove(chat));
+        self.save();
+        Ok(())
+    }
+
     pub async fn delete(&self, chat: &str, messages: &[i64]) -> Answer<()> {
         if messages.is_empty() {
             return Ok(());
@@ -832,6 +1102,7 @@ impl Live {
                     chat_id: viewer.chat_id(chat),
                     message_ids: vec![page_id(*id)],
                     kept: Vec::new(),
+                    expired: Vec::new(),
                 }];
                 events.extend(state.rows(viewer, &[chat.to_owned()].into()));
                 events
@@ -844,11 +1115,20 @@ impl Live {
 
     pub async fn mark_read(&self, chat: &str, messages: &[i64]) -> Answer<()> {
         let conversation = self.conversation(chat)?;
-        let newest = messages.iter().filter_map(|id| self.find(chat, *id).ok()).map(|m| m.index).max();
-        let Some(index) = newest.filter(|index| *index > conversation.read_index || conversation.unread > 0) else {
+        let newest = messages
+            .iter()
+            .filter_map(|id| self.find(chat, *id).ok())
+            .map(|m| m.index)
+            .max();
+        let Some(index) =
+            newest.filter(|index| *index > conversation.read_index || conversation.unread > 0)
+        else {
             return Ok(());
         };
-        self.client()?.mark_read(&conversation, index).await.map_err(|e| plain(&e))?;
+        self.client()?
+            .mark_read(&conversation, index)
+            .await
+            .map_err(|e| plain(&e))?;
         self.read(chat, true, index);
         Ok(())
     }
@@ -859,11 +1139,17 @@ impl Live {
         let mut message = self.find(chat, message)?;
         let name = state::reaction_name(emoji);
         let me = im.my_id();
-        let mine = |m: &Message, name: &str| m.reactions.get(name).is_some_and(|users| users.contains(&me));
+        let mine = |m: &Message, name: &str| {
+            m.reactions
+                .get(name)
+                .is_some_and(|users| users.contains(&me))
+        };
         if !add && !mine(&message, name) {
             return Err("The double-tap heart can only be taken back in TikTok itself".into());
         }
-        im.react(&conversation, &message, add.then_some(name)).await.map_err(|e| plain(&e))?;
+        im.react(&conversation, &message, add.then_some(name))
+            .await
+            .map_err(|e| plain(&e))?;
         // One emoji reaction per person; the double-tap heart is kept apart.
         let mut now: BTreeMap<String, Vec<i64>> = message.reactions;
         for (_, users) in now.iter_mut().filter(|(name, _)| *name != "love") {
@@ -880,7 +1166,9 @@ impl Live {
 
     /// Where a picture is on this device, downloading it first.
     pub async fn file_path(&self, file_id: i32) -> Answer<String> {
-        let file = usize::try_from(file_id).ok().and_then(|at| lock(&self.files).get(at).cloned());
+        let file = usize::try_from(file_id)
+            .ok()
+            .and_then(|at| lock(&self.files).get(at).cloned());
         let file = file.ok_or("FILE_NOT_FOUND")?;
         let dir = self.dir.join(FILES);
         let path = dir.join(file.name());
@@ -888,7 +1176,11 @@ impl Live {
             let im = self.client()?;
             let bytes = match &file {
                 File::Avatar { url, .. } => im.web().fetch_bytes(url, Vec::new()).await,
-                File::Photo { chat, message, thumbnail } => {
+                File::Photo {
+                    chat,
+                    message,
+                    thumbnail,
+                } => {
                     match im.download(&self.photo(chat, *message)?, *thumbnail).await {
                         Ok(bytes) => Ok(bytes),
                         // The addresses run out: the history has fresh ones.
@@ -903,7 +1195,7 @@ impl Live {
                 }
             };
             let bytes = bytes.map_err(|e| plain(&e))?;
-            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            crm_chat_network::whole::make_inside(&self.dir, &dir).map_err(|e| e.to_string())?;
             // Whole or not at all: what is at `path` is served as it is.
             write_private(&dir, &file.name(), &bytes).map_err(|e| e.to_string())?;
         }
@@ -911,14 +1203,22 @@ impl Live {
     }
 
     fn photo(&self, chat: &str, message: i64) -> Answer<Photo> {
-        self.find(chat, message)?.photo.ok_or_else(|| "FILE_NOT_FOUND".into())
+        self.find(chat, message)?
+            .photo
+            .ok_or_else(|| "FILE_NOT_FOUND".into())
     }
 
     async fn renew_photo(&self, chat: &str, message: i64) -> Option<Photo> {
         let old = self.find(chat, message).ok()?;
         let conversation = self.conversation(chat).ok()?;
-        let page = self.im().history(&conversation, old.index.saturating_add(1), PAGE).await.ok()?;
+        let page = self
+            .im()
+            .history(&conversation, old.index.saturating_add(1), PAGE)
+            .await
+            .ok()?;
         self.take(page.messages, From::History);
-        self.photo(chat, message).ok().filter(|photo| Some(photo) != old.photo.as_ref())
+        self.photo(chat, message)
+            .ok()
+            .filter(|photo| Some(photo) != old.photo.as_ref())
     }
 }

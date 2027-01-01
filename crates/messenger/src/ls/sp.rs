@@ -16,6 +16,9 @@ pub struct Thread {
     pub thread_type: i64,
     pub name: Option<String>,
     pub snippet: Option<String>,
+    /// The snippet is Messenger's own line. Only a hint: which chats are
+    /// worth a look ([`crate::mailbox::Mailbox::talk`]).
+    pub snippet_is_admin: bool,
     pub snippet_sender: Option<i64>,
     pub picture_url: Option<String>,
     pub last_activity_ms: i64,
@@ -148,6 +151,11 @@ pub enum Row {
         thread_key: i64,
         contact_id: i64,
     },
+    /// Someone left a group, or was taken out of it.
+    ParticipantGone {
+        thread_key: i64,
+        contact_id: i64,
+    },
     Message(MessageRow),
     Attachment(Attachment),
     Reaction(ReactionRow),
@@ -170,6 +178,12 @@ pub enum Row {
         thread_key: i64,
         contact_id: i64,
         watermark_ms: i64,
+    },
+    /// Someone in the thread types, or stopped.
+    Typing {
+        thread_key: i64,
+        contact_id: i64,
+        typing: bool,
     },
     /// This account read the thread up to a time (on any device).
     ThreadRead {
@@ -202,6 +216,7 @@ fn row(call: &Call) -> Option<Row> {
             thread_type: a.i64(9).unwrap_or(0),
             name: a.text(3),
             snippet: a.text(2),
+            snippet_is_admin: a.bool(17),
             snippet_sender: a.i64(18),
             picture_url: a.text(4),
             last_activity_ms: a.i64(0).unwrap_or(0),
@@ -219,6 +234,7 @@ fn row(call: &Call) -> Option<Row> {
             thread_type: a.i64(9).unwrap_or(0),
             name: a.text(3),
             snippet: a.text(2),
+            snippet_is_admin: a.bool(17),
             snippet_sender: a.i64(18),
             picture_url: a.text(4),
             last_activity_ms: a.i64(0).unwrap_or(0),
@@ -250,6 +266,10 @@ fn row(call: &Call) -> Option<Row> {
             username: None,
         }),
         "addParticipantIdToGroupThread" => Row::Participant {
+            thread_key: a.i64(0)?,
+            contact_id: a.i64(1)?,
+        },
+        "removeParticipantFromThread" => Row::ParticipantGone {
             thread_key: a.i64(0)?,
             contact_id: a.i64(1)?,
         },
@@ -356,6 +376,11 @@ fn row(call: &Call) -> Option<Row> {
             thread_key: a.i64(1)?,
             contact_id: a.i64(2)?,
         },
+        "updateTypingIndicator" => Row::Typing {
+            thread_key: a.i64(0)?,
+            contact_id: a.i64(1)?,
+            typing: a.bool(2),
+        },
         "markThreadRead" | "markThreadReadV2" => Row::ThreadRead {
             watermark_ms: a.i64(0)?,
             thread_key: a.i64(1)?,
@@ -370,7 +395,10 @@ fn row(call: &Call) -> Option<Row> {
             thread_key: a.i64(0)?,
             has_more_before: a.bool(7),
         },
-        _ => return None,
+        other => {
+            tracing::debug!(call = other, "lightspeed: not read");
+            return None;
+        }
     })
 }
 

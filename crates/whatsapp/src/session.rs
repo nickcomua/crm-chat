@@ -2,7 +2,7 @@
 //! events applied to this client's store in arrival order and passed on as
 //! [`Update`]s.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
@@ -23,6 +23,8 @@ use crate::{ids, live, qr, Error, Options};
 /// whatsapp-rust's session (keys, device, app state), in the account's
 /// directory.
 pub const SESSION_DB: &str = "session.db";
+/// What SQLite may keep beside a database, itself included.
+pub const DB_SUFFIXES: [&str; 4] = ["", "-wal", "-shm", "-journal"];
 /// This client's chats and messages.
 pub const MESSAGES_DB: &str = "messages.db";
 /// The current login QR code.
@@ -39,6 +41,31 @@ fn device_props() -> DevicePropsOverride {
     DevicePropsOverride::new()
         .with_os("Linux")
         .with_platform_type(PlatformType::CHROME)
+}
+
+/// whatsapp-rust's client on a session, not connected yet: the only place
+/// one is made, for a login, a saved session and an account a push woke.
+async fn bot(
+    backend: SqliteStore,
+    events: Forward,
+    pair_phone: Option<&str>,
+) -> Result<Bot, Error> {
+    let http = crate::transport::ChromeHttpClient::new()
+        .map_err(|err| Error::Io(format!("HTTP client: {err}")))?;
+    let mut builder = Bot::builder()
+        .with_backend(backend)
+        .with_transport_factory(crate::transport::ChromeTransportFactory::new())
+        .with_http_client(http)
+        .with_device_props(device_props())
+        .with_presence_policy(crate::presence::POLICY)
+        .with_event_handler(events);
+    if let Some(phone) = pair_phone {
+        builder = builder.with_pair_code(PairCodeOptions {
+            phone_number: phone.to_owned(),
+            ..Default::default()
+        });
+    }
+    builder.build().await.map_err(wa_error)
 }
 
 /// The account's own JIDs and name.
@@ -68,6 +95,8 @@ impl Own {
 struct Running {
     handle: BotHandle,
     pump: tokio::task::JoinHandle<()>,
+    /// Looks at the clock for the account's limits.
+    watch: tokio::task::JoinHandle<()>,
 }
 
 pub struct Inner {
@@ -83,12 +112,148 @@ pub struct Inner {
     logged_out: AtomicBool,
     /// Groups whose subject was asked for in this session.
     asked: Mutex<HashSet<String>>,
+    /// Per chat, the time up to which another device of the account read it
+    /// (its `read-self` receipt), for messages that arrive after the receipt
+    /// that covers them: the offline queue can hand over the receipt first.
+    read_elsewhere: Mutex<HashMap<String, ReadElsewhere>>,
+    /// What the server acknowledged of what this account sent.
+    pub(crate) acks: Arc<Acks>,
+    /// Per file, the download writing it now: a second ask for the same
+    /// file waits for it, then finds the file whole.
+    downloads: Mutex<HashMap<PathBuf, Weak<tokio::sync::Mutex<()>>>>,
+    /// Held while the messages written offline go out (`outbox`).
+    pub(crate) outbox: tokio::sync::Mutex<()>,
+    /// The people whose presence this client subscribed to.
+    watched: Mutex<HashSet<String>>,
+    /// Abouts and group descriptions asked for lately.
+    pub(crate) asked_for: crate::bio::Asked,
+    /// The last presence each subscribed person sent: online, and when
+    /// last seen (Unix seconds) when they share it.
+    presences: Mutex<HashMap<String, (bool, Option<i64>)>>,
+    /// Whether this account itself shows online.
+    pub(crate) presence: crate::presence::Presence,
+    /// What WhatsApp allows the account for the moment.
+    pub(crate) limits: crate::limits::Limits,
+    /// The questions about pictures on their way.
+    pub(crate) pictures: crate::pictures::Pictures,
+    pub(crate) cards: crate::cards::Cards,
+    pub(crate) calls: crate::service::Calls,
+    /// For those a group could not take in: the invites to send them.
+    pub(crate) invites: crate::rooms::Invites,
+    /// The channel open on the page.
+    pub(crate) open_channel: crate::channels::Open,
+    /// Which reactions the channels opened take.
+    pub(crate) channel_takes: crate::channels::Rules,
     /// Group subjects and channel names were fetched since the last start.
     titles_fetched: AtomicBool,
 }
 
+/// How far another device of the account read a chat: the messages its
+/// `read-self` receipts named, and the latest such receipt's time.
+#[derive(Debug, Default)]
+pub(crate) struct ReadElsewhere {
+    ids: HashSet<String>,
+    at: i64,
+}
+
+impl ReadElsewhere {
+    fn read(&mut self, ids: &[String], ts: i64) {
+        self.ids.extend(ids.iter().cloned());
+        self.at = self.at.max(ts);
+    }
+
+    /// Named by a receipt, or sent before one (strictly: a message of the
+    /// receipt's own second may have come after the read).
+    fn covers(&self, id: &str, ts: i64) -> bool {
+        self.ids.contains(id) || ts < self.at
+    }
+}
+
+/// The server's answer to a sent message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ack {
+    /// The nack code when the server refused the message.
+    pub refused: Option<String>,
+    /// When the server took it (Unix seconds): the time the other side sees.
+    pub at: Option<i64>,
+}
+
+/// How many acknowledged message ids are kept for a send to find.
+const ACKS_KEPT: usize = 256;
+
+/// The server's acknowledgements of the messages this account sent, newest
+/// last, kept for a while: a send waits for its own, which may come before
+/// it starts waiting.
+#[derive(Default)]
+pub(crate) struct Acks {
+    /// By message id.
+    seen: Mutex<std::collections::VecDeque<(String, Ack)>>,
+    came: tokio::sync::Notify,
+}
+
+impl Acks {
+    fn take(&self, ack: &whatsapp_rust::wacore::types::events::ServerAck) {
+        if ack.class.as_deref() != Some("message") {
+            return;
+        }
+        let mut seen = self
+            .seen
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if seen.len() >= ACKS_KEPT {
+            seen.pop_front();
+        }
+        seen.push_back((
+            ack.id.clone(),
+            Ack {
+                refused: ack.error.clone(),
+                at: ack.timestamp.map(|at| at.as_secs()),
+            },
+        ));
+        drop(seen);
+        self.came.notify_waiters();
+    }
+
+    fn find(&self, id: &str) -> Option<Ack> {
+        self.seen
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .iter()
+            .rev()
+            .find(|(seen, _)| seen == id)
+            .map(|(_, ack)| ack.clone())
+    }
+
+    /// Waits up to `limit` for the server's answer to message `id`; `None`
+    /// when none came.
+    pub(crate) async fn wait(&self, id: &str, limit: Duration) -> Option<Ack> {
+        let deadline = tokio::time::Instant::now() + limit;
+        loop {
+            let came = self.came.notified();
+            if let Some(answer) = self.find(id) {
+                return Some(answer);
+            }
+            if tokio::time::timeout_at(deadline, came).await.is_err() {
+                return self.find(id);
+            }
+        }
+    }
+}
+
 pub fn store_error(error: rusqlite::Error) -> Error {
     Error::Store(error.to_string())
+}
+
+/// Keeps in the closed account in `dir` whether WhatsApp ended its login.
+pub fn keep_logged_out(dir: &std::path::Path, logged_out: bool) -> Result<(), Error> {
+    Store::open(&dir.join(MESSAGES_DB))
+        .and_then(|store| {
+            store.write(|db| {
+                db.set_meta("linked", if logged_out { "" } else { "1" })?;
+                db.set_meta(LOGGED_OUT, if logged_out { "1" } else { "" })
+            })
+        })
+        .map_err(store_error)
 }
 
 fn wa_error(error: impl std::fmt::Display) -> Error {
@@ -118,7 +283,112 @@ impl Inner {
             logged_out: AtomicBool::new(logged_out),
             asked: Mutex::new(HashSet::new()),
             titles_fetched: AtomicBool::new(false),
+            read_elsewhere: Mutex::new(HashMap::new()),
+            acks: Arc::new(Acks::default()),
+            downloads: Mutex::new(HashMap::new()),
+            outbox: tokio::sync::Mutex::new(()),
+            watched: Mutex::new(HashSet::new()),
+            asked_for: crate::bio::Asked::default(),
+            presences: Mutex::new(HashMap::new()),
+            presence: crate::presence::Presence::default(),
+            limits: crate::limits::Limits::default(),
+            pictures: crate::pictures::Pictures::default(),
+            cards: crate::cards::cards(),
+            calls: crate::service::Calls::default(),
+            invites: crate::rooms::Invites::default(),
+            open_channel: crate::channels::Open::default(),
+            channel_takes: crate::channels::Rules::default(),
         })
+    }
+
+    /// Another device read chat `chat_id`: the messages `ids`, at `ts`
+    /// (Unix seconds).
+    pub(crate) fn read_elsewhere(&self, chat_id: &str, ids: &[String], ts: i64) {
+        self.read_elsewhere
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .entry(chat_id.to_owned())
+            .or_default()
+            .read(ids, ts);
+    }
+
+    /// Whether incoming message `id` of `ts` in chat `chat_id` was already
+    /// read on another device.
+    pub(crate) fn was_read_elsewhere(&self, chat_id: &str, id: &str, ts: i64) -> bool {
+        self.read_elsewhere
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(chat_id)
+            .is_some_and(|read| read.covers(id, ts))
+    }
+
+    /// Notes a chat whose person's presence is subscribed to; false when it
+    /// already was.
+    pub(crate) fn watch(&self, chat_id: &str) -> bool {
+        self.watched
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(chat_id.to_owned())
+    }
+
+    /// Keeps the presence a person (their chat) sent.
+    pub(crate) fn saw_presence(&self, chat_id: &str, online: bool, last_seen: Option<i64>) {
+        self.presences
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(chat_id.to_owned(), (online, last_seen));
+    }
+
+    /// The last presence a person (their chat) sent.
+    pub(crate) fn presence_of(&self, chat_id: &str) -> Option<(bool, Option<i64>)> {
+        self.presences
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(chat_id)
+            .copied()
+    }
+
+    /// Forgets a subscription that did not go through.
+    pub(crate) fn unwatch(&self, chat_id: &str) {
+        self.watched
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(chat_id);
+    }
+
+    /// The lock a download of the file at `path` holds while it writes it.
+    pub(crate) fn download_lock(&self, path: &std::path::Path) -> Arc<tokio::sync::Mutex<()>> {
+        let mut downloads = self
+            .downloads
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        downloads.retain(|_, lock| lock.strong_count() > 0);
+        if let Some(lock) = downloads.get(path).and_then(Weak::upgrade) {
+            return lock;
+        }
+        let lock = Arc::new(tokio::sync::Mutex::new(()));
+        downloads.insert(path.to_owned(), Arc::downgrade(&lock));
+        lock
+    }
+
+    /// Tells the page what a message shows besides its text now, if the
+    /// message is here.
+    pub(crate) fn tell_extras(&self, chat: &str, message: &str) -> Result<(), Error> {
+        let shown = self
+            .store
+            .read(|db| {
+                let (Some(chat), Some(row)) = (db.chat(chat)?, db.message(chat, message)?) else {
+                    return Ok(None);
+                };
+                crate::view::message(db, &row, chat.kind).map(Some)
+            })
+            .map_err(store_error)?;
+        if let Some(message) = shown {
+            self.emit(Update::Extras {
+                message: Box::new(message),
+            });
+        }
+        Ok(())
     }
 
     pub fn emit(&self, update: Update) {
@@ -139,6 +409,15 @@ impl Inner {
             .own
             .write()
             .unwrap_or_else(|poison| poison.into_inner()) = own;
+    }
+
+    /// Keeps the account's new name.
+    pub(crate) fn renamed(&self, name: &str) -> Result<(), Error> {
+        let mut own = self.own();
+        name.clone_into(&mut own.name);
+        self.keep_own(&own)?;
+        self.set_own(own);
+        Ok(())
     }
 
     /// Whether WhatsApp ended this account's login.
@@ -173,29 +452,26 @@ impl Inner {
             }));
             return Ok(());
         }
+        // From here on it is the real WhatsApp. A unit test once asked it for
+        // a pairing code.
+        if cfg!(test) {
+            return Err(Error::Io("a unit test reaches no network".into()));
+        }
         self.titles_fetched.store(false, Ordering::Relaxed);
+        self.load_limits()?;
         let path = self.dir.join(SESSION_DB);
         let path = path
             .to_str()
             .ok_or_else(|| Error::Io(format!("not a UTF-8 path: {}", path.display())))?;
         let backend = SqliteStore::open(path).await.map_err(wa_error)?;
         let (events, receiver) = mpsc::unbounded_channel();
-        let mut builder = Bot::builder()
-            .with_backend(backend)
-            .with_device_props(device_props())
-            .with_event_handler(Forward(events));
         let linked = self
             .store
             .read(|db| db.meta("linked"))
             .map_err(store_error)?
             .is_some_and(|linked| !linked.is_empty());
-        if let (Some(phone), false) = (&self.options.pair_phone, linked) {
-            builder = builder.with_pair_code(PairCodeOptions {
-                phone_number: phone.clone(),
-                ..Default::default()
-            });
-        }
-        let bot = builder.build().await.map_err(wa_error)?;
+        let pair_phone = self.options.pair_phone.as_deref().filter(|_| !linked);
+        let bot = bot(backend, Forward(events, self.acks.clone()), pair_phone).await?;
         let client = bot.client();
         self.set_own(Own {
             pn: client.pn(),
@@ -208,7 +484,11 @@ impl Inner {
             .unwrap_or_else(|poison| poison.into_inner()) = Some(client.clone());
         let handle = bot.spawn();
         let pump = tokio::spawn(pump(Arc::downgrade(self), client, receiver));
-        *running = Some(Running { handle, pump });
+        *running = Some(Running {
+            handle,
+            pump,
+            watch: tokio::spawn(crate::limits::watch(Arc::downgrade(self))),
+        });
         Ok(())
     }
 
@@ -220,6 +500,7 @@ impl Inner {
             .write()
             .unwrap_or_else(|poison| poison.into_inner()) = None;
         if let Some(running) = running {
+            running.watch.abort();
             let _report = running.handle.shutdown().await;
             running.pump.abort();
             // Nothing of the old connection is written once this returns.
@@ -239,7 +520,7 @@ impl Inner {
 
     /// Deletes the session database: the next start shows QR codes.
     pub fn forget_session(&self) -> Result<(), Error> {
-        for suffix in ["", "-wal", "-shm", "-journal"] {
+        for suffix in DB_SUFFIXES {
             let path = self.dir.join(format!("{SESSION_DB}{suffix}"));
             match std::fs::remove_file(&path) {
                 Ok(()) => {}
@@ -268,6 +549,15 @@ impl Inner {
             .insert(group.to_owned())
     }
 
+    /// A group's subject may be asked for once more: this account was
+    /// brought into it, and may have been in it before under another name.
+    pub fn ask_again(&self, group: &str) {
+        self.asked
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(group);
+    }
+
     async fn on_event(self: &Arc<Self>, client: &Arc<Client>, event: Arc<Event>) {
         let result = match &*event {
             Event::PairingQrCode(code) => self.on_qr(&code.code, code.timeout),
@@ -284,7 +574,10 @@ impl Inner {
             }
             Event::PairingCodeError(error) => {
                 self.emit(Update::Login(LoginStep::Failed {
-                    error: error.error.clone(),
+                    error: format!(
+                        "WhatsApp gave no code for this number. Check it, or use the QR code. ({})",
+                        error.error
+                    ),
                 }));
                 Ok(())
             }
@@ -308,12 +601,15 @@ impl Inner {
             | Event::StreamReplaced(_)
             | Event::TemporaryBan(_)
             | Event::ClientOutdated(_)
-            | Event::ConnectFailure(_) => self.on_connection(&event),
+            | Event::ConnectFailure(_) => self
+                .on_connection(&event)
+                .and(self.limits_disconnected(&event)),
+            Event::ReachoutTimelockUpdate(update) => {
+                self.on_time_lock(&update.state, crate::view::now())
+            }
             Event::SelfPushNameUpdated(name) => {
-                let mut own = self.own();
-                own.name = name.new_name.clone();
-                let kept = self.keep_own(&own);
-                self.set_own(own);
+                let kept = self.renamed(&name.new_name);
+                self.tell_presence_later(client);
                 kept
             }
             Event::HistorySync(_) => self.on_history(event.clone()).await,
@@ -442,6 +738,10 @@ impl Inner {
         };
         self.remember_account(&own)?;
         self.set_own(own.clone());
+        // Another account's limits are gone; this one was linked with its
+        // phone.
+        self.load_limits()?;
+        self.saw_phone(crate::view::now())?;
         if let Some(account) = own.account() {
             self.emit(Update::Login(LoginStep::LoggedIn { account }));
         }
@@ -493,6 +793,11 @@ impl Inner {
         self.remember_account(&own)?;
         self.set_own(own);
         self.emit(Update::Connection(Connection::Ready));
+        self.limits_connected(crate::view::now())?;
+        self.tell_presence_later(client);
+        crate::push::on_connected(self, client);
+        crate::outbox::flush_later(self);
+        self.offer_missed_pictures()?;
         if self.titles_fetched.swap(true, Ordering::Relaxed) {
             return Ok(());
         }
@@ -503,6 +808,9 @@ impl Inner {
         tokio::spawn(async move {
             if let Err(error) = live::refresh_titles(&inner, &client).await {
                 log::warn!("whatsapp: chat titles: {error}");
+            }
+            if let Err(error) = inner.read_lists(&client).await {
+                log::warn!("whatsapp: lists: {error}");
             }
         });
         Ok(())
@@ -525,6 +833,8 @@ impl Inner {
         .await
         .map_err(|error| Error::WhatsApp(error.to_string()))??;
         if let Some(applied) = applied {
+            // Only the phone sends these.
+            self.saw_phone(crate::view::now())?;
             for removed in applied.removed {
                 self.emit(Update::ChatRemoved { chat_id: removed });
             }
@@ -540,10 +850,15 @@ impl Inner {
 
 /// Passes whatsapp-rust's events to [`pump`], in the order they come. It
 /// runs on whatsapp-rust's dispatch path, so it only queues.
-struct Forward(mpsc::UnboundedSender<Arc<Event>>);
+struct Forward(mpsc::UnboundedSender<Arc<Event>>, Arc<Acks>);
 
 impl EventHandler for Forward {
     fn handle_event(&self, event: Arc<Event>) {
+        // At once, not through the pump: a send waits for it.
+        if let Event::ServerAck(ack) = &*event {
+            self.1.take(ack);
+            return;
+        }
         let _ = self.0.send(event);
     }
 
@@ -564,16 +879,28 @@ impl EventHandler for Forward {
             EventKind::Messages,
             EventKind::Receipt,
             EventKind::GroupUpdate,
+            EventKind::ClearChatUpdate,
+            EventKind::IncomingCall,
+            EventKind::MissedCall,
+            EventKind::CallEndedElsewhere,
+            EventKind::CallLogSync,
+            EventKind::CallLogHistory,
             EventKind::ContactUpdate,
+            EventKind::PictureUpdate,
             EventKind::SelfPushNameUpdated,
             EventKind::PinUpdate,
             EventKind::MuteUpdate,
+            EventKind::StarUpdate,
             EventKind::ArchiveUpdate,
             EventKind::MarkChatAsReadUpdate,
             EventKind::DeleteChatUpdate,
             EventKind::HistorySync,
             EventKind::StreamReplaced,
             EventKind::TemporaryBan,
+            EventKind::ReachoutTimelockUpdate,
+            EventKind::ServerAck,
+            EventKind::ChatPresence,
+            EventKind::Presence,
         ])
     }
 }
@@ -588,5 +915,89 @@ async fn pump(
             break;
         };
         inner.on_event(&client, event).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use whatsapp_rust::wacore::types::events::ServerAck;
+
+    use super::{bot, mpsc, Ack, Acks, Arc, Forward, ReadElsewhere, SqliteStore};
+    use whatsapp_rust::wacore::time::Timestamp;
+
+    #[test]
+    fn a_read_elsewhere_covers_what_it_named_and_what_came_before_it() {
+        let mut read = ReadElsewhere::default();
+        assert!(!read.covers("a", 0), "nothing read yet");
+        read.read(&["named".to_owned()], 100);
+        assert!(read.covers("named", 100));
+        assert!(read.covers("older", 99));
+        assert!(!read.covers("same second", 100), "may have come after");
+        assert!(!read.covers("newer", 101));
+        read.read(&[], 50);
+        assert!(
+            read.covers("older", 99),
+            "an earlier receipt moves nothing back"
+        );
+    }
+
+    /// whatsapp-rust's own default announces the account online at every
+    /// connect, which stops the person's phone from notifying.
+    #[tokio::test]
+    async fn no_client_announces_the_account_online_by_itself() {
+        for phone in [None, Some("15550000000")] {
+            let backend = SqliteStore::open("file:crm_chat_policy?mode=memory&cache=shared")
+                .await
+                .expect("opens");
+            let (events, _receiver) = mpsc::unbounded_channel();
+            let bot = bot(backend, Forward(events, Arc::default()), phone)
+                .await
+                .expect("builds");
+            assert_eq!(
+                bot.client().presence_policy(),
+                whatsapp_rust::features::PresencePolicy::Manual
+            );
+        }
+    }
+
+    fn ack(id: &str, class: &str, error: Option<&str>) -> ServerAck {
+        ServerAck::builder()
+            .id(id.to_owned())
+            .class(class.to_owned())
+            .maybe_error(error.map(str::to_owned))
+            .maybe_timestamp(Timestamp::from_secs(1_700_000_000))
+            .build()
+    }
+
+    fn answer(refused: Option<&str>) -> Option<Ack> {
+        Some(Ack {
+            refused: refused.map(str::to_owned),
+            at: Some(1_700_000_000),
+        })
+    }
+
+    #[tokio::test]
+    async fn a_send_finds_its_ack_whenever_it_came() {
+        let acks = Acks::default();
+        acks.take(&ack("early", "message", None));
+        acks.take(&ack("refused", "message", Some("479")));
+        acks.take(&ack("receipt", "receipt", None));
+        let wait = Duration::from_millis(50);
+        assert_eq!(acks.wait("early", wait).await, answer(None));
+        assert_eq!(acks.wait("refused", wait).await, answer(Some("479")));
+        assert_eq!(acks.wait("receipt", wait).await, None, "not a message's");
+        assert_eq!(acks.wait("never", wait).await, None);
+        let acks = std::sync::Arc::new(acks);
+        let later = acks.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            later.take(&ack("late", "message", None));
+        });
+        assert_eq!(
+            acks.wait("late", Duration::from_secs(5)).await,
+            answer(None)
+        );
     }
 }

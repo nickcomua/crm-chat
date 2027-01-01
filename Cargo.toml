@@ -9,7 +9,44 @@ members = [
     "crates/instagram",
     "crates/messenger",
     "crates/tiktok",
+    "crates/account-kit",
+    "crates/signal",
+    "crates/signal/boring-sys",
+    "crates/gmessages",
+    "crates/gchat",
+    "crates/slack",
+    "crates/web-session",
+    "crates/linkedin",
+    "crates/x",
     "crates/linkmedia",
+    "crates/stickers",
+    "crates/share",
+    "crates/speech",
+    "crates/network",
+    "crates/mock-network",
+    "crates/webpush",
+    "crates/chrome-net",
+    "integration/networks",
     "integration/desktop",
 ]
 resolver = "2"
+
+# Signal only (crates/signal, off by default). presage names the library's own
+# repository; this is the owner's public fork of that very commit with two
+# changes: to the copies of what is sent, and to what is sent to whoever wrote
+# to the account's number (docs/research/signal-sent-copies.md).
+# crates/signal/build.rs checks it.
+[patch."https://github.com/whisperfish/libsignal-service-rs"]
+libsignal-service = { git = "https://github.com/nickcomua/libsignal-service-rs", rev = "087eba485f6d98513bc5b2fb6fc9ad2c96409cf3" }
+
+# Signal only too: its number lookup on the app's one BoringSSL.
+[patch."https://github.com/signalapp/boring"]
+boring-sys = { path = "crates/signal/boring-sys" }
+
+[profile.dev]
+# No debug info: much smaller build cache and faster links; nobody runs a
+# debugger on these builds. Panics still show file:line backtraces.
+debug = false
+
+[profile.test]
+debug = false

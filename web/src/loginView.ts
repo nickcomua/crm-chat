@@ -1,41 +1,35 @@
 import * as Array from 'effect/Array'
-import * as Option from 'effect/Option'
 import * as Redacted from 'effect/Redacted'
 import type { Html } from 'effect/ui/html'
-import { Button, Input } from 'effect/ui/kit'
+import { Button } from 'effect/ui/kit'
 
-import {
-  countries,
-  countryByIso,
-  defaultCountryIso,
-  dialFor,
-} from './countries'
-import { countryFlag } from './flag'
-import { Login } from './login'
+import { editIcon, keyIcon, phoneIcon, qrIcon } from './icons'
+import { Login, type LoginAnswer, asksAnswer } from './login'
+import { textField } from './loginFields'
+import { type LoginWay, loginWays } from './loginWays'
 import type { Model } from './main'
 import { Message } from './message'
-import { networkChooser, networkLogin } from './networkLogin'
+import {
+  choosesNetwork,
+  networkChooser,
+  networkLogin,
+  otherNetworks,
+} from './networkLogin'
 import { networkName } from './networks'
+import { countryDialog, phoneFields, phoneToRead } from './phoneForm'
+import { proxyWays } from './proxy'
+import { english, t } from './words'
 
 const titleClass = 'text-center text-[1.6rem] font-semibold tracking-[-0.02em]'
 
-const fieldClass =
-  'w-full rounded-xl border border-tg-border bg-transparent px-4 py-3 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary'
-
-const inlineFieldClass =
-  'w-full min-w-0 flex-1 rounded-xl border-0 bg-transparent px-4 py-3 text-[16px] text-tg-text outline-none placeholder:text-tg-muted'
-
 const primaryClass =
-  'w-full rounded-xl bg-tg-primary px-4 py-[0.8rem] text-[15px] font-semibold uppercase tracking-[0.04em] text-tg-primary-text disabled:opacity-50'
+  'w-full rounded-tg-button-lg bg-tg-primary px-4 py-[0.8rem] text-[15px] font-semibold case-tg-action tracking-tg-action text-tg-primary-text disabled:opacity-50'
 
 const linkClass =
-  'w-full rounded-xl bg-tg-link-bg px-4 py-3 text-[14px] font-semibold uppercase tracking-[0.04em] text-tg-primary disabled:opacity-50'
-
-const textLinkClass =
-  'bg-transparent px-2 py-[0.35rem] text-[15px] font-medium uppercase tracking-[0.04em] text-tg-primary'
+  'min-h-11 w-full rounded-tg-button-lg bg-transparent px-4 py-2 text-[15px] font-medium case-tg-action tracking-tg-action text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 
 const stepClass =
-  'flex gap-3 [counter-increment:step] before:flex before:size-[1.4rem] before:shrink-0 before:items-center before:justify-center before:rounded-[999px] before:bg-[color-mix(in_srgb,var(--tg-primary)_16%,transparent)] before:text-[12px] before:font-semibold before:text-tg-primary before:content-[counter(step)]'
+  'flex gap-3 [counter-increment:step] before:flex before:size-[1.4rem] before:shrink-0 before:items-center before:justify-center before:rounded-tg-badge before:bg-[color-mix(in_srgb,var(--tg-primary)_16%,transparent)] before:text-[12px] before:font-semibold before:text-tg-primary before:content-[counter(step)]'
 
 const logo = (h: Html.H<Message>) =>
   h.svg
@@ -57,34 +51,6 @@ const logo = (h: Html.H<Message>) =>
       }),
     )
 
-const textField = (
-  model: Model,
-  h: Html.H<Message>,
-  field: {
-    readonly id: string
-    readonly label: string
-    readonly value: string
-    readonly placeholder: string
-    readonly type?: 'password' | 'tel'
-    readonly className?: string
-    readonly onInput: (value: string) => Message
-  },
-) =>
-  Input(h, {
-    props: {
-      value: field.value,
-      disabled: model.status === 'Busy',
-    },
-    onUpdate: ({ value }) => field.onInput(value),
-  })
-    .id(field.id)
-    .class(field.className ?? fieldClass)
-    .attrs({
-      placeholder: field.placeholder,
-      'aria-label': field.label,
-      ...(field.type === undefined ? {} : { type: field.type }),
-    })
-
 const action = (
   label: string,
   message: Message,
@@ -99,89 +65,50 @@ const action = (
     .class(className)
     .children(label)
 
-const selectedCountry = (model: Model) =>
-  Option.getOrElse(countryByIso(model.countryIso), () =>
-    Option.getOrElse(countryByIso(defaultCountryIso), () => countries[0]!),
-  )
-
-const countryPicker = (model: Model, h: Html.H<Message>) => {
-  const country = selectedCountry(model)
-  return h.div.class('relative w-full').children(
-    h.button
-      .class(
-        'flex w-full items-center gap-3 rounded-xl border border-tg-border p-3 text-left text-[16px]',
-      )
-      .attrs({
-        type: 'button',
-        'aria-label': 'Country',
-        'aria-expanded': `${model.countryOpen}`,
-      })
-      .disabled(model.status === 'Busy')
-      .on('click', Message.ClickedCountry())
-      .children(
-        countryFlag(h, country),
-        h.span
-          .class('min-w-0 flex-1 truncate text-left')
-          .children(country.name),
-        h.span.class('text-tg-muted').attr('aria-hidden', 'true').children('▾'),
-      ),
-    model.countryOpen
-      ? h.div
-          .class(
-            'absolute left-0 right-0 top-full z-20 mt-1 max-h-64 overflow-y-auto rounded-xl bg-tg-menu px-0 py-1 text-tg-text shadow-[0_0.25rem_1rem_rgba(0,0,0,0.35)] backdrop-blur-[12px]',
-          )
-          .attrs({ role: 'listbox', 'aria-label': 'Country' })
-          .children(
-            countries.map(item =>
-              h.button
-                .key(item.iso)
-                .class(
-                  'mx-[0.3rem] flex w-[calc(100%-0.6rem)] items-center gap-[1.1rem] rounded-lg px-3 py-[0.45rem] text-left text-[14px] font-medium [&:hover]:bg-tg-hover disabled:opacity-50',
-                )
-                .attrs({ type: 'button', 'aria-label': item.name })
-                .on('click', Message.SelectedCountry({ iso: item.iso }))
-                .children(
-                  countryFlag(h, item),
-                  h.span.class('min-w-0 flex-1 truncate').children(item.name),
-                  h.span.class('text-tg-muted').children(item.dial),
-                ),
-            ),
-          )
-      : null,
-  )
-}
-
 const passkeyNote = (model: Model, h: Html.H<Message>) =>
   model.passkeyNote
     ? h.p
         .attr('role', 'status')
         .class('text-tg-muted text-center text-[14px] leading-5')
         .children(
-          'Passkey login is not available in this client. Use the QR code or your phone number.',
+          t(
+            'Passkey login is not available in this client. Use the QR code or your phone number.',
+          ),
         )
     : null
 
-const phoneLink = (disabled: boolean, h: Html.H<Message>) =>
-  action(
-    'Log in by phone number',
-    Message.ClickedPhoneForm(),
-    disabled,
-    linkClass,
-    h,
-  )
-
-const qrLink = (disabled: boolean, h: Html.H<Message>) =>
-  action('Log in by QR code', Message.ClickedQrLogin(), disabled, linkClass, h)
-
-const passkeyLink = (disabled: boolean, h: Html.H<Message>) =>
-  action('Log in by passkey', Message.ClickedPasskey(), disabled, linkClass, h)
-
-const textLink = (
-  label: string,
-  message: Message,
-  disabled: boolean,
-  h: Html.H<Message>,
-) => action(label, message, disabled, textLinkClass, h)
+/** The other ways in from where the login is, under its main button. */
+const otherWays = (model: Model, h: Html.H<Message>) => {
+  const phone: LoginWay = {
+    icon: phoneIcon(h),
+    title: t('Log in by phone number'),
+    message: Message.ClickedPhoneForm(),
+  }
+  const qr: LoginWay = {
+    icon: qrIcon(h),
+    title: t('Log in by QR code'),
+    message: Message.ClickedQrLogin(),
+  }
+  const passkey: LoginWay = {
+    icon: keyIcon(h),
+    title: t('Log in by passkey'),
+    message: Message.ClickedPasskey(),
+  }
+  const step = asksAnswer(model.login)
+    ? 'answer'
+    : model.login._tag === 'Editing'
+      ? model.authEntry
+      : model.login._tag
+  const ways: ReadonlyArray<LoginWay> =
+    step === 'answer'
+      ? [
+          typedNumber(model) === ''
+            ? phone
+            : { ...phone, icon: editIcon(h), title: t('Change number') },
+        ]
+      : [step === 'Phone' ? qr : phone, passkey]
+  return loginWays(step, ways, model.status === 'Busy', h)
+}
 
 const qrSteps = (h: Html.H<Message>) =>
   h.ol
@@ -189,119 +116,181 @@ const qrSteps = (h: Html.H<Message>) =>
       'm-0 flex w-full list-none flex-col gap-[0.55rem] p-0 text-[15px] leading-[1.35] text-tg-text [counter-reset:step]',
     )
     .children(
-      h.li.class(stepClass).children('Open Telegram on your phone'),
-      h.li.class(stepClass).children('Go to Settings → Devices → Add Device'),
+      h.li.class(stepClass).children(t('Open Telegram on your phone')),
       h.li
         .class(stepClass)
-        .children('Point your phone at this screen to confirm login'),
+        .children(t('Go to Settings → Devices → Add Device')),
+      h.li
+        .class(stepClass)
+        .children(t('Point your phone at this screen to confirm login')),
     )
 
+// Each step has its key: without it the button just pressed became the next
+// step's button in the same place, and kept the focus from its field.
 const credentialsView = (model: Model, h: Html.H<Message>) =>
-  h.div.class('flex w-full flex-col gap-4').children(
-    h.p
-      .class('text-tg-muted text-center text-[15px] leading-6')
-      .children(
-        'Please confirm your country code and enter your phone number.',
+  h.div
+    .key('phone')
+    .class('flex w-full flex-col gap-4')
+    .children(
+      h.p
+        .class('text-tg-muted text-center text-[15px] leading-6')
+        .children(t('Enter your phone number. The country follows its code.')),
+      phoneFields(model, Message.ClickedPhoneLogin(), h),
+      action(
+        t('Next'),
+        Message.ClickedPhoneLogin(),
+        model.status === 'Busy',
+        primaryClass,
+        h,
       ),
-    countryPicker(model, h),
-    h.div
-      .class(
-        'flex w-full items-center gap-2 rounded-xl border border-tg-primary px-3 py-0',
-      )
-      .children(
-        h.span
-          .class('shrink-0 text-[16px] text-tg-primary')
-          .attr('aria-hidden', 'true')
-          .children(dialFor(model.countryIso)),
-        textField(model, h, {
-          id: 'telegram-phone',
-          label: 'Phone number',
-          value: Redacted.value(model.phone),
-          placeholder: 'Phone number',
-          type: 'tel',
-          className: inlineFieldClass,
-          onInput: value =>
-            Message.UpdatedPhone({ value: Redacted.make(value) }),
-        }),
-      ),
-    action(
-      'Next',
-      Message.ClickedPhoneLogin(),
-      model.status === 'Busy',
-      primaryClass,
-      h,
-    ),
-    qrLink(model.status === 'Busy', h),
-    passkeyLink(model.status === 'Busy', h),
-    passkeyNote(model, h),
-  )
+    )
 
 const qrEntry = (model: Model, h: Html.H<Message>) =>
   h.div
+    .key('qr-entry')
     .class('flex w-full flex-col items-center gap-4')
     .children(
       h.p
         .class('text-tg-muted text-center text-[15px] leading-6')
-        .children('Scan with Telegram app on your phone'),
+        .children(t('Scan with Telegram app on your phone')),
       qrSteps(h),
       action(
-        'Log in by QR code',
+        t('Log in by QR code'),
         Message.ClickedQrLogin(),
         model.status === 'Busy',
         primaryClass,
         h,
       ),
-      phoneLink(model.status === 'Busy', h),
-      passkeyLink(model.status === 'Busy', h),
-      passkeyNote(model, h),
     )
 
-const answerView = (model: Model, password: boolean, h: Html.H<Message>) =>
-  h.div.class('flex w-full flex-col gap-4').children(
-    h.p
-      .class('text-tg-muted text-center text-[15px] leading-6')
-      .children(
-        password
-          ? 'Enter your Telegram two-step verification password.'
-          : 'Enter the login code Telegram sent to your app or phone.',
+/** The number typed, as it went to Telegram; '' where the login had none. */
+const typedNumber = (model: Model): string =>
+  model.authEntry === 'Phone' ? phoneToRead(model) : ''
+
+type Asked = Readonly<{
+  heading: string
+  label: string
+  placeholder: string
+  type: 'password' | 'email'
+}>
+
+const asked: Readonly<Record<LoginAnswer, Asked>> = {
+  Code: {
+    heading: english('Enter code'),
+    label: english('Login code'),
+    placeholder: english('Code'),
+    type: 'password',
+  },
+  Email: {
+    heading: english('Enter your e-mail'),
+    label: english('E-mail address'),
+    placeholder: english('E-mail address'),
+    type: 'email',
+  },
+  EmailCode: {
+    heading: english('Check your e-mail'),
+    label: english('E-mail code'),
+    placeholder: english('Code'),
+    type: 'password',
+  },
+  Password: {
+    heading: english('Two-step verification'),
+    label: english('2FA password'),
+    placeholder: english('Password'),
+    type: 'password',
+  },
+}
+
+const askedText = Login.matchOrElse(
+  {
+    Password: () => t('Enter your Telegram two-step verification password.'),
+    Email: () =>
+      t(
+        'Telegram wants an e-mail address for this account. It sends your login codes there.',
       ),
-    textField(model, h, {
-      id: 'telegram-answer',
-      label: password ? '2FA password' : 'Login code',
-      value: Redacted.value(model.answer),
-      placeholder: password ? 'Password' : 'Code',
-      type: 'password',
-      onInput: value => Message.UpdatedAnswer({ value: Redacted.make(value) }),
-    }),
-    action(
-      'Continue',
-      Message.SubmittedAnswer(),
-      model.status === 'Busy',
-      primaryClass,
-      h,
-    ),
-  )
+    EmailCode: ({ address }) =>
+      address === ''
+        ? t('Enter the login code Telegram sent to your e-mail.')
+        : t('Enter the login code Telegram sent to {address}.', { address }),
+  },
+  () => t('Enter the login code Telegram sent to your app or phone.'),
+)
+
+const answerView = (model: Model, step: LoginAnswer, h: Html.H<Message>) => {
+  const number = typedNumber(model)
+  return h.div
+    .key(step)
+    .class('flex w-full flex-col gap-4')
+    .children(
+      h.p
+        .class('text-tg-muted text-center text-[15px] leading-6')
+        .children(askedText(model.login)),
+      // The number the code went to: a wrong one is seen here, and put right.
+      number === ''
+        ? null
+        : h.p.class('m-0 text-center text-[16px] font-medium').children(number),
+      textField(model, h, {
+        id: 'telegram-answer',
+        label: t(asked[step].label),
+        value: Redacted.value(model.answer),
+        placeholder: t(asked[step].placeholder),
+        type: asked[step].type,
+        onInput: value =>
+          Message.UpdatedAnswer({ value: Redacted.make(value) }),
+        onEnter: Message.SubmittedAnswer(),
+      }),
+      action(
+        t('Continue'),
+        Message.SubmittedAnswer(),
+        model.status === 'Busy',
+        primaryClass,
+        h,
+      ),
+    )
+}
 
 const headingFor = (model: Model): string => {
-  if (model.login._tag === 'Code') {
-    return 'Enter code'
-  }
-  if (model.login._tag === 'Password') {
-    return 'Two-step verification'
+  if (asksAnswer(model.login)) {
+    return t(asked[model.login._tag].heading)
   }
   if (model.login._tag === 'Qr' || model.authEntry === 'Qr') {
-    return 'Log in by QR Code'
+    return t('Log in by QR Code')
   }
-  return 'Sign in to Telegram'
+  return t('Sign in to Telegram')
+}
+
+/** Away from this login: the list of networks, and the network's proxies. */
+const elsewhere = (model: Model, h: Html.H<Message>) => {
+  const network =
+    model.login._tag === 'Network' ? model.login.network : 'telegram'
+  return loginWays(
+    'elsewhere',
+    [
+      ...(network !== 'telegram' || choosesNetwork(model)
+        ? [otherNetworks(h)]
+        : []),
+      ...proxyWays(model, network, h),
+    ],
+    false,
+    h,
+  )
 }
 
 /** What the login card is for: Telegram, Add account's list, or a network. */
 const cardLabel = (model: Model): string =>
   model.login._tag === 'Choosing'
-    ? 'Add account'
+    ? t('Add account')
     : model.login._tag === 'Network'
       ? `${networkName[model.login.network]} login`
-      : 'Telegram login'
+      : t('Telegram login')
+
+/**
+ * Whether the card has Cancel: not where there is nothing to go back to, nor
+ * where that is the networks' list, which "Other networks" opens.
+ */
+export const loginCancels = (model: Model): boolean =>
+  Array.isReadonlyArrayNonEmpty(model.accounts) ||
+  (model.login._tag !== 'Editing' && !choosesNetwork(model))
 
 export const loginScreen = (model: Model, h: Html.H<Message>) => {
   const disabled = model.status === 'Busy'
@@ -315,7 +304,7 @@ export const loginScreen = (model: Model, h: Html.H<Message>) => {
     .children(
       h.section
         .class(
-          'flex w-full flex-col items-center justify-center gap-5 bg-tg-card px-6 pt-16 pb-8 text-tg-text md:max-w-[392px] md:rounded-[28px] md:py-8 md:shadow-[0_16px_40px_rgba(0,0,0,0.12)]',
+          'tg-login-card flex w-full flex-col items-center justify-center gap-5 bg-tg-card px-6 pt-16 pb-8 text-tg-text md:max-w-[392px] md:rounded-tg-login md:py-8 md:shadow-tg-login',
         )
         .attr('aria-label', cardLabel(model))
         .children(
@@ -332,45 +321,46 @@ export const loginScreen = (model: Model, h: Html.H<Message>) => {
               model.authEntry === 'Phone'
                 ? credentialsView(model, h)
                 : qrEntry(model, h),
-            Code: () => answerView(model, false, h),
-            Password: () => answerView(model, true, h),
+            Code: () => answerView(model, 'Code', h),
+            Email: () => answerView(model, 'Email', h),
+            EmailCode: () => answerView(model, 'EmailCode', h),
+            Password: () => answerView(model, 'Password', h),
             Qr: ({ image }) =>
               h.div
-                .class('flex w-full flex-col items-center gap-4')
+                .key('qr')
+                .class('flex w-full flex-col items-center gap-3')
                 .children(
                   h.img
-                    .class('w-64 rounded-2xl bg-[#f4f8fb] p-3')
-                    .attrs({ src: image, alt: 'Telegram login QR code' }),
-                  h.h1.class(titleClass).children('Log in by QR Code'),
+                    .class(
+                      'w-64 rounded-tg-panel bg-[#f4f8fb] p-3 [@media(max-height:820px)]:w-48',
+                    )
+                    .attrs({ src: image, alt: t('Telegram login QR code') }),
+                  h.h1.class(titleClass).children(t('Log in by QR Code')),
                   h.p
                     .class('text-tg-muted text-center text-[15px] leading-6')
-                    .children('Scan with Telegram app on your phone'),
+                    .children(t('Scan with Telegram app on your phone')),
                   qrSteps(h),
-                  textLink(
-                    'Log in by phone number',
-                    Message.ClickedPhoneForm(),
-                    disabled,
-                    h,
-                  ),
-                  textLink(
-                    'Log in by passkey',
-                    Message.ClickedPasskey(),
-                    disabled,
-                    h,
-                  ),
-                  passkeyNote(model, h),
                 ),
           }),
-          model.login._tag !== 'Editing' ||
-            Array.isReadonlyArrayNonEmpty(model.accounts)
-            ? action('Cancel', Message.ClickedCancel(), disabled, linkClass, h)
+          telegram ? otherWays(model, h) : null,
+          telegram ? passkeyNote(model, h) : null,
+          model.login._tag === 'Choosing' ? null : elsewhere(model, h),
+          loginCancels(model)
+            ? action(
+                t('Cancel'),
+                Message.ClickedCancel(),
+                disabled,
+                linkClass,
+                h,
+              )
             : null,
           disabled && telegram
             ? h.p
                 .attr('role', 'status')
                 .class('text-sm text-tg-muted')
-                .children('Connecting to Telegram…')
+                .children(t('Connecting to Telegram…'))
             : null,
         ),
+      countryDialog(model, h),
     )
 }

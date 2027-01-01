@@ -1,3 +1,11 @@
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import { Command, type Component, type View } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+
+import type { ChatLine, LiveEvent, Media, StoredFace } from './chatFace'
+import { senderIn } from './contactBook'
 /**
  * Polls and quizzes in the thread, as Telegram's apps show them: the
  * question, "Anonymous poll", "Public poll" or "Quiz", and the options. A
@@ -5,38 +13,41 @@
  * votes with Vote. Once voted, or closed ("Final results"), each option
  * shows its share; a quiz marks the right answer green and a wrong one
  * red, and shows its explanation. The message menu's Retract vote takes
- * the vote back and Stop poll closes the account's own poll. The open
- * chat's menu has Create poll in groups and Saved Messages (Telegram
- * refuses polls in other private chats).
+ * the vote back and Stop poll closes the account's own poll. The composer's
+ * attach menu and the open chat's menu have Create poll, where the chat's
+ * network takes one (`pollRules`).
  *
  * Schemas and pure rules are in `poll.ts`; the client's side is
- * crates/telegram's `polls.rs`.
+ * each network crate's `polls.rs`.
  */
-import * as Effect from 'effect/Effect'
-import * as Option from 'effect/Option'
-import * as Schema from 'effect/Schema'
-import { Command, type Component, type View } from 'effect/ui'
-import type { Html } from 'effect/ui/html'
-
-import type { ChatLine, LiveEvent, StoredFace } from './chatFace'
+import { DIALOG } from './dialogParts'
+import type { Chat } from './generated/core'
 import { type Model, customEmojiShown, isServerId, lineIn } from './main'
+import { stillOf } from './mediaView'
 import { Message } from './message'
 import {
+  accountIdOf,
+  canInChat,
+  networkOfChat,
+  selectedNetwork,
+} from './networks'
+import { photoAppIcons } from './photoApps'
+import {
   EXPLANATION_MAX,
-  OPTIONS_MAX,
-  OPTION_MAX,
   type Poll,
   type PollDraft,
   type PollOption,
-  QUESTION_MAX,
   barWidth,
   canVote,
   draftProblem,
+  durationLabel,
   newDraft,
   newPollOf,
   optionResult,
   pollKey,
   pollKind,
+  pollMedia,
+  pollRules,
   removedOption,
   showsResults,
   toggleTick,
@@ -47,8 +58,18 @@ import {
   withPending,
   withoutVote,
 } from './poll'
-import { richText } from './richText'
-import { desktopFailure, lineFrom, sendPoll, stopPoll, vote } from './telegram'
+import { emojiText, richText } from './richText'
+import { openGallery } from './stories'
+import {
+  accountCall,
+  desktopFailure,
+  lineFrom,
+  sendPoll,
+  stopPoll,
+  vote,
+} from './telegram'
+import { whoIn } from './whoButton'
+import { english, t, tCount } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -112,8 +133,15 @@ export const SendPoll = Command.make(
       anonymous: Schema.Boolean,
       multiple: Schema.Boolean,
       quiz: Schema.Boolean,
+      duration: Schema.Number,
       correct: Schema.optional(Schema.Number),
       explanation: Schema.optional(Schema.String),
+      open: Schema.optional(Schema.Boolean),
+      about: Schema.optional(Schema.String),
+      photo: Schema.optional(Schema.instanceOf(File)),
+      optionPhotos: Schema.optional(
+        Schema.Array(Schema.NullOr(Schema.instanceOf(File))),
+      ),
     },
   },
   ({ accountId, chatId, ...poll }) =>
@@ -122,10 +150,33 @@ export const SendPoll = Command.make(
         onSuccess: message =>
           Message.SentMessage({
             id: chatId,
-            line: { ...lineFrom(message), sending: true },
+            line: lineFrom(message),
           }),
         onFailure: error =>
           Message.FailedPoll({ error: desktopFailure(error.cause) }),
+      }),
+    ),
+)
+
+/** Adds an option of the account's own; it comes back as a live update. */
+export const AddPollOption = Command.make(
+  'AddPollOption',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      messageId: Schema.String,
+      text: Schema.String,
+    },
+  },
+  ({ accountId, chatId, messageId, text }) =>
+    Effect.tryPromise(() =>
+      accountCall(accountId, 'add_poll_option', { chatId, messageId, text }),
+    ).pipe(
+      Effect.match({
+        onSuccess: () => Message.CompletedQuietly(),
+        onFailure: error =>
+          Message.FailedAction({ error: desktopFailure(error.cause) }),
       }),
     ),
 )
@@ -319,7 +370,10 @@ export const pollUpdates = {
         $.evolve({
           headerMenuOpen: false,
           autoDeleteOpen: false,
-          polls: polls => ({ ...polls, draft: Option.some(newDraft(chatId)) }),
+          polls: polls => ({
+            ...polls,
+            draft: Option.some(newDraft(chatId, selectedNetwork($.model))),
+          }),
         }),
     }),
   UpdatedPollQuestion: ($: Step, { value }: Of<'UpdatedPollQuestion'>): Step =>
@@ -330,7 +384,12 @@ export const pollUpdates = {
   ): Step =>
     evolveDraft($, draft => ({
       ...draft,
-      options: typedOption(draft.options, index, value),
+      options: typedOption(
+        draft.options,
+        index,
+        value,
+        pollRules(draft.network).options,
+      ),
       error: '',
     })),
   ClickedRemovePollOption: (
@@ -344,6 +403,8 @@ export const pollUpdates = {
     })),
   ToggledPollSetting: ($: Step, { setting }: Of<'ToggledPollSetting'>): Step =>
     evolveDraft($, draft => ({ ...toggledSetting(draft, setting), error: '' })),
+  ChosePollDuration: ($: Step, { seconds }: Of<'ChosePollDuration'>): Step =>
+    evolveDraft($, draft => ({ ...draft, duration: seconds, error: '' })),
   ChoseQuizAnswer: ($: Step, { index }: Of<'ChoseQuizAnswer'>): Step =>
     evolveDraft($, draft => ({ ...draft, correct: index, error: '' })),
   UpdatedQuizExplanation: (
@@ -379,6 +440,92 @@ export const pollUpdates = {
   FailedPoll: ($: Step, { error }: Of<'FailedPoll'>): Step =>
     evolveDraft($, draft => ({ ...draft, busy: false, error })),
 }
+
+/** Pictures, and options added to somebody's poll. */
+export const pollMoreUpdates = (steps: {
+  readonly viewGallery: (step: Step, chatId: string, messageId: string) => Step
+}) => ({
+  UpdatedPollAbout: ($: Step, { value }: Of<'UpdatedPollAbout'>): Step =>
+    evolveDraft($, draft => ({ ...draft, about: value, error: '' })),
+  ChosePollPhoto: ($: Step, { index, files }: Of<'ChosePollPhoto'>): Step =>
+    evolveDraft($, draft => {
+      const file = files[0]
+      if (index >= 0) {
+        return {
+          ...draft,
+          photos: draft.options.map((_, at) =>
+            at === index ? (file ?? null) : (draft.photos[at] ?? null),
+          ),
+        }
+      }
+      const { photo: _, ...plain } = draft
+      return file === undefined ? plain : { ...plain, photo: file }
+    }),
+  ClickedPollPicture: (
+    $: Step,
+    { chatId, messageId, index }: Of<'ClickedPollPicture'>,
+  ): Step => {
+    const line = lineIn($.model, chatId, messageId)
+    if (line?.poll === undefined) {
+      return $
+    }
+    const items = pollMedia(line.poll).map((media, at) => ({
+      id: `poll${at}`,
+      text: media.caption,
+      mine: line.mine,
+      time: line.time,
+      media,
+    }))
+    return steps.viewGallery(
+      openGallery($, { chatId, title: line.poll.question, items }),
+      chatId,
+      `poll${index}`,
+    )
+  },
+  ClickedAddOption: (
+    $: Step,
+    { chatId, messageId }: Of<'ClickedAddOption'>,
+  ): Step =>
+    $.evolve({
+      polls: polls => ({
+        ...polls,
+        adding: Option.some({ chatId, messageId, text: '' }),
+      }),
+    }),
+  UpdatedNewOption: ($: Step, { value }: Of<'UpdatedNewOption'>): Step =>
+    $.evolve({
+      polls: polls => ({
+        ...polls,
+        adding: Option.map(polls.adding, adding => ({
+          ...adding,
+          text: value,
+        })),
+      }),
+    }),
+  ClosedNewOption: ($: Step): Step =>
+    $.evolve({ polls: polls => ({ ...polls, adding: Option.none() }) }),
+  SubmittedNewOption: ($: Step): Step =>
+    Option.match($.model.polls.adding, {
+      onNone: () => $,
+      onSome: ({ chatId, messageId, text }) => {
+        const closed = $.evolve({
+          polls: polls => ({ ...polls, adding: Option.none() }),
+        })
+        return text.trim() === ''
+          ? $
+          : $.model.fixturePreview
+            ? closed
+            : closed.run(
+                AddPollOption.make({
+                  accountId: accountIdOf($.model, chatId),
+                  chatId,
+                  messageId,
+                  text: text.trim(),
+                }),
+              )
+      },
+    }),
+})
 
 /** What Android's Back closes first: Stop poll?, then the new-poll dialog. */
 export const pollBack = (model: Model): Option.Option<Message> =>
@@ -438,7 +585,44 @@ export const pollIcon = (h: Html.H<Message>) =>
   icon(h, 'M6 20V13M12 20V4M18 20v-9')
 
 const RIGHT = 'text-[#31b545]'
+/** What is drawn on a mark filled with it. */
+const ON_ACCENT =
+  'text-tg-primary-text group-[.bubble-out]/bubble:text-tg-chosen-text'
 const ACCENT = 'text-tg-primary group-[.bubble-out]/bubble:text-tg-bubble-meta'
+
+/** A picture of the poll's, small beside an option or wide over it all. */
+const pollPicture = (
+  model: Model,
+  target: { readonly chatId: string; readonly messageId: string },
+  poll: Poll,
+  media: Media,
+  wide: boolean,
+  h: Html.H<Message>,
+) => {
+  const { image, blurred } = stillOf(model, media)
+  return h.button
+    .key(`picture${media.fileId}`)
+    .class(
+      `tg-poll-picture shrink-0 cursor-pointer overflow-hidden rounded-tg-thumb border-0 bg-black/10 p-0 *:pointer-events-none ${wide ? 'mb-1 aspect-video w-full' : 'size-10'}`,
+    )
+    .attrs({ type: 'button', 'aria-label': t('View picture') })
+    .on(
+      'click',
+      Message.ClickedPollPicture({
+        ...target,
+        index: pollMedia(poll).findIndex(
+          known => known.fileId === media.fileId,
+        ),
+      }),
+    )
+    .children(
+      image === undefined
+        ? null
+        : h.img
+            .class(`size-full object-cover${blurred ? ' blur-[8px]' : ''}`)
+            .attrs({ src: image, alt: '', draggable: 'false' }),
+    )
+}
 
 /** An option to vote for: a radio, or a checkbox in a multiple-answer poll. */
 const voteOption = (
@@ -453,7 +637,7 @@ const voteOption = (
   h.button
     .key(String(option.id))
     .class(
-      'tg-poll-option flex w-full cursor-pointer items-start gap-3 rounded-lg border-0 bg-transparent px-1 py-[0.4rem] text-left text-[15px] leading-[1.3] text-inherit hover:bg-tg-hover',
+      'tg-poll-option flex w-full cursor-pointer items-start gap-3 rounded-tg-item border-0 bg-transparent px-1 py-[0.4rem] text-left text-[15px] leading-[1.3] text-inherit hover:bg-tg-hover',
     )
     .attrs({
       type: 'button',
@@ -468,12 +652,12 @@ const voteOption = (
     .children(
       h.span
         .class(
-          `mt-[0.05rem] flex size-[1.15rem] shrink-0 items-center justify-center border-2 ${poll.multiple ? 'rounded-[0.3rem]' : 'rounded-full'} ${ticked ? `${ACCENT} border-current bg-current` : 'border-tg-muted opacity-70'}`,
+          `mt-[0.05rem] flex size-[1.15rem] shrink-0 items-center justify-center border-2 ${poll.multiple ? 'rounded-tg-check' : 'rounded-tg-tick'} ${ticked ? `${ACCENT} border-current bg-current` : 'border-tg-muted opacity-70'}`,
         )
         .attr('aria-hidden', 'true')
         .children(
           ticked
-            ? h.span.class('flex text-white').children(tick(h, 'size-3'))
+            ? h.span.class(`flex ${ON_ACCENT}`).children(tick(h, 'size-3'))
             : null,
         ),
       h.span
@@ -498,14 +682,16 @@ const resultOption = (
   const tone = right === true ? RIGHT : wrong ? 'text-tg-danger' : ACCENT
   const label = [
     `${option.text}: ${option.percent}%`,
-    chosen ? 'your vote' : '',
-    right === true ? 'correct answer' : wrong ? 'wrong answer' : '',
+    chosen ? t('your vote') : '',
+    right === true ? t('correct answer') : wrong ? t('wrong answer') : '',
   ]
     .filter(part => part !== '')
     .join(', ')
   return h.div
     .key(String(option.id))
-    .class('tg-poll-option flex w-full flex-col gap-1 px-1 py-[0.3rem]')
+    .class(
+      'tg-poll-option flex w-full min-w-0 flex-1 flex-col gap-1 px-1 py-[0.3rem]',
+    )
     .attrs({
       role: 'listitem',
       'aria-label': label,
@@ -532,12 +718,14 @@ const resultOption = (
         chosen || right === true
           ? h.span
               .class(
-                `flex size-[1.1rem] shrink-0 items-center justify-center rounded-full text-white ${wrong ? 'bg-tg-danger' : right === true ? 'bg-[#31b545]' : `${ACCENT} bg-current`}`,
+                `flex size-[1.1rem] shrink-0 items-center justify-center rounded-tg-tick ${wrong ? 'bg-tg-danger' : right === true ? 'bg-[#31b545]' : `${ACCENT} bg-current`}`,
               )
               .attr('aria-hidden', 'true')
               .children(
                 h.span
-                  .class('flex text-white')
+                  .class(
+                    `flex ${wrong ? 'text-tg-danger-text' : right === true ? 'text-white' : ON_ACCENT}`,
+                  )
                   .children(wrong ? cross(h) : tick(h)),
               )
           : null,
@@ -562,13 +750,16 @@ const waitingOption = (model: Model, option: PollOption, h: Html.H<Message>) =>
     )
     .attrs({
       role: 'listitem',
-      'aria-label': `${option.text}${option.chosen || option.pending === true ? ', your vote' : ''}`,
+      'aria-label':
+        option.chosen || option.pending === true
+          ? `${option.text}, ${t('your vote')}`
+          : option.text,
       ...(option.pending === true ? { 'aria-busy': 'true' } : {}),
     })
     .children(
       h.span
         .class(
-          `mt-[0.05rem] flex size-[1.15rem] shrink-0 items-center justify-center rounded-full border-2 ${
+          `mt-[0.05rem] flex size-[1.15rem] shrink-0 items-center justify-center rounded-tg-tick border-2 ${
             option.pending === true
               ? `${ACCENT} animate-spin border-current border-t-transparent`
               : option.chosen
@@ -579,7 +770,7 @@ const waitingOption = (model: Model, option: PollOption, h: Html.H<Message>) =>
         .attr('aria-hidden', 'true')
         .children(
           option.chosen
-            ? h.span.class('flex text-white').children(tick(h))
+            ? h.span.class(`flex ${ON_ACCENT}`).children(tick(h))
             : null,
         ),
       h.span
@@ -588,6 +779,51 @@ const waitingOption = (model: Model, option: PollOption, h: Html.H<Message>) =>
           ...richText(option.text, option.entities, customEmojiShown(model), h),
         ),
     )
+
+/** "Add an option", and the field to write it in. */
+const addOption = (
+  model: Model,
+  chatId: string,
+  messageId: string,
+  h: Html.H<Message>,
+) => {
+  const adding = Option.getOrUndefined(
+    Option.filter(
+      model.polls.adding,
+      known => known.chatId === chatId && known.messageId === messageId,
+    ),
+  )
+  return adding === undefined
+    ? h.button
+        .key('add')
+        .class(
+          `cursor-pointer rounded-tg-item border-0 bg-transparent px-1 py-1.5 text-left text-[14px] hover:bg-tg-hover ${ACCENT}`,
+        )
+        .attrs({ type: 'button' })
+        .on('click', Message.ClickedAddOption({ chatId, messageId }))
+        .children(t('+ Add an option'))
+    : h.input
+        .key('adding')
+        .class(
+          'w-full min-w-0 rounded-tg-field border-2 border-tg-border bg-transparent px-2 py-1.5 text-[15px] text-inherit outline-none focus:border-tg-primary pointer-coarse:text-[16px]',
+        )
+        .attrs({
+          type: 'text',
+          placeholder: t('Your option, then Enter'),
+          'aria-label': t('New option'),
+          autofocus: '',
+          maxlength: '100',
+        })
+        .value(adding.text)
+        .on('input', ({ value }) => Message.UpdatedNewOption({ value }))
+        .on('keydown', ({ key }) =>
+          key === 'Enter'
+            ? Message.SubmittedNewOption()
+            : key === 'Escape'
+              ? Message.ClosedNewOption()
+              : undefined,
+        )
+}
 
 /** A poll message's poll, inside its bubble. */
 export const pollView = (
@@ -601,15 +837,25 @@ export const pollView = (
   const ticked = model.polls.ticked[pollKey(chatId, messageId)] ?? []
   // A poll still on its way, or a fixture's, cannot take votes yet.
   const sent =
-    model.fixturePreview || (isServerId(messageId) && line.sending !== true)
+    model.fixturePreview ||
+    (isServerId(messageId, networkOfChat(model, chatId)) &&
+      line.sending !== true)
   const open = canVote(poll) && sent
+  // Its options take no press meanwhile, and the line under them says why.
+  const awaited = canVote(poll) && line.sending === true
   const results = showsResults(poll)
   const answered = voted(poll) || poll.closed
   const explanation = poll.explanation ?? ''
   return h.div
     .class('tg-poll flex w-[min(18rem,68vw)] flex-col gap-0.5 px-0.5 pt-0.5')
-    .attrs({ role: 'group', 'aria-label': `Poll: ${poll.question}` })
+    .attrs({
+      role: 'group',
+      'aria-label': t('Poll: {question}', { question: poll.question }),
+    })
     .children(
+      poll.media === undefined
+        ? null
+        : pollPicture(model, { chatId, messageId }, poll, poll.media, true, h),
       h.div
         .class(
           'tg-poll-question text-[15px] font-semibold leading-[1.3] whitespace-pre-wrap [overflow-wrap:anywhere]',
@@ -627,19 +873,30 @@ export const pollView = (
           'tg-poll-kind text-[13px] text-tg-muted group-[.bubble-out]/bubble:text-tg-bubble-meta',
         )
         .children(pollKind(poll)),
+      (poll.about ?? '') === ''
+        ? null
+        : h.div
+            .key('about')
+            .class(
+              'tg-poll-about text-[14px] leading-[1.3] whitespace-pre-wrap [overflow-wrap:anywhere]',
+            )
+            .children(...emojiText(poll.about ?? '', h)),
       h.div
         .class('flex flex-col gap-0.5 pt-1.5')
         .attrs(
           open
             ? {
                 role: poll.multiple ? 'group' : 'radiogroup',
-                'aria-label': 'Options',
+                'aria-label': t('Options'),
               }
-            : { role: 'list', 'aria-label': 'Results' },
+            : {
+                role: 'list',
+                'aria-label': awaited ? t('Options') : t('Results'),
+              },
         )
         .children(
-          ...poll.options.map(option =>
-            open
+          ...poll.options.map(option => {
+            const row = open
               ? voteOption(
                   model,
                   chatId,
@@ -651,16 +908,89 @@ export const pollView = (
                 )
               : results
                 ? resultOption(model, poll, option, h)
-                : waitingOption(model, option, h),
-          ),
+                : waitingOption(model, option, h)
+            // Who chose it, where votes are not secret (roster.ts).
+            const asks =
+              results &&
+              !poll.anonymous &&
+              option.voters > 0 &&
+              canInChat(model, chatId, 'polls')
+            return option.media === undefined &&
+              option.by === undefined &&
+              !asks
+              ? row
+              : h.div
+                  .key(String(option.id))
+                  .class('flex w-full items-center gap-1')
+                  .children(
+                    h.div.class('flex min-w-0 flex-1 flex-col').children(
+                      row,
+                      option.by === undefined
+                        ? null
+                        : h.span
+                            .key('by')
+                            .class('pl-12 text-[13px] text-tg-muted')
+                            .children(
+                              ...whoIn(
+                                t('Added by {name}', { name: option.by.name }),
+                                [
+                                  {
+                                    ...option.by,
+                                    called: senderIn(model, chatId, option.by),
+                                  },
+                                ],
+                                h,
+                              ),
+                            ),
+                    ),
+                    option.media === undefined
+                      ? null
+                      : pollPicture(
+                          model,
+                          { chatId, messageId },
+                          poll,
+                          option.media,
+                          false,
+                          h,
+                        ),
+                    asks
+                      ? h.button
+                          .key('voters')
+                          .class(
+                            `shrink-0 cursor-pointer rounded-tg-button border-0 bg-transparent px-1.5 py-1 text-[13px] hover:bg-tg-hover ${ACCENT}`,
+                          )
+                          .attrs({
+                            type: 'button',
+                            'aria-label': t('Who voted for {option}', {
+                              option: option.text,
+                            }),
+                          })
+                          .on(
+                            'click',
+                            Message.ClickedRoster({
+                              of: {
+                                chatId,
+                                messageId,
+                                optionId: option.id,
+                                title: option.text,
+                              },
+                            }),
+                          )
+                          .children(`${option.voters}`)
+                      : null,
+                  )
+          }),
         ),
+      poll.canAdd === true && sent && !poll.closed
+        ? addOption(model, chatId, messageId, h)
+        : null,
       poll.quiz && answered && explanation !== ''
         ? h.div
             .key('explanation')
             .class(
-              'tg-poll-explanation mt-1 rounded-lg bg-tg-hover px-2 py-1.5 text-[14px] leading-[1.3] whitespace-pre-wrap [overflow-wrap:anywhere]',
+              'tg-poll-explanation mt-1 rounded-tg-well bg-tg-hover px-2 py-1.5 text-[14px] leading-[1.3] whitespace-pre-wrap [overflow-wrap:anywhere]',
             )
-            .attrs({ role: 'note', 'aria-label': 'Explanation' })
+            .attrs({ role: 'note', 'aria-label': t('Explanation') })
             .children(
               ...richText(
                 explanation,
@@ -680,38 +1010,36 @@ export const pollView = (
         ? h.button
             .key('vote')
             .class(
-              `tg-poll-vote mt-1 cursor-pointer rounded-lg border-0 bg-transparent py-1.5 text-[14px] font-semibold uppercase hover:bg-tg-hover disabled:cursor-default disabled:opacity-50 ${ACCENT}`,
+              `tg-poll-vote mt-1 cursor-pointer rounded-tg-button border-0 bg-transparent py-1.5 text-[14px] font-semibold case-tg-action hover:bg-tg-hover disabled:cursor-default disabled:opacity-50 ${ACCENT}`,
             )
             .attrs({ type: 'button' })
             .disabled(ticked.length === 0)
             .on('click', Message.ClickedPollVote({ chatId, messageId }))
-            .children('Vote')
+            .children(t('Vote'))
         : h.div
             .key('total')
             .class(
               'tg-poll-total mt-1 text-center text-[13px] text-tg-muted group-[.bubble-out]/bubble:text-tg-bubble-meta',
             )
             .children(
-              voted(poll) &&
-                !results &&
-                !poll.closed &&
-                poll.hiddenResults === true
-                ? `${votersLabel(poll)} · Results after the poll closes`
-                : votersLabel(poll),
+              awaited
+                ? t('You can vote once it is sent')
+                : voted(poll) &&
+                    !results &&
+                    !poll.closed &&
+                    poll.hiddenResults === true
+                  ? t('{voters} · Results after the poll closes', {
+                      voters: votersLabel(poll),
+                    })
+                  : votersLabel(poll),
             ),
     )
 }
 
 // Dialogs
 
-const dialogBackdrop =
-  'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4'
-const dialogClass =
-  'animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[24rem] flex-col overflow-y-auto rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]'
-const textButton =
-  'cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-[14px] font-semibold uppercase text-tg-primary hover:bg-tg-hover disabled:opacity-50'
 const fieldClass =
-  'w-full min-w-0 rounded-lg border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary'
+  'w-full min-w-0 rounded-tg-field border-2 border-tg-border bg-transparent px-3 py-2 text-[16px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary'
 
 const settingRow = (
   label: string,
@@ -722,7 +1050,7 @@ const settingRow = (
 ) =>
   h.button
     .class(
-      'flex w-full cursor-pointer items-center gap-3 rounded-lg border-0 bg-transparent px-1 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover disabled:cursor-default disabled:opacity-50',
+      'flex w-full cursor-pointer items-center gap-3 rounded-tg-item border-0 bg-transparent px-1 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover disabled:cursor-default disabled:opacity-50',
     )
     .attrs({
       type: 'button',
@@ -736,15 +1064,56 @@ const settingRow = (
       h.span.class('min-w-0 flex-1').children(label),
       h.span
         .class(
-          `relative h-[1.25rem] w-[2.2rem] shrink-0 rounded-full transition-colors ${on ? 'bg-tg-primary' : 'bg-tg-badge-muted'}`,
+          `tg-switch relative h-[1.25rem] w-[2.2rem] shrink-0 rounded-tg-switch transition-colors ${on ? 'bg-tg-primary' : 'bg-tg-badge-muted'}`,
         )
         .attr('aria-hidden', 'true')
         .children(
           h.span.class(
-            `absolute top-[2px] size-4 rounded-full bg-white shadow transition-[left] ${on ? 'left-[1.05rem]' : 'left-[2px]'}`,
+            `tg-switch-knob absolute top-[2px] size-4 rounded-tg-switch bg-white shadow transition-[left] ${on ? 'left-[1.05rem]' : 'left-[2px]'}`,
           ),
         ),
     )
+
+const SETTING_LABEL = {
+  anonymous: english('Anonymous voting'),
+  multiple: english('Multiple answers'),
+  quiz: english('Quiz mode'),
+  open: english('Others may add options'),
+} as const
+
+/** A picture for the poll or an option: picks one, or takes it away. */
+const photoPick = (
+  label: string,
+  index: number,
+  file: File | undefined,
+  h: Html.H<Message>,
+) => {
+  const box =
+    'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-button border-0 bg-transparent p-0 text-[13px] hover:bg-tg-hover'
+  return file === undefined
+    ? h.label
+        .key('pick')
+        .class(`${box} text-tg-muted`)
+        .children(
+          icon(h, 'M4 6h16v13H4zM4 16l5-5 4 4 3-3 4 4M15 9.5h.01'),
+          h.input
+            .class('sr-only')
+            .attrs({ type: 'file', accept: 'image/*', 'aria-label': label })
+            .on('change', ({ files }) =>
+              Message.ChosePollPhoto({ index, files }),
+            ),
+        )
+    : h.button
+        .key('picked')
+        .class(`${box} text-tg-primary`)
+        .attrs({
+          type: 'button',
+          title: file.name,
+          'aria-label': t('Remove: {what}', { what: label }),
+        })
+        .on('click', Message.ChosePollPhoto({ index, files: [] }))
+        .children(icon(h, 'M4 6h16v13H4zM8 12.5l3 3 5-5'))
+}
 
 /** "New poll", as Telegram's dialog asks it. */
 export const pollDialog = (model: Model, h: Html.H<Message>) => {
@@ -756,32 +1125,64 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
   ) {
     return null
   }
-  const left = OPTIONS_MAX - draft.options.filter(o => o.trim() !== '').length
-  return h.div.class(dialogBackdrop).children(
+  const rules = pollRules(draft.network)
+  // Newer parts of a poll, where the network has them (networks.ts).
+  const opens = canInChat(model, draft.chatId, 'openPolls')
+  const pictures = canInChat(model, draft.chatId, 'pollPhotos')
+  const left = rules.options - draft.options.filter(o => o.trim() !== '').length
+  return h.div.class(DIALOG.backdrop).children(
     h.div
-      .class(dialogClass)
+      .class(DIALOG.ask)
       .attrs({
         role: 'dialog',
         'aria-modal': 'true',
-        'aria-label': draft.quiz ? 'New quiz' : 'New poll',
+        'aria-label': draft.quiz ? t('New quiz') : t('New poll'),
       })
       .children(
         h.h2
-          .class('m-0 mb-3 text-[18px] font-semibold')
-          .children(draft.quiz ? 'New quiz' : 'New poll'),
+          .class(DIALOG.titleAlone)
+          .children(draft.quiz ? t('New quiz') : t('New poll')),
         h.input
           .class(fieldClass)
           .attrs({
             type: 'text',
-            placeholder: 'Ask a question',
-            'aria-label': 'Question',
-            maxlength: String(QUESTION_MAX),
+            placeholder: t('Ask a question'),
+            'aria-label': t('Question'),
+            maxlength: String(rules.question),
           })
           .value(draft.question)
           .on('input', ({ value }) => Message.UpdatedPollQuestion({ value })),
+        pictures
+          ? h.div
+              .key('about')
+              .class('mt-1.5 flex items-center gap-2')
+              .children(
+                h.input
+                  .class(fieldClass)
+                  .attrs({
+                    type: 'text',
+                    placeholder: t('More about it (optional)'),
+                    'aria-label': t('About the poll'),
+                    maxlength: '1024',
+                  })
+                  .value(draft.about)
+                  .on('input', ({ value }) =>
+                    Message.UpdatedPollAbout({ value }),
+                  ),
+                photoPick(t('Picture for the poll'), -1, draft.photo, h),
+                ...(draft.photo === undefined
+                  ? photoAppIcons(
+                      model,
+                      { _tag: 'Poll', index: -1 },
+                      t('Picture for the poll'),
+                      h,
+                    )
+                  : []),
+              )
+          : null,
         h.div
           .class('mt-3 mb-1 text-[14px] font-semibold text-tg-primary')
-          .children('Options'),
+          .children(t('Options')),
         h.div.class('flex flex-col gap-1.5').children(
           ...draft.options.map((option, index) =>
             h.div
@@ -791,14 +1192,16 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
                 draft.quiz
                   ? h.button
                       .class(
-                        `flex size-[1.25rem] shrink-0 cursor-pointer items-center justify-center rounded-full border-2 p-0 ${draft.correct === index ? 'border-[#31b545] bg-[#31b545] text-white' : 'border-tg-muted bg-transparent'}`,
+                        `flex size-[1.25rem] shrink-0 cursor-pointer items-center justify-center rounded-tg-tick border-2 p-0 ${draft.correct === index ? 'border-[#31b545] bg-[#31b545] text-white' : 'border-tg-muted bg-transparent'}`,
                       )
                       .attrs({
                         type: 'button',
                         role: 'radio',
                         'aria-checked':
                           draft.correct === index ? 'true' : 'false',
-                        'aria-label': `Correct answer: option ${index + 1}`,
+                        'aria-label': t('Correct answer: option {number}', {
+                          number: index + 1,
+                        }),
                       })
                       .on('click', Message.ChoseQuizAnswer({ index }))
                       .children(draft.correct === index ? tick(h) : null)
@@ -807,22 +1210,42 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
                   .class(fieldClass)
                   .attrs({
                     type: 'text',
-                    placeholder: 'Add an option',
-                    'aria-label': `Option ${index + 1}`,
-                    maxlength: String(OPTION_MAX),
+                    placeholder: t('Add an option'),
+                    'aria-label': t('Option {number}', { number: index + 1 }),
+                    maxlength: String(rules.option),
                   })
                   .value(option)
                   .on('input', ({ value }) =>
                     Message.UpdatedPollOption({ index, value }),
                   ),
+                pictures && option.trim() !== ''
+                  ? photoPick(
+                      t('Picture for option {number}', { number: index + 1 }),
+                      index,
+                      draft.photos[index] ?? undefined,
+                      h,
+                    )
+                  : null,
+                ...(pictures &&
+                option.trim() !== '' &&
+                (draft.photos[index] ?? null) === null
+                  ? photoAppIcons(
+                      model,
+                      { _tag: 'Poll', index },
+                      t('Picture for option {number}', { number: index + 1 }),
+                      h,
+                    )
+                  : []),
                 draft.options.length > 2 && option.trim() !== ''
                   ? h.button
                       .class(
-                        'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-tg-muted hover:bg-tg-hover',
+                        'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent p-0 text-tg-muted hover:bg-tg-hover',
                       )
                       .attrs({
                         type: 'button',
-                        'aria-label': `Remove option ${index + 1}`,
+                        'aria-label': t('Remove option {number}', {
+                          number: index + 1,
+                        }),
                       })
                       .on('click', Message.ClickedRemovePollOption({ index }))
                       .children(cross(h, 'size-4'))
@@ -834,34 +1257,51 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
           .class('mt-1 text-[13px] text-tg-muted')
           .children(
             left <= 0
-              ? 'You have added the most options.'
-              : `You can add ${left} more option${left === 1 ? '' : 's'}.`,
+              ? t('You have added the most options.')
+              : tCount(
+                  left,
+                  'You can add {count} more option.',
+                  'You can add {count} more options.',
+                ),
           ),
-        h.div
-          .class('mt-3 flex flex-col')
-          .children(
-            settingRow(
-              'Anonymous voting',
-              draft.anonymous,
-              false,
-              Message.ToggledPollSetting({ setting: 'anonymous' }),
-              h,
+        h.div.class('mt-3 flex flex-col').children(
+          ...rules.settings
+            .filter(setting => setting !== 'open' || opens)
+            .map(setting =>
+              settingRow(
+                t(SETTING_LABEL[setting]),
+                draft[setting],
+                (setting === 'multiple' || setting === 'open') && draft.quiz,
+                Message.ToggledPollSetting({ setting }),
+                h,
+              ),
             ),
-            settingRow(
-              'Multiple answers',
-              draft.multiple,
-              draft.quiz,
-              Message.ToggledPollSetting({ setting: 'multiple' }),
-              h,
-            ),
-            settingRow(
-              'Quiz mode',
-              draft.quiz,
-              false,
-              Message.ToggledPollSetting({ setting: 'quiz' }),
-              h,
-            ),
-          ),
+          rules.durations.length < 2
+            ? null
+            : h.label
+                .key('duration')
+                .class('flex items-center gap-3 px-1 py-2 text-[15px]')
+                .children(
+                  h.span.class('min-w-0 flex-1').children(t('Ends after')),
+                  h.select
+                    .class(
+                      'rounded-tg-field border-2 border-tg-border bg-tg-panel px-2 py-1.5 text-[15px] text-tg-text outline-none focus:border-tg-primary',
+                    )
+                    .attr('aria-label', t('Ends after'))
+                    .value(String(draft.duration))
+                    .on('change', ({ value }) =>
+                      Message.ChosePollDuration({ seconds: Number(value) }),
+                    )
+                    .children(
+                      ...rules.durations.map(seconds =>
+                        h.option
+                          .key(String(seconds))
+                          .attr('value', String(seconds))
+                          .children(durationLabel(seconds)),
+                      ),
+                    ),
+                ),
+        ),
         draft.quiz
           ? h.div
               .key('quiz')
@@ -869,19 +1309,21 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
               .children(
                 h.div
                   .class('text-[13px] text-tg-muted')
-                  .children('Tap the circle by the correct answer.'),
-                h.input
-                  .class(fieldClass)
-                  .attrs({
-                    type: 'text',
-                    placeholder: 'Explanation (optional)',
-                    'aria-label': 'Explanation',
-                    maxlength: String(EXPLANATION_MAX),
-                  })
-                  .value(draft.explanation)
-                  .on('input', ({ value }) =>
-                    Message.UpdatedQuizExplanation({ value }),
-                  ),
+                  .children(t('Tap the circle by the correct answer.')),
+                rules.explains
+                  ? h.input
+                      .class(fieldClass)
+                      .attrs({
+                        type: 'text',
+                        placeholder: t('Explanation (optional)'),
+                        'aria-label': t('Explanation'),
+                        maxlength: String(EXPLANATION_MAX),
+                      })
+                      .value(draft.explanation)
+                      .on('input', ({ value }) =>
+                        Message.UpdatedQuizExplanation({ value }),
+                      )
+                  : null,
               )
           : null,
         draft.error === ''
@@ -893,18 +1335,18 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
               .children(draft.error),
         h.div
           .key('buttons')
-          .class('mt-3 flex justify-end gap-1')
+          .class(DIALOG.actions)
           .children(
             h.button
-              .class(textButton)
+              .class(DIALOG.button)
               .attrs({ type: 'button' })
               .on('click', Message.ClosedPollDialog())
-              .children('Cancel'),
+              .children(t('Cancel')),
             h.button
-              .class(textButton)
+              .class(DIALOG.button)
               .attrs({ type: 'button' })
               .on('click', Message.SubmittedPoll())
-              .children('Create'),
+              .children(t('Create')),
           ),
       ),
   )
@@ -914,40 +1356,45 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
 export const stopPollDialog = (model: Model, h: Html.H<Message>) =>
   Option.isNone(model.polls.stopping)
     ? null
-    : h.div.class(dialogBackdrop).children(
+    : h.div.class(DIALOG.backdrop).children(
         h.div
-          .class(dialogClass)
+          .class(DIALOG.ask)
           .attrs({
             role: 'dialog',
             'aria-modal': 'true',
-            'aria-label': 'Stop poll',
+            'aria-label': t('Stop poll'),
           })
           .children(
-            h.h2
-              .class('m-0 mb-2 text-[18px] font-semibold')
-              .children('Stop poll'),
+            h.h2.class(DIALOG.titleAlone).children(t('Stop poll')),
             h.p
               .class('m-0 mb-3 text-[15px]')
               .children(
-                'If you stop this poll now, nobody will be able to vote in it anymore. This cannot be undone.',
+                t(
+                  'If you stop this poll now, nobody will be able to vote in it anymore. This cannot be undone.',
+                ),
               ),
             h.div
-              .class('flex justify-end gap-1')
+              .class(DIALOG.actions)
               .children(
                 h.button
-                  .class(textButton)
+                  .class(DIALOG.button)
                   .attrs({ type: 'button' })
                   .on('click', Message.ClosedStopPoll())
-                  .children('Cancel'),
+                  .children(t('Cancel')),
                 h.button
-                  .class(`${textButton} text-tg-danger`)
+                  .class(DIALOG.danger)
                   .attrs({ type: 'button' })
                   .on('click', Message.ConfirmedStopPoll())
-                  .children('Stop'),
+                  .children(t('Stop')),
               ),
           ),
       )
 
-/** Where a poll may be created: groups and Saved Messages, as Telegram allows. */
-export const canCreatePoll = (kind: string): boolean =>
-  kind === 'Group' || kind === 'Saved'
+/** Whether a poll may be created in a chat: its network's own rule. */
+export const canCreatePoll = (model: Model, chat: Chat): boolean =>
+  canInChat(model, chat.id, 'polls') &&
+  pollRules(selectedNetwork(model)).kinds.includes(chat.kind)
+
+/** Whether the network lets a poll's author close it. */
+export const canStopPoll = (model: Model): boolean =>
+  pollRules(selectedNetwork(model)).closes

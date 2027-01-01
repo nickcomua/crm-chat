@@ -10,6 +10,7 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { type ChatLine, type Media, durationLabel, faceFor } from './chatFace'
+import { calledIn } from './contactBook'
 import {
   closeIcon,
   nextTrackIcon,
@@ -17,10 +18,14 @@ import {
   playIcon,
   previousTrackIcon,
 } from './icons'
+import { isSong, trackBeside } from './libraryUpdates'
 import { withLinkItems } from './linkMedia'
 import { type Model, isServerId } from './main'
 import { type AudioTrack, Message } from './message'
+import { networkOfChat } from './networks'
+import { playedLine } from './playFiles'
 import { emojiText } from './richText'
+import { t } from './words'
 
 /** The speeds the bar steps through, as Telegram's. */
 export const PLAYBACK_RATES = [1, 1.5, 2] as const
@@ -44,11 +49,21 @@ export const trackOf = (
         : 'voice',
   title:
     media.kind === 'audio'
-      ? media.name || 'Audio'
+      ? media.name || t('Audio')
       : line.mine
-        ? 'You'
+        ? t('You')
         : (line.sender?.name ?? ''),
+  ...(media.kind === 'audio' || line.mine || line.sender === undefined
+    ? {}
+    : { senderId: line.sender.id }),
 })
+
+/** What the bar calls it: a file's name, or its sender by their contact's. */
+export const trackTitle = (
+  model: Pick<Model, 'accounts' | 'addressBook'>,
+  { chatId, senderId, title = '' }: AudioTrack,
+): string =>
+  senderId === undefined ? title : calledIn(model, chatId, senderId, title)
 
 /**
  * The track after (step 1) or before (step -1) one in its chat, of its
@@ -64,14 +79,20 @@ export const adjacentTrack = (
   if (track.kind === 'videoNote') {
     return undefined
   }
+  // The music library's songs follow its queue.
+  if (isSong(track)) {
+    return trackBeside(model.library, track, step)
+  }
   const kind = track.kind === 'audio' ? 'audio' : 'voice'
   const playableIn = (lines: ReadonlyArray<ChatLine>) =>
-    lines.filter(
-      line =>
-        line.id !== undefined &&
-        isServerId(line.id) &&
-        line.media?.kind === kind,
-    )
+    lines
+      .map(line => playedLine(model, line))
+      .filter(
+        line =>
+          line.id !== undefined &&
+          isServerId(line.id, networkOfChat(model, track.chatId)) &&
+          line.media?.kind === kind,
+      )
   // The thread's messages, oldest first; or, for a track played from the
   // chat's profile (its Voice or Music tab), the profile's, which come
   // newest first.
@@ -96,15 +117,15 @@ export const currentPlayer = (model: Model) =>
   Option.orElse(model.audio, () => model.roundVideo)
 
 const BUTTON =
-  'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-primary hover:bg-tg-hover disabled:cursor-default disabled:opacity-35'
+  'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-primary hover:bg-tg-hover disabled:cursor-default disabled:opacity-35'
 
 /** The kind of a track, as the bar says it. */
 const kindLabel = (track: AudioTrack): string =>
   track.kind === 'audio'
-    ? 'Audio'
+    ? t('Audio')
     : track.kind === 'videoNote'
-      ? 'Video message'
-      : 'Voice message'
+      ? t('Video message')
+      : t('Voice message')
 
 /**
  * The bar's place: always there (and empty while nothing plays), so the
@@ -128,7 +149,7 @@ const playerBar = (model: Model, h: Html.H<Message>) => {
   const chat = model.accounts
     .flatMap(account => account.chats)
     .find(known => known.id === track.chatId)
-  const title = track.title || chat?.title || kindLabel(track)
+  const title = trackTitle(model, track) || chat?.title || kindLabel(track)
   const duration = current.duration > 0 ? current.duration : track.duration
   const progress = duration > 0 ? Math.min(1, current.time / duration) : 0
   const previous = adjacentTrack(model, track, -1)
@@ -152,13 +173,13 @@ const playerBar = (model: Model, h: Html.H<Message>) => {
     .class(
       'tg-player relative z-5 flex shrink-0 items-center gap-1 border-b border-tg-border bg-tg-panel px-2 py-1',
     )
-    .attrs({ role: 'region', 'aria-label': 'Player' })
+    .attrs({ role: 'region', 'aria-label': t('Player') })
     .children(
       track.kind === 'videoNote'
         ? null
         : stepButton(
             -1,
-            'Previous track',
+            t('Previous track'),
             previousTrackIcon(h),
             previous !== undefined,
           ),
@@ -166,18 +187,18 @@ const playerBar = (model: Model, h: Html.H<Message>) => {
         .class(BUTTON)
         .attrs({
           type: 'button',
-          'aria-label': current.playing ? 'Pause' : 'Play',
+          'aria-label': current.playing ? t('Pause') : t('Play'),
         })
         .on('click', Message.ClickedPlayerToggle())
         .children(current.playing ? pauseIcon(h) : playIcon(h)),
       track.kind === 'videoNote'
         ? null
-        : stepButton(1, 'Next track', nextTrackIcon(h), next !== undefined),
+        : stepButton(1, t('Next track'), nextTrackIcon(h), next !== undefined),
       h.button
         .class(
           'tg-player-title flex min-w-0 flex-1 cursor-pointer flex-col items-start border-0 bg-transparent px-1 text-left',
         )
-        .attrs({ type: 'button', 'aria-label': `Go to ${title}` })
+        .attrs({ type: 'button', 'aria-label': t('Go to {title}', { title }) })
         .on('click', Message.ClickedPlayerTitle())
         .children(
           h.span
@@ -195,13 +216,15 @@ const playerBar = (model: Model, h: Html.H<Message>) => {
         )
         .attrs({
           type: 'button',
-          'aria-label': `Playback speed ${model.playbackRate}×`,
+          'aria-label': t('Playback speed {rate}×', {
+            rate: model.playbackRate,
+          }),
         })
         .on('click', Message.ClickedPlayerRate())
         .children(`${model.playbackRate}×`),
       h.button
         .class(`${BUTTON} text-tg-muted`)
-        .attrs({ type: 'button', 'aria-label': 'Close player' })
+        .attrs({ type: 'button', 'aria-label': t('Close player') })
         .on('click', Message.ClickedPlayerClose())
         .children(closeIcon(h)),
       // Along the bottom: how far it has played, and a handle to drag
@@ -213,8 +236,11 @@ const playerBar = (model: Model, h: Html.H<Message>) => {
           min: '0',
           max: String(SEEK_STEPS),
           step: '1',
-          'aria-label': 'Seek',
-          'aria-valuetext': `${durationLabel(current.time)} of ${durationLabel(duration)}`,
+          'aria-label': t('Seek'),
+          'aria-valuetext': t('{at} of {length}', {
+            at: durationLabel(current.time),
+            length: durationLabel(duration),
+          }),
         })
         .prop('value', String(Math.round(progress * SEEK_STEPS)))
         .style({ '--tg-seek': seekTrack(progress) })

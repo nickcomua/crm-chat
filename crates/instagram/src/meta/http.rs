@@ -9,9 +9,14 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use crm_chat_chrome_net::wreq::{
+    self,
+    header::{HeaderMap, HeaderName, HeaderValue},
+};
 use serde::{Deserialize, Serialize};
 use url::Url;
+
+use crm_chat_network::browser::{self, ChromeBrand, Platform};
 
 use super::cookies::CookieJar;
 use crate::Error;
@@ -36,19 +41,22 @@ fn default_language() -> String {
     "en-US,en;q=0.9".to_owned()
 }
 
+/// The client hints Chrome sends on every request, asked for or not.
+fn is_default_hint(name: &str) -> bool {
+    ["sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform"]
+        .iter()
+        .any(|hint| hint.eq_ignore_ascii_case(name))
+}
+
 impl Default for BrowserIdentity {
-    /// Chromium 158 on Linux, the browser the development login uses.
+    /// Chromium on Linux at the version the clients present
+    /// (`crm_chat_network::browser::CHROME_MAJOR`), the browser the
+    /// development login uses.
     fn default() -> Self {
+        let user_agent = browser::chrome_user_agent(browser::CHROME_MAJOR, Platform::Linux);
         Self {
-            user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36".to_owned(),
-            client_hints: vec![
-                (
-                    "sec-ch-ua".to_owned(),
-                    r#""Not.A/Brand";v="24", "Chromium";v="158""#.to_owned(),
-                ),
-                ("sec-ch-ua-mobile".to_owned(), "?0".to_owned()),
-                ("sec-ch-ua-platform".to_owned(), r#""Linux""#.to_owned()),
-            ],
+            client_hints: browser::client_hints(&user_agent, ChromeBrand::Chromium),
+            user_agent,
             accept_language: default_language(),
         }
     }
@@ -65,43 +73,61 @@ impl BrowserIdentity {
         headers
     }
 
+    /// The headers of a request to `url_on_origin` (the site the session
+    /// is on) or elsewhere. The hints a site asked for with `Accept-CH`
+    /// (`sec-ch-ua-full-version-list`, `dpr`, …) go back to that site only;
+    /// the three Chrome sends everywhere go everywhere, as Chromium 159 does.
+    pub fn headers_for(&self, url_on_origin: bool) -> Vec<(String, String)> {
+        let mut headers = vec![
+            ("user-agent".to_owned(), self.user_agent.clone()),
+            ("accept-language".to_owned(), self.accept_language.clone()),
+        ];
+        headers.extend(
+            self.client_hints
+                .iter()
+                .filter(|(name, _)| url_on_origin || is_default_hint(name))
+                .cloned(),
+        );
+        headers
+    }
+
     /// A browser known only by its user agent (a cookie file exported
     /// from it): Chrome's three default hints when it is Chrome, none
     /// otherwise.
     pub fn from_user_agent(user_agent: &str) -> Self {
-        let major = user_agent
-            .split("Chrome/")
-            .nth(1)
-            .and_then(|rest| rest.split('.').next())
-            .filter(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit()));
-        let platform = if user_agent.contains("Windows") {
-            "Windows"
-        } else if user_agent.contains("Mac OS X") {
-            "macOS"
-        } else if user_agent.contains("Android") {
-            "Android"
-        } else {
-            "Linux"
-        };
-        let client_hints = match major {
-            Some(major) => vec![
-                (
-                    "sec-ch-ua".to_owned(),
-                    format!(r#""Not.A/Brand";v="24", "Chromium";v="{major}""#),
-                ),
-                (
-                    "sec-ch-ua-mobile".to_owned(),
-                    if platform == "Android" { "?1" } else { "?0" }.to_owned(),
-                ),
-                ("sec-ch-ua-platform".to_owned(), format!("\"{platform}\"")),
-            ],
-            None => Vec::new(),
-        };
         Self {
             user_agent: user_agent.to_owned(),
-            client_hints,
+            // The GREASE brand and the order follow the version, as
+            // Chromium makes them (`crm_chat_network::browser`).
+            client_hints: browser::client_hints(user_agent, ChromeBrand::GoogleChrome),
             accept_language: default_language(),
         }
+    }
+
+    /// Whether the User-Agent and the client hints are one browser's.
+    pub fn agrees(&self) -> bool {
+        browser::hints_agree(&self.user_agent, &self.client_hints)
+    }
+
+    /// Hints that disagree with the User-Agent (none for a Chrome, or
+    /// another version's) are made again from it, as that Chrome sends
+    /// them; the User-Agent is what the server checks first. Answers
+    /// whether they changed.
+    pub fn repair(&mut self) -> bool {
+        if self.agrees() {
+            return false;
+        }
+        let chromium_only = self
+            .client_hints
+            .iter()
+            .any(|(n, v)| n.eq_ignore_ascii_case("sec-ch-ua") && !v.contains("Google Chrome"));
+        let brand = if chromium_only {
+            ChromeBrand::Chromium
+        } else {
+            ChromeBrand::GoogleChrome
+        };
+        self.client_hints = browser::client_hints(&self.user_agent, brand);
+        true
     }
 
     /// One client hint's value, by header name.
@@ -128,32 +154,18 @@ pub enum Fetch {
 /// One account's HTTP client. Cheap to clone; clones share the cookie jar.
 #[derive(Clone)]
 pub struct Http {
-    client: reqwest::Client,
+    client: wreq::Client,
     jar: Arc<Mutex<CookieJar>>,
     identity: BrowserIdentity,
     origin: Url,
     changed: Arc<AtomicBool>,
+    /// The network half took the network away (`Network::lose_network`).
+    #[cfg(any(test, feature = "testing"))]
+    lost: Arc<AtomicBool>,
 }
 
-/// The rustls configuration every connection uses: ring, Mozilla's roots.
-/// No aws-lc and no OpenSSL (TDLib brings its own), and no platform
-/// verifier to set up on Android.
-pub fn tls_config() -> rustls::ClientConfig {
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-        .with_safe_default_protocol_versions()
-        .expect("ring supports the default TLS versions")
-        .with_root_certificates(roots)
-        .with_no_client_auth()
-}
-
-/// For a WebSocket: the upgrade is an HTTP/1.1 request.
-pub fn websocket_tls_config() -> Arc<rustls::ClientConfig> {
-    let mut config = tls_config();
-    config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Arc::new(config)
-}
+/// A WebSocket over the account's Chrome connection (`dgw.rs`).
+pub type WsStream = tokio_tungstenite::WebSocketStream<crm_chat_chrome_net::wreq::Upgraded>;
 
 /// A response's body and final URL.
 pub struct Response {
@@ -172,12 +184,10 @@ impl Response {
 impl Http {
     /// `origin` is the site the page lives on (`https://www.instagram.com`).
     pub fn new(jar: CookieJar, identity: BrowserIdentity, origin: Url) -> Result<Self, Error> {
-        let mut tls = tls_config();
-        // Chrome offers HTTP/2 first.
-        tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-        let client = reqwest::Client::builder()
-            .tls_backend_preconfigured(tls)
-            .redirect(reqwest::redirect::Policy::none())
+        // BoringSSL with the TLS and HTTP/2 fingerprint of the Chrome the
+        // identity names (`crm-chat-chrome-net`).
+        let client = crm_chat_chrome_net::client_builder(&identity.user_agent)
+            .redirect(wreq::redirect::Policy::none())
             .connect_timeout(std::time::Duration::from_secs(20))
             .timeout(std::time::Duration::from_secs(120))
             .build()
@@ -188,7 +198,25 @@ impl Http {
             identity,
             origin,
             changed: Arc::new(AtomicBool::new(false)),
+            #[cfg(any(test, feature = "testing"))]
+            lost: Arc::default(),
         })
+    }
+
+    /// Takes the network away, or gives it back: meanwhile every request
+    /// and every new socket fails as unreachable.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn lose_network(&self, lost: bool) {
+        self.lost.store(lost, Ordering::SeqCst);
+    }
+
+    /// Fails while the network is taken away (tests only).
+    pub(crate) fn reachable(&self) -> Result<(), Error> {
+        #[cfg(any(test, feature = "testing"))]
+        if self.lost.load(Ordering::SeqCst) {
+            return Err(Error::Http("the network is away".into()));
+        }
+        Ok(())
     }
 
     pub fn identity(&self) -> &BrowserIdentity {
@@ -222,6 +250,22 @@ impl Http {
         self.changed.swap(false, Ordering::SeqCst)
     }
 
+    /// The changes [`take_changed`](Self::take_changed) told of were not kept
+    /// after all.
+    pub fn put_changed(&self) {
+        self.changed.store(true, Ordering::SeqCst);
+    }
+
+    /// As if an answer had set this cookie.
+    #[cfg(test)]
+    pub fn answered(&self, set_cookie: &str) {
+        let mut headers = HeaderMap::new();
+        headers.insert("set-cookie", HeaderValue::from_str(set_cookie).unwrap());
+        let mut jar = self.jar.lock().expect("cookie jar lock");
+        assert!(jar.apply_response(&self.origin, &headers));
+        self.changed.store(true, Ordering::SeqCst);
+    }
+
     fn base_headers(&self, url: &Url, fetch: Fetch) -> HeaderMap {
         let mut headers = HeaderMap::new();
         let mut put = |name: &str, value: &str| {
@@ -232,10 +276,10 @@ impl Http {
                 headers.insert(name, value);
             }
         };
-        for (name, value) in self.identity.headers() {
+        let same_site = url.host_str() == self.origin.host_str();
+        for (name, value) in self.identity.headers_for(same_site) {
             put(&name, &value);
         }
-        let same_site = url.host_str() == self.origin.host_str();
         match fetch {
             Fetch::Document => {
                 put("accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8");
@@ -253,7 +297,11 @@ impl Http {
                 put("sec-fetch-mode", "cors");
                 put(
                     "sec-fetch-site",
-                    if same_site { "same-origin" } else { "same-site" },
+                    if same_site {
+                        "same-origin"
+                    } else {
+                        "same-site"
+                    },
                 );
             }
             Fetch::Media => {
@@ -277,12 +325,13 @@ impl Http {
     /// ten redirects by hand, so cookies set on the way are kept too.
     pub async fn send(
         &self,
-        method: reqwest::Method,
+        method: wreq::Method,
         url: Url,
         fetch: Fetch,
         extra: &[(&str, String)],
         body: Option<Body>,
     ) -> Result<Response, Error> {
+        self.reachable()?;
         let mut url = url;
         let mut method = method;
         let mut body = body;
@@ -298,7 +347,7 @@ impl Http {
             }
             let mut request = self
                 .client
-                .request(method.clone(), url.clone())
+                .request(method.clone(), url.as_str())
                 .headers(headers);
             request = match body.take() {
                 Some(Body::Form(pairs)) => {
@@ -340,10 +389,10 @@ impl Http {
                 url = url
                     .join(location)
                     .map_err(|e| Error::Http(format!("{url}: bad redirect {location}: {e}")))?;
-                if status != reqwest::StatusCode::TEMPORARY_REDIRECT
-                    && status != reqwest::StatusCode::PERMANENT_REDIRECT
+                if status != wreq::StatusCode::TEMPORARY_REDIRECT
+                    && status != wreq::StatusCode::PERMANENT_REDIRECT
                 {
-                    method = reqwest::Method::GET;
+                    method = wreq::Method::GET;
                 }
                 continue;
             }
@@ -364,18 +413,15 @@ impl Http {
     }
 
     pub async fn get(&self, url: Url, fetch: Fetch) -> Result<Response, Error> {
-        self.send(reqwest::Method::GET, url, fetch, &[], None).await
+        self.send(wreq::Method::GET, url, fetch, &[], None).await
     }
 }
 
 /// A request body.
 pub enum Body {
     Form(Vec<(String, String)>),
-    Bytes {
-        content_type: String,
-        data: Vec<u8>,
-    },
-    Multipart(reqwest::multipart::Form),
+    Bytes { content_type: String, data: Vec<u8> },
+    Multipart(wreq::multipart::Form),
 }
 
 #[cfg(test)]
@@ -390,7 +436,7 @@ mod tests {
         assert_eq!(identity.hint("sec-ch-ua-platform"), Some("\"Windows\""));
         assert_eq!(
             identity.hint("Sec-CH-UA"),
-            Some(r#""Not.A/Brand";v="24", "Chromium";v="157""#)
+            Some(r#""Not-A.Brand";v="99", "Google Chrome";v="157", "Chromium";v="157""#)
         );
         let firefox = BrowserIdentity::from_user_agent(
             "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",

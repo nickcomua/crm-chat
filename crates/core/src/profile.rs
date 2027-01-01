@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::Message;
+use crate::{MediaKind, Message};
 
 /// A tab of shared media, as Telegram's profile has them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +27,19 @@ impl SharedKind {
         SharedKind::Voice,
         SharedKind::Gifs,
     ];
+
+    /// Whether a message with this media and text is in the tab, for a
+    /// client that sorts its own messages.
+    pub fn holds(self, media: Option<MediaKind>, text: &str) -> bool {
+        match self {
+            SharedKind::Media => matches!(media, Some(MediaKind::Photo | MediaKind::Video)),
+            SharedKind::Files => media == Some(MediaKind::Document),
+            SharedKind::Links => text.contains("https://") || text.contains("http://"),
+            SharedKind::Music => media == Some(MediaKind::Audio),
+            SharedKind::Voice => matches!(media, Some(MediaKind::Voice | MediaKind::VideoNote)),
+            SharedKind::Gifs => media == Some(MediaKind::Animation),
+        }
+    }
 }
 
 /// A page of a shared media tab, newest first, and where the next starts.
@@ -65,6 +78,21 @@ pub struct SavedTopic {
     pub order: String,
 }
 
+/// What a business says of itself. What it leaves out is empty.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Shop {
+    pub about: String,
+    pub address: String,
+    /// In words, a line for each day.
+    pub hours: Vec<String>,
+    pub email: String,
+    pub websites: Vec<String>,
+    /// The network's own page of what it sells. It may be there for a
+    /// business that sells nothing by it.
+    pub catalogue: String,
+}
+
 /// Who or what a chat is, beyond its title.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -75,4 +103,21 @@ pub struct ChatProfile {
     pub bio: String,
     /// Members of a group or subscribers of a channel; 0 for a person.
     pub members: i32,
+    /// How many of them are online; 0 where the network does not say.
+    #[serde(skip_serializing_if = "none")]
+    pub online: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub badge: Option<crate::Badge>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub birthday: Option<crate::Birthday>,
+    /// The groups this account and the person are both in.
+    #[serde(skip_serializing_if = "none")]
+    pub common: i32,
+    /// For a business.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shop: Option<Shop>,
+}
+
+fn none(count: &i32) -> bool {
+    *count == 0
 }

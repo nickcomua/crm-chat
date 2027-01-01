@@ -65,11 +65,17 @@ fn children(data: &[u8], from: usize, to: usize) -> Result<Vec<Child>> {
         let kind = [data[pos + 4], data[pos + 5], data[pos + 6], data[pos + 7]];
         let (size, header) = match size32 {
             0 => (to - pos, 8),
-            1 => (usize::try_from(u64_at(data, pos + 8)?).map_err(|_| err("box too large"))?, 16),
+            1 => (
+                usize::try_from(u64_at(data, pos + 8)?).map_err(|_| err("box too large"))?,
+                16,
+            ),
             n => (n as usize, 8),
         };
         if size < header || pos + size > to {
-            return Err(err(format!("box {} overruns its parent", String::from_utf8_lossy(&kind))));
+            return Err(err(format!(
+                "box {} overruns its parent",
+                String::from_utf8_lossy(&kind)
+            )));
         }
         out.push(Child {
             kind,
@@ -87,7 +93,8 @@ fn find(list: &[Child], kind: &[u8; 4]) -> Option<Child> {
 }
 
 fn need(list: &[Child], kind: &[u8; 4], parent: &str) -> Result<Child> {
-    find(list, kind).ok_or_else(|| err(format!("{parent} has no {}", String::from_utf8_lossy(kind))))
+    find(list, kind)
+        .ok_or_else(|| err(format!("{parent} has no {}", String::from_utf8_lossy(kind))))
 }
 
 fn make_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
@@ -130,7 +137,11 @@ fn top_level(file: &mut File) -> Result<Vec<TopBox>> {
                 String::from_utf8_lossy(&kind)
             )));
         }
-        out.push(TopBox { kind, start: pos, size });
+        out.push(TopBox {
+            kind,
+            start: pos,
+            size,
+        });
         pos += size;
     }
     Ok(out)
@@ -182,9 +193,16 @@ struct Input {
 fn parse_track(moov: &[u8]) -> Result<(Vec<u8>, Track)> {
     let boxes = children(moov, 8, moov.len())?;
     let mvhd = need(&boxes, b"mvhd", "moov")?;
-    let traks: Vec<Child> = boxes.iter().copied().filter(|c| &c.kind == b"trak").collect();
+    let traks: Vec<Child> = boxes
+        .iter()
+        .copied()
+        .filter(|c| &c.kind == b"trak")
+        .collect();
     if traks.len() != 1 {
-        return Err(err(format!("expected one track per input, found {}", traks.len())));
+        return Err(err(format!(
+            "expected one track per input, found {}",
+            traks.len()
+        )));
     }
     let trak = traks[0];
     let trak_children = children(moov, trak.body, trak.end)?;
@@ -226,9 +244,16 @@ fn parse_fragment(
 ) -> Result<Fragment> {
     let boxes = children(&moof, 8, moof.len())?;
     let mfhd = need(&boxes, b"mfhd", "moof")?;
-    let trafs: Vec<Child> = boxes.iter().copied().filter(|c| &c.kind == b"traf").collect();
+    let trafs: Vec<Child> = boxes
+        .iter()
+        .copied()
+        .filter(|c| &c.kind == b"traf")
+        .collect();
     if trafs.len() != 1 {
-        return Err(err(format!("expected one traf per moof, found {}", trafs.len())));
+        return Err(err(format!(
+            "expected one traf per moof, found {}",
+            trafs.len()
+        )));
     }
     let traf = children(&moof, trafs[0].body, trafs[0].end)?;
     let tfhd = need(&traf, b"tfhd", "traf")?;
@@ -341,15 +366,25 @@ fn moov(inputs: &[Input], fragments: &[Fragment]) -> Result<Vec<u8>> {
         .iter()
         .enumerate()
         .map(|(i, input)| {
-            let end = fragments.iter().filter(|f| f.input == i).map(|f| f.end).max().unwrap_or(0);
-            (u128::from(end) * u128::from(timescale) / u128::from(input.track.timescale.max(1))) as u64
+            let end = fragments
+                .iter()
+                .filter(|f| f.input == i)
+                .map(|f| f.end)
+                .max()
+                .unwrap_or(0);
+            (u128::from(end) * u128::from(timescale) / u128::from(input.track.timescale.max(1)))
+                as u64
         })
         .max()
         .unwrap_or(0);
     if version == 1 {
         put_u64(&mut mvhd, mvhd_body + 24, total)?;
     } else {
-        put_u32(&mut mvhd, mvhd_body + 16, u32::try_from(total).unwrap_or(u32::MAX))?;
+        put_u32(
+            &mut mvhd,
+            mvhd_body + 16,
+            u32::try_from(total).unwrap_or(u32::MAX),
+        )?;
     }
     let next_track_at = mvhd.len() - 4;
     put_u32(&mut mvhd, next_track_at, inputs.len() as u32 + 1)?;
@@ -444,7 +479,15 @@ pub(crate) mod tests {
     /// A tiny single-track fragmented MP4: `fragments` fragments of
     /// `samples` samples of `duration` ticks each, every sample 3 bytes of
     /// `fill + fragment index`.
-    pub(crate) fn fmp4(track_id: u32, timescale: u32, handler: &[u8; 4], fragments: u32, samples: u32, duration: u32, fill: u8) -> Vec<u8> {
+    pub(crate) fn fmp4(
+        track_id: u32,
+        timescale: u32,
+        handler: &[u8; 4],
+        fragments: u32,
+        samples: u32,
+        duration: u32,
+        fill: u8,
+    ) -> Vec<u8> {
         let mut mvhd = vec![0u8; 96];
         mvhd[8..12].copy_from_slice(&1000u32.to_be_bytes());
         mvhd[92..96].copy_from_slice(&(track_id + 1).to_be_bytes());
@@ -455,15 +498,30 @@ pub(crate) mod tests {
         let mut hdlr = vec![0u8; 4];
         hdlr.extend_from_slice(handler);
         hdlr.extend_from_slice(&[0u8; 13]);
-        let mdia = make_box(b"mdia", &[full_box(b"mdhd", 0, 0, &mdhd), full_box(b"hdlr", 0, 0, &hdlr)].concat());
+        let mdia = make_box(
+            b"mdia",
+            &[
+                full_box(b"mdhd", 0, 0, &mdhd),
+                full_box(b"hdlr", 0, 0, &hdlr),
+            ]
+            .concat(),
+        );
         let trak = make_box(b"trak", &[full_box(b"tkhd", 0, 3, &tkhd), mdia].concat());
         let mut trex = Vec::new();
         for value in [track_id, 1, duration, 0, 0] {
             trex.extend_from_slice(&value.to_be_bytes());
         }
         let mvex = make_box(b"mvex", &full_box(b"trex", 0, 0, &trex));
-        let moov = make_box(b"moov", &[full_box(b"mvhd", 0, 0, &mvhd), trak, mvex].concat());
-        let mut file = [make_box(b"ftyp", b"dash\0\0\0\0iso6"), moov, make_box(b"sidx", &[0u8; 24])].concat();
+        let moov = make_box(
+            b"moov",
+            &[full_box(b"mvhd", 0, 0, &mvhd), trak, mvex].concat(),
+        );
+        let mut file = [
+            make_box(b"ftyp", b"dash\0\0\0\0iso6"),
+            moov,
+            make_box(b"sidx", &[0u8; 24]),
+        ]
+        .concat();
         for f in 0..fragments {
             let payload = vec![fill + f as u8; 3 * samples as usize];
             let mut trun = Vec::new();
@@ -475,15 +533,27 @@ pub(crate) mod tests {
             let traf_body = |trun: &[u8]| {
                 [
                     full_box(b"tfhd", 0, 0x02_0000, &track_id.to_be_bytes()),
-                    full_box(b"tfdt", 1, 0, &(u64::from(f * samples * duration)).to_be_bytes()),
+                    full_box(
+                        b"tfdt",
+                        1,
+                        0,
+                        &(u64::from(f * samples * duration)).to_be_bytes(),
+                    ),
                     full_box(b"trun", 0, 0x201, trun),
                 ]
                 .concat()
             };
             let mfhd = full_box(b"mfhd", 0, 0, &(f + 1).to_be_bytes());
-            let moof_len = make_box(b"moof", &[mfhd.clone(), make_box(b"traf", &traf_body(&trun))].concat()).len();
+            let moof_len = make_box(
+                b"moof",
+                &[mfhd.clone(), make_box(b"traf", &traf_body(&trun))].concat(),
+            )
+            .len();
             trun[4..8].copy_from_slice(&(moof_len as u32 + 8).to_be_bytes());
-            let moof = make_box(b"moof", &[mfhd, make_box(b"traf", &traf_body(&trun))].concat());
+            let moof = make_box(
+                b"moof",
+                &[mfhd, make_box(b"traf", &traf_body(&trun))].concat(),
+            );
             file.extend(moof);
             file.extend(make_box(b"mdat", &payload));
         }
@@ -510,7 +580,11 @@ pub(crate) mod tests {
 
         let moov = top[1];
         let moov_children = children(&data, moov.body, moov.end).unwrap();
-        let traks: Vec<Child> = moov_children.iter().copied().filter(|c| &c.kind == b"trak").collect();
+        let traks: Vec<Child> = moov_children
+            .iter()
+            .copied()
+            .filter(|c| &c.kind == b"trak")
+            .collect();
         let ids: Vec<u32> = traks
             .iter()
             .map(|t| {
@@ -522,7 +596,11 @@ pub(crate) mod tests {
         let mvex = need(&moov_children, b"mvex", "moov").unwrap();
         let mvex_children = children(&data, mvex.body, mvex.end).unwrap();
         let mehd = need(&mvex_children, b"mehd", "mvex").unwrap();
-        assert_eq!(u64_at(&data, mehd.body + 4).unwrap(), 6000, "6 s at the 1000 Hz movie timescale");
+        assert_eq!(
+            u64_at(&data, mehd.body + 4).unwrap(),
+            6000,
+            "6 s at the 1000 Hz movie timescale"
+        );
         let trex_ids: Vec<u32> = mvex_children
             .iter()
             .filter(|c| &c.kind == b"trex")
@@ -538,7 +616,8 @@ pub(crate) mod tests {
             sequence.push(u32_at(&data, need(&parts, b"mfhd", "moof").unwrap().body + 4).unwrap());
             let traf = need(&parts, b"traf", "moof").unwrap();
             let traf_parts = children(&data, traf.body, traf.end).unwrap();
-            let track = u32_at(&data, need(&traf_parts, b"tfhd", "traf").unwrap().body + 4).unwrap();
+            let track =
+                u32_at(&data, need(&traf_parts, b"tfhd", "traf").unwrap().body + 4).unwrap();
             let trun = need(&traf_parts, b"trun", "traf").unwrap();
             let offset = u32_at(&data, trun.body + 8).unwrap() as usize;
             let first = data[moof.start + offset];

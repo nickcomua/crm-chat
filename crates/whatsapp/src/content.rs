@@ -3,9 +3,11 @@
 //! edit, a deletion, a reaction).
 
 use whatsapp_rust::proto_helpers::MessageExt;
+use whatsapp_rust::waproto::protobuf::MessageField;
 use whatsapp_rust::waproto::whatsapp as wa;
 
 use crate::model::{Media, MediaKind};
+use crate::{buttons, packs, pins, places, polls};
 
 /// What one received message is.
 #[derive(Debug)]
@@ -22,10 +24,23 @@ pub enum Content<'a> {
         key: &'a wa::MessageKey,
         message: &'a wa::Message,
     },
+    /// A message was pinned, or its pin taken off.
+    Pin(pins::Pin<'a>),
+    /// A vote in a poll.
+    Vote {
+        update: &'a wa::message::PollUpdateMessage,
+    },
+    /// An answer to an event.
+    Answer {
+        answer: &'a wa::message::EncEventResponseMessage,
+    },
     /// The message `key` names was deleted for everyone.
     Revoke { key: &'a wa::MessageKey },
+    /// The chat's disappearing-messages setting changed: how long new
+    /// messages stay, in seconds (0: for ever).
+    Timer { seconds: u32 },
     /// Nothing to show: key distribution, app-state keys, history-sync
-    /// notices, poll votes and other traffic between devices.
+    /// notices and other traffic between devices.
     Nothing,
 }
 
@@ -44,6 +59,9 @@ pub fn classify(message: &wa::Message) -> Content<'_> {
                 },
                 None => Content::Nothing,
             },
+            (Some(Type::EPHEMERAL_SETTING), _) => Content::Timer {
+                seconds: protocol.ephemeral_expiration.unwrap_or(0),
+            },
             _ => Content::Nothing,
         };
     }
@@ -55,6 +73,15 @@ pub fn classify(message: &wa::Message) -> Content<'_> {
             },
             None => Content::Nothing,
         };
+    }
+    if let Some(update) = base.poll_update_message.as_option() {
+        return Content::Vote { update };
+    }
+    if let Some(answer) = base.enc_event_response_message.as_option() {
+        return Content::Answer { answer };
+    }
+    if let Some(pin) = pins::of(message) {
+        return Content::Pin(pin);
     }
     if is_shown(base) {
         Content::Shown
@@ -69,19 +96,60 @@ fn is_shown(base: &wa::Message) -> bool {
     !text_of(base).is_empty() || media_of(base).is_some() || unsupported(base).is_some()
 }
 
-/// The text of a message: its text, or its media's caption.
+/// The text of a message: its text, its media's caption, or the words of a
+/// business's message and of an answer to one.
 pub fn text_of(message: &wa::Message) -> String {
     let base = message.get_base_message();
     if let Some(text) = base.text_content() {
         return text.to_owned();
     }
-    base.get_caption().unwrap_or_default().to_owned()
+    if let Some(pack) = packs::words(base) {
+        return pack;
+    }
+    match base.get_caption() {
+        Some(caption) => caption.to_owned(),
+        None => buttons::words(base).unwrap_or_default(),
+    }
+}
+
+/// What an edit to `text` sends in place of a message: a text, or the same
+/// photo, video or file with other words under it. `None` for what has no
+/// words (a voice message, a sticker, a poll).
+pub fn rewritten(message: &wa::Message, text: &str) -> Option<wa::Message> {
+    let base = message.get_base_message();
+    let words = Some(text.to_owned());
+    let mut edited = wa::Message::default();
+    if let Some(image) = base.image_message.as_option() {
+        let mut image = image.clone();
+        image.caption = words;
+        edited.image_message = MessageField::some(image);
+    } else if let Some(video) = base.video_message.as_option() {
+        let mut video = video.clone();
+        video.caption = words;
+        edited.video_message = MessageField::some(video);
+    } else if let Some(document) = base.document_message.as_option() {
+        let mut document = document.clone();
+        document.caption = words;
+        edited.document_message = MessageField::some(document);
+    } else if base.text_content().is_some() {
+        edited.conversation = words;
+    } else {
+        return None;
+    }
+    Some(edited)
+}
+
+/// A text as a person reads it, and its formatting: WhatsApp sends
+/// formatting as marks in the text (`*bold*`).
+pub fn formatted(text: &str) -> (String, Vec<crm_chat_core::Entity>) {
+    crm_chat_network::markup::read(text, crm_chat_network::Markup::WhatsApp)
 }
 
 /// A message's media, as the page model describes it.
 pub fn media_of(message: &wa::Message) -> Option<Media> {
-    let base = message.get_base_message();
     let view_once = message.is_view_once();
+    let message = buttons::pictured(message);
+    let base = message.get_base_message();
     if let Some(image) = base.image_message.as_option() {
         return Some(Media {
             kind: MediaKind::Photo,
@@ -97,6 +165,7 @@ pub fn media_of(message: &wa::Message) -> Option<Media> {
             thumbnail: image.jpeg_thumbnail.clone(),
             waveform: Vec::new(),
             view_once,
+            set: None,
         });
     }
     for (video, round) in [
@@ -122,6 +191,7 @@ pub fn media_of(message: &wa::Message) -> Option<Media> {
                 thumbnail: video.jpeg_thumbnail.clone(),
                 waveform: Vec::new(),
                 view_once,
+                set: None,
             });
         }
     }
@@ -145,6 +215,7 @@ pub fn media_of(message: &wa::Message) -> Option<Media> {
             thumbnail: None,
             waveform: audio.waveform.clone().unwrap_or_default(),
             view_once,
+            set: None,
         });
     }
     if let Some(document) = base.document_message.as_option() {
@@ -166,6 +237,7 @@ pub fn media_of(message: &wa::Message) -> Option<Media> {
             thumbnail: document.jpeg_thumbnail.clone(),
             waveform: Vec::new(),
             view_once: false,
+            set: None,
         });
     }
     if let Some(sticker) = base.sticker_message.as_option() {
@@ -183,12 +255,34 @@ pub fn media_of(message: &wa::Message) -> Option<Media> {
             thumbnail: None,
             waveform: Vec::new(),
             view_once: false,
+            set: None,
         });
     }
-    None
+    packs::media(base)
 }
 
-/// A kind of message this client does not draw yet, by WhatsApp's name.
+/// The line for a poll, a location, contacts, an event or an invite, as
+/// lists show it.
+pub fn line_of(message: &wa::Message) -> Option<String> {
+    if let Some(question) = polls::question(message) {
+        return Some(if question.is_empty() {
+            "Poll".into()
+        } else {
+            question
+        });
+    }
+    if let Some(location) = places::location_of(message, 0) {
+        return Some(location.line());
+    }
+    places::contacts_of(message)
+        .first()
+        .map(|contact| contact.line())
+        .or_else(|| buttons::line_of(message))
+}
+
+/// A kind of message without text or media, by WhatsApp's name. Polls,
+/// locations, contacts, events and invites are among them: this client
+/// draws those (`line_of`) unless they are malformed.
 pub fn unsupported(message: &wa::Message) -> Option<&'static str> {
     let base = message.get_base_message();
     let kinds: [(bool, &'static str); 10] = [
@@ -207,8 +301,9 @@ pub fn unsupported(message: &wa::Message) -> Option<&'static str> {
         (base.event_message.is_set(), "event"),
         (base.group_invite_message.is_set(), "groupInvite"),
         (base.call.is_set() || base.bcall_message.is_set(), "call"),
-        (base.album_message.is_set(), "album"),
-        (base.interactive_message.is_set(), "interactive"),
+        // Seen once, and only on the phone (`albums::on_phone_only`).
+        (base.view_once_message_v2.is_set(), "viewOnce"),
+        (buttons::is_business(base), "interactive"),
     ];
     kinds
         .into_iter()
@@ -233,6 +328,20 @@ pub fn quote(message: &wa::Message) -> Option<(String, String, String)> {
     Some((id, sender, text))
 }
 
+/// Whether [`summary`] says what a message carries, as nothing is written in
+/// it.
+pub fn is_label(message: &wa::Message) -> bool {
+    text_of(message).is_empty()
+}
+
+/// The same of the message this one quotes.
+pub fn quotes_label(message: &wa::Message) -> bool {
+    message
+        .context_info()
+        .and_then(|context| context.quoted_message.as_option())
+        .is_some_and(is_label)
+}
+
 /// The album a message belongs to: the id of the album's first message.
 pub fn album(message: &wa::Message) -> Option<String> {
     let association = message
@@ -251,7 +360,7 @@ pub fn album(message: &wa::Message) -> Option<String> {
 pub fn summary(message: &wa::Message) -> String {
     let text = text_of(message);
     if !text.is_empty() {
-        return text;
+        return formatted(&text).0;
     }
     if let Some(media) = media_of(message) {
         return match media.kind {
@@ -266,6 +375,9 @@ pub fn summary(message: &wa::Message) -> String {
             MediaKind::Document => media.name,
         };
     }
+    if let Some(line) = line_of(message) {
+        return line;
+    }
     match unsupported(message) {
         Some("location") | Some("liveLocation") => "Location".into(),
         Some("contact") | Some("contacts") => "Contact".into(),
@@ -273,6 +385,7 @@ pub fn summary(message: &wa::Message) -> String {
         Some("event") => "Event".into(),
         Some("groupInvite") => "Group invite".into(),
         Some("call") => "Call".into(),
+        Some("viewOnce") => "View-once message".into(),
         Some(_) => "Message".into(),
         None => String::new(),
     }
@@ -283,6 +396,47 @@ mod tests {
     use super::*;
     use whatsapp_rust::proto_helpers::{build_quote_context, MessageBuilderExt};
     use whatsapp_rust::waproto::protobuf::MessageField;
+
+    /// A sender picks how deep quotes and wrappers nest. The library reads
+    /// 100 levels of protobuf and no more; that has to fit any thread.
+    #[test]
+    fn quotes_in_quotes_need_little_stack() {
+        use whatsapp_rust::waproto::protobuf::Message as _;
+        fn field(number: u32, inner: &[u8]) -> Vec<u8> {
+            let mut out = Vec::new();
+            for mut rest in [number << 3 | 2, u32::try_from(inner.len()).unwrap()] {
+                while rest > 127 {
+                    out.push((rest & 127) as u8 | 128);
+                    rest >>= 7;
+                }
+                out.push(rest as u8);
+            }
+            out.extend(inner);
+            out
+        }
+        let read_all = || {
+            // A text's context's quoted message; a disappearing one's.
+            for path in [&[6, 17, 3][..], &[40, 1]] {
+                for levels in [100 / path.len(), 2000] {
+                    let mut bytes = field(1, b"hi");
+                    for number in path.iter().rev().cycle().take(levels * path.len()) {
+                        bytes = field(*number, &bytes);
+                    }
+                    let read = wa::Message::decode_from_slice(&bytes);
+                    assert_eq!(read.is_ok(), levels < 2000);
+                    if let Ok(message) = read {
+                        let _ = (classify(&message), text_of(&message), message.clone());
+                    }
+                }
+            }
+        };
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(read_all)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
 
     fn key(id: &str) -> wa::MessageKey {
         let mut key = wa::MessageKey::default();
@@ -348,6 +502,25 @@ mod tests {
             document
         });
         assert_eq!(summary(&file), "report.pdf");
+    }
+
+    #[test]
+    fn an_edit_keeps_the_file_and_changes_its_words() {
+        let mut photo = wa::Message::default();
+        photo.image_message = MessageField::some({
+            let mut image = wa::message::ImageMessage::default();
+            image.width = Some(640);
+            image
+        });
+        let edited = rewritten(&photo, "later").unwrap();
+        assert_eq!(text_of(&edited), "later");
+        assert_eq!(media_of(&edited).unwrap().width, 640);
+        assert_eq!(text_of(&rewritten(&edited, "").unwrap()), "");
+        let edited = rewritten(&wa::Message::text("a"), "b").unwrap();
+        assert_eq!(text_of(&edited), "b");
+        let mut voice = wa::Message::default();
+        voice.audio_message = MessageField::some(wa::message::AudioMessage::default());
+        assert!(rewritten(&voice, "no").is_none());
     }
 
     #[test]

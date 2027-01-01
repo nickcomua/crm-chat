@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use crm_chat_core::ServiceEvent;
 use tdlib_rs::{enums, functions};
 
 use super::{sender_ref, Message};
@@ -15,9 +16,20 @@ const REPLY_TEXT: usize = 120;
 
 /// Names looked up during one call, by `user:<id>` or `chat:<id>`.
 #[derive(Default)]
-pub struct Names(HashMap<String, String>);
+pub struct Names(HashMap<String, String>, Option<String>);
 
 impl Names {
+    /// This account, as a `Sender::id`.
+    async fn me(&mut self, client_id: i32) -> String {
+        if self.1.is_none() {
+            self.1 = match functions::get_me(client_id).await {
+                Ok(enums::User::User(me)) => Some(format!("user:{}", me.id)),
+                Err(_) => None,
+            };
+        }
+        self.1.clone().unwrap_or_default()
+    }
+
     /// A user's full name, or a chat's title; "" when TDLib does not know it.
     pub async fn of(&mut self, reference: &str, client_id: i32) -> String {
         if let Some(name) = self.0.get(reference) {
@@ -26,16 +38,7 @@ impl Names {
         let name = match reference.split_once(':') {
             Some(("user", id)) => match id.parse::<i64>() {
                 Ok(id) => match functions::get_user(id, client_id).await {
-                    Ok(enums::User::User(user)) => {
-                        let name = format!("{} {}", user.first_name, user.last_name)
-                            .trim()
-                            .to_owned();
-                        if name.is_empty() {
-                            "Deleted Account".to_owned()
-                        } else {
-                            name
-                        }
-                    }
+                    Ok(enums::User::User(user)) => crate::service::full_name(&user),
                     Err(_) => String::new(),
                 },
                 Err(_) => String::new(),
@@ -81,7 +84,7 @@ pub async fn enrich_with(
     client_id: i32,
     names: &mut Names,
 ) {
-    let known: HashMap<String, (String, String)> = messages
+    let known: HashMap<String, (String, String, bool)> = messages
         .iter()
         .map(|message| {
             (
@@ -93,6 +96,7 @@ pub async fn enrich_with(
                         .map(|sender| sender.id.clone())
                         .unwrap_or_default(),
                     message.text.clone(),
+                    message.label,
                 ),
             )
         })
@@ -102,12 +106,23 @@ pub async fn enrich_with(
     }
 }
 
+/// Names those who added options to a poll.
+pub async fn name_poll(poll: &mut crm_chat_core::Poll, names: &mut Names, client_id: i32) {
+    for by in poll
+        .options
+        .iter_mut()
+        .filter_map(|option| option.by.as_mut())
+    {
+        by.name = names.of(&by.id, client_id).await;
+    }
+}
+
 async fn enrich_one(
     message: &mut Message,
     td_chat_id: i64,
     client_id: i32,
     names: &mut Names,
-    known: &HashMap<String, (String, String)>,
+    known: &HashMap<String, (String, String, bool)>,
 ) {
     if let Some(sender) = message.sender.as_mut() {
         if sender.name.is_empty() {
@@ -119,16 +134,47 @@ async fn enrich_one(
             forward.from = names.of(&forward.source, client_id).await;
         }
     }
+    if message.service.is_some() {
+        if let Some(ServiceEvent::Added { who } | ServiceEvent::Removed { who }) =
+            message.service.as_mut()
+        {
+            for person in who {
+                person.name = names.of(&person.id, client_id).await;
+            }
+        }
+        message.tell(&names.me(client_id).await);
+        // A pin's `reply` is the pinned message: the line says enough.
+        message.reply = None;
+        return;
+    }
+    if let Some(extras) = message.extras.as_mut() {
+        crate::extras::name(extras, names, client_id).await;
+    }
+    if let Some(poll) = message.poll.as_mut() {
+        name_poll(poll, names, client_id).await;
+    }
     let Some(reply) = message.reply.as_mut() else {
         return;
     };
+    if reply.message_id.is_empty() {
+        // Its chat is not to be seen from here: only whose it was.
+        if reply.sender.starts_with("user:") || reply.sender.starts_with("chat:") {
+            reply.sender = names.of(&reply.sender, client_id).await;
+        }
+        reply.text = quote_text(&reply.text);
+        return;
+    }
     if reply.chat_id.is_empty() {
-        if let Some((sender, text)) = known.get(&reply.message_id) {
+        if let Some((sender, text, label)) = known.get(&reply.message_id) {
+            if reply.sender_id.is_empty() {
+                reply.sender_id.clone_from(sender);
+            }
             if reply.sender.is_empty() {
                 reply.sender = names.of(sender, client_id).await;
             }
             if reply.text.is_empty() {
                 reply.text = quote_text(text);
+                reply.label = *label;
             }
             return;
         }
@@ -147,16 +193,22 @@ async fn enrich_one(
     };
     match functions::get_message(chat, id, client_id).await {
         Ok(enums::Message::Message(original)) => {
+            let sender = sender_ref(&original.sender_id);
             if reply.sender.is_empty() {
-                reply.sender = names.of(&sender_ref(&original.sender_id), client_id).await;
+                reply.sender = names.of(&sender, client_id).await;
+            }
+            if reply.sender_id.is_empty() {
+                reply.sender_id = sender;
             }
             if reply.text.is_empty() {
+                reply.label = crate::is_label(&original.content);
                 reply.text = quote_text(&crate::rich::preview_text(original.content));
             }
         }
         Err(_) => {
             if reply.text.is_empty() {
-                reply.text = "Deleted message".to_owned();
+                reply.text = crate::DELETED_REPLY.to_owned();
+                reply.label = true;
             }
         }
     }

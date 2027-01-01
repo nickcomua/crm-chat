@@ -87,14 +87,23 @@ pub struct Fields<'a> {
 
 impl Fields<'_> {
     pub fn record(&self) -> Vec<(u8, Vec<u8>)> {
-        let or_zero = |s: &str| if s.is_empty() { "0".to_owned() } else { s.to_owned() };
+        let or_zero = |s: &str| {
+            if s.is_empty() {
+                "0".to_owned()
+            } else {
+                s.to_owned()
+            }
+        };
         let fixed = scramble_check("1");
         let mut entries: Vec<(u8, Vec<u8>)> = vec![
             (32, fixed.clone()),
             (33, fixed.clone()),
             (34, fixed),
             (35, scramble("0")),
-            (36, scramble(&time_check(self.envcode, self.timestamp, self.field8).to_string())),
+            (
+                36,
+                scramble(&time_check(self.envcode, self.timestamp, self.field8).to_string()),
+            ),
             (37, scramble(&self.signed_requests.to_string())),
             (38, scramble(&self.envcode.to_string())),
             (39, scramble(&self.timestamp.to_string())),
@@ -114,7 +123,14 @@ impl Fields<'_> {
             (53, scramble(self.page)),
             (54, scramble(&self.ubcode.to_string())),
             (55, scramble("0")),
-            (56, self.extra.proof_hash.unwrap_or_else(|| hash(self.body)).to_be_bytes().to_vec()),
+            (
+                56,
+                self.extra
+                    .proof_hash
+                    .unwrap_or_else(|| hash(self.body))
+                    .to_be_bytes()
+                    .to_vec(),
+            ),
         ];
         let check = entries.iter().fold(0u8, |acc, (_, v)| acc ^ v[1]);
         entries[0].1 = scramble_check(&check.to_string());

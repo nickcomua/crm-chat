@@ -3,6 +3,7 @@ import { UiStruct } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
 import { describe, expect, test } from 'vitest'
 
+import { LoadBots } from './botCalls'
 import { type ChatLine, LiveEvent, type StoredFace } from './chatFace'
 import {
   App,
@@ -177,7 +178,10 @@ describe('an Instagram chat left unread says why', () => {
       ).send(Message.ClickedChat({ id: 'tg:1' }))
       expect(pendingArgs(s, 'MarkRead')).toEqual([])
       expect(pendingArgs(s, 'NoteReadSkipped')).toEqual([])
-      s.resolve(LoadPresence, quiet)
+      s.resolve(LoadPresence, quiet).resolve(
+        LoadBots,
+        Message.CompletedQuietly(),
+      )
     }).pipe(Effect.scoped, Effect.runSync)
   })
 })
@@ -221,4 +225,37 @@ test('a mark read that fails is tried once more after Instagram reconnects', () 
     s.send(ready)
     expect(pendingArgs(s, 'MarkRead')).toEqual([])
   }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a mark read that failed is not tried again once ghost mode is on', () => {
+  const turnedOn = [
+    [{ ghost: true }, 0],
+    [{ ghostChats: [CHAT] }, 0],
+    [{ ghostPeople: { [CHAT]: 'Always' } }, 0],
+    [{ ghostChats: ['ig:another'] }, 1],
+  ] as const
+  for (const [settings, told] of turnedOn) {
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      s.given(
+        UiStruct.evolve(phone(kept), {
+          settings: before => ({ ...before, ...settings }),
+          unsentReads: () => [
+            { accountId: 'ig', chatId: CHAT, messageIds: incoming },
+          ],
+        }),
+      ).send(
+        Message.ReceivedLive({
+          accountId: 'ig',
+          events: [LiveEvent.Connection({ state: 'Ready' })],
+        }),
+      )
+      expect(pendingArgs(s, 'MarkRead')).toHaveLength(told)
+      // Nor later, when it is off again.
+      expect(s.model.unsentReads).toEqual([])
+      if (told > 0) {
+        s.resolve(MarkRead, quiet)
+      }
+    }).pipe(Effect.scoped, Effect.runSync)
+  }
 })

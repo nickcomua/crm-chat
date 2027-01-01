@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { sideScrollOnWheel } from './sideScroll'
@@ -50,4 +52,22 @@ describe('a sideways row under the mouse wheel', () => {
     document.body.append(other)
     expect(wheel(other, { deltaY: 120 }).defaultPrevented).toBe(false)
   })
+})
+
+// Every row of buttons that scrolls sideways: without it the desktop app's
+// hidden scrollbar takes the clicks (the tabs of Settings did).
+it('is what every row of the page that scrolls sideways has', () => {
+  const folder = import.meta.dirname
+  const rows = readdirSync(folder)
+    .filter(name => name.endsWith('.ts') && !name.endsWith('.test.ts'))
+    .map(name => [name, readFileSync(join(folder, name), 'utf8')] as const)
+    .flatMap(([file, source]) =>
+      [
+        ...source.matchAll(
+          /(['`])[^'`\n]*\bflex\b[^'`\n]*overflow-x-auto[^'`\n]*\1/gu,
+        ),
+      ].map(([row]) => ({ file, row })),
+    )
+  expect(rows.length).toBeGreaterThan(10)
+  expect(rows.filter(({ row }) => !row.includes('SIDE_SCROLL'))).toEqual([])
 })

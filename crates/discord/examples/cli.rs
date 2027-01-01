@@ -68,6 +68,17 @@ enum Command {
         limit: u8,
     },
 
+    /// Takes the account's own picture away.
+    PictureOff,
+
+    /// Discord's own search, asked once: how many messages it finds, and when they were sent.
+    Search {
+        text: String,
+        /// Only this Dialog, Group or Topic; every DM and group DM without it.
+        #[arg(long)]
+        chat: Option<String>,
+    },
+
     /// Stream live updates from Gateway v9 (new messages, edits, deletes, reactions, read states, typing).
     Listen {
         /// Optional Forum ID to subscribe to lazily via op 37.
@@ -83,10 +94,7 @@ enum Command {
     },
 
     /// Send a plain text message.
-    Send {
-        target_id: String,
-        text: String,
-    },
+    Send { target_id: String, text: String },
 
     /// Send a text reply to a message.
     Reply {
@@ -163,10 +171,7 @@ enum Command {
     },
 
     /// Download directly from a Discord CDN attachment URL (auto-refreshes if expired).
-    DownloadUrl {
-        url: String,
-        out: PathBuf,
-    },
+    DownloadUrl { url: String, out: PathBuf },
 
     /// Mark messages up to message_id as read (ack).
     Ack {
@@ -175,9 +180,10 @@ enum Command {
     },
 
     /// Send a typing indicator.
-    Typing {
-        target_id: String,
-    },
+    Typing { target_id: String },
+
+    /// Make a JPEG or PNG file this account's picture.
+    SetPicture { path: PathBuf },
 }
 
 fn default_session_dir(account: &str) -> PathBuf {
@@ -189,10 +195,7 @@ fn default_session_dir(account: &str) -> PathBuf {
                 .unwrap_or_else(|| PathBuf::from("."));
             home.join(".local").join("share")
         });
-    data_home
-        .join("crm-chat-dev")
-        .join("discord")
-        .join(account)
+    data_home.join("crm-chat-dev").join("discord").join(account)
 }
 
 #[tokio::main]
@@ -204,12 +207,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     match args.command {
         Command::Probe => {
-            println!("Running unauthenticated Discord probe (rustls + ring)...");
+            println!("Running unauthenticated Discord probe (BoringSSL as Chrome)...");
             let report = probe_unauthenticated().await?;
             println!("client_build_number : {}", report.client_build_number);
             println!(
                 "experiments x-fp    : {}",
-                report.experiments_fingerprint.as_deref().unwrap_or("<none>")
+                report
+                    .experiments_fingerprint
+                    .as_deref()
+                    .unwrap_or("<none>")
             );
             println!("remote-auth QR URL  : {}", report.remote_auth_qr_url);
             println!("Probe succeeded.");
@@ -220,36 +226,37 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("Starting Discord QR Remote Auth v2...");
 
             let qr_path_display = qr_path.clone();
-            let account = Client::login_qr(&session_dir, Some(&qr_path), move |event| match event {
-                QrLoginEvent::Qr { url, .. } => {
-                    println!();
-                    println!("Scan this QR code with the Discord phone app:");
-                    println!("  QR PNG : {}", qr_path_display.display());
-                    println!("  QR URL : {url}");
-                    println!();
-                    if let Ok(art) = render_qr_terminal(&url) {
-                        println!("{art}");
+            let account =
+                Client::login_qr(&session_dir, Some(&qr_path), move |event| match event {
+                    QrLoginEvent::Qr { url, .. } => {
+                        println!();
+                        println!("Scan this QR code with the Discord phone app:");
+                        println!("  QR PNG : {}", qr_path_display.display());
+                        println!("  QR URL : {url}");
+                        println!();
+                        if let Ok(art) = render_qr_terminal(&url) {
+                            println!("{art}");
+                        }
+                        println!("Waiting for scan and confirmation on phone...");
+                        let _ = std::io::Write::flush(&mut std::io::stdout());
                     }
-                    println!("Waiting for scan and confirmation on phone...");
-                    let _ = std::io::Write::flush(&mut std::io::stdout());
-                }
-                QrLoginEvent::Scanned(user) => {
-                    println!(
-                        "QR scanned by {} (id={}). Tap 'Yes, log me in' on your phone.",
-                        user.username, user.user_id
-                    );
-                }
-                QrLoginEvent::Authorized(acc) => {
-                    println!(
-                        "Authorized as {} (@{}, id={}).",
-                        acc.display_name, acc.username, acc.id
-                    );
-                }
-                QrLoginEvent::Cancelled => {
-                    eprintln!("Login was cancelled on the mobile device.");
-                }
-            })
-            .await?;
+                    QrLoginEvent::Scanned(user) => {
+                        println!(
+                            "QR scanned by {} (id={}). Tap 'Yes, log me in' on your phone.",
+                            user.username, user.user_id
+                        );
+                    }
+                    QrLoginEvent::Authorized(acc) => {
+                        println!(
+                            "Authorized as {} (@{}, id={}).",
+                            acc.display_name, acc.username, acc.id
+                        );
+                    }
+                    QrLoginEvent::Cancelled => {
+                        eprintln!("Login was cancelled on the mobile device.");
+                    }
+                })
+                .await?;
 
             println!(
                 "Session saved in {} for {} (@{}).",
@@ -309,15 +316,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             client.disconnect();
         }
+        Command::PictureOff => {
+            let client = Client::open_rest(&session_dir).await?;
+            client.set_picture(None).await?;
+            println!("no picture any more");
+        }
+        Command::Search { text, chat } => {
+            let client = Client::open_rest(&session_dir).await?;
+            let found = match &chat {
+                Some(chat) => client.search(chat, false, &text, None).await?,
+                None => client.search_everywhere(&text).await?,
+            };
+            println!("{} found", found.len());
+            for message in &found {
+                println!("     [{}] sent at {}", message.id, message.date);
+            }
+        }
+
         Command::History {
             target_id,
             before,
             limit,
         } => {
             let client = Client::open_rest(&session_dir).await?;
-            let page = client
-                .history(&target_id, before.as_deref(), limit)
-                .await?;
+            let page = client.history(&target_id, before.as_deref(), limit).await?;
             for msg in &page.messages {
                 let dir = if msg.outgoing { "->" } else { "<-" };
                 let edited = if msg.edited { " (edited)" } else { "" };
@@ -335,6 +357,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     println!(
                         "     media[{idx}] {:?} {} ({}, {} bytes) url={}",
                         media.kind, media.filename, media.mime, media.size, media.url
+                    );
+                }
+                for embed in &msg.embeds {
+                    let video = embed.video.as_ref();
+                    println!(
+                        "     embed {} url={} site={} video={} proxied={}",
+                        embed.kind,
+                        embed.url.as_deref().unwrap_or("-"),
+                        embed
+                            .provider
+                            .as_ref()
+                            .and_then(|site| site.name.as_deref())
+                            .unwrap_or("-"),
+                        video.is_some(),
+                        video.is_some_and(|video| video.proxy_url.is_some()),
                     );
                 }
                 if !msg.reactions.is_empty() {
@@ -511,6 +548,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             client.send_typing(&target_id).await?;
             println!("Sent typing indicator to {target_id}");
         }
+        Command::SetPicture { path } => {
+            // Discord takes it from a connected session only ("Unknown Session").
+            let client = Client::open(&session_dir).await?;
+            client.set_avatar(Some(&std::fs::read(&path)?)).await?;
+            println!("The picture is set");
+            client.disconnect();
+        }
     }
 
     Ok(())
@@ -519,13 +563,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// The chat an event belongs to; `None` for the connection's own events.
 fn event_chat(event: &LiveEvent) -> Option<&str> {
     match event {
-        LiveEvent::Connection { .. } => None,
+        LiveEvent::Connection { .. } | LiveEvent::Interaction { .. } | LiveEvent::Note { .. } => {
+            None
+        }
         LiveEvent::Message { chat_id, .. }
         | LiveEvent::Edited { chat_id, .. }
+        | LiveEvent::PollVote { chat_id, .. }
         | LiveEvent::Deleted { chat_id, .. }
         | LiveEvent::ReactionAdded { chat_id, .. }
         | LiveEvent::ReactionRemoved { chat_id, .. }
         | LiveEvent::Read { chat_id, .. }
+        | LiveEvent::Row { chat_id }
+        | LiveEvent::TopicRows { chat_id, .. }
+        | LiveEvent::Topic { chat_id, .. }
+        | LiveEvent::TopicGone { chat_id, .. }
+        | LiveEvent::There { chat_id }
+        | LiveEvent::Rules { chat_id }
         | LiveEvent::Typing { chat_id, .. } => Some(chat_id),
     }
 }
@@ -533,10 +586,14 @@ fn event_chat(event: &LiveEvent) -> Option<&str> {
 fn print_live_event(event: &LiveEvent) {
     match event {
         LiveEvent::Connection { state } => println!("[connection] {state:?}"),
+        LiveEvent::Interaction { nonce, outcome } => {
+            println!("[interaction] {nonce}: {outcome:?}");
+        }
         LiveEvent::Message {
             chat_id,
             topic_id,
             message,
+            ..
         } => println!(
             "[message] chat={chat_id} topic={topic_id:?} id={} from={}: {} (media={})",
             message.id,
@@ -553,6 +610,20 @@ fn print_live_event(event: &LiveEvent) {
         } => println!(
             "[edited] chat={chat_id} topic={topic_id:?} id={message_id} text={text:?}"
         ),
+        LiveEvent::Row { chat_id } => println!("[row] chat={chat_id}"),
+        LiveEvent::TopicRows { chat_id, topic_ids } => {
+            println!("[row] chat={chat_id} topics={topic_ids:?}");
+        }
+        LiveEvent::Topic { chat_id, topic_id } => {
+            println!("[topic] chat={chat_id} topic={topic_id}");
+        }
+        LiveEvent::TopicGone { chat_id, topic_id } => {
+            println!("[topic gone] chat={chat_id} topic={topic_id}");
+        }
+        LiveEvent::Rules { chat_id } => println!("[rules] chat={chat_id}"),
+        // Not its words: they are private.
+        LiveEvent::Note { user_id, .. } => println!("[note] on={user_id}"),
+        LiveEvent::There { chat_id } => println!("[there] chat={chat_id}"),
         LiveEvent::Deleted {
             chat_id,
             topic_id,
@@ -597,5 +668,12 @@ fn print_live_event(event: &LiveEvent) {
         } => println!(
             "[typing] chat={chat_id} topic={topic_id:?} user={user_name}({user_id})"
         ),
+        LiveEvent::PollVote {
+            chat_id,
+            message_id,
+            answer_id,
+            added,
+            ..
+        } => println!("[vote] chat={chat_id} id={message_id} answer={answer_id} added={added}"),
     }
 }

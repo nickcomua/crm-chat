@@ -19,6 +19,11 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
+    env:
+      # The runner has 4 cores and 16 GB: several of the big compilations at
+      # once (TDLib, the app for each phone, the browser client) starve it, and
+      # GitHub then loses it with all that was built.
+      NIX_CONFIG: max-jobs = 1
     steps:
       - uses: actions/checkout@v5
       - uses: DeterminateSystems/nix-installer-action@main
@@ -28,9 +33,24 @@ jobs:
             extra-trusted-public-keys = nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs= ${{ env.ATTIC_PUBLIC_KEY }}
       - name: Record store contents
         run: nix path-info --all > "$RUNNER_TEMP/store-before"
+      - name: Take away what the runner's image brings and nothing here uses
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+      # The compilations go first and to Attic, so that a run which fails later
+      # leaves them for the next. The limits are below the job's six hours, so
+      # that each push still runs.
+      - name: Build the apps
+        timeout-minutes: 200
+        run: .github/watched.sh nix build .#website .#desktop .#android --no-link --accept-flake-config --print-build-logs
+      - name: Push the apps to Attic
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+        run: .github/attic-push.sh "$RUNNER_TEMP/store-before"
       - name: Build and check
+        timeout-minutes: 140
         run: |
-          nix flake check --accept-flake-config --print-build-logs
+          .github/watched.sh nix flake check --accept-flake-config --print-build-logs
           nix build .#website .#desktop --accept-flake-config --print-build-logs
           nix develop --accept-flake-config -c true
       # Also after a failed build, so the next run reuses what did build.

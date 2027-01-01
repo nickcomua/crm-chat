@@ -19,12 +19,15 @@ import type { Html } from 'effect/ui/html'
 
 import type { Sender } from './chatFace'
 import * as Commands from './commands'
+import { senderIn } from './contactBook'
 import type { Chat } from './generated/core'
 import type { Model } from './main'
 import { Message } from './message'
 import { chatSearchKey } from './messageInfo'
 import { emojiText } from './richText'
 import { chatMembers } from './telegram'
+import { searchedChat } from './topics'
+import { t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -65,7 +68,7 @@ export const senderOf = (
     return undefined
   }
   if (line.mine) {
-    return { id: 'me', name: account?.title ?? 'You' }
+    return { id: 'me', name: account?.title ?? t('You') }
   }
   return line.sender !== undefined && line.sender.name !== ''
     ? line.sender
@@ -104,19 +107,16 @@ const searchFrom = ($: Step, chatId: string, sender: Sender, query: string) => {
       )
 }
 
-const openChatId = (model: Model): string =>
-  Option.getOrElse(model.maybeOpenChatId, () => '')
-
 export const senderSearchUpdates = {
   ClickedMessagesFrom: (
     $: Step,
     { chatId, sender }: Of<'ClickedMessagesFrom'>,
   ): Step =>
-    openChatId($.model) === chatId ? searchFrom($, chatId, sender, '') : $,
+    searchedChat($.model) === chatId ? searchFrom($, chatId, sender, '') : $,
   // Opens the member picker (the field then finds members), or closes it.
   ClickedSearchByMember: ($: Step): Step => {
     const { model } = $
-    const chatId = openChatId(model)
+    const chatId = searchedChat(model)
     if (chatId === '') {
       return $
     }
@@ -153,7 +153,7 @@ export const senderSearchUpdates = {
     const search = model.chatSearch
     if (
       search.picking !== true ||
-      openChatId(model) !== chatId ||
+      searchedChat(model) !== chatId ||
       query !== search.query.trim() ||
       model.fixturePreview ||
       model.selectedAccountId === ''
@@ -178,7 +178,7 @@ export const senderSearchUpdates = {
       : $
   },
   ChoseSearchSender: ($: Step, { sender }: Of<'ChoseSearchSender'>): Step => {
-    const chatId = openChatId($.model)
+    const chatId = searchedChat($.model)
     return chatId === '' ? $ : searchFrom($, chatId, sender, '')
   },
   // "from:" goes: the words alone search again (once typing pauses).
@@ -201,7 +201,7 @@ const MEMBER_PAUSE = '300 millis'
 export const memberSearchSubscriptions = (model: Model) => {
   const search = model.chatSearch
   const query = search.query.trim()
-  const chatId = openChatId(model)
+  const chatId = searchedChat(model)
   return search.picking !== true ||
     model.headerTool !== 'Search' ||
     chatId === '' ||
@@ -219,13 +219,25 @@ export const memberSearchSubscriptions = (model: Model) => {
       ]
 }
 
+const memberName = (model: Model, member: Sender): string =>
+  senderIn(
+    model,
+    Option.getOrElse(model.maybeOpenChatId, () => ''),
+    member,
+  )
+
 /** The members the picker lists: Telegram's for the words, matched here too. */
 export const pickerMembers = (model: Model): ReadonlyArray<Sender> => {
   const words = model.chatSearch.query.trim().toLowerCase()
   const members = model.chatSearch.members ?? []
   return words === ''
     ? members
-    : members.filter(member => member.name.toLowerCase().includes(words))
+    : members.filter(member =>
+        // By either name.
+        [member.name, memberName(model, member)].some(name =>
+          name.toLowerCase().includes(words),
+        ),
+      )
 }
 
 const personIcon = (h: Html.H<Message>) =>
@@ -248,7 +260,7 @@ const personIcon = (h: Html.H<Message>) =>
     )
 
 const roundButton =
-  'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover'
+  'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-tg-round border-0 bg-transparent text-tg-muted hover:bg-tg-hover'
 
 /**
  * The search bar's "from:" chip, with a button that takes it off; in a
@@ -257,21 +269,20 @@ const roundButton =
 export const senderControl = (model: Model, chat: Chat, h: Html.H<Message>) => {
   const { sender, picking } = model.chatSearch
   if (sender !== undefined) {
+    const name = senderIn(model, chat.id, sender)
     return h.span
       .key('sender')
       .class(
-        'tg-search-sender flex max-w-[45%] shrink-0 items-center gap-1 rounded-full bg-tg-hover py-0.5 pr-0.5 pl-2.5 text-[13.5px] text-tg-text',
+        'tg-search-sender flex max-w-[45%] shrink-0 items-center gap-1 rounded-tg-pill bg-tg-hover py-0.5 pr-0.5 pl-2.5 text-[13.5px] text-tg-text',
       )
       .children(
-        h.span.class('text-tg-muted').children('from:'),
-        h.span
-          .class('truncate font-medium')
-          .children(...emojiText(sender.name, h)),
+        h.span.class('text-tg-muted').children(t('from:')),
+        h.span.class('truncate font-medium').children(...emojiText(name, h)),
         h.button
           .class(`${roundButton} size-6 text-[15px] leading-none`)
           .attrs({
             type: 'button',
-            'aria-label': `Clear from: ${sender.name}`,
+            'aria-label': t('Clear from: {sender}', { sender: name }),
           })
           .on('click', Message.ClearedSearchSender())
           .children('×'),
@@ -284,7 +295,7 @@ export const senderControl = (model: Model, chat: Chat, h: Html.H<Message>) => {
         .class(`${roundButton}${picking === true ? ' text-tg-primary' : ''}`)
         .attrs({
           type: 'button',
-          'aria-label': 'Search by member',
+          'aria-label': t('Search by member'),
           'aria-pressed': picking === true ? 'true' : 'false',
         })
         .on('click', Message.ClickedSearchByMember())
@@ -301,19 +312,20 @@ export const memberPicker = (model: Model, h: Html.H<Message>) => {
   return h.div
     .key('members')
     .class(
-      'absolute top-full right-0 left-0 z-30 mt-1 max-h-[18rem] overflow-y-auto rounded-xl bg-tg-panel py-1 shadow-[0_0.25rem_1rem_rgba(0,0,0,0.3)]',
+      'absolute top-full right-0 left-0 z-30 mt-1 max-h-[18rem] overflow-y-auto rounded-tg-menu bg-tg-panel py-1 shadow-[0_0.25rem_1rem_rgba(0,0,0,0.3)]',
     )
-    .attrs({ role: 'listbox', 'aria-label': 'Members' })
+    .attrs({ role: 'listbox', 'aria-label': t('Members') })
     .children(
       ...(members.length === 0
         ? [
             h.p
               .key('empty')
               .class('m-0 px-4 py-3 text-[14px] text-tg-muted')
-              .children(asked ? 'No members found' : 'Loading members…'),
+              .children(asked ? t('No members found') : t('Loading members…')),
           ]
-        : members.map(member =>
-            h.button
+        : members.map(member => {
+            const name = memberName(model, member)
+            return h.button
               .key(member.id)
               .class(
                 'flex w-full cursor-pointer items-center gap-3 border-0 bg-transparent px-4 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover',
@@ -327,11 +339,11 @@ export const memberPicker = (model: Model, h: Html.H<Message>) => {
               .children(
                 h.span
                   .class(
-                    'flex size-8 shrink-0 items-center justify-center rounded-full bg-tg-primary text-[14px] font-medium text-white',
+                    'flex size-8 shrink-0 items-center justify-center rounded-tg-avatar bg-tg-primary text-[14px] font-medium text-tg-primary-text',
                   )
-                  .children([...member.name][0]?.toUpperCase() ?? '?'),
-                h.span.class('truncate').children(...emojiText(member.name, h)),
-              ),
-          )),
+                  .children([...name][0]?.toUpperCase() ?? '?'),
+                h.span.class('truncate').children(...emojiText(name, h)),
+              )
+          })),
     )
 }

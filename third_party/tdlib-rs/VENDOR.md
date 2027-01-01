@@ -42,3 +42,8 @@ Local patches:
   so the receive loop flushes before each receive. `set_send_waker(fn)`
   registers a function called whenever a request is queued, so the loop
   wakes for it instead of waiting for its next poll.
+- `wake_receive()` ends a `receive` that is waiting (a request to a client id
+  that cannot exist, whose answer is dropped), and `send_close(client_id)`
+  closes a client for a caller that reads the payloads itself, so the receive
+  thread can close every client and end before TDLib's statics are destroyed
+  at exit.

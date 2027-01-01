@@ -13,10 +13,11 @@ use std::sync::{Mutex, PoisonError};
 use crm_chat_core::AuthStep;
 use crm_chat_messenger::page::Accounts;
 use crm_chat_messenger::{BrowserIdentity, Cookie, CookieJar};
+use crm_chat_network::WindowCookie;
 use serde::Deserialize;
 use tauri::Url;
 
-use crate::login_window::{self, LoginPage, LoginWindow};
+use crate::login_window::{self, Device, LoginPage, LoginWindow};
 
 const LOGIN_PAGE: &str = "https://www.facebook.com/login/";
 /// What the window's browser says of itself in its requests.
@@ -167,11 +168,42 @@ fn failed(id: &str, error: Option<String>) -> Option<String> {
     }
 }
 
-/// Opens the login window of a new account.
-pub(crate) fn begin(app: &tauri::AppHandle, id: &str) -> Result<AuthStep, String> {
+/// The browser of account `again`, for its person to log in again from.
+fn device(accounts: &Accounts, again: &str) -> Result<Option<Device>, String> {
+    Ok(accounts.device(again)?.map(|(user, cookies)| Device {
+        user,
+        cookies: cookies.into_iter().map(window_cookie).collect(),
+    }))
+}
+
+/// A kept cookie, for the window.
+fn window_cookie(cookie: Cookie) -> WindowCookie {
+    WindowCookie {
+        name: cookie.name,
+        value: cookie.value,
+        domain: cookie.domain,
+        path: cookie.path,
+        expires: cookie.expires,
+        secure: cookie.secure,
+        http_only: cookie.http_only,
+    }
+}
+
+/// Opens the login window of a new account, or for the person of account
+/// `again` to log in again.
+pub(crate) fn begin(
+    app: &tauri::AppHandle,
+    accounts: &Accounts,
+    id: &str,
+    again: Option<&str>,
+) -> Result<AuthStep, String> {
     crm_chat_messenger::page::valid_id(id)?;
     failed(id, None);
-    LoginWindow::open(app, &LOGIN, id)?;
+    let device = again
+        .map(|again| device(accounts, again))
+        .transpose()?
+        .flatten();
+    LOGIN.open(app, id, device)?;
     Ok(AuthStep::Window { id: id.to_owned() })
 }
 
@@ -200,7 +232,12 @@ pub(crate) async fn poll(
         return Ok(waiting);
     };
     window.close();
-    match accounts.finish_login(id, cookies, identity).await {
+    let user = cookies.get("c_user").unwrap_or_default();
+    let finished = match LOGIN.is_for(id, user) {
+        Ok(()) => accounts.finish_login(id, cookies, identity).await,
+        Err(error) => Err(error),
+    };
+    match finished {
         Ok(Some(step)) => Ok(step),
         Ok(None) => Ok(waiting),
         Err(error) => {

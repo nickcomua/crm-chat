@@ -5,26 +5,29 @@ edition = "2021"
 publish = false
 description = "Messenger accounts: Meta's gateway and the encrypted Messenger chats"
 
+[features]
+# `Network::drop_connections` for the network half of the scenario tests.
+testing = ["crm-chat-network/testing"]
+
 [dependencies]
 base64 = "0.23"
 crm-chat-core = { path = "../core" }
+crm-chat-network = { path = "../network", features = ["kept-texts"] }
 bytes = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 hex = "0.4"
 rand = "0.10"
-# HTTP with rustls on ring (no aws-lc, no OpenSSL), roots from webpki-roots so
-# Android needs no platform verifier.
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "gzip", "brotli", "zstd", "deflate", "multipart", "stream"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+# Connections as Chrome makes them: BoringSSL, Chrome's TLS and HTTP/2
+# (`crm-chat-chrome-net`, which re-exports its `wreq`).
+crm-chat-chrome-net = { path = "../chrome-net" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt", "sync", "time", "fs", "net", "io-util"] }
-tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "__rustls-tls"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
 tracing = "0.1"
 url = "2"
 uuid = { version = "1", features = ["v4"] }
-webpki-roots = "1"
 # Encrypted chats: the WhatsApp protocol pieces of whatsapp-rust (MIT), the
 # same 0.8 versions crates/whatsapp uses, so the build has one copy.
 # Noise handshake and framing, the binary stanza codec, Signal sessions,
